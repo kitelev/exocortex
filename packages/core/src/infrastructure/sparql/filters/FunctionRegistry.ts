@@ -14,8 +14,9 @@
 
 import { BuiltInFunctions, type RDFTerm } from "./BuiltInFunctions";
 import { Literal } from "../../../domain/models/rdf/Literal";
+import { IRI } from "../../../domain/models/rdf/IRI";
 import type { SolutionMapping } from "../SolutionMapping";
-import type { Expression } from "../algebra/AlgebraOperation";
+import type { Expression, LiteralExpression } from "../algebra/AlgebraOperation";
 
 // Helper type for casting - matches runtime types from BuiltInFunctions
 type DurationArg = string | Literal;
@@ -115,47 +116,70 @@ functionHandlers.set("strlen", (args, ctx) => {
   return BuiltInFunctions.strlen(str);
 });
 
+/**
+ * A string function returns a literal of the same kind as its first argument — the
+ * language tag and the base direction stay (SPARQL 1.1 §17.4.3.1.3, 1.2 §17.4.3):
+ * UCASE("x"@en) is "X"@en. Needed since `=` compares the tag (ems__Bug 97ebe042):
+ * without it LCASE(?o) = ?o is false for a stored "x"@ru. An empty result stays the
+ * JS string "" — `Literal` rejects it — as STRBEFORE / STRAFTER without a match
+ * return the empty simple literal anyway.
+ */
+function sameKind(arg: unknown, result: unknown): unknown {
+  if (typeof result !== "string" || result === "" || !(arg instanceof Literal) || !arg.language) return result;
+  return new Literal(result, undefined, arg.language, arg.direction);
+}
+
 functionHandlers.set("ucase", (args, ctx) => {
-  const str = ctx.getStringValue(ctx.evaluateExpression(args[0], ctx.solution));
-  return BuiltInFunctions.ucase(str);
+  const arg = ctx.evaluateExpression(args[0], ctx.solution);
+  return sameKind(arg, BuiltInFunctions.ucase(ctx.getStringValue(arg)));
 });
 
 functionHandlers.set("lcase", (args, ctx) => {
-  const str = ctx.getStringValue(ctx.evaluateExpression(args[0], ctx.solution));
-  return BuiltInFunctions.lcase(str);
+  const arg = ctx.evaluateExpression(args[0], ctx.solution);
+  return sameKind(arg, BuiltInFunctions.lcase(ctx.getStringValue(arg)));
 });
 
 functionHandlers.set("substr", (args, ctx) => {
-  const str = ctx.getStringValue(ctx.evaluateExpression(args[0], ctx.solution));
+  const arg = ctx.evaluateExpression(args[0], ctx.solution);
+  const str = ctx.getStringValue(arg);
   const start = Number(ctx.evaluateExpression(args[1], ctx.solution));
   if (args[2]) {
     const length = Number(ctx.evaluateExpression(args[2], ctx.solution));
-    return BuiltInFunctions.substr(str, start, length);
+    return sameKind(arg, BuiltInFunctions.substr(str, start, length));
   }
-  return BuiltInFunctions.substr(str, start);
+  return sameKind(arg, BuiltInFunctions.substr(str, start));
 });
 
 functionHandlers.set("strbefore", (args, ctx) => {
-  const str = ctx.getStringValue(ctx.evaluateExpression(args[0], ctx.solution));
+  const arg = ctx.evaluateExpression(args[0], ctx.solution);
   const sep = ctx.getStringValue(ctx.evaluateExpression(args[1], ctx.solution));
-  return BuiltInFunctions.strBefore(str, sep);
+  return sameKind(arg, BuiltInFunctions.strBefore(ctx.getStringValue(arg), sep));
 });
 
 functionHandlers.set("strafter", (args, ctx) => {
-  const str = ctx.getStringValue(ctx.evaluateExpression(args[0], ctx.solution));
+  const arg = ctx.evaluateExpression(args[0], ctx.solution);
   const sep = ctx.getStringValue(ctx.evaluateExpression(args[1], ctx.solution));
-  return BuiltInFunctions.strAfter(str, sep);
+  return sameKind(arg, BuiltInFunctions.strAfter(ctx.getStringValue(arg), sep));
 });
 
 functionHandlers.set("concat", (args, ctx) => {
-  const concatArgs = args.map((arg) =>
-    ctx.getStringValue(ctx.evaluateExpression(arg, ctx.solution)),
-  );
-  return BuiltInFunctions.concat(...concatArgs);
+  const values = args.map((arg) => ctx.evaluateExpression(arg, ctx.solution));
+  const result = BuiltInFunctions.concat(...values.map((v) => ctx.getStringValue(v)));
+  // The tag and direction survive only when every argument carries the same ones
+  // (SPARQL 1.1 §17.4.3.12, 1.2 §17.4.3.10).
+  const first = values[0];
+  const common =
+    first instanceof Literal &&
+    !!first.language &&
+    values.every(
+      (v) => v instanceof Literal && v.language === first.language && v.direction === first.direction,
+    );
+  return common ? sameKind(first, result) : result;
 });
 
 functionHandlers.set("replace", (args, ctx) => {
-  const str = ctx.getStringValue(ctx.evaluateExpression(args[0], ctx.solution));
+  const arg = ctx.evaluateExpression(args[0], ctx.solution);
+  const str = ctx.getStringValue(arg);
   const pattern = ctx.getStringValue(
     ctx.evaluateExpression(args[1], ctx.solution),
   );
@@ -165,7 +189,7 @@ functionHandlers.set("replace", (args, ctx) => {
   const flags = args[3]
     ? ctx.getStringValue(ctx.evaluateExpression(args[3], ctx.solution))
     : undefined;
-  return BuiltInFunctions.replace(str, pattern, replacement, flags);
+  return sameKind(arg, BuiltInFunctions.replace(str, pattern, replacement, flags));
 });
 
 functionHandlers.set("regex", (args, ctx) => {
@@ -266,14 +290,84 @@ functionHandlers.set("istriple", (args, ctx) => {
   return BuiltInFunctions.isTriple(term);
 });
 
+const XSD_STRING = "http://www.w3.org/2001/XMLSchema#string";
+
+/**
+ * A constant the engine cannot build as a term — `""^^xsd:integer`, `""@en`, a
+ * datatype or an IRI with a scheme the engine's IRI rejects (`<tag:…>`). The store
+ * cannot hold such a term, and an expression yields at most its JS value
+ * (`LCASE(""@en)`, a BIND of the constant), which sameTerm takes for a literal of
+ * its JS kind (ems__Bug 864dc82a) — so it is the same term only as the identical
+ * constant written again. In the plan's prototype it fell back to its JS value,
+ * and `sameTerm(?l, "Asset Two"^^<tag:…>)` was true for the label "Asset Two"
+ * (review of the specification, ems__Bug 290965dd).
+ */
+class UnbuildableConstant {
+  constructor(readonly key: string) {}
+}
+
+/**
+ * The RDF term a constant written in the query stands for, or undefined when
+ * `expr` is not one. Evaluating a constant yields its JS value (`"Asset Two"` → a
+ * string, `42.0` → 42, `<https://…>` → a string), which drops what tells terms
+ * apart — the datatype, the lexical form, the language tag, IRI-ness; sameTerm
+ * compares terms (ems__Bug 290965dd). The same node shape carries a value
+ * substituted into EXISTS (`QueryExecutor.termToAlgebraNode`). A node without a
+ * datatype (the async evaluator's wrapper of a computed value, a simple literal
+ * substituted into EXISTS, a BIND string) keeps the old path.
+ */
+function constantTerm(expr: Expression): IRI | Literal | UnbuildableConstant | undefined {
+  if (expr.type !== "literal") return undefined;
+  const node = expr as LiteralExpression;
+  const lexical = node.lexical ?? String(node.value);
+  try {
+    if (node.namedNode) return new IRI(String(node.value));
+    // Language first: a language-tagged value substituted into EXISTS carries a
+    // language and no datatype. Defensive since ems__Bug 0b24c745 — the old path now
+    // evaluates such a node to the same Literal (FilterExecutor).
+    if (node.language) return new Literal(lexical, undefined, node.language, node.direction);
+    if (!node.datatype) return undefined;
+    return new Literal(lexical, new IRI(node.datatype));
+  } catch {
+    // `Literal` throws on "" and `IRI` on a scheme its validator rejects. The empty
+    // simple literal is a term the engine keeps as the JS string "" — it stays on
+    // the old path, where STR("") meets it.
+    if (lexical === "" && !node.namedNode && !node.language && node.datatype === XSD_STRING) return undefined;
+    return new UnbuildableConstant(
+      JSON.stringify([node.namedNode === true, lexical, node.datatype ?? null, node.language ?? null, node.direction ?? null]),
+    );
+  }
+}
+
+/**
+ * sameTerm's view of one argument: the exact term of a constant; for DATATYPE(…)
+ * the IRI it names — the handler yields the IRI's string (`=`, IN and the other
+ * callers read it as one), and against an IRI constant that string would be a
+ * simple literal, so the idiom `sameTerm(DATATYPE(?x), xsd:integer)` would always be
+ * false (review of the specification, ems__Bug 290965dd); else the evaluated value
+ * (an unbound one is an evaluation error).
+ */
+function sameTermArgument(expr: Expression, ctx: FunctionContext): unknown {
+  const constant = constantTerm(expr);
+  if (constant !== undefined) return constant;
+  const value = ctx.getTermFromExpression(expr, ctx.solution);
+  if (typeof value === "string" && expr.type === "function" && expr.function === "datatype") {
+    try {
+      return new IRI(value);
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
 functionHandlers.set("sameterm", (args, ctx) => {
-  const term1 = ctx.getTermFromExpression(args[0], ctx.solution) as
-    | RDFTerm
-    | undefined;
-  const term2 = ctx.getTermFromExpression(args[1], ctx.solution) as
-    | RDFTerm
-    | undefined;
-  return BuiltInFunctions.sameTerm(term1, term2);
+  const term1 = sameTermArgument(args[0], ctx);
+  const term2 = sameTermArgument(args[1], ctx);
+  if (term1 instanceof UnbuildableConstant || term2 instanceof UnbuildableConstant) {
+    return term1 instanceof UnbuildableConstant && term2 instanceof UnbuildableConstant && term1.key === term2.key;
+  }
+  return BuiltInFunctions.sameTerm(term1 as RDFTerm | undefined, term2 as RDFTerm | undefined);
 });
 
 // =============================================================================
