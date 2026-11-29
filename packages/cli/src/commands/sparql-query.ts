@@ -14,6 +14,7 @@ import {
   type UpdateResult,
   type SolutionMapping,
   type ConstructOperation,
+  type AlgebraOperation,
   SPARQL_PREFIXES,
 } from "@kitelev/exocortex-core";
 import { TableFormatter } from "../formatters/TableFormatter.js";
@@ -34,6 +35,8 @@ import { SPARQLErrorEnhancer } from "../utils/SPARQLErrorEnhancer.js";
 import { NTriplesFormatter } from "../utils/NTriplesFormatter.js";
 import { scanVaultNamespaces } from "../utils/VaultNamespaceScanner.js";
 import { injectExocortexPrefixes, transformShorthandNotation, filterOntologyPrefixes } from "../utils/QueryPrefixInjector.js";
+import { runSparqlBatch } from "./query-batch.js";
+import { collapseControlCharacters } from "../utils/controlCharacters.js";
 
 export interface SparqlQueryOptions {
   vault: string;
@@ -56,6 +59,19 @@ export interface SparqlQueryOptions {
    * callers can opt in directly via the env var.
    */
   strict?: boolean;
+  /** Ticket 8ada0615: path of a JSON batch file — many named queries, one graph load. */
+  batch?: string;
+  /**
+   * Ticket 2588fa84 (RFC 308a52c3 Д3): with `--batch`, judge every entry — full graph
+   * against the graph cut to the analyzer's P' — instead of printing answers.
+   */
+  pruneOracle?: boolean;
+  /**
+   * Ticket dc5ed554 (RFC 308a52c3 Д1, phase 1b): print what the query-predicate analyzer
+   * would load — P', the full-load reasons, the share of loaded triples — instead of the
+   * answer. Loading is unchanged (the full graph is loaded); the query is not executed.
+   */
+  pruneReport?: boolean;
 }
 
 /** Default TTL for query result cache in seconds */
@@ -227,6 +243,83 @@ export async function executeWithTimeout<T>(
   return Promise.race([queryPromise, timeoutPromise]);
 }
 
+/** What one executed (non-UPDATE) query produced. */
+export type ExecutedQuery =
+  | { kind: "construct"; triples: Triple[] }
+  | { kind: "select"; results: SolutionMapping[] };
+
+/**
+ * Ticket 8ada0615 — translate → optimize, ONE implementation for `query` and
+ * `query --batch`: the two paths cannot drift. A new query form (ASK — ticket
+ * 3254ccba) or a repaired `--no-optimize` (bug 954c7dfa) lands in both at once.
+ */
+export function buildAlgebra(ast: Parameters<ExoQLAlgebraTranslator["translate"]>[0], noOptimize: boolean): AlgebraOperation {
+  let algebra = new ExoQLAlgebraTranslator().translate(ast);
+  // Optimization is only applicable to non-CONSTRUCT queries
+  // CONSTRUCT queries have their WHERE clause optimized separately
+  if (!noOptimize && algebra.type !== "construct") {
+    algebra = new AlgebraOptimizer().optimize(algebra);
+  } else if (!noOptimize && algebra.type === "construct") {
+    // Optimize the WHERE clause inside CONSTRUCT
+    const constructOp = algebra as ConstructOperation;
+    algebra = { ...constructOp, where: new AlgebraOptimizer().optimize(constructOp.where) };
+  }
+  return algebra;
+}
+
+/** Ticket 8ada0615 — dispatch by query form and execute under the wall-clock timeout; shared by both paths. */
+export async function executeAlgebra(
+  store: InMemoryTripleStore,
+  algebra: AlgebraOperation,
+  timeoutMs: number,
+  startTime: number,
+): Promise<ExecutedQuery> {
+  const executor = new ExoQLQueryExecutor(store);
+  if (executor.isConstructQuery(algebra)) {
+    return { kind: "construct", triples: await executeWithTimeout(executor.executeConstruct(algebra), timeoutMs, startTime) };
+  }
+  return { kind: "select", results: await executeWithTimeout(executor.executeAll(algebra), timeoutMs, startTime) };
+}
+
+/**
+ * Ticket c7a94d8e (RFC 308a52c3 Д4) — the `--stats` line of predicate pruning for a fresh
+ * run, and the text recorded with the cached answer (undefined when the line was not
+ * computed). The report module is loaded lazily, only under --stats, for the reason the
+ * prune report gives (two unit suites replace core with a hand-written factory —
+ * harness-invocation-surface §A146). Statistics never fail the answer: any error becomes
+ * the line «not computed», and nothing is recorded.
+ */
+async function pruneStatsFresh(
+  ast: { type: string },
+  store: InMemoryTripleStore,
+  triples: readonly Triple[],
+): Promise<{ line: string; recorded: string | undefined }> {
+  try {
+    const report = await import("./query-prune-report.js");
+    const line = report.formatPruneStatsLine(await report.computePruneStats(ast, store, triples));
+    return { line, recorded: line };
+  } catch (error) {
+    return { line: pruneStatsNotComputed(error), recorded: undefined };
+  }
+}
+
+/** The line of a result-cache hit: the line recorded with the cached answer, if any. */
+async function pruneStatsCached(recorded: unknown): Promise<string> {
+  try {
+    const report = await import("./query-prune-report.js");
+    return report.recordedPruneStatsLine(recorded);
+  } catch (error) {
+    return pruneStatsNotComputed(error);
+  }
+}
+
+function pruneStatsNotComputed(error: unknown): string {
+  const e = error as Error | undefined;
+  // One line, like the recorded line (bug 685d5ffe): a multi-line message would split the statistics block.
+  const text = collapseControlCharacters(`${e?.name ?? "Error"}: ${e?.message ?? String(error)}`);
+  return `Predicate pruning: not computed — ${text}`;
+}
+
 export function sparqlQueryCommand(): Command {
   return new Command("query")
     .description("Execute SPARQL query against Obsidian vault")
@@ -237,7 +330,7 @@ export function sparqlQueryCommand(): Command {
     .option("--timeout <duration>", "Query timeout (e.g., 30s, 5000ms)", "30s")
     .option("--dry-run", "Validate query syntax without executing (no vault loading)")
     .option("--explain", "Show optimized query plan")
-    .option("--stats", "Show execution statistics")
+    .option("--stats", "Show execution statistics, incl. the predicate-pruning line (also on a result-cache hit)")
     .option("--no-optimize", "Disable query optimization")
     .option("--use-cache", "Use persistent triple cache (faster vault loading)")
     .option("--cache-ttl <seconds>", "Query result cache TTL in seconds (default: 300)")
@@ -247,6 +340,18 @@ export function sparqlQueryCommand(): Command {
     .option(
       "--strict",
       "Fail on unresolved label-form wikilinks in property paths (sets EXOCORTEX_SPARQL_STRICT=1, Issue #3282)",
+    )
+    .option(
+      "--batch <file>",
+      'Run a JSON array of named queries [{"name","sparql"}] with ONE vault load; NDJSON answers on stdout, progress on stderr',
+    )
+    .option(
+      "--prune-oracle",
+      "With --batch: compare each answer over the full graph and over the graph cut to the predicates the query needs (RFC 308a52c3); prints verdicts, never values",
+    )
+    .option(
+      "--prune-report",
+      "Print the predicates the query needs (P'), the full-load reasons and the share of loaded triples instead of the answer (RFC 308a52c3); loading is unchanged, the query is not executed",
     )
     .action(async (queryArg: string | undefined, options: SparqlQueryOptions) => {
       const outputFormat = (options.output || "text") as OutputFormat;
@@ -284,6 +389,74 @@ export function sparqlQueryCommand(): Command {
         // Parse cache TTL
         const cacheTtlSeconds = parseCacheTtl(options.cacheTtl);
         const useQueryResultCache = options.cache !== false;
+
+        // Ticket 8ada0615 — batch mode. Flags that shape a SINGLE query or a
+        // human-readable report are refused before anything is loaded.
+        if (options.pruneReport && options.pruneOracle) {
+          throw new InvalidArgumentsError(
+            "--prune-report cannot be combined with --prune-oracle.",
+            "exocortex query <query> --prune-report --vault <path> [--use-cache] or exocortex query --batch queries.json --prune-report --vault <path>",
+          );
+        }
+        if (options.pruneOracle && options.batch === undefined) {
+          throw new InvalidArgumentsError(
+            "--prune-oracle requires --batch.",
+            "exocortex query --batch queries.json --prune-oracle --vault <path> [--use-cache] [--timeout 30s]",
+          );
+        }
+        if (options.batch !== undefined) {
+          const clash = [
+            queryArg !== undefined ? "a positional query" : null,
+            options.template ? "--template" : null,
+            options.param ? "--param" : null,
+            options.dryRun ? "--dry-run" : null,
+            options.explain ? "--explain" : null,
+            options.stats ? "--stats" : null,
+            options.format !== "table" && options.format !== "json" ? `--format ${options.format}` : null,
+            outputFormat !== "text" ? "--output" : null,
+          ].filter((x): x is string => x !== null);
+          if (clash.length > 0) {
+            throw new InvalidArgumentsError(
+              `--batch cannot be combined with ${clash.join(", ")}.`,
+              "exocortex query --batch queries.json --vault <path> [--use-cache] [--no-cache] [--timeout 30s]",
+            );
+          }
+          if (options.pruneReport) {
+            // Ticket dc5ed554 — loaded lazily for the same reason as the oracle below.
+            const { runPruneReportBatch } = await import("./query-prune-report.js");
+            await runPruneReportBatch(options.batch, {
+              vault: options.vault,
+              useCache: options.useCache ?? false,
+            });
+            return;
+          }
+          if (options.pruneOracle) {
+            // Ticket 2588fa84 — loaded lazily: the oracle imports analyzer names from core
+            // that this module does not, and two unit suites replace core with a
+            // hand-written factory (harness-invocation-surface §A146).
+            const { runPruneOracleBatch } = await import("./query-prune-oracle.js");
+            await runPruneOracleBatch(options.batch, {
+              vault: options.vault,
+              useCache: options.useCache ?? false,
+              timeoutMs,
+              noOptimize: options.noOptimize ?? false,
+              buildAlgebra,
+              executeAlgebra,
+            });
+            return;
+          }
+          await runSparqlBatch(options.batch, {
+            vault: options.vault,
+            useCache: options.useCache ?? false,
+            useQueryResultCache,
+            cacheTtlSeconds,
+            timeoutMs,
+            noOptimize: options.noOptimize ?? false,
+            buildAlgebra,
+            executeAlgebra,
+          });
+          return;
+        }
         if (options.template) {
           const registry = new TemplateRegistry();
           const params = options.param ? registry.parseParamString(options.param) : {};
@@ -306,6 +479,41 @@ export function sparqlQueryCommand(): Command {
             "Either a query argument or --template flag is required.",
             'exocortex query "SELECT * WHERE { ?s ?p ?o }" or exocortex query --template tasks-by-date --param date=2024-01-15'
           );
+        }
+
+        // Ticket dc5ed554 — the prune report branches BEFORE the result cache (a cached
+        // answer must not swallow the report); only the template header may already be
+        // printed. Flags that shape an execution report are refused first.
+        if (options.pruneReport) {
+          // ⛔ Pairs, not the `cond ? "--flag" : null` list above: those lines are mutant
+          // anchors of another spec (sparql-query-batch-flags-8ada0615), and a second copy
+          // makes each of them match twice — check-spec-anchors refuses a doubled anchor.
+          const reportClash = (
+            [
+              ["--dry-run", options.dryRun],
+              ["--explain", options.explain],
+              ["--stats", options.stats],
+              [`--format ${options.format}`, options.format !== "table"],
+            ] as const
+          )
+            .filter(([, on]) => on === true)
+            .map(([flag]) => flag);
+          if (reportClash.length !== 0) {
+            throw new InvalidArgumentsError(
+              `--prune-report cannot be combined with ${reportClash.join(", ")}.`,
+              "exocortex query <query> --prune-report --vault <path> [--use-cache] [--output json]",
+            );
+          }
+          // The text the parser will see — so a syntax error quotes the right lines (the
+          // catch below reads `queryString`, as for plain `query`).
+          queryString = injectExocortexPrefixes(transformShorthandNotation(queryString));
+          const { runPruneReport } = await import("./query-prune-report.js");
+          await runPruneReport(queryString, {
+            vault: options.vault,
+            useCache: options.useCache ?? false,
+            output: outputFormat === "json" ? "json" : "text",
+          });
+          return;
         }
 
         // Issue #3979: fix the write-only result cache. The cache key MUST be
@@ -339,9 +547,10 @@ export function sparqlQueryCommand(): Command {
         // Check query result cache first (before vault loading)
         if (useQueryResultCache) {
           const queryResultCache = new QueryResultCache();
-          const cachedResult = await queryResultCache.get(cacheKeyQuery, cacheTtlSeconds, vaultSignature);
+          const cachedEntry = await queryResultCache.getEntry(cacheKeyQuery, cacheTtlSeconds, vaultSignature);
 
-          if (cachedResult !== null) {
+          if (cachedEntry !== null) {
+            const cachedResult = cachedEntry.result;
             const totalDuration = Date.now() - startTime;
 
             if (outputFormat === "json") {
@@ -363,6 +572,20 @@ export function sparqlQueryCommand(): Command {
               } else if (result.type === "construct" && result.triples) {
                 console.log(`✅ Generated ${result.triples.length} triple(s)\n`);
                 formatCachedConstructResults(result.triples, options.format);
+              }
+              // Ticket c7a94d8e — a hit used to print no statistics at all (RFC 308a52c3 Д4).
+              // Nothing was loaded or executed: only what the hit itself knows, and the
+              // pruning line recorded with the cached answer.
+              if (options.stats) {
+                console.log(`\n📊 Execution Statistics:`);
+                console.log(`  Total time: ${totalDuration}ms`);
+                if (result.type === "select" && result.bindings) {
+                  console.log(`  Results returned: ${result.bindings.length}`);
+                } else if (result.type === "construct" && result.triples) {
+                  console.log(`  Triples generated: ${result.triples.length}`);
+                }
+                console.log(`  ${await pruneStatsCached(cachedEntry.pruneStatsLine)}`);
+                console.log(`  Query result cache: HIT`);
               }
             }
             return;
@@ -494,6 +717,13 @@ export function sparqlQueryCommand(): Command {
 
         const ast = parser.parse(queryString);
 
+        // Ticket c7a94d8e (RFC 308a52c3 Д4) — the --stats line of predicate pruning, text mode
+        // only (the statistics block is text-only). One point for all three branches: the
+        // UPDATE branch below returns before the algebra is built.
+        const pruneStats = options.stats && outputFormat === "text"
+          ? await pruneStatsFresh(ast, tripleStore, triples)
+          : null;
+
         // Route UPDATE queries (INSERT DATA / DELETE DATA) directly to UpdateExecutor
         if (ast.type === "update") {
           if (outputFormat === "text") {
@@ -535,6 +765,7 @@ export function sparqlQueryCommand(): Command {
               console.log(`  Query execution: ${execDuration}ms`);
               console.log(`  Total time: ${totalDuration}ms`);
               console.log(`  Triples scanned: ${triples.length}`);
+              if (pruneStats) console.log(`  ${pruneStats.line}`);
             }
           }
           return;
@@ -543,23 +774,7 @@ export function sparqlQueryCommand(): Command {
         if (outputFormat === "text") {
           console.log(`🔄 Translating to algebra...`);
         }
-        const translator = new ExoQLAlgebraTranslator();
-        let algebra = translator.translate(ast);
-
-        // Optimization is only applicable to non-CONSTRUCT queries
-        // CONSTRUCT queries have their WHERE clause optimized separately
-        if (!options.noOptimize && algebra.type !== "construct") {
-          const optimizer = new AlgebraOptimizer();
-          algebra = optimizer.optimize(algebra);
-        } else if (!options.noOptimize && algebra.type === "construct") {
-          // Optimize the WHERE clause inside CONSTRUCT
-          const optimizer = new AlgebraOptimizer();
-          const constructOp = algebra as ConstructOperation;
-          algebra = {
-            ...constructOp,
-            where: optimizer.optimize(constructOp.where),
-          };
-        }
+        const algebra = buildAlgebra(ast, options.noOptimize ?? false);
 
         if (options.explain && outputFormat === "text") {
           console.log(`📊 Query Plan:`);
@@ -577,7 +792,6 @@ export function sparqlQueryCommand(): Command {
         }
 
         const execStartTime = Date.now();
-        const executor = new ExoQLQueryExecutor(tripleStore);
 
         // ⛔ There is NO in-executor cancellation. `ExoQLQueryExecutor` has no
         // `setTimeout`, and a `typeof … === "function"` guard around a method
@@ -597,15 +811,12 @@ export function sparqlQueryCommand(): Command {
           ? new ProgressIndicator("Executing query", { delayMs: 2000 })
           : null;
 
-        // Execute based on query type
-        if (executor.isConstructQuery(algebra)) {
+        // Execute based on query type (one dispatch for `query` and `query --batch`)
+        progressIndicator?.start();
+        const executed = await executeAlgebra(tripleStore, algebra, timeoutMs, execStartTime);
+        if (executed.kind === "construct") {
           // CONSTRUCT query - returns triples
-          progressIndicator?.start();
-          const resultTriples = await executeWithTimeout(
-            executor.executeConstruct(algebra),
-            timeoutMs,
-            execStartTime,
-          );
+          const resultTriples = executed.triples;
           const execDuration = Date.now() - execStartTime;
           progressIndicator?.stop();
           const totalDuration = Date.now() - startTime;
@@ -619,7 +830,7 @@ export function sparqlQueryCommand(): Command {
               triples: JSON.parse(triplesFormatter.formatJson(resultTriples)),
             };
             const queryResultCache = new QueryResultCache();
-            await queryResultCache.set(cacheKeyQuery, cacheableResult, cacheTtlSeconds, vaultSignature);
+            await queryResultCache.set(cacheKeyQuery, cacheableResult, cacheTtlSeconds, vaultSignature, pruneStats?.recorded);
           }
 
           if (outputFormat === "json") {
@@ -658,6 +869,7 @@ export function sparqlQueryCommand(): Command {
               console.log(`  Total time: ${totalDuration}ms`);
               console.log(`  Triples scanned: ${triples.length}`);
               console.log(`  Triples generated: ${resultTriples.length}`);
+              if (pruneStats) console.log(`  ${pruneStats.line}`);
               if (options.useCache) {
                 console.log(`  Triple cache: ${cacheHit ? "HIT" : "MISS (rebuilt)"}`);
               }
@@ -668,12 +880,7 @@ export function sparqlQueryCommand(): Command {
           }
         } else {
           // SELECT query - returns solution mappings
-          progressIndicator?.start();
-          const results = await executeWithTimeout(
-            executor.executeAll(algebra),
-            timeoutMs,
-            execStartTime,
-          );
+          const results = executed.results;
           const execDuration = Date.now() - execStartTime;
           progressIndicator?.stop();
           const totalDuration = Date.now() - startTime;
@@ -687,7 +894,7 @@ export function sparqlQueryCommand(): Command {
               bindings,
             };
             const queryResultCache = new QueryResultCache();
-            await queryResultCache.set(cacheKeyQuery, cacheableResult, cacheTtlSeconds, vaultSignature);
+            await queryResultCache.set(cacheKeyQuery, cacheableResult, cacheTtlSeconds, vaultSignature, pruneStats?.recorded);
           }
 
           if (outputFormat === "json") {
@@ -725,6 +932,7 @@ export function sparqlQueryCommand(): Command {
               console.log(`  Total time: ${totalDuration}ms`);
               console.log(`  Triples scanned: ${triples.length}`);
               console.log(`  Results returned: ${results.length}`);
+              if (pruneStats) console.log(`  ${pruneStats.line}`);
               if (options.useCache) {
                 console.log(`  Triple cache: ${cacheHit ? "HIT" : "MISS (rebuilt)"}`);
               }

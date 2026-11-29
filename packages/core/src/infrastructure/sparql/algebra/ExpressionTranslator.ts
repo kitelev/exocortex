@@ -8,6 +8,7 @@ import type {
   InExpression,
   ArithmeticExpression,
   Expression,
+  LiteralExpression,
 } from "./AlgebraOperation";
 import type {
   SparqljsPattern,
@@ -16,6 +17,43 @@ import type {
   OperationExpression,
   FilterPattern,
 } from "../SparqljsTypes";
+
+const XSD_INTEGER = "http://www.w3.org/2001/XMLSchema#integer";
+
+/**
+ * The binary operator that SPARQL unary arithmetic is translated with, or
+ * `undefined` when `operator` is not a unary arithmetic operator.
+ *
+ * sparqljs parses `-?x` / `-(?x)` as `{ operator: "UMINUS", args: [?x] }` and
+ * `+?x` as `{ operator: "UPLUS", args: [?x] }`; a negative numeric literal (`-5`)
+ * is a literal, not an operation, and never reaches this (ems__Bug 151b98a1).
+ */
+export function unaryArithmeticOperator(operator: string): "-" | "+" | undefined {
+  if (operator === "UMINUS") return "-";
+  if (operator === "UPLUS") return "+";
+  return undefined;
+}
+
+/**
+ * `-A` / `+A` (SPARQL 1.1 §17.3, op:numeric-unary-minus / -plus) as `0 - A` /
+ * `0 + A` — the same algebra the parser produces for the binary form, so the
+ * evaluator, the SERVICE text generator and the serializer handle it with the
+ * existing binary arithmetic, and `-A` answers exactly what `0 - A` answers
+ * (including how a non-numeric `A` is coerced). It also inherits the binary
+ * form's gaps: the optimizer's filter-variable walk and the async (EXISTS)
+ * evaluator do not descend into arithmetic (ems__Bug a8012c4f). Shared by
+ * BOTH operator tables — `ExpressionTranslator` (FILTER, BIND, ORDER BY,
+ * function arguments) and `AggregateTranslator.transformExpressionWithAggregateVars`
+ * (HAVING, SELECT expressions) — so the two cannot drift (ems__Bug 151b98a1).
+ */
+export function unaryToArithmetic(operator: "-" | "+", operand: Expression): ArithmeticExpression {
+  return {
+    type: "arithmetic",
+    operator,
+    left: { type: "literal", value: 0, datatype: XSD_INTEGER },
+    right: operand,
+  };
+}
 
 /**
  * Translates SPARQL expressions, filters, and function calls
@@ -103,10 +141,27 @@ export class ExpressionTranslator {
         }
       }
 
-      return { type: "literal", value, datatype: term.datatype?.value };
+      const node: LiteralExpression = { type: "literal", value, datatype: term.datatype?.value };
+      // Keep what JS parsing above loses — the lexical form the parser hands over
+      // and the language tag — so a term function can rebuild the exact RDF term
+      // (ems__Bug 290965dd). Expression evaluation still reads `value`. The
+      // lexical form is kept where `value` does not print it back (`42.0`,
+      // `"0"^^xsd:boolean`) and for `NaN` / `±Infinity`, which a JSON clone of the
+      // plan turns into null: a canonical constant (`0`, `true`) stays exactly the
+      // node an engine-made constant is, so a translation into `0 - A` compares
+      // equal node for node.
+      const canonical = String(value) === term.value && (typeof value === "boolean" || Number.isFinite(value));
+      if (typeof value !== "string" && !canonical) node.lexical = term.value;
+      if (term.language) node.language = term.language;
+      // Set by SPARQLParser.restoreDirections on the very literal (ems__Bug 0b24c745).
+      const direction = (term as { direction?: "ltr" | "rtl" }).direction;
+      if (term.language && direction) node.direction = direction;
+      return node;
     }
 
-    return { type: "literal", value: String(term.value || term) };
+    const node: LiteralExpression = { type: "literal", value: String(term.value || term) };
+    if (term.termType === "NamedNode") node.namedNode = true; // ems__Bug 290965dd
+    return node;
   }
 
   private translateOperationExpression(expr: OperationExpression): Expression {
@@ -143,6 +198,11 @@ export class ExpressionTranslator {
         left: this.translateExpression(exprArgs[0]),
         right: this.translateExpression(exprArgs[1]),
       };
+    }
+
+    const unaryOperator = unaryArithmeticOperator(expr.operator);
+    if (unaryOperator !== undefined) {
+      return unaryToArithmetic(unaryOperator, this.translateExpression(exprArgs[0]));
     }
 
     // Handle EXISTS and NOT EXISTS
