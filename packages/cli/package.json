@@ -53,9 +53,9 @@
   "dependencies": {
     "commander": "^15.0.0",
     "fs-extra": "^11.4.1",
-    "glob": "^11.0.0",
+    "glob": "^14.0.2",
     "js-yaml": "^5.4.2",
-    "minimatch": "^10.2.6",
+    "minimatch": "^11.0.1",
     "nanotar": "0.3.0",
     "ora": "^9.4.1"
   },
@@ -65,7 +65,7 @@
     "@kitelev/exocortex-services": "file:../services",
     "@types/fs-extra": "^11.0.0",
     "@types/jest": "^30.0.0",
-    "@types/node": "^22.20.1",
+    "@types/node": "^22.20.5",
     "esbuild": "^0.28.2",
     "jest": "^30.5.2",
     "reflect-metadata": "^0.2.2",
