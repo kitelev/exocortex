@@ -69,11 +69,11 @@ exocortex resolve-deps --registry <path-to-cloned-exoas-registry> \
 
 Examples (against the live registry):
 
-| `--self`               | resolved dependency URLs (closure − self)                                                                |
-| ---------------------- | -------------------------------------------------------------------------------------------------------- |
-| `kitelev/exoas-exo`    | `exoas-w3c-aggregated`                                                                                   |
-| `kitelev/exoas-public` | `exoas-exo`, `exoas-w3c-aggregated`                                                                      |
-| `kitelev/exoas-my`     | `exoas-shared-private`, `exoas-shared-kalashnikova`, `exoas-public`, `exoas-exo`, `exoas-w3c-aggregated` |
+| `--self`               | resolved dependency URLs (closure − self)                                                           |
+| ---------------------- | --------------------------------------------------------------------------------------------------- |
+| `kitelev/exoas-exo`    | `exoas-w3c-aggregated`                                                                              |
+| `kitelev/exoas-public` | `exoas-exo`, `exoas-w3c-aggregated`                                                                 |
+| `kitelev/exoas-my`     | `exoas-shared-private`, `exoas-shared-partner`, `exoas-public`, `exoas-exo`, `exoas-w3c-aggregated` |
 
 ### Severity contract — _zero false-positives from unresolvable cross-repo refs_
 
@@ -169,14 +169,14 @@ dependents gate on it):
 exoas-w3c-aggregated → exoas-exo → exoas-public → exoas-exocmd
                                         │
         ┌───────────────────────────────┼───────────────────────────────┐
-   exoas-shared-private        exoas-shared-tbank            exoas-registry / exoas-profiles
+   exoas-shared-private        exoas-shared-ecorp            exoas-registry / exoas-profiles
         │                            │
-   exoas-shared-kalashnikova   exoas-shared-toosgroupleads → {shared-mudriy, shared-levina}
+   exoas-shared-partner        exoas-shared-teamxleads → {shared-colleaguej, shared-colleagueg}
 ```
 
 ### Stage 3 — leaves
 
-`exoas-my`, `exoas-tbank`, `exoas-exodev`, and the per-collaborator repos. Each
+`exoas-my`, `exoas-ecorp`, `exoas-exodev`, and the per-collaborator repos. Each
 flips to blocking once its `validate schema --shapes-mode` (with resolved deps)
 is clean.
 

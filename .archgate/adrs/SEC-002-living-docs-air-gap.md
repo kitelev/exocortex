@@ -13,7 +13,7 @@ files: [".github/workflows/living-docs.yml"]
 The Living-Documentation site (RFC 0004) publishes the **public** requirements
 and architectural decisions of this repo to the open internet (GitHub Pages,
 indexed and cached → any leak is irreversible). The vault graph these are drawn
-from is a **mixed** public/private corpus: T-Bank work data and personal notes
+from is a **mixed** public/private corpus: E-Corp work data and personal notes
 live in **private** `exoas-*` repositories.
 
 A naive "filter the private parts out at build time" model is one forgotten

@@ -17,7 +17,7 @@
 
 > **Grounding (verify-before-assert), v2:** every reality claim is grounded against
 > exocortex `origin/main` (`c9f012f9`, verified current 2026-06-27) and against the
-> **live canonical vaults** under `/Users/kitelev/vaults/` (`vault-my`, `vault-tbank`,
+> **live canonical vaults** under `/Users/kitelev/vaults/` (`vault-my`, `vault-ecorp`,
 > `vault-exodev`) — **all git-free** (tarball mounts, no `.git`; verified 2026-06-27)
 > — plus the live GitHub AssetSpace repos (`gh api`, 2026-06-27). The legacy git-vault
 > `/Users/kitelev/vault-2025` referenced by v1 is **decommissioned** (graveyard,
@@ -42,7 +42,7 @@ have since landed, which **change the grounding and simplify the phasing**:
 
 | Prerequisite                                               | Status                   | Evidence                                                                                                                                                                                                                                   |
 | ---------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **P1 — vault-2025 (last legacy git-vault) decommissioned** | ✅ **DONE** (2026-06-27) | losslessly reconstituted into the canonical git-free `vault-my`/`vault-tbank`, then `mv`'d to graveyard `/Users/kitelev/vault-graveyard-1782569496/vault-2025-root` (reversible; git HEAD `5104935f1` intact). No longer at the live path. |
+| **P1 — vault-2025 (last legacy git-vault) decommissioned** | ✅ **DONE** (2026-06-27) | losslessly reconstituted into the canonical git-free `vault-my`/`vault-ecorp`, then `mv`'d to graveyard `/Users/kitelev/vault-graveyard-1782569496/vault-2025-root` (reversible; git HEAD `5104935f1` intact). No longer at the live path. |
 | **P2 — vault-exodev migrated to git-free**                 | ✅ **DONE**              | `vault-exodev` is a tarball-mount vault (no `.git` in root nor in any `assetspaces/exoas-*`; verified 2026-06-27).                                                                                                                         |
 
 **Net effect — all three canonical vaults are now git-free:**
@@ -50,7 +50,7 @@ have since landed, which **change the grounding and simplify the phasing**:
 | Vault (`/Users/kitelev/vaults/`) | `.git`?              | `.gitmodules` text file | git submodule gitlinks |
 | -------------------------------- | -------------------- | ----------------------- | ---------------------- |
 | `vault-my`                       | none (tarball mount) | 7 stanzas               | **0**                  |
-| `vault-tbank`                    | none                 | 13 stanzas              | **0**                  |
+| `vault-ecorp`                    | none                 | 13 stanzas              | **0**                  |
 | `vault-exodev`                   | none                 | 15 stanzas              | **0**                  |
 
 So **every device vault's `.gitmodules` is now exactly the "pure text URL-registry with no git mechanism behind it"** that v1 §3.3 found on 7-of-17 vault-2025 stanzas — now it is **100% of stanzas on 100% of vaults**. The file is still written (REST mount path via `vault.adapter`) and physically present, on vaults that have no git at all — the precise "git-named file on a non-git vault" awkwardness Andrey raised (§5 goal #1). This is the strongest possible motivation for the RFC, and it is now **universal**, not a vault-2025-only edge.
@@ -272,11 +272,10 @@ user-visible** — just the capability the later phases consume.
 > inverse, minus segment validation (it trusts `derivePath`'s already-validated
 > output). So Phase 0 is a **DRY extract**, not a green-field function: lift the
 > reconstruction into `deriveUrl(path)` in `packages/core` (adding the `SEGMENT_RE`
->
-> - traversal guards, since `deriveUrl`'s input is an untrusted folder path, not a
->   `derivePath` output), then refactor `toHttpsGitHubUrl(git)` to
->   `deriveUrl(derivePath(git)) ?? git`. Scope is `packages/core` + `packages/cli`
->   only (no `packages/obsidian-plugin` change in Phase 0).
+> and traversal guards, since `deriveUrl`'s input is an untrusted folder path, not a
+> `derivePath` output), then refactor `toHttpsGitHubUrl(git)` to
+> `deriveUrl(derivePath(git)) ?? git`. Scope is `packages/core` + `packages/cli`
+> only (no `packages/obsidian-plugin` change in Phase 0).
 
 ### Phase 1 — git-free (iPhone + post-#3567 REST desktop): stop writing `.gitmodules`
 
@@ -357,7 +356,7 @@ in the dev repo + graveyard now.
 5. **vault-2025: 17 stanzas, 10 gitlinks** — `.gitmodules` is already partly a
    plain registry decoupled from git submodules. **(v2: superseded by §0 — vault-2025
    is retired; all three live canonical vaults are git-free → 100% of stanzas are now
-   pure registry, 0 gitlinks; verified `vault-my`/`vault-tbank`/`vault-exodev`
+   pure registry, 0 gitlinks; verified `vault-my`/`vault-ecorp`/`vault-exodev`
    2026-06-27.)**
 6. **Descriptors live inside the AssetSpace folders** — 35 in vault-2025
    (`exoas-*/<ns>/*.md`) → the chicken-and-egg that motivates a vault-root
@@ -419,6 +418,6 @@ Implementation proceeds under req-first SDD: **Phase 0 (`deriveUrl` DRY extract)
 
 - exocortex `origin/main` `5032e8da` (2026-06-27): `packages/core/src/services/AssetSpacePathDeriver.ts`, `.../services/assetspace/AssetSpaceMount.ts`, `.../services/sync/spaceSpecCore.ts` (+ 0 `.gitmodules` in `sync/`), `packages/obsidian-plugin/src/infrastructure/adapters/{RestAssetSpaceMount,BootstrapAssetSpaceCommands,ProfileApplyManager,GitSubmoduleOps}.ts`, `packages/cli/src/{commands/{bootstrap,assetspace-add,assetspace-remove,resolve-deps,validate-schema,audit-ontology-imports}.ts,services/{BootstrapAssetSpaceService,CliProfileResolver,CliApplyProfileService}.ts}`.
 - Live (v1): `/Users/kitelev/vault-2025/.gitmodules` (17 stanzas, 10 gitlinks, all github.com), `/Users/kitelev/vault-exodev/.gitmodules` (17 stanzas).
-- Live (v2, 2026-06-27): canonical git-free vaults `/Users/kitelev/vaults/{vault-my,vault-tbank,vault-exodev}` — no `.git`; `.gitmodules` text registries of 7/13/15 stanzas, **0 gitlinks**, all github.com. vault-2025 retired → `/Users/kitelev/vault-graveyard-1782569496/vault-2025-root`. exocortex `origin/main` `c9f012f9` — `toHttpsGitHubUrl` at `packages/cli/src/services/CliApplyProfileService.ts:129` (consumes `derivePath`).
+- Live (v2, 2026-06-27): canonical git-free vaults `/Users/kitelev/vaults/{vault-my,vault-ecorp,vault-exodev}` — no `.git`; `.gitmodules` text registries of 7/13/15 stanzas, **0 gitlinks**, all github.com. vault-2025 retired → `/Users/kitelev/vault-graveyard-1782569496/vault-2025-root`. exocortex `origin/main` `c9f012f9` — `toHttpsGitHubUrl` at `packages/cli/src/services/CliApplyProfileService.ts:129` (consumes `derivePath`).
 - GitHub (2026-06-27): `kitelev/exoas-{exo,public,exocmd,registry,profiles}` (no `.gitmodules`, `ci.yml` present); `kitelev/exoas-ci/.github/workflows/assetspace-ci.yml`.
 - Prior triage: D6 node `794a95ae`, PR #3582 (2026-06-16).

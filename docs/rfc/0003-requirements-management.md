@@ -43,7 +43,7 @@
 > **D4 (Living Documentation / GitHub Pages).** Revision 2 kept P4 inline with a
 > "fail-closed by repo visibility" privacy design; **the final decision is to carve
 > P4 out into a separate RFC** that owns the privacy model. Rationale: the Pages
-> privacy model is non-trivial (one mis-scoped publish leaks T-Bank/personal data)
+> privacy model is non-trivial (one mis-scoped publish leaks E-Corp/personal data)
 > **and a non-blocker** for the core requirements machinery — so it is decoupled,
 > and RFC 0003 ships **without P4**. Core (P0–P3, P5) is unchanged. The
 > audience-by-repo-visibility _storage_ split (§3.2) stays here (it is the storage
@@ -166,7 +166,7 @@ req__Requirement` (the class in `exoas-req`, a cross-assetspace `rdf:type`
 
 **Audience boundary = set at the storage layer (by repo visibility).** Public-module
 reqs assetspaces (`exoas-exo-reqs`, …) are public git repos; requirements about
-private modules (e.g. T-Bank commands) live in a **private** `exoas-*-reqs` repo.
+private modules (e.g. E-Corp commands) live in a **private** `exoas-*-reqs` repo.
 This per-module repo-visibility split is the _storage_ design and stays in RFC 0003.
 It also **pre-resolves the future Pages-privacy model fail-closed**: any publication
 layer iterates only over **explicitly public** reqs assetspaces (default-deny),

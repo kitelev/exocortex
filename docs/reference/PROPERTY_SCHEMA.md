@@ -1098,7 +1098,7 @@ clicking opens the property-definition asset. Resolution details:
 - Short name (issue #4568): `exo__Property_displayName`, else
   `exo__Property_localName`, else the local part of `exo__Asset_label` —
   everything after the class segment (`concept__Concept_genus` → `genus`,
-  `tbank__Task_planned_start_timestamp` → `planned_start_timestamp`).
+  `ecorp__Task_planned_start_timestamp` → `planned_start_timestamp`).
 - Disambiguation per Properties block: keys of ONE note whose short names are
   equal (or equal to the raw text of a key without a definition) read
   `<ClassName>.<short name>` — ClassName is `exo__Class_localName` of the first
@@ -1133,7 +1133,7 @@ Second step of the short-name chain of `PropertiesLabelPatch`
 part). Set it when the label's local part is not the name you want.
 
 ```yaml
-exo__Asset_label: tbank__Task_planned_start_timestamp
+exo__Asset_label: ecorp__Task_planned_start_timestamp
 exo__Property_localName: plannedStart
 ```
 
