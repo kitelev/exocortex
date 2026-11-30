@@ -87,7 +87,7 @@ function md(frontmatter: Record<string, string | string[]>): string {
  *    a `sh:datatype` shape (and, incidentally, a KNOWN property name so the
  *    RFC-430e84f1 name guard passes and the two guards are proven to compose).
  *  - A PRE-EXISTING `ems__Task` that ALREADY violates that shape — the vault is
- *    non-conformant before we start, exactly like a real vault (vault-tbank has
+ *    non-conformant before we start, exactly like a real vault (vault-ecorp has
  *    7 pre-existing violations).
  */
 function buildFixtureVault(vault: string): void {

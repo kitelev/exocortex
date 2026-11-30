@@ -19,12 +19,12 @@ import {
 import { ASSET_SPACE_CLASS_UID } from "../../../src/services/CliProfileResolver.js";
 
 // Stable UIDs mirroring the real registry topology
-//   exo → w3c ; public → exo ; shared-private → public ; my → shared-private + shared-kalashnikova
+//   exo → w3c ; public → exo ; shared-private → public ; my → shared-private + shared-partner
 const UID_W3C = "01ef516e-c697-4988-b86c-472574e13cdc";
 const UID_EXO = "e5c47526-e72f-42e3-8535-3d243dd2db94";
 const UID_PUBLIC = "f80bb130-7d05-4399-8407-467be8bfbfc9";
 const UID_SHARED_PRIVATE = "0857de05-7158-4988-a6e3-9fb47a267649";
-const UID_SHARED_KALASH = "9415477b-841d-44df-8b87-90e33cd20590";
+const UID_SHARED_PARTNER = "9415477b-841d-44df-8b87-90e33cd20590";
 const UID_MY = "08dd15ed-c0f6-4772-9f0b-3519e2e2c87c";
 
 interface DescSpec {
@@ -82,14 +82,14 @@ function chainFixture(): DescSpec[] {
       source: "https://github.com/kitelev/exoas-shared-private",
       dependsOn: [{ uid: UID_PUBLIC, alias: "exoas-public" }],
     },
-    { uid: UID_SHARED_KALASH, namespace: "shared-kalashnikova", source: "https://github.com/kitelev/exoas-shared-kalashnikova", dependsOn: [{ uid: UID_PUBLIC, alias: "exoas-public" }] },
+    { uid: UID_SHARED_PARTNER, namespace: "shared-partner", source: "https://github.com/kitelev/exoas-shared-partner", dependsOn: [{ uid: UID_PUBLIC, alias: "exoas-public" }] },
     {
       uid: UID_MY,
       namespace: "my",
       source: "https://github.com/kitelev/exoas-my",
       dependsOn: [
         { uid: UID_SHARED_PRIVATE, alias: "exoas-shared-private" },
-        { uid: UID_SHARED_KALASH, alias: "exoas-shared-kalashnikova" },
+        { uid: UID_SHARED_PARTNER, alias: "exoas-shared-partner" },
       ],
     },
   ];
@@ -190,9 +190,9 @@ describe("RegistryDependencyResolver", () => {
       expect(out.outcome).toBe("resolved");
       if (out.outcome !== "resolved") return;
       const ns = new Set(out.dependencies.map((d) => d.namespace));
-      // shared-private + shared-kalashnikova both reach public→exo→w3c; deduped
+      // shared-private + shared-partner both reach public→exo→w3c; deduped
       expect(ns).toEqual(
-        new Set(["shared-private", "shared-kalashnikova", "public", "exo", "w3c-aggregated"]),
+        new Set(["shared-private", "shared-partner", "public", "exo", "w3c-aggregated"]),
       );
       // self excluded
       expect(out.dependencies.find((d) => d.uid === UID_MY)).toBeUndefined();

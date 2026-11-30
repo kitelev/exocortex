@@ -14,7 +14,7 @@
   "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/unit/utils/prefix-grammar-4353.test.ts --verbose 2>&1",
   "mutants": {
     "M1_unknown_prefix_narrow": {
-      "_note": "Pre-fix extractUnknownPrefix: `(\\w+)` stops at the hyphen, so the message blames 'tbank' — a prefix the query never used.",
+      "_note": "Pre-fix extractUnknownPrefix: `(\\w+)` stops at the hyphen, so the message blames 'ecorp' — a prefix the query never used.",
       "from": "    new RegExp(`unknown prefix[:\\\\s]+['\"]?${PREFIX_CAPTURE}['\"]?`, \"i\"),\n    new RegExp(`prefix\\\\s+['\"]?${PREFIX_CAPTURE}['\"]?\\\\s+not\\\\s+defined`, \"i\"),\n    new RegExp(`undefined\\\\s+prefix[:\\\\s]+['\"]?${PREFIX_CAPTURE}['\"]?`, \"i\"),",
       "to": "    /unknown prefix[:\\s]+['\"]?(\\w+)['\"]?/i,\n    /prefix\\s+['\"]?(\\w+)['\"]?\\s+not\\s+defined/i,\n    /undefined\\s+prefix[:\\s]+['\"]?(\\w+)['\"]?/i,",
       "expect": [

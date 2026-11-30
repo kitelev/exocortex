@@ -29,7 +29,7 @@ import { FileSystemVaultAdapter } from "../../src/adapters/FileSystemVaultAdapte
  */
 describe("#3761 — co-located create must not re-nest the vault root", () => {
   let root: string;
-  const REL_FOLDER = "assetspaces/kitelev/exoas-tbank/tbank-efforts";
+  const REL_FOLDER = "assetspaces/kitelev/exoas-ecorp/ecorp-efforts";
   const UID = "aaaa1111-2222-4333-8444-555566667777";
 
   beforeEach(async () => {

@@ -59,7 +59,7 @@ describe("folderRepairHelpers — extractAssetReference (canonical, shared)", ()
   it("strips alias suffix to the TARGET: [[uid|alias]] -> uid", () => {
     expect(
       extractAssetReference(
-        "[[e4bc670e-2618-41fc-87f8-9e3422f91514|$tbank-areas]]",
+        "[[e4bc670e-2618-41fc-87f8-9e3422f91514|$ecorp-areas]]",
       ),
     ).toBe("e4bc670e-2618-41fc-87f8-9e3422f91514");
   });
