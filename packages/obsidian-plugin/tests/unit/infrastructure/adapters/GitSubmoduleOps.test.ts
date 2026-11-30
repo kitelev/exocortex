@@ -194,27 +194,27 @@ describe("GitSubmoduleOps.submoduleHeadSha (#3590 base backfill source)", () => 
 
   it("parses the checked-out SHA from a clean `git submodule status` line", async () => {
     const execFileFn = jest.fn().mockResolvedValue({
-      stdout: ` ${SHA} assetspaces/kitelev/exoas-tbank (heads/main)\n`,
+      stdout: ` ${SHA} assetspaces/kitelev/exoas-ecorp (heads/main)\n`,
       stderr: "",
     }) as never;
     const ops = new GitSubmoduleOps({ vaultRootPath: "/fake", execFileFn });
-    const got = await ops.submoduleHeadSha("assetspaces/kitelev/exoas-tbank");
+    const got = await ops.submoduleHeadSha("assetspaces/kitelev/exoas-ecorp");
     expect(got).toBe(SHA);
     // Read-only `submodule status`, never a mutation.
     expect((execFileFn as jest.Mock).mock.calls[0][1]).toEqual([
       "submodule",
       "status",
-      "assetspaces/kitelev/exoas-tbank",
+      "assetspaces/kitelev/exoas-ecorp",
     ]);
   });
 
   it("parses the SHA even with a '+' status prefix (checked-out differs from gitlink)", async () => {
     const execFileFn = jest.fn().mockResolvedValue({
-      stdout: `+${SHA} assetspaces/kitelev/exoas-tbank (heads/main-2)\n`,
+      stdout: `+${SHA} assetspaces/kitelev/exoas-ecorp (heads/main-2)\n`,
       stderr: "",
     }) as never;
     const ops = new GitSubmoduleOps({ vaultRootPath: "/fake", execFileFn });
-    expect(await ops.submoduleHeadSha("assetspaces/kitelev/exoas-tbank")).toBe(
+    expect(await ops.submoduleHeadSha("assetspaces/kitelev/exoas-ecorp")).toBe(
       SHA,
     );
   });

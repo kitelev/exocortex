@@ -574,7 +574,7 @@ export class DynamicAssetCreationModal extends Modal {
    */
   private getDisplayClassName(className: string): string {
     // Remove the namespace prefix — any prefix the SHARED grammar accepts
-    // (`aiKnow__`, `tbank-nessy__`, `exo003__`), not only `[a-z]+` (#4393).
+    // (`aiKnow__`, `ecorp-corpbot__`, `exo003__`), not only `[a-z]+` (#4393).
     const withoutPrefix =
       Namespace.fromPropertyKey(className)?.localName ?? className;
     // Convert underscores to spaces and add proper spacing for camelCase

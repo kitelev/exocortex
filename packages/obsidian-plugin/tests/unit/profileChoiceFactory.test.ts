@@ -116,9 +116,9 @@ describe("buildProfileChoice", () => {
     const choice = buildProfileChoice(
       {
         exo__Asset_uid: "p4",
-        exo__Asset_label: "$$mudriy-tbank",
-        // exoas-mudriy not on this disk
-        exo__Profile_includes: ["[[as-a]]", "[[as-mudriy]]"],
+        exo__Asset_label: "$$colleaguej-ecorp",
+        // exoas-colleaguej not on this disk
+        exo__Profile_includes: ["[[as-a]]", "[[as-colleaguej]]"],
       },
       "b",
       null,

@@ -565,7 +565,7 @@ export class DynamicCommandButtonGroupBuilder implements IButtonGroupBuilder {
     //      file (cold-start, post-reload, or class file lives under
     //      `assetspaces/` that the cache hasn't visited yet).
     // Without (2), class-targeted bindings silently fail to match in the
-    // race window — empirically observed on `1-2-1 a.kayukova`
+    // race window — empirically observed on `1:1 colleague.m`
     // (ems__MeetingPrototype instance) where buttons disappeared until
     // a forced re-open warmed the metadata cache.
     const symbolicAliases: string[] = [];

@@ -602,7 +602,7 @@ describe("ProfileCommands.invokeApplyProfile — user-scope (P7b)", () => {
   };
   const HIDDEN: ProfileChoice = {
     uid: "hid",
-    label: "$$mudriy-tbank",
+    label: "$$colleaguej-ecorp",
     isLocallyRelevant: false,
   };
 

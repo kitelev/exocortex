@@ -1041,11 +1041,11 @@ describe("ServiceRegistryPopulator (with vaultAdapter)", () => {
   // $targetFolder cases + propertyDefaults suite).
 
   describe("repairFolder", () => {
-    const REFERENCED_PATH = "01 Areas/!toos_areas.md";
+    const REFERENCED_PATH = "01 Areas/!teamx_areas.md";
     const REFERENCED_FILE = {
       path: REFERENCED_PATH,
-      basename: "!toos_areas",
-      name: "!toos_areas.md",
+      basename: "!teamx_areas",
+      name: "!teamx_areas.md",
       parent: { path: "01 Areas", name: "01 Areas" },
     };
 
@@ -1053,13 +1053,13 @@ describe("ServiceRegistryPopulator (with vaultAdapter)", () => {
       (deps.vaultAdapter!.getFrontmatter as jest.Mock).mockReturnValue({
         exo__Asset_uid: "test-uid-123",
         exo__Asset_label: "Test Asset",
-        exo__Asset_isDefinedBy: "[[!toos_areas]]",
+        exo__Asset_isDefinedBy: "[[!teamx_areas]]",
       });
       // repairFolder now reads the target's frontmatter FRESH from disk
       // (vault.read + parse) to avoid the metadataCache lag inside a composite
       // (bug 8efc003c). Keep the on-disk content consistent with getFrontmatter.
       (deps.vaultAdapter!.read as jest.Mock).mockResolvedValue(
-        '---\nexo__Asset_uid: test-uid-123\nexo__Asset_label: Test Asset\nexo__Asset_isDefinedBy: "[[!toos_areas]]"\n---\nBody',
+        '---\nexo__Asset_uid: test-uid-123\nexo__Asset_label: Test Asset\nexo__Asset_isDefinedBy: "[[!teamx_areas]]"\n---\nBody',
       );
 
       const adapter = deps.vaultAdapter! as unknown as {
@@ -1069,7 +1069,7 @@ describe("ServiceRegistryPopulator (with vaultAdapter)", () => {
       adapter.getFirstLinkpathDest = jest
         .fn()
         .mockImplementation((reference: string) => {
-          if (reference === "!toos_areas") return REFERENCED_FILE;
+          if (reference === "!teamx_areas") return REFERENCED_FILE;
           return null;
         });
       adapter.getAbstractFileByPath = jest
@@ -1192,7 +1192,7 @@ describe("createAsset — orphan prevention regression (Finding 2)", () => {
         exo__Asset_label: "Audit Project",
         exo__Instance_class: ["[[ems__Project]]"],
         ems__Effort_area: `[[${PARENT_AREA_UID}]]`,
-        exo__Asset_isDefinedBy: "[[!toos_areas]]",
+        exo__Asset_isDefinedBy: "[[!teamx_areas]]",
       },
     });
     // Mirror metadataCache content via vaultAdapter for shared factory path.
@@ -1204,7 +1204,7 @@ describe("createAsset — orphan prevention regression (Finding 2)", () => {
       exo__Asset_label: "Audit Project",
       exo__Instance_class: ["[[ems__Project]]"],
       ems__Effort_area: `[[${PARENT_AREA_UID}]]`,
-      exo__Asset_isDefinedBy: "[[!toos_areas]]",
+      exo__Asset_isDefinedBy: "[[!teamx_areas]]",
     });
 
     populateServiceRegistry(registry, deps);
@@ -1243,7 +1243,7 @@ describe("createAsset — orphan prevention regression (Finding 2)", () => {
     );
 
     // 5. Asset_isDefinedBy must inherit from parent
-    expect(frontmatter).toContain('exo__Asset_isDefinedBy: "[[!toos_areas]]"');
+    expect(frontmatter).toContain('exo__Asset_isDefinedBy: "[[!teamx_areas]]"');
   });
 
   it.each([

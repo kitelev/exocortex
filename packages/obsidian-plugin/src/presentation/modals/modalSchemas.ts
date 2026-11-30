@@ -96,7 +96,7 @@ export async function showSupervisionModal(
     { name: "longTermConsequences", type: "text", label: "Долгосрочные последствия поведения" },
     { name: "desiredBehavior", type: "text", label: "Желательное поведение" },
   ];
-  const result = await buildModal(app, schema, "Добавить супервизию", "Создать");
+  const result = await buildModal(app, schema, "Добавить запись", "Создать");
   if (!result) return null;
   return {
     situation: result["situation"] || "",

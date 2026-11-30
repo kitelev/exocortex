@@ -1090,7 +1090,7 @@ describe("PropertiesLabelPatch", () => {
       expect(labelLocalPart("concept__Concept_genus")).toBe("genus");
       expect(labelLocalPart("ems__Effort_status")).toBe("status");
       // The case the issue names: a compound local part stays whole.
-      expect(labelLocalPart("tbank__Task_planned_start_timestamp")).toBe(
+      expect(labelLocalPart("ecorp__Task_planned_start_timestamp")).toBe(
         "planned_start_timestamp"
       );
       expect(labelLocalPart("rdfs__seeAlso")).toBe("seeAlso");
@@ -1107,7 +1107,7 @@ describe("PropertiesLabelPatch", () => {
 
     it("L2 @req:0a85d233-f084-4652-bff0-418e18fcb9e0 class names come from the label class segment and from a class label after __", () => {
       expect(labelClassSegment("ems__Effort_status")).toBe("Effort");
-      expect(labelClassSegment("tbank__Task_planned_start_timestamp")).toBe("Task");
+      expect(labelClassSegment("ecorp__Task_planned_start_timestamp")).toBe("Task");
       expect(labelClassSegment("rdfs__seeAlso")).toBeNull();
       expect(labelClassSegment("aliases")).toBeNull();
       expect(classNameFromLabel("concept__Concept")).toBe("Concept");
@@ -1178,24 +1178,24 @@ describe("PropertiesLabelPatch", () => {
 
     it("L8 @req:0a85d233-f084-4652-bff0-418e18fcb9e0 the short name chain: displayName, then exo__Property_localName, then the label local part", () => {
       useVault({
-        "p/start.md": prop("tbank__Task_planned_start_timestamp", {
+        "p/start.md": prop("ecorp__Task_planned_start_timestamp", {
           exo__Property_localName: "plannedStart",
         }),
-        "p/due.md": prop("tbank__Task_due_date"),
-        "p/owner.md": prop("tbank__Task_owner", {
+        "p/due.md": prop("ecorp__Task_due_date"),
+        "p/owner.md": prop("ecorp__Task_owner", {
           exo__Property_localName: "ownerLocal",
           exo__Property_displayName: "Owner",
         }),
-        "p/blank.md": prop("tbank__Task_note", {
+        "p/blank.md": prop("ecorp__Task_note", {
           exo__Property_localName: "   ",
         }),
       });
       const [start, due, owner, blank] = addRows(
         mockMetadataContainer,
-        "tbank__Task_planned_start_timestamp",
-        "tbank__Task_due_date",
-        "tbank__Task_owner",
-        "tbank__Task_note"
+        "ecorp__Task_planned_start_timestamp",
+        "ecorp__Task_due_date",
+        "ecorp__Task_owner",
+        "ecorp__Task_note"
       );
 
       patch.enable();

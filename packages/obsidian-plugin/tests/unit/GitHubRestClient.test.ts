@@ -319,7 +319,7 @@ describe("GitHubRestClient", () => {
       requestUrlMock.mockResolvedValue(
         ok({
           json: [
-            { full_name: "kitelev/exoas-tbank" },
+            { full_name: "kitelev/exoas-ecorp" },
             { full_name: "kitelev/exoas-ems" },
             { full_name: "kitelev/exoas-aiknow" },
           ],
@@ -328,7 +328,7 @@ describe("GitHubRestClient", () => {
       const c = new GitHubRestClient({ pat: FAKE_PAT, app: fakeApp });
       const out = await c.listRepos(5);
       expect(out).toEqual([
-        "kitelev/exoas-tbank",
+        "kitelev/exoas-ecorp",
         "kitelev/exoas-ems",
         "kitelev/exoas-aiknow",
       ]);
@@ -369,16 +369,16 @@ describe("GitHubRestClient", () => {
       requestUrlMock.mockResolvedValue(
         ok({
           json: [
-            { full_name: "kitelev/exoas-tbank" },
+            { full_name: "kitelev/exoas-ems" },
             { id: 999 }, // missing full_name
             { full_name: 42 }, // non-string full_name
-            { full_name: "kitelev/exoas-ems" },
+            { full_name: "kitelev/exoas-ecorp" },
           ],
         }),
       );
       const c = new GitHubRestClient({ pat: FAKE_PAT, app: fakeApp });
       const out = await c.listRepos(5);
-      expect(out).toEqual(["kitelev/exoas-tbank", "kitelev/exoas-ems"]);
+      expect(out).toEqual(["kitelev/exoas-ems", "kitelev/exoas-ecorp"]);
     });
   });
 
