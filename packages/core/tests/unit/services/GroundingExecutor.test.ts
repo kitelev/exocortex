@@ -1700,7 +1700,7 @@ describe("GroundingExecutor", () => {
       it("substitutes $nowCompact within labelTemplate", async () => {
         const grounding = makeGrounding({
           type: GroundingType.CREATE_INSTANCE,
-          targetClass: "kitelev__Consultation",
+          targetClass: "kitelev__Record",
           targetFolder: "03 Knowledge/kitelev",
           labelTemplate: "Осознал, что делаю шелуху $nowCompact",
         });
@@ -1731,7 +1731,7 @@ describe("GroundingExecutor", () => {
         );
         const grounding = makeGrounding({
           type: GroundingType.CREATE_INSTANCE,
-          targetClass: "kitelev__Consultation",
+          targetClass: "kitelev__Record",
           targetFolder: "03 Knowledge/kitelev",
           labelTemplate: "$target.exo__Asset_label $nowCompact",
           // Simulate Universal Default Template PD writing empty exo__Asset_label.
@@ -1786,7 +1786,7 @@ describe("GroundingExecutor", () => {
 
         const grounding = makeGrounding({
           type: GroundingType.CREATE_INSTANCE,
-          targetClass: "kitelev__Consultation",
+          targetClass: "kitelev__Record",
           targetFolder: "03 Knowledge/kitelev",
           labelTemplate: "$target.exo__Asset_label $nowCompact",
         });
