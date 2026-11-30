@@ -675,7 +675,7 @@ export function createUpdatePropertyService(
       // `exo__DisplayNameSpec_separator: ""` (created 2026-09-20; the loader
       // skipped every one with `Invalid IRI: Literal value cannot be empty`, so
       // four period classes got no displayName while 14 part triples sat in the
-      // graph waiting for the spec), and two `exoas-tbank` archived efforts
+      // graph waiting for the spec), and two `exoas-ecorp` archived efforts
       // carried a bare `ems__Effort_parent:` — a Done, archived effort with real
       // timestamps that did not exist for the graph at all. The third turned up
       // 2026-10-02, SIX DAYS after #4274 closed.

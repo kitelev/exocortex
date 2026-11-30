@@ -85,7 +85,7 @@ export interface ProfileChoice {
    * `exo__Profile_includes` AssetSpaces resolve to assets present on disk
    * (RFC 0002 §3.4 P7b). The picker shows locally-relevant profiles by
    * default and hides the rest behind «Show all profiles», so a tester is not
-   * choosing among other testers' profiles (`$$levina-tbank` …). `undefined`
+   * choosing among other testers' profiles (`$$colleagueg-ecorp` …). `undefined`
    * / `true` ⇒ shown by default; `false` ⇒ hidden behind the expander.
    */
   isLocallyRelevant?: boolean;

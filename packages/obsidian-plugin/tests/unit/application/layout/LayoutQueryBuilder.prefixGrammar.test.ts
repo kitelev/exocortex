@@ -3,7 +3,7 @@
  * produced a query that matched nothing, in TWO independent ways:
  *
  *   1. `toPrefixedName` parsed the name with a local `/^([a-z]+)__(.+)$/`, which
- *      cannot see `K` in `aiKnow`, the `-` in `tbank-nessy` or the digits in
+ *      cannot see `K` in `aiKnow`, the `-` in `ecorp-corpbot` or the digits in
  *      `exo003`. The name went into the query RAW.
  *   2. `buildPrefixes` emitted only the hardcoded `SPARQL_PREFIXES` whitelist,
  *      so even a correctly compacted `aiKnow:Memory` referenced an UNDECLARED
@@ -49,7 +49,7 @@ describe("#4401 Layout filters work for every well-formed namespace", () => {
   // shape regressed.
   const SHAPES: Array<[string, string, string, string]> = [
     ["camelCase", "aiKnow", "aiKnow__Memory", "aiKnow__Memory_source"],
-    ["hyphenated", "tbank-nessy", "tbank-nessy__Deal", "tbank-nessy__Deal_stage"],
+    ["hyphenated", "ecorp-corpbot", "ecorp-corpbot__Deal", "ecorp-corpbot__Deal_stage"],
     ["digit-bearing", "exo003", "exo003__Thing", "exo003__Thing_note"],
   ];
 
@@ -79,7 +79,7 @@ describe("#4401 Layout filters work for every well-formed namespace", () => {
     // every row above while making the emitted prefix block a function of the
     // vault rather than of the query.
     const query = queryFor("aiKnow__Memory", "aiKnow__Memory_source");
-    expect(query).not.toContain("PREFIX tbank-nessy:");
+    expect(query).not.toContain("PREFIX ecorp-corpbot:");
     expect(query).not.toContain("PREFIX exo003:");
   });
 

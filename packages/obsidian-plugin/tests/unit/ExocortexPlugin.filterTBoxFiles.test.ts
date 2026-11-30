@@ -153,7 +153,7 @@ describe("ExocortexPlugin.filterTBoxFiles (RFC c7da0bca Phase 5)", () => {
         // NOT wanted: personal leaf ABox
         { path: "assetspaces/kitelev/exoas-my/pn/2026-06-18.md" },
         { path: "assetspaces/kitelev/exoas-my/ztlk/note.md" },
-        { path: "assetspaces/kitelev/exoas-tbank/og/secret.md" },
+        { path: "assetspaces/kitelev/exoas-ecorp/groupx/secret.md" },
         // NOT wanted: framework namespaces unrelated to ems create-buttons.
         // Post-EKA these live in their OWN assetspaces (`exoas-<ns>/<ns>/`);
         // `ui` still sits in exoas-public — the glob must skip all three alike.

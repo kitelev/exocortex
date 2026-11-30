@@ -213,20 +213,20 @@ describe("prefix grammar #4353 — obsidian-plugin", () => {
     it("[A34] labels a hyphenated property from its local name, not its whole key", async () => {
       const store = mockStore();
       (store.query as jest.Mock).mockImplementation(async (q: string) =>
-        q.includes(`rdfs:domain <${BASE}tbank-nessy#LessonLearned>`)
-          ? [new Map([["property", `${BASE}tbank-nessy#LessonLearned_rootCause`]])]
+        q.includes(`rdfs:domain <${BASE}ecorp-corpbot#LessonLearned>`)
+          ? [new Map([["property", `${BASE}ecorp-corpbot#LessonLearned_rootCause`]])]
           : [],
       );
 
       const props = await new OntologySchemaService(store).getClassProperties(
-        "tbank-nessy__LessonLearned",
+        "ecorp-corpbot__LessonLearned",
       );
 
       // Narrow toPropertyName dropped the namespace (`LessonLearned_rootCause`)
       // and narrow extractLabel left the prefix in, yielding " Lesson Learned…".
       expect(props).toEqual([
         expect.objectContaining({
-          uri: "tbank-nessy__LessonLearned_rootCause",
+          uri: "ecorp-corpbot__LessonLearned_rootCause",
           label: "Root Cause",
         }),
       ]);

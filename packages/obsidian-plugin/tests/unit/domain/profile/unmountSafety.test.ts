@@ -18,7 +18,7 @@ import type { AssetSpaceInfo } from "../../../../src/infrastructure/adapters/Ass
  * The catalogue below mirrors the REAL vault-my `dependsOn` graph measured by
  * the project's falsification gate (task 8b8466bb, 2026-08-02):
  *
- *   my → shared-private, shared-identities, shared-kalashnikova
+ *   my → shared-private, shared-identities, shared-partner
  *   shared-private → public
  *   shared-identities → public
  *   public → exo, exocmd
@@ -73,7 +73,7 @@ const CATALOGUE: AssetSpaceInfo[] = [
   info(UID.public, "public", [UID.exo, UID.exocmd], HARD),
   info(UID.exocmd, "exocmd", [UID.exo], HARD),
   info(UID.exo, "exo", undefined, HARD),
-  info(UID.collab, "shared-kalashnikova", undefined, SOFT),
+  info(UID.collab, "shared-partner", undefined, SOFT),
   info(UID.detached, "detached", undefined, SOFT),
 ];
 
@@ -243,11 +243,11 @@ describe("assessUnmountRisk + formatUnmountRiskWarning", () => {
     // the warning must not claim otherwise.
     const links: ResolvedLinks = {
       "assetspaces/kitelev/exoas-my/a.md": {
-        "assetspaces/kitelev/exoas-shared-kalashnikova/c.md": 2,
+        "assetspaces/kitelev/exoas-shared-partner/c.md": 2,
       },
     };
     const risk = assessUnmountRisk(
-      target(UID.collab, "shared-kalashnikova"),
+      target(UID.collab, "shared-partner"),
       ALL_MOUNTED,
       CATALOGUE,
       links,
@@ -257,7 +257,7 @@ describe("assessUnmountRisk + formatUnmountRiskWarning", () => {
     expect(risk.incomingLinks).toBe(2);
     expect(risk.providesTBox).toBe(false);
 
-    const warning = formatUnmountRiskWarning(risk, "shared-kalashnikova");
+    const warning = formatUnmountRiskWarning(risk, "shared-partner");
     expect(warning).toContain("my is still mounted and declares a dependency");
     expect(warning).not.toContain("class / command TBox");
   });

@@ -143,7 +143,7 @@ const UID_BROKEN = "broken-uid";
 const ONTO_EXO = "https://exocortex.my/ontology/exo";
 const ONTO_EXOCMD = "https://exocortex.my/ontology/exocmd";
 const ONTO_KITELEV = "https://exocortex.my/ontology/kitelev";
-const ONTO_TBANK = "https://exocortex.my/ontology/tbank";
+const ONTO_ECORP = "https://exocortex.my/ontology/ecorp";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SCENARIO 1: Filtered effective set — included AS + TS-floor
@@ -188,16 +188,16 @@ describe("B.10 Scenario 2 — Missing parent profile graceful fallback", () => {
     const h = makeHarness([
       [UID_BROKEN, {
         uid: UID_BROKEN,
-        includes: [ONTO_TBANK],
+        includes: [ONTO_ECORP],
         extends: "no-such-profile-uid",
         label: "broken-profile",
       }],
     ]);
 
-    // Should not throw; effective set still has TBANK + TS-floor
+    // Should not throw; effective set still has ECORP + TS-floor
     await expect(reindex(h.mgr, UID_BROKEN)).resolves.not.toThrow();
     const eff = await h.mgr.resolveEffectiveSet(UID_BROKEN);
-    expect(eff.has(ONTO_TBANK)).toBe(true);
+    expect(eff.has(ONTO_ECORP)).toBe(true);
     expect(eff.has(ONTO_EXO)).toBe(true); // TS-floor preserved
   });
 });

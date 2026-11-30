@@ -204,7 +204,7 @@ export function getDefaultColumnHeader(property: string): string {
   const propertyName = match ? match[1] : property;
 
   // Remove the namespace prefix — any prefix the SHARED grammar accepts
-  // (`aiKnow__`, `tbank-nessy__`, `exo003__`), not only `[a-z]+` (#4393).
+  // (`aiKnow__`, `ecorp-corpbot__`, `exo003__`), not only `[a-z]+` (#4393).
   const withoutPrefix =
     Namespace.fromPropertyKey(propertyName)?.localName ?? propertyName;
 

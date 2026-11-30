@@ -9,7 +9,7 @@ export function humanizePropertyName(raw: string): string {
   if (!raw) return raw;
   if (UUID_REGEX.test(raw)) return raw;
   if (!raw.includes("__")) return raw;
-  // Any prefix the SHARED grammar accepts (`aiKnow__`, `tbank-nessy__`,
+  // Any prefix the SHARED grammar accepts (`aiKnow__`, `ecorp-corpbot__`,
   // `exo003__`), not only `[a-z]+` (#4393).
   const withoutPrefix = Namespace.fromPropertyKey(raw)?.localName ?? raw;
   const spaced = withoutPrefix.replace(/_/g, " ");

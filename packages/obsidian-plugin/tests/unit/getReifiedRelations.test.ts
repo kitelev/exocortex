@@ -293,7 +293,7 @@ describe("symbolicIriToPropertyKey (inverse of labelToSymbolicIRI)", () => {
    * resolution loses every W3C-prefixed predicate-def — re-opening
    * `ems__Bug f68bf750` / #3904 ("could not be mapped back to a frontmatter key"),
    * which this very function exists to fix. The IRI below is not hypothetical:
-   * `exo__Statement_predicate → owl#sameAs` is present in vault-my, vault-tbank
+   * `exo__Statement_predicate → owl#sameAs` is present in vault-my, vault-ecorp
    * and vault-exodev.
    */
   it("@req:aceaa2cc-15b6-4e1c-bf63-72c7c209de51 recovers the key from a REGISTERED external vocabulary IRI (de-reify must not lose W3C predicates)", () => {

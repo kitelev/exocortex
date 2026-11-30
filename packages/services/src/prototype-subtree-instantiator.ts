@@ -12,7 +12,7 @@ import type {
  * whole WBS **prototype subtree** into a concrete instance graph in one shot.
  *
  * Issue kitelev/exocortex#3881 (Gap 3). Motivating use case: the quarterly
- * review-sheet (`ems__ProjectPrototype` «Ревьюшница {{сотрудник}} {{квартал}}»
+ * template-a (`ems__ProjectPrototype` «Ревью-сервис {{сотрудник}} {{квартал}}»
  * `d4b5bbf8` + 9 `ems__TaskPrototype`/`ems__WaitingCheckTaskPrototype` children
  * with an `ems__Effort_blocker` chain). One click deploys the whole 10-node
  * subgraph for one employee × one quarter — but the mechanism is domain-agnostic

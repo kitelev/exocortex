@@ -11,7 +11,7 @@ import {
 
 /**
  * Issue #4393 — four DISPLAY-only sites still stripped the namespace prefix with
- * a narrow `/^[a-z]+__/`, so a camelCase (`aiKnow`), hyphenated (`tbank-nessy`)
+ * a narrow `/^[a-z]+__/`, so a camelCase (`aiKnow`), hyphenated (`ecorp-corpbot`)
  * or digit-bearing (`exo003`) namespace kept its prefix in the label. #4353
  * moved eight consumers of the prefix grammar to `Namespace.fromPropertyKey`;
  * these four are the display half it left out.
@@ -22,13 +22,13 @@ import {
  */
 
 /** Each non-`[a-z]+` prefix kind the shared grammar accepts. */
-const PREFIXES = ["aiKnow", "tbank-nessy", "exo003"] as const;
+const PREFIXES = ["aiKnow", "ecorp-corpbot", "exo003"] as const;
 
 describe("display sites read the shared prefix grammar (issue #4393)", () => {
   it("[A1] the creation modal's title drops any well-formed prefix", () => {
     const titles = [
       ["aiKnow__Memory", "Create Memory"],
-      ["tbank-nessy__OrgUnit", "Create Org Unit"],
+      ["ecorp-corpbot__OrgUnit", "Create Org Unit"],
       ["exo003__ValidatorRule", "Create Validator Rule"],
       ["ems__Task", "Create Task"],
     ];
@@ -56,7 +56,7 @@ describe("display sites read the shared prefix grammar (issue #4393)", () => {
   it("[A3] a relations-table property NAME drops any well-formed prefix", () => {
     const names = [
       ["aiKnow__Memory_source", "Memory Source"],
-      ["tbank-nessy__OrgUnit_code", "OrgUnit Code"],
+      ["ecorp-corpbot__OrgUnit_code", "OrgUnit Code"],
       ["exo003__Rule_body", "Rule Body"],
       ["exo__Instance_class", "Instance Class"],
     ];
@@ -71,7 +71,7 @@ describe("display sites read the shared prefix grammar (issue #4393)", () => {
   it("[A4] a plain prefixed VALUE is recognised as `prefix__Local` for any well-formed prefix", () => {
     const values = [
       ["aiKnow__Memory", "Memory"],
-      ["tbank-nessy__OrgUnit", "OrgUnit"],
+      ["ecorp-corpbot__OrgUnit", "OrgUnit"],
       ["exo003__Rule", "Rule"],
       ["ems__Project", "Project"],
       // control: free text is not a prefixed value and passes through

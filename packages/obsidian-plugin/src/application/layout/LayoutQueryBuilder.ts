@@ -491,7 +491,7 @@ export class LayoutQueryBuilder {
   private toPrefixedName(name: string): string {
     // #4401 — the grammar is `Namespace`'s, not a local one. The old
     // `/^([a-z]+)__/` could not see a capital, a hyphen or a digit, so
-    // `aiKnow__Memory`, `tbank-nessy__Deal` and `exo003__Thing` fell through
+    // `aiKnow__Memory`, `ecorp-corpbot__Deal` and `exo003__Thing` fell through
     // and went into the query raw. Reading the shared parser also means this
     // builder cannot drift from what the converter actually emitted.
     const parsed = Namespace.fromPropertyKey(name);

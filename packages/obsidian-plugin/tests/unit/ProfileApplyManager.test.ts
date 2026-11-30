@@ -149,7 +149,7 @@ const UID_READING = "8169cc07-reading";
 const ONTO_EXO = "https://exocortex.my/ontology/exo";
 const ONTO_EXOCMD = "https://exocortex.my/ontology/exocmd";
 const ONTO_KITELEV = "https://exocortex.my/ontology/kitelev";
-const ONTO_TBANK = "https://exocortex.my/ontology/tbank";
+const ONTO_ECORP = "https://exocortex.my/ontology/ecorp";
 
 // ─── resolveEffectiveSet + TS-floor ──────────────────────────────────────
 
@@ -396,7 +396,7 @@ describe("ProfileApplyManager.reindexMountState — happy path (apply reindex)",
   it("invokes rdf.refresh once on reindex (RFC 01a83de8 — soft-filter removed)", async () => {
     const h = makeHarness({
       profiles: [
-        [UID_BASE, { uid: UID_BASE, includes: [ONTO_TBANK], extends: null }],
+        [UID_BASE, { uid: UID_BASE, includes: [ONTO_ECORP], extends: null }],
       ],
     });
     await reindex(h.mgr, UID_BASE);

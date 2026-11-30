@@ -18,7 +18,7 @@ import { LoggerFactory } from "@plugin/adapters/logging/LoggerFactory";
  *  4. Short name (issue #4568): the first non-empty of `exo__Property_displayName`,
  *     `exo__Property_localName`, the local part of `exo__Asset_label` (everything
  *     after the class segment: `concept__Concept_genus` → `genus`,
- *     `tbank__Task_planned_start_timestamp` → `planned_start_timestamp`).
+ *     `ecorp__Task_planned_start_timestamp` → `planned_start_timestamp`).
  *  5. Display text is decided per Properties BLOCK, not per key: a key whose short
  *     name is unique in its block reads the short name; keys of one block that
  *     would read the same read `<ClassName>.<short name>` (ClassName = local name
@@ -188,7 +188,7 @@ function splitPredicateLabel(label: string): {
  * Local part of a predicate label — the short name a property reads when it has
  * neither `exo__Property_displayName` nor `exo__Property_localName`.
  *   "concept__Concept_genus"              → "genus"
- *   "tbank__Task_planned_start_timestamp" → "planned_start_timestamp"
+ *   "ecorp__Task_planned_start_timestamp" → "planned_start_timestamp"
  *   "rdfs__seeAlso"                       → "seeAlso"
  *   "aliases"                             → "aliases"
  *
