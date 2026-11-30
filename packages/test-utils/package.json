@@ -16,7 +16,7 @@
   "author": "A. Kitelev",
   "license": "MIT",
   "devDependencies": {
-    "js-yaml": "^5.4.2",
+    "js-yaml": "^5.5.0",
     "@types/jest": "^30.0.0",
     "jest": "^30.5.2",
     "ts-jest": "^29.4.15",

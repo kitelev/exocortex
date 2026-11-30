@@ -11,8 +11,8 @@
     "test": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js"
   },
   "dependencies": {
-    "glob": "^14.0.2",
-    "js-yaml": "^5.4.2"
+    "glob": "^14.0.6",
+    "js-yaml": "^5.5.0"
   },
   "devDependencies": {
     "@types/jest": "^30.0.0",
