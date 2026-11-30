@@ -1,13 +1,13 @@
 # RFC 0005 — Eliminate the `.gitmodules` URL-registry (derive AssetSpace URL from its folder path)
 
-|                 |                                                                                                                                                                                                                                                                                                                            |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Status**      | **v2 — Accepted (Phase 0 → Phase 1); prerequisites DONE.** v1 was design-only, gated on Andrey's scope decision; that gate is now **resolved** — both grounding prerequisites landed (all canonical vaults are git-free, §0) and the orchestrator (under Andrey's delegation) elected the RFC's own recommended path **Phase 0 → Phase 1**. **Phase 0** (the `deriveUrl` enabling primitive) is being built **this cycle** under req-first SDD; **Phase 1** (stop writing `.gitmodules` on the REST path) is the next follow-up. **Phase 2 is now N/A** (no git-superproject vaults remain to de-submodule, §6).                                                                   |
-| **Author**      | `.gitmodules` distribution investigation (`al-gitmodules-distrib` child, AI) + Andrey interview, 2026-06-27. **v2** (`al-rfc0005-gitmodules` child): prerequisites recorded DONE + git-free grounding corrected, 2026-06-27.                                                                                                                                                                                                                  |
-| **Scope**       | The **device-side role** of `.gitmodules` in AssetSpace distribution, and whether it can be removed by deriving the git URL from an AssetSpace's folder path. Not a new ontology class (no `/onto-rfc`). Touches repo-side machinery (`derivePath`/`deriveUrl`, REST/git mount adapters, bootstrap re-fetch) → lives in-repo. |
-| **Supersedes**  | —                                                                                                                                                                                                                                                                                                                          |
-| **Revises**     | Re-opens the **D6 triage** (`794a95ae`, PR #3582, 2026-06-16) which closed "is `.gitmodules` vestigial?" as **not-a-bug**. That triage's premise — _"there is no other source of remote URL after a fresh clone"_ — is **incomplete**: it did not consider the folder path itself as a derivable URL source (§4).             |
-| **Tracking**    | `al-gitmodules-distrib` child investigation under **Exocortex Alpha Launch** `[[f33732f4-410e-424a-91e2-9e894f68e2de]]`. (Orchestrator owns the WBS-node placement for this investigation/RFC.)                                                                                                                               |
+|                |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Status**     | **v2 — Accepted (Phase 0 → Phase 1); prerequisites DONE.** v1 was design-only, gated on Andrey's scope decision; that gate is now **resolved** — both grounding prerequisites landed (all canonical vaults are git-free, §0) and the orchestrator (under Andrey's delegation) elected the RFC's own recommended path **Phase 0 → Phase 1**. **Phase 0** (the `deriveUrl` enabling primitive) is being built **this cycle** under req-first SDD; **Phase 1** (stop writing `.gitmodules` on the REST path) is the next follow-up. **Phase 2 is now N/A** (no git-superproject vaults remain to de-submodule, §6). |
+| **Author**     | `.gitmodules` distribution investigation (`al-gitmodules-distrib` child, AI) + Andrey interview, 2026-06-27. **v2** (`al-rfc0005-gitmodules` child): prerequisites recorded DONE + git-free grounding corrected, 2026-06-27.                                                                                                                                                                                                                                                                                                                                                                                     |
+| **Scope**      | The **device-side role** of `.gitmodules` in AssetSpace distribution, and whether it can be removed by deriving the git URL from an AssetSpace's folder path. Not a new ontology class (no `/onto-rfc`). Touches repo-side machinery (`derivePath`/`deriveUrl`, REST/git mount adapters, bootstrap re-fetch) → lives in-repo.                                                                                                                                                                                                                                                                                    |
+| **Supersedes** | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| **Revises**    | Re-opens the **D6 triage** (`794a95ae`, PR #3582, 2026-06-16) which closed "is `.gitmodules` vestigial?" as **not-a-bug**. That triage's premise — _"there is no other source of remote URL after a fresh clone"_ — is **incomplete**: it did not consider the folder path itself as a derivable URL source (§4).                                                                                                                                                                                                                                                                                                |
+| **Tracking**   | `al-gitmodules-distrib` child investigation under **Exocortex Alpha Launch** `[[f33732f4-410e-424a-91e2-9e894f68e2de]]`. (Orchestrator owns the WBS-node placement for this investigation/RFC.)                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 > **Why in-repo (not a vault asset):** like RFC 0001–0004, this proposal touches
 > **repo-side machinery** — a pure derivation function in `packages/core`, the
@@ -40,18 +40,18 @@ v1 was written while `/Users/kitelev/vault-2025` was still a **live git superpro
 would need a one-time de-submodule migration"_ (§10.4). Two prerequisite migrations
 have since landed, which **change the grounding and simplify the phasing**:
 
-| Prerequisite | Status | Evidence |
-| --- | --- | --- |
+| Prerequisite                                               | Status                   | Evidence                                                                                                                                                                                                                                   |
+| ---------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **P1 — vault-2025 (last legacy git-vault) decommissioned** | ✅ **DONE** (2026-06-27) | losslessly reconstituted into the canonical git-free `vault-my`/`vault-tbank`, then `mv`'d to graveyard `/Users/kitelev/vault-graveyard-1782569496/vault-2025-root` (reversible; git HEAD `5104935f1` intact). No longer at the live path. |
-| **P2 — vault-exodev migrated to git-free** | ✅ **DONE** | `vault-exodev` is a tarball-mount vault (no `.git` in root nor in any `assetspaces/exoas-*`; verified 2026-06-27). |
+| **P2 — vault-exodev migrated to git-free**                 | ✅ **DONE**              | `vault-exodev` is a tarball-mount vault (no `.git` in root nor in any `assetspaces/exoas-*`; verified 2026-06-27).                                                                                                                         |
 
 **Net effect — all three canonical vaults are now git-free:**
 
-| Vault (`/Users/kitelev/vaults/`) | `.git`? | `.gitmodules` text file | git submodule gitlinks |
-| --- | --- | --- | --- |
-| `vault-my` | none (tarball mount) | 7 stanzas | **0** |
-| `vault-tbank` | none | 13 stanzas | **0** |
-| `vault-exodev` | none | 15 stanzas | **0** |
+| Vault (`/Users/kitelev/vaults/`) | `.git`?              | `.gitmodules` text file | git submodule gitlinks |
+| -------------------------------- | -------------------- | ----------------------- | ---------------------- |
+| `vault-my`                       | none (tarball mount) | 7 stanzas               | **0**                  |
+| `vault-tbank`                    | none                 | 13 stanzas              | **0**                  |
+| `vault-exodev`                   | none                 | 15 stanzas              | **0**                  |
 
 So **every device vault's `.gitmodules` is now exactly the "pure text URL-registry with no git mechanism behind it"** that v1 §3.3 found on 7-of-17 vault-2025 stanzas — now it is **100% of stanzas on 100% of vaults**. The file is still written (REST mount path via `vault.adapter`) and physically present, on vaults that have no git at all — the precise "git-named file on a non-git vault" awkwardness Andrey raised (§5 goal #1). This is the strongest possible motivation for the RFC, and it is now **universal**, not a vault-2025-only edge.
 
@@ -82,34 +82,34 @@ mechanism and surfaced a different (valid) simplification.
 **Who WRITES `.gitmodules`** — always the **vault superproject on the device**,
 never an AssetSpace repo:
 
-| Writer | How |
-| --- | --- |
-| CLI `bootstrap` / `assetspace-add` / `assetspace-remove` → `BootstrapAssetSpaceService.ensureGitmodulesEntry` | git-free text stanza |
-| CLI `CliApplyProfileService` (on materialise) | `mount.ensureGitmodulesEntry` |
-| Plugin `RestAssetSpaceMount.mount()` (iPhone + post-#3567 desktop REST path) | `appendGitmodulesEntry` via `vault.adapter` — **no git binary, no gitlink** |
-| Plugin `GitSubmoduleOps` (legacy desktop-git path) | real `git submodule add` |
-| Core `AssetSpaceMount.ts` | shared text transforms (`appendGitmodulesEntry` / `stripGitmodulesEntry` / `escapeGitmodulesRegex`) |
+| Writer                                                                                                        | How                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| CLI `bootstrap` / `assetspace-add` / `assetspace-remove` → `BootstrapAssetSpaceService.ensureGitmodulesEntry` | git-free text stanza                                                                                |
+| CLI `CliApplyProfileService` (on materialise)                                                                 | `mount.ensureGitmodulesEntry`                                                                       |
+| Plugin `RestAssetSpaceMount.mount()` (iPhone + post-#3567 desktop REST path)                                  | `appendGitmodulesEntry` via `vault.adapter` — **no git binary, no gitlink**                         |
+| Plugin `GitSubmoduleOps` (legacy desktop-git path)                                                            | real `git submodule add`                                                                            |
+| Core `AssetSpaceMount.ts`                                                                                     | shared text transforms (`appendGitmodulesEntry` / `stripGitmodulesEntry` / `escapeGitmodulesRegex`) |
 
 The emitted stanza is the canonical single-space form:
 `[submodule "<path>"]\n\tpath = <path>\n\turl = <url>\n`.
 
 **Who READS `.gitmodules`** — only device-side **rediscovery** flows:
 
-| Reader | Live? | Reads |
-| --- | --- | --- |
-| `BootstrapAssetSpaceCommands.fetchTrackedAssetSpaces()` (state `clone-needs-fetch`) | ✅ | path **+ url** → re-materialise each AssetSpace from its recorded URL |
-| `Unmount assetspace` → `readGitmodulesEntries()` | ✅ | path + url — the "what's mounted" registry the picker lists |
-| `ProfileApplyManager` / `CliApplyProfileService` apply-profile | ✅ | path — toDestroy/toMaterialise diff; entries **preserved** post-destroy as switch-back registry |
-| **ExoSync** (`packages/core/src/services/sync/`) | — | **does NOT read `.gitmodules`** (0 references; remote URL comes from frontmatter descriptor `exo__AssetSpace_source ?? _git`) |
-| **AssetSpace CI** broken-wikilinks/SHACL | — | **does NOT read `.gitmodules`** (AssetSpace repos have none) |
+| Reader                                                                              | Live? | Reads                                                                                                                         |
+| ----------------------------------------------------------------------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `BootstrapAssetSpaceCommands.fetchTrackedAssetSpaces()` (state `clone-needs-fetch`) | ✅    | path **+ url** → re-materialise each AssetSpace from its recorded URL                                                         |
+| `Unmount assetspace` → `readGitmodulesEntries()`                                    | ✅    | path + url — the "what's mounted" registry the picker lists                                                                   |
+| `ProfileApplyManager` / `CliApplyProfileService` apply-profile                      | ✅    | path — toDestroy/toMaterialise diff; entries **preserved** post-destroy as switch-back registry                               |
+| **ExoSync** (`packages/core/src/services/sync/`)                                    | —     | **does NOT read `.gitmodules`** (0 references; remote URL comes from frontmatter descriptor `exo__AssetSpace_source ?? _git`) |
+| **AssetSpace CI** broken-wikilinks/SHACL                                            | —     | **does NOT read `.gitmodules`** (AssetSpace repos have none)                                                                  |
 
 ### 1.3 Vision vs reality — the mechanism is falsified
 
-| Vision claim | Verified reality |
-| --- | --- |
-| 1. `.gitmodules` live in the AssetSpace repos themselves, for CI | ❌ **FALSE.** The `exoas-*` repos have **no** `.gitmodules` (`gh api`, 2026-06-27). `.gitmodules` lives only in the **vault** superproject. |
-| 2. CI broken-wikilinks resolves cross-ontology refs via submodule-mount (`.gitmodules`) | ❌ **FALSE.** CI resolves cross-ontology refs via the **central registry `exo__AssetSpace_dependsOn` DAG** (§2), not submodules. |
-| 3. On devices `.gitmodules` are not downloaded; sync is via ExoSync | ⚠️ **NUANCED.** `.gitmodules` is **not downloaded as AssetSpace content** and ExoSync indeed ignores it ✅ — **but the file is written locally and physically present on every device vault** as a URL-registry. _(v1 grounded this on "vault-2025 + vault-exodev each have 17 stanzas"; **v2:** vault-2025 is retired, and the three live git-free vaults carry 7/13/15 stanzas each — see §0.)_ |
+| Vision claim                                                                            | Verified reality                                                                                                                                                                                                                                                                                                                                                                                  |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. `.gitmodules` live in the AssetSpace repos themselves, for CI                        | ❌ **FALSE.** The `exoas-*` repos have **no** `.gitmodules` (`gh api`, 2026-06-27). `.gitmodules` lives only in the **vault** superproject.                                                                                                                                                                                                                                                       |
+| 2. CI broken-wikilinks resolves cross-ontology refs via submodule-mount (`.gitmodules`) | ❌ **FALSE.** CI resolves cross-ontology refs via the **central registry `exo__AssetSpace_dependsOn` DAG** (§2), not submodules.                                                                                                                                                                                                                                                                  |
+| 3. On devices `.gitmodules` are not downloaded; sync is via ExoSync                     | ⚠️ **NUANCED.** `.gitmodules` is **not downloaded as AssetSpace content** and ExoSync indeed ignores it ✅ — **but the file is written locally and physically present on every device vault** as a URL-registry. _(v1 grounded this on "vault-2025 + vault-exodev each have 17 stanzas"; **v2:** vault-2025 is retired, and the three live git-free vaults carry 7/13/15 stanzas each — see §0.)_ |
 
 So the vision is a **phantom mechanism**: the mental model of _where_ `.gitmodules`
 live and _what_ they do for CI is inverted from reality. But the **spirit** of the
@@ -149,11 +149,11 @@ PreToolUse hook `validate-wikilinks.sh` at edit-time on the machine — not CI.)
 
 ## 2. The two registries are NOT duplicates (different roles)
 
-| | `exoas-registry` (central, GitHub) | `.gitmodules` (per-vault, device-local) |
-| --- | --- | --- |
-| **Holds** | `exo__AssetSpace` descriptors + `dependsOn` DAG | `path → url` stanzas |
+|                 | `exoas-registry` (central, GitHub)                                                  | `.gitmodules` (per-vault, device-local)                                                    |
+| --------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| **Holds**       | `exo__AssetSpace` descriptors + `dependsOn` DAG                                     | `path → url` stanzas                                                                       |
 | **Consumed by** | CI `resolve-deps` (cross-ontology validation); CLI profile resolver (effective set) | device rediscovery: clone-needs-fetch re-fetch, unmount listing, apply-profile switch-back |
-| **Scope** | the whole ecosystem | one device's one vault |
+| **Scope**       | the whole ecosystem                                                                 | one device's one vault                                                                     |
 
 This RFC is about the **second** one only.
 
@@ -272,10 +272,11 @@ user-visible** — just the capability the later phases consume.
 > inverse, minus segment validation (it trusts `derivePath`'s already-validated
 > output). So Phase 0 is a **DRY extract**, not a green-field function: lift the
 > reconstruction into `deriveUrl(path)` in `packages/core` (adding the `SEGMENT_RE`
-> + traversal guards, since `deriveUrl`'s input is an untrusted folder path, not a
-> `derivePath` output), then refactor `toHttpsGitHubUrl(git)` to
-> `deriveUrl(derivePath(git)) ?? git`. Scope is `packages/core` + `packages/cli`
-> only (no `packages/obsidian-plugin` change in Phase 0).
+>
+> - traversal guards, since `deriveUrl`'s input is an untrusted folder path, not a
+>   `derivePath` output), then refactor `toHttpsGitHubUrl(git)` to
+>   `deriveUrl(derivePath(git)) ?? git`. Scope is `packages/core` + `packages/cli`
+>   only (no `packages/obsidian-plugin` change in Phase 0).
 
 ### Phase 1 — git-free (iPhone + post-#3567 REST desktop): stop writing `.gitmodules`
 
@@ -383,13 +384,13 @@ Implementation proceeds under req-first SDD: **Phase 0 (`deriveUrl` DRY extract)
 
 ## 9. Interview record (Andrey, 2026-06-27)
 
-| # | Andrey | Outcome |
-| --- | --- | --- |
-| Q1 | "Напиши подробно, как сейчас работает проверка broken wikilinks в CI гитхаба?" | Answered: reusable `exoas-ci` workflow, registry `dependsOn` DAG → merge → SHACL; `.gitmodules`-independent (§1.4). |
-| Q2 | "То есть можно удалить все .gitmodules?" | Not as-is — load-bearing for 3 device flows; prior D6 triage (§4). |
-| Q3 | "То есть .gitmodules сейчас создаётся даже на iphone, верно?" | Yes — `RestAssetSpaceMount.mount()` writes it git-free via `vault.adapter`, even on a non-git vault. |
-| Q4 | "Зачем нужен .gitmodules, ведь есть `exo__AssetSpace`, а URL вычисляем по folderPath?" | Valid but lossy — `derivePath` drops host+scheme; recoverable only under the GitHub-https invariant, which holds today (§3). |
-| Q5 | "Какой scope?" → **"Сначала RFC + детальный план, потом решим."** | This RFC. |
+| #   | Andrey                                                                                 | Outcome                                                                                                                      |
+| --- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Q1  | "Напиши подробно, как сейчас работает проверка broken wikilinks в CI гитхаба?"         | Answered: reusable `exoas-ci` workflow, registry `dependsOn` DAG → merge → SHACL; `.gitmodules`-independent (§1.4).          |
+| Q2  | "То есть можно удалить все .gitmodules?"                                               | Not as-is — load-bearing for 3 device flows; prior D6 triage (§4).                                                           |
+| Q3  | "То есть .gitmodules сейчас создаётся даже на iphone, верно?"                          | Yes — `RestAssetSpaceMount.mount()` writes it git-free via `vault.adapter`, even on a non-git vault.                         |
+| Q4  | "Зачем нужен .gitmodules, ведь есть `exo__AssetSpace`, а URL вычисляем по folderPath?" | Valid but lossy — `derivePath` drops host+scheme; recoverable only under the GitHub-https invariant, which holds today (§3). |
+| Q5  | "Какой scope?" → **"Сначала RFC + детальный план, потом решим."**                      | This RFC.                                                                                                                    |
 
 ---
 
