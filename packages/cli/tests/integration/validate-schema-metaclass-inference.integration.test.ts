@@ -119,7 +119,7 @@ exo__Instance_class:
     path.join(fixtureDir, `${REFERENCE_UID}.md`),
     `---
 exo__Asset_uid: ${REFERENCE_UID}
-exo__Asset_label: "Карта метрик QA-стрима"
+exo__Asset_label: "Карта метрик потока"
 exo__Instance_class:
   - "[[${EXO_ASSET_UID}]]"
 exo__Asset_relates:

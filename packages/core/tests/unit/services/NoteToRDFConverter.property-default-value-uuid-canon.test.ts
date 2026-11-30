@@ -7,7 +7,7 @@ import { Namespace } from "../../../src/domain/models/rdf/Namespace";
 /**
  * Regression: `exocmd__PropertyDefault_value` UUID identity preservation.
  *
- * Bug observed 2026-05-24 with prototype `f2dccb6a` ("Заполнить таблетницу"):
+ * Bug observed 2026-05-24 with prototype `f2dccb6a` ("Еженедельная задача"):
  * clicking "Create Task Instance" produced a new task whose
  * `ems__Effort_status` was written as `"[[ems__EffortStatusDraft]]"`
  * (symbolic, label-form) instead of the UID-form

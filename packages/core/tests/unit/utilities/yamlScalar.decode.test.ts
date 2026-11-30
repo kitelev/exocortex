@@ -27,7 +27,7 @@ describe("decodeYamlQuotedScalar (ticket 4f226028)", () => {
     ["backslash before quote", 'a \\" b'],
     ["newline / tab / CR", "line1\nline2\ttab\rcr"],
     ["control chars", "bell\x07 nul\x00 del\x7f"],
-    ["unicode", "Осознал, что делаю шелуху — 2026"],
+    ["unicode", "Наблюдение А — 2026"],
     ["empty", ""],
   ])("D1 round-trips quoteYamlString: %s", (_name, value) => {
     const quoted = quoteYamlString(value);

@@ -1975,7 +1975,7 @@ export default class ExocortexPlugin extends Plugin {
 
       // Initialize File Explorer readable-label patch (always enabled).
       // Replaces UUID filenames in the sidebar with `exo__Asset_label`.
-      // Finding: Ваня Холькин UX audit 2026-04-12 09:32 — «Структура уродская»;
+      // Finding: an early user's UX audit 2026-04-12 09:32 — «Структура уродская»;
       // File Explorer still showed bare UUIDs after v15.98.0 fixed inline title.
       // Issue #2802.
       this.fileExplorerLabelPatch = new FileExplorerLabelPatch(this);

@@ -55,7 +55,7 @@ const FILE: IFile = {
 
 const ON_DISK = {
   exo__Asset_uid: "96e2a59a-6ac1-47fb-83ab-12a9964a5bea",
-  exo__Asset_label: "Выпить Бринтелликс 10 мг",
+  exo__Asset_label: "Действие Б",
 };
 
 /**

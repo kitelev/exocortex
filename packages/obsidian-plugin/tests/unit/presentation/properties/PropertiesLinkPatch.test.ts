@@ -322,7 +322,7 @@ describe("PropertiesLinkPatch", () => {
       mockApp.metadataCache.getFirstLinkpathDest.mockReturnValue(mockFile);
       mockApp.metadataCache.getFileCache.mockReturnValue({
         frontmatter: {
-          exo__Asset_label: "Заполнить таблетницу",
+          exo__Asset_label: "Еженедельная задача",
           exo__Instance_class: ["[[TaskPrototype]]"],
         },
       });
@@ -330,9 +330,9 @@ describe("PropertiesLinkPatch", () => {
       patch.enable();
 
       // Bug #1349: Previously this would result in
-      // "Заполнить таблетницу (TaskPrototype) f2dccb6a-802d-48d3-8e8a-2c4264197692"
+      // "Еженедельная задача (TaskPrototype) f2dccb6a-802d-48d3-8e8a-2c4264197692"
       // because the span was preserved and re-appended
-      expect(mockLink.textContent).toBe("Заполнить таблетницу (TaskPrototype)");
+      expect(mockLink.textContent).toBe("Еженедельная задача (TaskPrototype)");
 
       // The text wrapper span should NOT be preserved (only interactive elements like delete buttons)
       const preservedSpan = mockLink.querySelector(".link-text");

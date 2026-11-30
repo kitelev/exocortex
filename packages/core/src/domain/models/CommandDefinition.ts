@@ -307,7 +307,7 @@ export interface GroundingDefinition {
    * supplied no `userInput.label` (i.e. no input modal). Supports the same
    * tokens as `substituteVariables` — `$target`, `$target.<prop>`, `$today`,
    * `$nowLocal`, `$nowCompact`, `$todayStart`. Typical value:
-   * `"$target.exo__Asset_label $nowCompact"` → `"Осознал, что делаю шелуху 2026-05-28-22-51"`.
+   * `"$target.exo__Asset_label $nowCompact"` → `"Наблюдение А 2026-05-28-22-51"`.
    *
    * Authored as the `exocmd__Grounding_labelTemplate` RDF triple. Disjoint
    * from `prefillLabelWithDate` — labelTemplate is consulted only when no

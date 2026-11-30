@@ -200,7 +200,7 @@ function prototypeAsset(): Fixture {
     path: `${PROTOTYPE_UID}.md`,
     frontmatter: {
       exo__Asset_uid: PROTOTYPE_UID,
-      exo__Asset_label: "Выпить Пантокальцин после обеда",
+      exo__Asset_label: "Действие А после обеда",
     },
   };
 }
@@ -213,7 +213,7 @@ function action(fm: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
-const PROTO_LABEL = "Выпить Пантокальцин после обеда";
+const PROTO_LABEL = "Действие А после обеда";
 
 describe("printName — exo__PrintedProperty_property as an ordered preference list", () => {
   it("prints the FIRST candidate when every candidate is present", () => {

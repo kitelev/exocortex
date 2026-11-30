@@ -73,7 +73,7 @@ const PARKED_FILES: Record<string, string> = {
   [PARKED_PATH]: [
     "---",
     `exo__Asset_uid: ${PARKED_UID}`,
-    "exo__Asset_label: МОЧИ",
+    "exo__Asset_label: МЕТКА",
     "exo__Instance_class:",
     '  - "[[65b58c34-7451-4b89-bea3-483f7c65fe73]]"',
     "---",
@@ -90,7 +90,7 @@ describe("ParkedAssetIndex", () => {
     const hit = await index.lookup(PARKED_UID);
 
     expect(hit).not.toBeNull();
-    expect(hit?.label).toBe("МОЧИ");
+    expect(hit?.label).toBe("МЕТКА");
     expect(hit?.assetSpace).toBe("kitelev/exoas-concepts");
     expect(hit?.path).toBe(PARKED_PATH);
   });
@@ -134,11 +134,11 @@ describe("ParkedAssetIndex", () => {
     const index = new ParkedAssetIndex(
       makeReader({
         [`${PARKED_ROOT}/kitelev/exoas-x/ns/${uid}.md`]:
-          `---\nexo__Asset_uid: ${uid}\nexo__Asset_label: "Курс: БАД"\n---\n`,
+          `---\nexo__Asset_uid: ${uid}\nexo__Asset_label: "Курс: пример"\n---\n`,
       }),
     );
 
-    expect((await index.lookup(uid))?.label).toBe("Курс: БАД");
+    expect((await index.lookup(uid))?.label).toBe("Курс: пример");
   });
 
   it("@req:c171e24d-15d3-4073-a34b-f6e78d3bc15f does not spill a multi-line list value into the label", async () => {

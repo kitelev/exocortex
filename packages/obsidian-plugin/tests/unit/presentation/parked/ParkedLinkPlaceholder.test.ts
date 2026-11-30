@@ -23,7 +23,7 @@ const PARKED_UID = "1b20a8f0-d745-4e93-91db-4531b3df120e";
 const HIT: ParkedAssetHit = {
   path: `.exocortex/parked/kitelev/exoas-concepts/concepts/${PARKED_UID}.md`,
   assetSpace: "kitelev/exoas-concepts",
-  label: "МОЧИ",
+  label: "МЕТКА",
 };
 
 /** Let the fire-and-forget lookup settle. */
@@ -49,7 +49,7 @@ describe("ParkedLinkPlaceholder", () => {
     placeholder.decorate(link, PARKED_UID);
     await settle();
 
-    expect(link.textContent).toBe("МОЧИ ⏸");
+    expect(link.textContent).toBe("МЕТКА ⏸");
     expect(link.classList.contains(PARKED_PLACEHOLDER_CLASS)).toBe(true);
     expect(link.getAttribute(PARKED_SPACE_ATTR)).toBe("kitelev/exoas-concepts");
   });
@@ -67,7 +67,7 @@ describe("ParkedLinkPlaceholder", () => {
     const tooltip = `${link.getAttribute("aria-label") ?? ""}${link.getAttribute("title") ?? ""}`;
     expect(tooltip).not.toContain("exoas-concepts");
     expect(tooltip).not.toContain("kitelev/");
-    expect(tooltip).toContain("МОЧИ");
+    expect(tooltip).toContain("МЕТКА");
   });
 
   it("@req:c171e24d-15d3-4073-a34b-f6e78d3bc15f routes a tap to the activate action instead of Obsidian's create-missing-note", async () => {
@@ -210,7 +210,7 @@ describe("parked placeholder reaches BOTH render channels", () => {
     await settle();
     patch.cleanup();
 
-    expect(link.textContent).toBe("МОЧИ ⏸");
+    expect(link.textContent).toBe("МЕТКА ⏸");
   });
 
   it("@req:c171e24d-15d3-4073-a34b-f6e78d3bc15f body channel NEGATIVE CONTROL — with no parked hit the body link stays broken", async () => {
@@ -256,7 +256,7 @@ describe("parked placeholder reaches BOTH render channels", () => {
     await settle();
     patch.cleanup();
 
-    expect(link.textContent).toBe("МОЧИ ⏸");
+    expect(link.textContent).toBe("МЕТКА ⏸");
   });
 
   it("@req:c171e24d-15d3-4073-a34b-f6e78d3bc15f frontmatter channel NEGATIVE CONTROL — with no parked hit the property link stays broken", async () => {

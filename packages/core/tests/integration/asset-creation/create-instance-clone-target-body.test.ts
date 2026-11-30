@@ -90,15 +90,15 @@ function splitFrontmatterAndBody(content: string): { fm: string; body: string } 
 // clonable fields. Mirrors the shape the «Следующая итерация» button operates on.
 const TARGET_PATH = "/vault/current-check.md";
 const TARGET_BODY = [
-  "We are waiting for the consultant's reply on the residence permit.",
+  "We are waiting for the consultant's reply on the application.",
   "",
   "- asked on 2026-06-30",
-  "- context: [[89a48f55-adc9-4c1a-8a37-e94a4c9d1d66|Сделать ВНЖ]]",
+  "- context: [[89a48f55-adc9-4c1a-8a37-e94a4c9d1d66|Проект А]]",
 ].join("\n");
 const TARGET_CONTENT = [
   "---",
   'exo__Asset_uid: "current-check-uid"',
-  'exo__Asset_label: "Проверить ответ консультанта по ВНЖ"',
+  'exo__Asset_label: "Проверить ответ консультанта"',
   "exo__Instance_class:",
   '  - "[[915bc0de-0000-4000-a000-00000000c0de]]"',
   'ems__Effort_parent: "[[89a48f55-adc9-4c1a-8a37-e94a4c9d1d66]]"',
@@ -157,7 +157,7 @@ describe("Integration: create_instance cloneTargetBody (req 915b20b2)", () => {
     // Body cloned verbatim (wikilinks + list intact).
     expect(body).toBe(TARGET_BODY);
     // Label cloned via labelTemplate; parent cloned via InheritanceRule.
-    expect(fm).toContain("Проверить ответ консультанта по ВНЖ");
+    expect(fm).toContain("Проверить ответ консультанта");
     expect(fm).toContain("ems__Effort_parent");
     expect(fm).toContain("89a48f55-adc9-4c1a-8a37-e94a4c9d1d66");
     // The body is NOT leaked into frontmatter (frontmatter is not copied blob).

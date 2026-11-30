@@ -91,7 +91,7 @@ function gnd(overrides: Record<string, unknown>): GroundingDefinition {
 const TARGET_IRI = "https://exocortex.my/assets/proto-omit";
 const TARGET_PATH = "/vault/protos/proto-omit.md";
 const TARGET_SEED =
-  "---\nexo__Asset_uid: proto-omit\nexo__Asset_label: Выпить Пантокальцин после обеда\n---\nProto body";
+  "---\nexo__Asset_uid: proto-omit\nexo__Asset_label: Действие А после обеда\n---\nProto body";
 
 function createInstance(overrides: Record<string, unknown> = {}) {
   return gnd({
@@ -220,7 +220,7 @@ describe("GroundingExecutor — create_instance omitLabel", () => {
       }),
     );
     expect(frontmatter(content)).toContain(
-      "exo__Asset_label: Выпить Пантокальцин после обеда",
+      "exo__Asset_label: Действие А после обеда",
     );
   });
 });
