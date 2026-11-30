@@ -2,7 +2,7 @@
  * The namespace-prefix shape, for CLI modules — a literal copy of core
  * `Namespace.PREFIX_PATTERN_SOURCE`: a lowercase letter, then alphanumerics,
  * optionally continued by hyphen-separated alphanumeric runs (`ems`, `aiKnow`,
- * `tbank-nessy`, `device-work-macbook`).
+ * `ecorp-corpbot`, `device-work-macbook`).
  *
  * Why a copy: many CLI suites mock `@kitelev/exocortex-core` with a factory that
  * does not carry `Namespace`, so the modules those suites load cannot read the

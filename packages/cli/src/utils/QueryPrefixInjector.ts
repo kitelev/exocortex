@@ -38,7 +38,7 @@ const SHORTHAND_PATTERN = /(<)([a-zA-Z][a-zA-Z0-9]*)__([a-zA-Z][a-zA-Z0-9_]*)(>)
 export function injectExocortexPrefixes(query: string): string {
   // Find all already-declared prefixes
   const declaredPrefixes = new Set<string>();
-  // `[\w-]` so a hand-declared `PREFIX tbank-nessy: <…>` counts as declared and
+  // `[\w-]` so a hand-declared `PREFIX ecorp-corpbot: <…>` counts as declared and
   // is not declared a second time below.
   const prefixPattern = /PREFIX\s+([\w-]+)\s*:/gi;
   let match: RegExpExecArray | null;

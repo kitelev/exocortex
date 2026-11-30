@@ -40,7 +40,7 @@ export type { SerializedNode, SerializedTriple };
  * `"3"^^xsd:integer` for as long as the files' mtimes stay unchanged — the
  * version bump makes every v2 cache "invalid" and rebuilt once.
  *
- * #4350 (v4): a hyphenated namespace prefix (`tbank-nessy__`) now parses, so
+ * #4350 (v4): a hyphenated namespace prefix (`ecorp-corpbot__`) now parses, so
  * UNCHANGED files convert differently — such keys emit triples, such labels and
  * aliases become IRIs, and a `[[uid]]` link to such a class becomes its
  * symbolic IRI instead of the class's file IRI. A v3 cache would keep serving
@@ -300,7 +300,7 @@ export const STALE_TMP_MAX_AGE_MS = 10 * 60 * 1000;
  * `Namespace.fromPropertyKey` accepts; deliberately prefix-agnostic because
  * the converter derives ad-hoc namespaces for unknown prefixes too. The prefix
  * comes from the shared CLI copy of that grammar (issue #4350: hyphenated
- * prefixes such as `tbank-nessy__` are TBox form as well — a relabel of one of
+ * prefixes such as `ecorp-corpbot__` are TBox form as well — a relabel of one of
  * those must re-emit its linkers exactly like a relabel of `ems__Task`).
  */
 const TBOX_FORM = new RegExp(`^${PREFIX_PATTERN_SOURCE}__\\S+$`);

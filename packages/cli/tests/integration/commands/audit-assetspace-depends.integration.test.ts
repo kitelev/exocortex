@@ -384,8 +384,8 @@ describe("audit assetspace-depends — revert→fail / restore→pass (integrati
     expect(assetspaceOfPath("assetspaces/kitelev/exoas-exo/exo/x.md")).toBe(
       "kitelev/exoas-exo",
     );
-    expect(assetspaceOfPath("assetspaces/Mudriy/exoas-tbank/tbank/x.md")).toBe(
-      "mudriy/exoas-tbank",
+    expect(assetspaceOfPath("assetspaces/colleaguej/exoas-ecorp/ecorp/x.md")).toBe(
+      "colleaguej/exoas-ecorp",
     );
     expect(assetspaceOfPath("01 Inbox/x.md")).toBeNull();
     expect(assetspaceOfPath("assetspaces/kitelev/x.md")).toBeNull();

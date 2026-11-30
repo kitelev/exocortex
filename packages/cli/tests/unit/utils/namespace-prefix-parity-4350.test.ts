@@ -22,7 +22,7 @@ describe("namespace-prefix grammar — CLI copy ≡ core (issue #4350)", () => {
 
   it("[P2] the CLI copy returns the core verdict on every edge of the grammar", () => {
     const candidates = [
-      "ems", "aiKnow", "tbank-nessy", "device-work-macbook", "a-b", "my-tBox2",
+      "ems", "aiKnow", "ecorp-corpbot", "device-work-macbook", "a-b", "my-tBox2",
       "-lead", "trail-", "dou--ble", "Has-Dash", "9-digit", "-", "a_b-c", "", "a b",
     ];
     for (const p of candidates) {
@@ -63,9 +63,9 @@ describe("injectExocortexPrefixes — hyphenated prefixes (issue #4350)", () => 
 
   it("[Q2] does not re-declare a hyphenated prefix the query already declares", () => {
     const query =
-      "PREFIX tbank-nessy: <https://example.org/nessy#>\nSELECT ?s WHERE { ?s tbank-nessy:LessonLearned_text ?o }";
+      "PREFIX ecorp-corpbot: <https://example.org/corpbot#>\nSELECT ?s WHERE { ?s ecorp-corpbot:LessonLearned_text ?o }";
     const result = injectExocortexPrefixes(query);
-    expect((result.match(/PREFIX tbank-nessy:/g) || []).length).toBe(1);
+    expect((result.match(/PREFIX ecorp-corpbot:/g) || []).length).toBe(1);
   });
 
   it("[Q3] a minus glued to a variable does not fold the variable into the prefix", () => {

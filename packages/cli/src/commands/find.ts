@@ -84,7 +84,7 @@ async function resolveAliasFragment(
 }
 
 // Prefix from the shared CLI copy of the core grammar (issue #4350): a
-// `tbank-nessy__LessonLearned` value binds as the class IRI, not as a literal.
+// `ecorp-corpbot__LessonLearned` value binds as the class IRI, not as a literal.
 const SLUG_RE = new RegExp(`^(${PREFIX_PATTERN_SOURCE})__([A-Za-z0-9_]+)$`);
 
 /**

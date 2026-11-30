@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutant for issue #4350 — labelToOntologyIRI (SHACL class hierarchy). Core now emits an instance of `tbank-crm__Contact` as `…/tbank-crm#Contact`; with the pre-fix prefix check here that IRI gets no subClassOf edge and every such instance trips a FALSE sh:class (H1). `red_re` anchors on the `● <suite> › [Xn]` failure header, not on a bare key: jest echoes neighbouring `it(...)` source lines in its diff context (integration-test-revert-verify §A44/§A104).",
+  "_doc": "Revert-verify mutant for issue #4350 — labelToOntologyIRI (SHACL class hierarchy). Core now emits an instance of `ecorp-crm__Contact` as `…/ecorp-crm#Contact`; with the pre-fix prefix check here that IRI gets no subClassOf edge and every such instance trips a FALSE sh:class (H1). `red_re` anchors on the `● <suite> › [Xn]` failure header, not on a bare key: jest echoes neighbouring `it(...)` source lines in its diff context (integration-test-revert-verify §A44/§A104).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",

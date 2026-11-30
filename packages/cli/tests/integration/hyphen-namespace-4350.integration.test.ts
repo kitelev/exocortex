@@ -1,6 +1,6 @@
 /**
  * Issue #4350 — hyphenated namespace prefixes (`device-work-macbook__`,
- * `tbank-crm__`) end to end through the CLI consumers of the prefix grammar.
+ * `ecorp-crm__`) end to end through the CLI consumers of the prefix grammar.
  *
  * Core `Namespace` learned the hyphen; every CLI module that holds its own copy
  * of the grammar (`utils/namespacePrefix.ts`) has to agree, or the two halves
@@ -9,18 +9,18 @@
  *
  *   H1  SHACL (`runShapesValidation`): an instance of a hyphen-prefixed class
  *       that IS a subclass of the range raises NO sh:class violation — the
- *       class is now emitted as `…/tbank-crm#Contact`, so `labelToOntologyIRI`
+ *       class is now emitted as `…/ecorp-crm#Contact`, so `labelToOntologyIRI`
  *       must derive that IRI's subClassOf edge (validate-schema).
  *   H2  SHACL: a hyphen-prefixed PROPERTY pointing at a non-member raises
  *       exactly one violation on `…/device-work-macbook#Area_owner` — proof the
  *       property is emitted AND validated, not silently dropped (the bug).
  *   H3  pre-write gate (`CandidateShaclValidator`): that violation names the
  *       frontmatter KEY `device-work-macbook__Area_owner`, not the raw IRI.
- *   H4  `find --class tbank-crm__Contact` binds the value as the class IRI and
+ *   H4  `find --class ecorp-crm__Contact` binds the value as the class IRI and
  *       finds the instance (find.ts `SLUG_RE`).
  *   H5  cache (`CacheManager`): a class that GAINS a hyphen-prefixed TBox label
- *       (human label → `tbank-crm__Contact`) is a TBox change → rebuild, and the
- *       referrer's class follows from the file IRI to `…/tbank-crm#Contact`; a
+ *       (human label → `ecorp-crm__Contact`) is a TBox change → rebuild, and the
+ *       referrer's class follows from the file IRI to `…/ecorp-crm#Contact`; a
  *       delta would keep the stale file IRI (`TBOX_FORM`). ⛤ Deliberately the
  *       GAIN, not a relabel of an already-TBox class: for a relabel the rebuild
  *       is carried by `entryHasTBoxLabel`'s IRI-object check (core emits a TBox
@@ -48,7 +48,7 @@ const EXO_CLASS_UID = "43500000-0000-4000-8000-000000000001"; // exo__Class
 const EXO_ASSET_UID = "43500000-0000-4000-8000-000000000002"; // exo__Asset
 const AGENT_CLASS_UID = "43500000-0000-4000-8000-000000000003"; // ems__Agent
 const AREA_CLASS_UID = "43500000-0000-4000-8000-000000000004"; // ems__Area
-const CONTACT_CLASS_UID = "43500000-0000-4000-8000-000000000005"; // tbank-crm__Contact ⊂ ems__Agent
+const CONTACT_CLASS_UID = "43500000-0000-4000-8000-000000000005"; // ecorp-crm__Contact ⊂ ems__Agent
 const OWNER_PROP_UID = "43500000-0000-4000-8000-000000000006"; // device-work-macbook__Area_owner
 const ALIAS_UID = "43500000-0000-4000-8000-000000000007"; // find__Alias "class"
 
@@ -98,7 +98,7 @@ beforeAll(async () => {
     [`exo/${EXO_ASSET_UID}.md`]: cls(EXO_ASSET_UID, "exo__Asset"),
     [`ems/${AGENT_CLASS_UID}.md`]: cls(AGENT_CLASS_UID, "ems__Agent", EXO_ASSET_UID),
     [`ems/${AREA_CLASS_UID}.md`]: cls(AREA_CLASS_UID, "ems__Area", EXO_ASSET_UID),
-    [`tbank-crm/${CONTACT_CLASS_UID}.md`]: cls(CONTACT_CLASS_UID, "tbank-crm__Contact", AGENT_CLASS_UID),
+    [`ecorp-crm/${CONTACT_CLASS_UID}.md`]: cls(CONTACT_CLASS_UID, "ecorp-crm__Contact", AGENT_CLASS_UID),
     [`device-work-macbook/${OWNER_PROP_UID}.md`]: `---
 exo__Asset_uid: ${OWNER_PROP_UID}
 exo__Asset_label: device-work-macbook__Area_owner
@@ -194,7 +194,7 @@ describe("Issue #4350 — hyphenated namespace prefixes through the CLI", () => 
     });
 
     it("[H4] binds a hyphen-prefixed class label as its IRI and finds the instance", async () => {
-      await findCommand().parseAsync(["--vault", fixtureDir, "--class", "tbank-crm__Contact"], {
+      await findCommand().parseAsync(["--vault", fixtureDir, "--class", "ecorp-crm__Contact"], {
         from: "user",
       });
       expect(capturedErr).not.toContain("Error");
@@ -206,7 +206,7 @@ describe("Issue #4350 — hyphenated namespace prefixes through the CLI", () => 
   it("[H5] a class gaining a hyphen-prefixed TBox label rebuilds the cache and the referrer's class follows", async () => {
     const vault = fs.mkdtempSync(path.join(os.tmpdir(), "exo-4350-hyphen-cache-"));
     try {
-      const classRel = `tbank-crm/${CONTACT_CLASS_UID}.md`;
+      const classRel = `ecorp-crm/${CONTACT_CLASS_UID}.md`;
       const instRel = `${CONTACT_UID}.md`;
       let clock = Date.now() - 120_000;
       const write = (rel: string, body: string) => {
@@ -237,10 +237,10 @@ exo__Instance_class:
       // human label → the class is referenced by its FILE IRI
       expect(classesOf(first.triples)).toEqual([vaultPathToIRI(classRel)]);
 
-      write(classRel, cls(CONTACT_CLASS_UID, "tbank-crm__Contact"));
+      write(classRel, cls(CONTACT_CLASS_UID, "ecorp-crm__Contact"));
       const second = await cache.loadOrBuild();
       expect(second.mode).toBe("rebuild");
-      expect(classesOf(second.triples)).toEqual([`${ONT}tbank-crm#Contact`]);
+      expect(classesOf(second.triples)).toEqual([`${ONT}ecorp-crm#Contact`]);
     } finally {
       fs.rmSync(vault, { recursive: true, force: true });
     }
@@ -249,11 +249,11 @@ exo__Instance_class:
   it("[H6] a cache written before #4350 (formatVersion 3, hyphen class as a file IRI) is invalid and rebuilt", async () => {
     const vault = fs.mkdtempSync(path.join(os.tmpdir(), "exo-4350-hyphen-fmt-"));
     try {
-      const classRel = `tbank-crm/${CONTACT_CLASS_UID}.md`;
+      const classRel = `ecorp-crm/${CONTACT_CLASS_UID}.md`;
       const instRel = `${CONTACT_UID}.md`;
       writeAll(vault, {
         [`exo/${EXO_CLASS_UID}.md`]: cls(EXO_CLASS_UID, "exo__Class"),
-        [classRel]: cls(CONTACT_CLASS_UID, "tbank-crm__Contact"),
+        [classRel]: cls(CONTACT_CLASS_UID, "ecorp-crm__Contact"),
         [instRel]: `---
 exo__Asset_uid: ${CONTACT_UID}
 exo__Asset_label: "Контакт"
@@ -262,7 +262,7 @@ exo__Instance_class:
 ---
 `,
       });
-      const symbolic = `${ONT}tbank-crm#Contact`;
+      const symbolic = `${ONT}ecorp-crm#Contact`;
       const fileIri = vaultPathToIRI(classRel);
       const classesOf = (triples: { subject: unknown; predicate: unknown; object: unknown }[]) =>
         triples

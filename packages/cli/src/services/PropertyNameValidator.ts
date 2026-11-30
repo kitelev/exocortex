@@ -99,7 +99,7 @@ export class PropertyNameValidator {
    * `prefix__Local` shape; group 1 = prefix. Bare YAML keys never match.
    *
    * ⛔ #4353: this was a local `[A-Za-z][A-Za-z0-9]*`, narrower than the shared
-   * grammar in BOTH directions — it rejected a hyphen (`tbank-nessy__Deal`) and
+   * grammar in BOTH directions — it rejected a hyphen (`ecorp-corpbot__Deal`) and
    * accepted a leading capital the rest of the system never emits. A key that
    * does not match is SKIPPED, so the hyphen case was a fail-open hole: a typo
    * in a hyphenated key sailed past `--property` validation entirely.

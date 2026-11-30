@@ -25,7 +25,7 @@
  * in P', `triplesLoaded` = all of them. A full load reads everything: share 1. An empty
  * graph: share 0 for a prune. ⛔ The oracle's `cutTriples` (`--prune-oracle`) is the size
  * of the cut STORE — duplicates removed — so it is another quantity: dividing it by the
- * loaded count mixes units (it understated vault-tbank's median 16.2 % as 13.6 %).
+ * loaded count mixes units (it understated vault-ecorp's median 16.2 % as 13.6 %).
  *
  * Mode: `full` — the analyzer refused; `prune-namespace` — at least one predicate of P'
  * is there because a namespace filter admitted it (VL-3: `Q_FLOW_TRIPLES` and kin);

@@ -149,7 +149,7 @@ describe("audit co-location — scanVaultForCoLocation", () => {
   it("counts multiple violations across folders", async () => {
     writeAsset(join(vault, "03 Knowledge", "inbox"), "m1", `"[[${ONTO_UID}]]"`);
     writeAsset(
-      join(vault, "03 Knowledge", "tbank-public"),
+      join(vault, "03 Knowledge", "ecorp-public"),
       "m2",
       `"[[${ONTO_UID}]]"`,
     );

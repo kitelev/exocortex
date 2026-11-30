@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutant for issue #4350 — find.ts SLUG_RE. With the pre-fix shape a `tbank-crm__Contact` value binds as a LITERAL and `find --class` returns nothing (H4). `red_re` anchors on the `● <suite> › [Xn]` failure header, not on a bare key: jest echoes neighbouring `it(...)` source lines in its diff context (integration-test-revert-verify §A44/§A104).",
+  "_doc": "Revert-verify mutant for issue #4350 — find.ts SLUG_RE. With the pre-fix shape a `ecorp-crm__Contact` value binds as a LITERAL and `find --class` returns nothing (H4). `red_re` anchors on the `● <suite> › [Xn]` failure header, not on a bare key: jest echoes neighbouring `it(...)` source lines in its diff context (integration-test-revert-verify §A44/§A104).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",

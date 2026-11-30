@@ -86,7 +86,7 @@ export interface CandidateConformanceResult {
  *   synthetic `IFile` — only `path`/`basename` are read). Nothing touches disk.
  * - **Candidate-scoped.** LOAD-BEARING: without the focus-node filter every
  *   create would fail on any vault that already has violations elsewhere
- *   (vault-tbank has 7). Mirrors the hook's temp-file filter
+ *   (vault-ecorp has 7). Mirrors the hook's temp-file filter
  *   (`filterReportToStagedFocusNodes`, #3245).
  * - **Severity parity.** Only `sh:Violation` gates; `sh:Warning` is surfaced but
  *   never blocks — the same exit-code semantics `shapes-mode` applies (#3488).
@@ -227,8 +227,8 @@ export class CandidateShaclValidator {
  * known or derivable namespace.
  *
  * Through core's `Namespace.fromTermIRI` (the inverse of the converter's own
- * prefix table): hyphen-separated prefixes (issue #4350, `tbank-nessy__x` →
- * `…/ontology/tbank-nessy#x`) AND registered W3C vocabularies (req
+ * prefix table): hyphen-separated prefixes (issue #4350, `ecorp-corpbot__x` →
+ * `…/ontology/ecorp-corpbot#x`) AND registered W3C vocabularies (req
  * e750782f-907b-4573-99ce-f9a5e3150418: `skos__exactMatch` →
  * `http://www.w3.org/2004/02/skos/core#exactMatch`) both name their key. The
  * `…/ontology/<ns>#` regex this replaces returned the raw W3C IRI.

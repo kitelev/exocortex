@@ -50,7 +50,7 @@ function writeBaseVault(): void {
     exo__Instance_class: ["[[exo__Class]]"],
   });
   write(REVIEW_CLASS, {
-    exo__Asset_label: "tbank__Review",
+    exo__Asset_label: "ecorp__Review",
     exo__Instance_class: ["[[exo__Class]]"],
   });
   write(PROP_NUMBER, {
@@ -58,7 +58,7 @@ function writeBaseVault(): void {
     exo__Instance_class: ["[[exo__DatatypeProperty]]"],
   });
   write(PROP_QUARTER, {
-    exo__Asset_label: "tbank__Review_quarter",
+    exo__Asset_label: "ecorp__Record_period",
     exo__Instance_class: ["[[exo__ObjectProperty]]"],
   });
 
@@ -88,9 +88,9 @@ function writeBaseVault(): void {
   });
 
   write(REVIEW_SPEC, {
-    exo__Asset_label: "spec: tbank__Review",
+    exo__Asset_label: "spec: ecorp__Review",
     exo__Instance_class: ["[[exo__DisplayNameSpec]]"],
-    exo__DisplayNameSpec_appliesToClass: `[[${REVIEW_CLASS}|tbank__Review]]`,
+    exo__DisplayNameSpec_appliesToClass: `[[${REVIEW_CLASS}|ecorp__Review]]`,
     exo__DisplayNameSpec_priority: 100,
     exo__DisplayNameSpec_separator: " ",
   });
@@ -108,9 +108,9 @@ function writeBaseVault(): void {
   });
 
   write(REVIEW, {
-    exo__Asset_label: "ОС a.a.aleksin",
-    exo__Instance_class: `[[${REVIEW_CLASS}|tbank__Review]]`,
-    tbank__Review_quarter: `[[${QUARTER}]]`,
+    exo__Asset_label: "ОС colleague.b",
+    exo__Instance_class: `[[${REVIEW_CLASS}|ecorp__Review]]`,
+    ecorp__Record_period: `[[${QUARTER}]]`,
   });
 }
 

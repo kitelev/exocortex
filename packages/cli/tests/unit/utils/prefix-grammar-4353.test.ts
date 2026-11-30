@@ -10,8 +10,8 @@ const { SPARQLErrorEnhancer } = await import(
  * `Namespace.PREFIX_PATTERN_SOURCE`). `\w` has no `-`, so a hyphenated prefix was
  * TRUNCATED in the diagnostic and, in the declared-prefix reader, missed entirely.
  *
- * Hyphenated prefixes are live in vault-tbank (`tbank-nessy`, `tbank-jira`,
- * `tbank-public`, `tbank-ems`) and `adapter-exo-ims` is in all three vaults.
+ * Hyphenated prefixes are live in vault-ecorp (`ecorp-corpbot`, `ecorp-jira`,
+ * `ecorp-public`, `ecorp-ems`) and `adapter-exo-ims` is in all three vaults.
  *
  * Axis names are `[An]` FIRST in the title (revert-verify driver, §A104).
  */
@@ -24,17 +24,17 @@ describe("prefix grammar #4353 — cli SPARQLErrorEnhancer", () => {
 
   it("[A50] names a hyphenated unknown prefix in FULL, not truncated at the hyphen", () => {
     const query = `PREFIX ems: <https://exocortex.my/ontology/ems#>
-SELECT ?s WHERE { ?s tbank-nessy:LessonLearned_note ?o }`;
+SELECT ?s WHERE { ?s ecorp-corpbot:LessonLearned_note ?o }`;
 
     const enhanced = enhancer.enhanceError(
-      new Error("Unknown prefix: tbank-nessy"),
+      new Error("Unknown prefix: ecorp-corpbot"),
       query,
     );
 
-    // `(\w+)` stopped at the hyphen → the message blamed 'tbank', a prefix the
-    // query never used, and the "Replace 'tbank:' with …" advice was unusable.
-    expect(enhanced.message).toContain("Unknown prefix 'tbank-nessy'");
-    expect(enhanced.message).not.toContain("Unknown prefix 'tbank'");
+    // `(\w+)` stopped at the hyphen → the message blamed 'ecorp', a prefix the
+    // query never used, and the "Replace 'ecorp:' with …" advice was unusable.
+    expect(enhanced.message).toContain("Unknown prefix 'ecorp-corpbot'");
+    expect(enhanced.message).not.toContain("Unknown prefix 'ecorp'");
   });
 
   it("[A51] lists a DECLARED hyphenated prefix among the available ones", () => {
@@ -54,15 +54,15 @@ SELECT ?s WHERE { ?s adapter-exo-im:relatesToConcept ?o }`;
   });
 
   it("[A52] handles the quoted 'not defined' wording with a hyphenated prefix", () => {
-    const query = `PREFIX tbank-jira: <https://exocortex.my/ontology/tbank-jira#>
-SELECT ?s WHERE { ?s tbank-jir:Epic ?o }`;
+    const query = `PREFIX ecorp-jira: <https://exocortex.my/ontology/ecorp-jira#>
+SELECT ?s WHERE { ?s ecorp-jir:Epic ?o }`;
 
     const enhanced = enhancer.enhanceError(
-      new Error("prefix 'tbank-jir' not defined"),
+      new Error("prefix 'ecorp-jir' not defined"),
       query,
     );
 
-    expect(enhanced.message).toContain("Unknown prefix 'tbank-jir'");
-    expect(enhanced.message).toContain("Did you mean: tbank-jira");
+    expect(enhanced.message).toContain("Unknown prefix 'ecorp-jir'");
+    expect(enhanced.message).toContain("Did you mean: ecorp-jira");
   });
 });

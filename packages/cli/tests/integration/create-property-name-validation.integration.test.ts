@@ -185,7 +185,7 @@ function buildFixtureVault(vault: string): void {
   // A property whose prefix the OLD `[A-Za-z][A-Za-z0-9]*` KEY_SHAPE could not
   // match. Without it the E-axes below have no input: every hyphenated key
   // would be "unknown prefix" for reasons unrelated to the shape.
-  writeProp(vault, "0000-prop-7", "tbank-nessy__Deal_stage", "[[exo__ObjectProperty]]");
+  writeProp(vault, "0000-prop-7", "ecorp-corpbot__Deal_stage", "[[exo__ObjectProperty]]");
 }
 
 describe("RFC 430e84f1: `cli create` validates property NAMES against the mounted TBox", () => {
@@ -266,7 +266,7 @@ describe("RFC 430e84f1: `cli create` validates property NAMES against the mounte
   // grammar is a fail-open hole rather than a cosmetic mismatch.
 
   it(`E1 a hyphenated key of a KNOWN property passes @req:${REQ}`, async () => {
-    await runCreate(["--property", "tbank-nessy__Deal_stage=x"]);
+    await runCreate(["--property", "ecorp-corpbot__Deal_stage=x"]);
     expect(exitCodes).not.toContain(1);
   });
 
@@ -274,7 +274,7 @@ describe("RFC 430e84f1: `cli create` validates property NAMES against the mounte
     // The load-bearing axis of #4353. Before the fix the old `[A-Za-z]…` shape
     // did not match a hyphen, the key was skipped, and this typo reached the
     // vault unchallenged.
-    await runCreate(["--property", "tbank-nessy__Deal_stagge=x"]);
+    await runCreate(["--property", "ecorp-corpbot__Deal_stagge=x"]);
     expectRefused(exitCodes);
     expect(createdAssetCount()).toBe(0);
   });

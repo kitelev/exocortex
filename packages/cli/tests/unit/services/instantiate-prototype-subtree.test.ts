@@ -73,10 +73,10 @@ function fixtures(): Record<string, string> {
     [PROJ_PROTO]: `---\nexo__Asset_uid: ${PROJ_PROTO}\nexo__Instance_class:\n  - "[[8619c4fc-64f1-4869-b17e-e34186cacca9]]"\nexo__Asset_label: ems__ProjectPrototype\n---\n`,
     [TASK_PROTO]: `---\nexo__Asset_uid: ${TASK_PROTO}\nexo__Instance_class:\n  - "[[8619c4fc-64f1-4869-b17e-e34186cacca9]]"\nexo__Asset_label: ems__TaskPrototype\n---\n`,
     [WCT_PROTO]: `---\nexo__Asset_uid: ${WCT_PROTO}\nexo__Instance_class:\n  - "[[8619c4fc-64f1-4869-b17e-e34186cacca9]]"\nexo__Asset_label: ems__WaitingCheckTaskPrototype\n---\n`,
-    [PERSON]: `---\nexo__Asset_uid: ${PERSON}\nexo__Instance_class:\n  - "[[person__Person]]"\nexo__Asset_label: n.rudopas\n---\n`,
+    [PERSON]: `---\nexo__Asset_uid: ${PERSON}\nexo__Instance_class:\n  - "[[person__Person]]"\nexo__Asset_label: colleague.a\n---\n`,
     [QUARTER]: `---\nexo__Asset_uid: ${QUARTER}\nexo__Instance_class:\n  - "[[period__Quarter]]"\nexo__Asset_label: Q3-26\n---\n`,
     [PARENT_PROJ]: `---\nexo__Asset_uid: ${PARENT_PROJ}\nexo__Instance_class:\n  - "[[ems__Project]]"\nexo__Asset_label: Team Q3-26\n---\n`,
-    [ROOT]: `---\nexo__Asset_uid: ${ROOT}\nexo__Instance_class:\n  - "[[${PROJ_PROTO}]]"\nexo__Asset_isDefinedBy: "[[95c3de47-4c16-4dc8-a696-6e2f01993b6d]]"\nexo__Asset_label: "Ревьюшница {{сотрудник}} {{квартал}}"\n---\n`,
+    [ROOT]: `---\nexo__Asset_uid: ${ROOT}\nexo__Instance_class:\n  - "[[${PROJ_PROTO}]]"\nexo__Asset_isDefinedBy: "[[95c3de47-4c16-4dc8-a696-6e2f01993b6d]]"\nexo__Asset_label: "Ревью-сервис {{сотрудник}} {{квартал}}"\n---\n`,
     [C1]: `---\nexo__Asset_uid: ${C1}\nexo__Instance_class:\n  - "[[${TASK_PROTO}]]"\nexo__Asset_label: "Поручить {{сотрудник}} заполнить {{квартал}}"\nems__EffortPrototype_parentEffortPrototype: "[[${ROOT}]]"\n---\n`,
     [C2]: `---\nexo__Asset_uid: ${C2}\nexo__Instance_class:\n  - "[[${WCT_PROTO}]]"\nexo__Asset_label: "{{сотрудник}} заполнил {{квартал}}"\nems__EffortPrototype_parentEffortPrototype: "[[${ROOT}]]"\nems__Effort_blocker: "[[${C1}]]"\n---\n`,
     [C3]: `---\nexo__Asset_uid: ${C3}\nexo__Instance_class:\n  - "[[${TASK_PROTO}]]"\nexo__Asset_label: "Согласовать {{сотрудник}} {{квартал}}"\nems__EffortPrototype_parentEffortPrototype: "[[${ROOT}]]"\nems__Effort_blocker: "[[${C2}]]"\n---\n`,
@@ -115,7 +115,7 @@ function makeAdapterAndWriter(extraParams?: Record<string, string>) {
  * (the test reader) keeps the YAML quotes the service writes for safety; the real
  * store's YAML parser strips them. Normalising here mirrors production semantics
  * (the quoted-wikilink write format is the established `createCreateAssetService`
- * convention — required so colon-containing labels like «На 1-2-1: …» stay valid YAML).
+ * convention — required so colon-containing labels like «На 1:1: …» stay valid YAML).
  */
 const unq = (s: unknown): string => String(s ?? "").replace(/^"(.*)"$/, "$1");
 
@@ -167,9 +167,9 @@ describe("instantiatePrototypeSubtree (issue #3881 Gap 3)", () => {
     for (const n of nodes) {
       expect(unq(n.fm.exo__Asset_label)).not.toContain("{{");
     }
-    expect(unq(rootInst.fm.exo__Asset_label)).toBe("Ревьюшница n.rudopas Q3-26");
+    expect(unq(rootInst.fm.exo__Asset_label)).toBe("Ревью-сервис colleague.a Q3-26");
     expect(unq(c1Inst.fm.exo__Asset_label)).toBe(
-      "Поручить n.rudopas заполнить Q3-26",
+      "Поручить colleague.a заполнить Q3-26",
     );
 
     // (revert-verify anchor #3908) instance-class derivation (Prototype-suffix
@@ -216,13 +216,13 @@ describe("instantiatePrototypeSubtree (issue #3881 Gap 3)", () => {
     // path is `js-yaml.load` (NodeFsAdapter/FileSystemVaultAdapter), not the naive
     // FrontmatterService.parseObject the fake adapter uses. Assert the written
     // frontmatter round-trips through the ACTUAL production YAML parser — labels
-    // containing «:» (e.g. «На 1-2-1: …») stay valid because they are JSON-quoted.
+    // containing «:» (e.g. «На 1:1: …») stay valid because they are JSON-quoted.
     const rootWrite = writes.find((w) =>
       w.content.includes(`exo__Asset_prototype: "[[${ROOT}]]"`),
     )!;
     const fmBlock = rootWrite.content.split("---")[1];
     const y = parseYamlAsReader(fmBlock) as Record<string, unknown>;
-    expect(y.exo__Asset_label).toBe("Ревьюшница n.rudopas Q3-26"); // js-yaml strips quotes
+    expect(y.exo__Asset_label).toBe("Ревью-сервис colleague.a Q3-26"); // js-yaml strips quotes
     expect(y.exo__Instance_class).toEqual([
       `[[${EMS_PROJECT_CLS}|ems__Project]]`,
     ]);
@@ -355,7 +355,7 @@ describe(`instantiatePrototypeSubtree hardening (issue #3896, @req:${REQ})`, () 
     const raw = fixtures();
     // A prior deployment already exists: an instance of the ROOT prototype whose
     // exo__Asset_relates set is exactly the current ref-params (person + quarter).
-    raw[EXISTING] = `---\nexo__Asset_uid: ${EXISTING}\nexo__Instance_class:\n  - "[[ems__Project]]"\nexo__Asset_label: "Ревьюшница n.rudopas Q3-26"\nexo__Asset_prototype: "[[${ROOT}]]"\nexo__Asset_relates:\n  - "[[${PERSON}]]"\n  - "[[${QUARTER}]]"\n---\n`;
+    raw[EXISTING] = `---\nexo__Asset_uid: ${EXISTING}\nexo__Instance_class:\n  - "[[ems__Project]]"\nexo__Asset_label: "Ревью-сервис colleague.a Q3-26"\nexo__Asset_prototype: "[[${ROOT}]]"\nexo__Asset_relates:\n  - "[[${PERSON}]]"\n  - "[[${QUARTER}]]"\n---\n`;
     const { vaultAdapter, fsAdapter, writes } = makeAdapterFrom(raw);
     const service = createInstantiatePrototypeSubtreeService(
       vaultAdapter,
@@ -381,7 +381,7 @@ describe(`instantiatePrototypeSubtree hardening (issue #3896, @req:${REQ})`, () 
     const raw = fixtures();
     // A prior deployment exists for the SAME prototype but a DIFFERENT ref-param
     // set (different quarter) → it must NOT block the current deployment.
-    raw[EXISTING_OTHER] = `---\nexo__Asset_uid: ${EXISTING_OTHER}\nexo__Instance_class:\n  - "[[ems__Project]]"\nexo__Asset_label: "Ревьюшница n.rudopas Q2-26"\nexo__Asset_prototype: "[[${ROOT}]]"\nexo__Asset_relates:\n  - "[[${PERSON}]]"\n  - "[[${OTHER_QUARTER}]]"\n---\n`;
+    raw[EXISTING_OTHER] = `---\nexo__Asset_uid: ${EXISTING_OTHER}\nexo__Instance_class:\n  - "[[ems__Project]]"\nexo__Asset_label: "Ревью-сервис colleague.a Q2-26"\nexo__Asset_prototype: "[[${ROOT}]]"\nexo__Asset_relates:\n  - "[[${PERSON}]]"\n  - "[[${OTHER_QUARTER}]]"\n---\n`;
     const { vaultAdapter, fsAdapter, writes, fm } = makeAdapterFrom(raw);
     const service = createInstantiatePrototypeSubtreeService(
       vaultAdapter,

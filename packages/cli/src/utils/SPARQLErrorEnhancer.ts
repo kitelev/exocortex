@@ -21,7 +21,7 @@ import { PREFIX_PATTERN_SOURCE } from "./namespacePrefix.js";
  *
  * ⛔ Issue #4353: both readers below used `(\w+)`, which does not include `-`.
  * A hyphenated prefix was therefore TRUNCATED in the diagnostic
- * (`Unknown prefix 'tbank-nessy'` came out as `Unknown prefix 'tbank'`) and,
+ * (`Unknown prefix 'ecorp-corpbot'` came out as `Unknown prefix 'ecorp'`) and,
  * in {@link extractDeclaredPrefixes}, not matched at all — so a prefix the query
  * DOES declare was missing from "Available prefixes", and the enhancer's advice
  * pointed at a prefix that does not exist. `\w` also admits `_` and a leading
