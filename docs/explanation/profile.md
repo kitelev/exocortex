@@ -39,7 +39,7 @@ no crash).
 Concrete profiles already shipping in production vaults:
 
 - **profile-personal** — the kitelev personal stack (GTD, EMS for life tasks).
-- **profile-work** — T-Bank areas, professional KPC.
+- **profile-work** — E-Corp areas, professional KPC.
 - **profile-reading** — research, lit conspects, ZTLK notes.
 - **profile-base** — the anchor every other profile composes via `_imports`.
 
@@ -61,7 +61,7 @@ Knowledge management at scale runs into four predictable failure modes:
    installed years ago and forgotten. Signal-to-noise collapses as ontology count
    grows.
 3. **Privacy boundary leakage between work and personal contexts.** A single
-   Obsidian window shows both T-Bank and personal projects. Screen sharing during
+   Obsidian window shows both E-Corp and personal projects. Screen sharing during
    a call leaks unrelated context. The naive workaround — separate vaults —
    destroys the cross-context queries ("show me all tasks across all areas") that
    are the whole point of a unified knowledge graph.

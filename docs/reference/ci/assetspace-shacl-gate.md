@@ -69,11 +69,11 @@ exocortex resolve-deps --registry <path-to-cloned-exoas-registry> \
 
 Examples (against the live registry):
 
-| `--self`               | resolved dependency URLs (closure − self)                                                                |
-| ---------------------- | -------------------------------------------------------------------------------------------------------- |
-| `kitelev/exoas-exo`    | `exoas-w3c-aggregated`                                                                                   |
-| `kitelev/exoas-public` | `exoas-exo`, `exoas-w3c-aggregated`                                                                      |
-| `kitelev/exoas-my`     | `exoas-shared-private`, `exoas-shared-kalashnikova`, `exoas-public`, `exoas-exo`, `exoas-w3c-aggregated` |
+| `--self`               | resolved dependency URLs (closure − self)                                                           |
+| ---------------------- | --------------------------------------------------------------------------------------------------- |
+| `kitelev/exoas-exo`    | `exoas-w3c-aggregated`                                                                              |
+| `kitelev/exoas-public` | `exoas-exo`, `exoas-w3c-aggregated`                                                                 |
+| `kitelev/exoas-my`     | `exoas-shared-private`, `exoas-shared-partner`, `exoas-public`, `exoas-exo`, `exoas-w3c-aggregated` |
 
 ### Severity contract — _zero false-positives from unresolvable cross-repo refs_
 
@@ -97,15 +97,15 @@ Canonical home: **`kitelev/exoas-ci` → `.github/workflows/assetspace-ci.yml`**
 
 Inputs:
 
-| input                     | default                                     | meaning                                                     |
-| ------------------------- | ------------------------------------------- | ----------------------------------------------------------- |
-| `warn_only`               | `true`                                      | non-blocking pilot; flip to `false` for a blocking gate     |
-| `resolve_deps`            | `true`                                      | registry-driven dependent-TBox resolution (#3513)           |
-| `registry_url`            | `https://github.com/kitelev/exoas-registry` | central registry                                            |
-| `cli_version`             | `latest`                                    | `@kitelev/exocortex-cli` spec (must include `resolve-deps`) |
-| `registry_token` (secret) | —                                           | optional PAT for cloning the registry + private deps        |
-| `command_smoke`           | `false`                                     | opt-in behavioural smoke of a homoiconic command (step 5)   |
-| `command_smoke_cli`       | `create-action`                             | `cliName` the smoke applies to an `ems__Task` fixture       |
+| input                     | default                                     | meaning                                                                        |
+| ------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------ |
+| `warn_only`               | `true`                                      | non-blocking pilot; flip to `false` for a blocking gate                        |
+| `resolve_deps`            | `true`                                      | registry-driven dependent-TBox resolution (#3513)                              |
+| `registry_url`            | `https://github.com/kitelev/exoas-registry` | central registry                                                               |
+| `cli_version`             | `latest`                                    | `@kitelev/exocortex-cli` spec (must include `resolve-deps`)                    |
+| `registry_token` (secret) | —                                           | optional PAT for cloning the registry + private deps                           |
+| `command_smoke`           | `false`                                     | opt-in behavioural smoke of a homoiconic command (step 5)                      |
+| `command_smoke_cli`       | `create-action`                             | `cliName` the smoke applies to an `ems__Task` fixture                          |
 | `command_smoke_sources`   | —                                           | extra clone URLs merged into the smoke vault on top of the `dependsOn` closure |
 
 ### Gate steps (what actually runs, in order)
@@ -169,14 +169,14 @@ dependents gate on it):
 exoas-w3c-aggregated → exoas-exo → exoas-public → exoas-exocmd
                                         │
         ┌───────────────────────────────┼───────────────────────────────┐
-   exoas-shared-private        exoas-shared-tbank            exoas-registry / exoas-profiles
+   exoas-shared-private        exoas-shared-ecorp            exoas-registry / exoas-profiles
         │                            │
-   exoas-shared-kalashnikova   exoas-shared-toosgroupleads → {shared-mudriy, shared-levina}
+   exoas-shared-partner        exoas-shared-teamxleads → {shared-colleaguej, shared-colleagueg}
 ```
 
 ### Stage 3 — leaves
 
-`exoas-my`, `exoas-tbank`, `exoas-exodev`, and the per-collaborator repos. Each
+`exoas-my`, `exoas-ecorp`, `exoas-exodev`, and the per-collaborator repos. Each
 flips to blocking once its `validate schema --shapes-mode` (with resolved deps)
 is clean.
 

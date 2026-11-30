@@ -6,7 +6,7 @@
 | **Author**      | Living-Documentation design (`al-livingdocs-spike` + `al-livingdocs` child, AI) + Andrey interview, 2026-06-21                                                                                                                                                                                                                            |
 | **Scope**       | A **publication layer**: render the _public_ requirements + architectural decisions of a git repo into a browsable static site on GitHub Pages, **per-repo**, with privacy guaranteed **by construction** (a PAT-less build physically cannot fetch private repos). MVP = `kitelev/exocortex`. Not a new ontology class (no `/onto-rfc`). |
 | **Supersedes**  | —                                                                                                                                                                                                                                                                                                                                         |
-| **Carved from** | **RFC 0003 §6 (P4) / D4 (Revision-3)** — Living Documentation was carved out of the requirements-management RFC because its privacy model is non-trivial (one mis-scoped publish leaks T-Bank/personal data) and a non-blocker for the core machinery. This RFC owns that carved scope.                                                   |
+| **Carved from** | **RFC 0003 §6 (P4) / D4 (Revision-3)** — Living Documentation was carved out of the requirements-management RFC because its privacy model is non-trivial (one mis-scoped publish leaks E-Corp/personal data) and a non-blocker for the core machinery. This RFC owns that carved scope.                                                   |
 | **Tracking**    | "Living Documentation" subproject under "Exocortex requirements-management system" `[[89728805-bd0e-4c02-a158-8c60593aff0d]]` → Alpha Launch `[[f33732f4-410e-424a-91e2-9e894f68e2de]]`. Carved WBS node `[[2efdb0b3-83f0-4f62-9072-eb5b47913558]]`.                                                                                      |
 
 > **Why in-repo (not a vault asset):** like RFC 0001/0002/0003, this proposal
@@ -22,7 +22,7 @@
 > a claim is design intent rather than verified fact, it is marked as such.
 
 > **Decision provenance:** the privacy model is **Andrey's call** (high-stakes:
-> one mis-scoped publish is an irreversible T-Bank/personal-data leak). It was
+> one mis-scoped publish is an irreversible E-Corp/personal-data leak). It was
 > settled in a 2026-06-21 interview (Q1–Q7), recorded verbatim in §9. The single
 > most consequential decision — _the build has no PAT, so it physically cannot
 > reach private data_ — is Andrey's, and it reframes the whole design from
@@ -51,14 +51,14 @@ RFC.
 ### 1.2 The privacy threat (why this is its own RFC)
 
 The vault is a **mixed** public/private graph. A naive generator that iterates
-"the graph" can, with one mis-scoped query, publish a **private** asset (T-Bank
+"the graph" can, with one mis-scoped query, publish a **private** asset (E-Corp
 work data, personal notes) to the open internet. GitHub Pages is **indexed and
 cached** → the leak is **irreversible**. Blast-radius: reputational + compliance
-(T-Bank work data).
+(E-Corp work data).
 
 RFC 0003 §3.2 already pre-resolved _half_ the model at the **storage** layer:
 the audience boundary is set **per repository** — public-module requirements
-(`exoas-exo-reqs`) are public git repos; private-module requirements (T-Bank
+(`exoas-exo-reqs`) are public git repos; private-module requirements (E-Corp
 commands) live in **private** `exoas-*-reqs` repos. Quote: the per-module split
 _"pre-resolves the future Pages-privacy model fail-closed: any publication layer
 iterates only over explicitly public reqs assetspaces (default-deny), strictly
@@ -69,7 +69,7 @@ top of that storage boundary.
 
 The interview converged on a principle stronger than "filter carefully":
 
-> **Requirements about Exocortex describe a public product. T-Bank work data and
+> **Requirements about Exocortex describe a public product. E-Corp work data and
 > personal notes must not participate in requirements at all** — and the build
 > that produces the docs **has no PAT**, so it **physically cannot fetch
 > non-public knowledge.**
@@ -317,7 +317,7 @@ credential granting access to any private repo**. Therefore:
 
 **Output-scan considered and rejected (Q4 — Andrey's decision).** A third layer —
 scanning the _generated output_ for private markers (known private UIDs,
-denylisted T-Bank terms) — was proposed (spike Option D1, layer 3) and **rejected**:
+denylisted E-Corp terms) — was proposed (spike Option D1, layer 3) and **rejected**:
 
 - The PAT-less air-gap already closes the boundary at the **repo level** — the
   unit at which audience is actually decided (RFC 0003 §3.2).
@@ -392,7 +392,7 @@ The interview was conducted one question at a time (Andrey's request). Decisions
 
 | #      | Question                                                                         | Andrey's decision (verbatim intent)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | ------ | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Q1** | Privacy model — how many independent locks between private data and publication? | **"У CI, который собирает документацию, не будет PAT, таким образом риск утечки непубличных знаний будет исключён."** → **PAT-less air-gap as the single structural guarantee** (fail-closed by absence). Reframed the model from "filter" to "the private graph is never fetched." Earlier in the same answer: **"рабочие данные T-Bank, личные заметки не должны как-либо использоваться в требованиях"** — the governing principle.                                                                                                         |
+| **Q1** | Privacy model — how many independent locks between private data and publication? | **"У CI, который собирает документацию, не будет PAT, таким образом риск утечки непубличных знаний будет исключён."** → **PAT-less air-gap as the single structural guarantee** (fail-closed by absence). Reframed the model from "filter" to "the private graph is never fetched." Earlier in the same answer: **"рабочие данные E-Corp, личные заметки не должны как-либо использоваться в требованиях"** — the governing principle.                                                                                                         |
 | **Q2** | Scope — what to publish among public content?                                    | **"Для каждого гит-репо должна быть отдельная документация. Для MVP она должна быть только в основном гит-репо kitelev/exocortex."** + **"добавить гит-репо exoas-exo и exoas-exo-req сабмодулями в kitelev/exocortex"** → **per-repo docs; MVP = `kitelev/exocortex` with `exoas-exo` + `exoas-exo-reqs` as public submodules.** _Factual note:_ `exoas-exo` is _already_ a submodule of the repo (`packages/exoas-exo`), so only `exoas-exo-reqs` is newly added — the submodule pattern is already proven here, which strengthens the idea. |
 | **Q3** | Source of truth for "public"?                                                    | Subsumed by Q2: **the set of public submodules** is the source of truth. **No new `exo__AssetSpace_visibility` property** is introduced — PAT-less + public-submodule-only is self-sufficient.                                                                                                                                                                                                                                                                                                                                                 |
 | **Q4** | Add a fail-closed output-scan acceptance gate?                                   | **"Нет — PAT-less достаточно."** → **Output-scan rejected.** Acceptance = the structural fail-closed PAT-less build (§5). Rationale recorded: the air-gap closes the repo-level boundary, and the only residual (private data committed to a _public_ repo) is already public at commit time.                                                                                                                                                                                                                                                  |
