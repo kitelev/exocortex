@@ -235,7 +235,7 @@ describe("ExoSync deferred-push outbox — resolve queues, sync flushes (PR-3b)"
 
 // ── Cross-path conflict consolidation (#3729) ───────────────────────────────
 // The exact production bug: a co-location reorg moved an asset on the REMOTE
-// (flat `tbank-efforts/x.md` → co-located `og/x.md`) while the local vault kept
+// (flat `ecorp-efforts/x.md` → co-located `groupx/x.md`) while the local vault kept
 // the flat path, and the asset's frontmatter diverged on both sides (no common
 // base). ExoSync correctly quarantines, but pre-fix "keep local" NEVER stuck:
 // the flush read the conflict (flat) path — ABSENT on the remote — against the
@@ -246,8 +246,8 @@ describe("ExoSync deferred-push outbox — resolve queues, sync flushes (PR-3b)"
 // zero-loss commit) instead of dropping.
 const SHARED = "shared/keep.md";
 const SHARED_BODY = mdAsset("keep", "shared, unchanged on both sides");
-const FLAT = "tbank-efforts/x.md"; // local (old flat) path
-const COLOCATED = "og/x.md"; // remote (new co-located) path — SAME uid
+const FLAT = "ecorp-efforts/x.md"; // local (old flat) path
+const COLOCATED = "groupx/x.md"; // remote (new co-located) path — SAME uid
 const FLAT_LOCAL = mdAsset("u1", "LOCAL edit, flat isDefinedBy");
 const COLOCATED_REMOTE = mdAsset("u1", "REMOTE edit, co-located isDefinedBy");
 
@@ -383,7 +383,7 @@ describe("ExoSync cross-path conflict consolidation (#3729)", () => {
 
 // ── Batch head-staleness: N>1 keep-local stragglers converge in ONE sync ─────
 // The exact production sequel to #3729: after the cross-path consolidation fix
-// shipped (v16.149.3), Andrey's `exoas-tbank` keep-local of SEVEN cross-path
+// shipped (v16.149.3), Andrey's `exoas-ecorp` keep-local of SEVEN cross-path
 // stragglers in one sync healed only ONE — the flush pushed each queued
 // resolution in its OWN restCreateCommit against a head SHA captured ONCE before
 // the loop, so the FIRST push moved heads/main and the 2nd..Nth pushes failed
@@ -400,22 +400,22 @@ const M_SHARED_BODY = mdAsset("anchor", "anchor, unchanged");
 const STRAGGLERS = [
   {
     uid: "s1",
-    flat: "tbank-efforts/s1.md",
-    colocated: "og/s1.md",
+    flat: "ecorp-efforts/s1.md",
+    colocated: "groupx/s1.md",
     local: mdAsset("s1", "LOCAL edit s1, flat isDefinedBy"),
     remote: mdAsset("s1", "REMOTE edit s1, co-located isDefinedBy"),
   },
   {
     uid: "s2",
-    flat: "tbank-efforts/s2.md",
-    colocated: "toos/s2.md",
+    flat: "ecorp-efforts/s2.md",
+    colocated: "teamx/s2.md",
     local: mdAsset("s2", "LOCAL edit s2, flat isDefinedBy"),
     remote: mdAsset("s2", "REMOTE edit s2, co-located isDefinedBy"),
   },
   {
     uid: "s3",
-    flat: "tbank-pns/2026-06-17 Note.md",
-    colocated: "tbank-pn/2026-06-17 Note.md",
+    flat: "ecorp-pns/2026-06-17 Note.md",
+    colocated: "ecorp-pn/2026-06-17 Note.md",
     local: mdAsset("s3", "LOCAL edit s3, flat isDefinedBy"),
     remote: mdAsset("s3", "REMOTE edit s3, co-located isDefinedBy"),
   },

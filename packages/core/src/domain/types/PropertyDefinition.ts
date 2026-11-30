@@ -171,7 +171,7 @@ export function propertyNameToUri(propertyName: string): string {
   // the SHARED grammar (`Namespace.PREFIX_PATTERN_SOURCE`, via fromPropertyKey);
   // ⛔ issue #4353: the `^([a-z]+)__` copy this replaces refused a prefix with a
   // capital, a digit or a hyphen, so `aiKnow__Memory_title`, `exo003__Alias_alias`
-  // and `tbank-nessy__LessonLearned_x` came back UNCHANGED — still in `__` form
+  // and `ecorp-corpbot__LessonLearned_x` came back UNCHANGED — still in `__` form
   // where the caller expects the `prefix:Local` compact form.
   const parsed = Namespace.fromPropertyKey(propertyName);
   return parsed ? `${parsed.namespace.prefix}:${parsed.localName}` : propertyName;

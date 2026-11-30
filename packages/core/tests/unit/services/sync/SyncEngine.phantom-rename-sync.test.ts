@@ -3,22 +3,22 @@
  * (Issue #3835 corrected root cause + Issue #3886 downstream coverage).
  *
  * The live loop on `vault-exodev`/`exoas-shared-private` asset `617d340c`
- * (folder-anchor `$shared-private-assets/to-tbank`) is NOT an unrelated
+ * (folder-anchor `$shared-private-assets/to-ecorp`) is NOT an unrelated
  * cross-path delete (the shape PR #3885 guarded — `r.path !== local.basePath`).
  * It is a **uid-matched RENAME whose old (tmp) path was deleted on the remote
  * while the new path was edited on both sides with divergent content**:
  *
- *   base (watermark): asset uid at the dead `tmp-to-tbank` path
- *   local disk:       asset uid at `to-tbank`, WITH the correct trailing `#`
- *   remote head:      asset uid at `to-tbank`, WITHOUT the `#`, `tmp-to-tbank` gone
+ *   base (watermark): asset uid at the dead `tmp-to-ecorp` path
+ *   local disk:       asset uid at `to-ecorp`, WITH the correct trailing `#`
+ *   remote head:      asset uid at `to-ecorp`, WITHOUT the `#`, `tmp-to-ecorp` gone
  *
- * `detectChanges` derives a local RENAME `tmp-to-tbank → to-tbank`
- * (`local.basePath === tmp-to-tbank`); `collectRemoteChanges` emits a remote
- * CHANGE at `to-tbank` (no-`#`) plus a remote DELETE of `tmp-to-tbank`. The
+ * `detectChanges` derives a local RENAME `tmp-to-ecorp → to-ecorp`
+ * (`local.basePath === tmp-to-ecorp`); `collectRemoteChanges` emits a remote
+ * CHANGE at `to-ecorp` (no-`#`) plus a remote DELETE of `tmp-to-ecorp`. The
  * remote delete of the OLD path is the rename's OWN old-path delete — but the
  * convergent-rename branch consumed it ONLY when the remote carried *identical*
  * content at the new path (`blobSha === local.blobSha`). Here both sides moved
- * to `to-tbank` with DIFFERENT content (the `#` divergence) → the delete stayed
+ * to `to-ecorp` with DIFFERENT content (the `#` divergence) → the delete stayed
  * conflicting → `group.remotes.length === 2` → "ambiguous conflict: local change
  * overlaps 2 remote changes" → pinned to re-derive WITHOUT registering in
  * `quarantine list` → an unresolvable loop (deterministic across sessions).
@@ -84,14 +84,14 @@ async function bootstrap(engine: SyncEngine, spec: SyncRepoSpec): Promise<void> 
 
 const UID = "617d340c-abc7-4cb3-824d-ef97b70e9943";
 // Dead tmp/transient path — present only in the stale watermark base.
-const PHANTOM = "shared-private-assets/tmp-to-tbank/617d340c.md";
+const PHANTOM = "shared-private-assets/tmp-to-ecorp/617d340c.md";
 // Live folder-anchor path — carries the correct trailing `#` locally.
-const REAL = "shared-private-assets/to-tbank/617d340c.md";
+const REAL = "shared-private-assets/to-ecorp/617d340c.md";
 
 // Same asset, divergent `exo__Ontology_url` bodies (the `#` is the divergence).
-const BASE_AT_TMP = mdAsset(UID, "url: .../tmp-to-tbank");
-const LOCAL_HASH = mdAsset(UID, "url: .../to-tbank#");
-const REMOTE_NOHASH = mdAsset(UID, "url: .../to-tbank");
+const BASE_AT_TMP = mdAsset(UID, "url: .../tmp-to-ecorp");
+const LOCAL_HASH = mdAsset(UID, "url: .../to-ecorp#");
+const REMOTE_NOHASH = mdAsset(UID, "url: .../to-ecorp");
 
 describe("SyncEngine.sync() — #3835 phantom-watermark rename-with-conflicting-edit converges (real derivation)", () => {
   it("converges keep-local (pushes the `#`) — NOT an ambiguous 2-remote re-derive pin", async () => {
@@ -108,14 +108,14 @@ describe("SyncEngine.sync() — #3835 phantom-watermark rename-with-conflicting-
       watermarks.records.get(gh.spec().repoKey)!.files.map((f) => f.path),
     ).toEqual([PHANTOM]);
 
-    // Remote (device B): rename tmp → to-tbank with the no-`#` content; drop tmp.
+    // Remote (device B): rename tmp → to-ecorp with the no-`#` content; drop tmp.
     gh.commitDirect(
       "main",
       { [REAL]: REMOTE_NOHASH },
-      "device B: rename tmp→to-tbank (no #)",
+      "device B: rename tmp→to-ecorp (no #)",
       [PHANTOM],
     );
-    // Local: rename tmp → to-tbank with the `#` content.
+    // Local: rename tmp → to-ecorp with the `#` content.
     local.files.delete(PHANTOM);
     local.files.set(REAL, LOCAL_HASH);
 
@@ -155,7 +155,7 @@ describe("SyncEngine.sync() — #3835 phantom-watermark rename-with-conflicting-
     gh.commitDirect(
       "main",
       { [REAL]: REMOTE_NOHASH },
-      "device B: rename tmp→to-tbank (no #)",
+      "device B: rename tmp→to-ecorp (no #)",
       [PHANTOM],
     );
     local.files.delete(PHANTOM);

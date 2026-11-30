@@ -339,7 +339,7 @@ describe("QuarantineResolver.resolve — quarantine repo configured", () => {
  * The strongest guarantee: after a resolution, a REAL SyncEngine cycle is a
  * clean no-op — the watermark snap means the path is NOT re-detected as a
  * conflict. Without a correct snap this would re-quarantine forever (the 14-file
- * exoas-tbank symptom).
+ * exoas-ecorp symptom).
  */
 describe("QuarantineResolver — convergence with the real SyncEngine", () => {
   it("a post-resolution sync re-derives NO conflict (keep-local)", async () => {
@@ -390,10 +390,10 @@ describe("QuarantineResolver.detectDuplicateUids", () => {
   it("counts distinct uids appearing on >1 markdown file (the #3477 root)", async () => {
     // uid-dup on 3 paths (co-location copies), uid-dup2 on 2, uid-uniq once.
     const disk = new FakeLocalFiles({
-      "tbank-efforts/a.md": mdAsset("uid-dup", "x"),
+      "ecorp-efforts/a.md": mdAsset("uid-dup", "x"),
       "private/b.md": mdAsset("uid-dup", "y"),
-      "og/c.md": mdAsset("uid-dup", "z"),
-      "toos/d.md": mdAsset("uid-dup2", "p"),
+      "groupx/c.md": mdAsset("uid-dup", "z"),
+      "teamx/d.md": mdAsset("uid-dup2", "p"),
       "pn/e.md": mdAsset("uid-dup2", "q"),
       "pns/f.md": mdAsset("uid-uniq", "r"),
     });

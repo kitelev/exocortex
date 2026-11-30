@@ -57,13 +57,13 @@ describe("registerForSync — buildAssetSpaceDescriptor (#3707)", () => {
   it("strips the .git suffix from the source URL and derives the namespace", () => {
     const d = buildAssetSpaceDescriptor({
       uid: UID,
-      sourceUrl: "https://github.com/mudriy/exoas-tbank.git",
+      sourceUrl: "https://github.com/colleaguej/exoas-ecorp.git",
       createdAt: CREATED,
     })!;
     expect(d.frontmatter["exo__AssetSpace_source"]).toBe(
-      "https://github.com/mudriy/exoas-tbank",
+      "https://github.com/colleaguej/exoas-ecorp",
     );
-    expect(d.frontmatter["exo__AssetSpace_namespace"]).toBe("tbank");
+    expect(d.frontmatter["exo__AssetSpace_namespace"]).toBe("ecorp");
   });
 
   it("honours an explicit namespace override", () => {

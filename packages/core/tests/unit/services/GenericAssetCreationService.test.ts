@@ -1063,12 +1063,12 @@ describe("GenericAssetCreationService", () => {
           parentFile,
           parentMetadata: {
             exo__Instance_class: ["[[ems__Area]]"],
-            exo__Asset_isDefinedBy: "[[!toos_areas]]",
+            exo__Asset_isDefinedBy: "[[!teamx_areas]]",
           },
         };
         await service.createAsset(config);
         const content = mockVault.create.mock.calls[0][1];
-        expect(content).toContain('exo__Asset_isDefinedBy: "[[!toos_areas]]"');
+        expect(content).toContain('exo__Asset_isDefinedBy: "[[!teamx_areas]]"');
         // Unquoted `[[!foo]]` would cause YAMLWarning + empty wikilink.
         expect(content).not.toMatch(/exo__Asset_isDefinedBy:\s*\[\[!/);
       });

@@ -131,13 +131,13 @@ const PROTO_ONLY_START = [
 
 /**
  * Prototype with ONLY an end time and NO start time — an `ems__ActionPrototype`
- * point-in-time intake (Выпить Зодак 08:15). #3929: the earlier
+ * point-in-time intake (Выпить препарат Б 08:15). #3929: the earlier
  * `if (!startTime) return` dropped this entirely; it must stamp `_plannedEnd`.
  */
 const PROTO_ONLY_END = [
   "---",
   'exo__Asset_uid: "proto-zodak-uid"',
-  'exo__Asset_label: "Выпить Зодак"',
+  'exo__Asset_label: "Выпить препарат Б"',
   "exo__Instance_class:",
   '  - "[[93d74dfd-1994-4673-853c-65f1fde80df3]]"',
   'ems__EffortPrototype_endTime: "08:15"',

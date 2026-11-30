@@ -161,17 +161,17 @@ describe("FolderRepairService", () => {
     it("should strip alias suffix from UUID-aliased wiki-link: [[uuid|$label]]", async () => {
       const file = createMockFile();
       const referencedFile = createMockFile({
-        path: "assetspaces/tbank-areas/e4bc670e-2618-41fc-87f8-9e3422f91514.md",
-        parent: { path: "assetspaces/tbank-areas", name: "tbank-areas" },
+        path: "assetspaces/ecorp-areas/e4bc670e-2618-41fc-87f8-9e3422f91514.md",
+        parent: { path: "assetspaces/ecorp-areas", name: "ecorp-areas" },
       });
       mockVault.getFirstLinkpathDest.mockReturnValue(referencedFile);
 
       const result = await service.getExpectedFolder(file, {
         exo__Asset_isDefinedBy:
-          "[[e4bc670e-2618-41fc-87f8-9e3422f91514|$tbank-areas]]",
+          "[[e4bc670e-2618-41fc-87f8-9e3422f91514|$ecorp-areas]]",
       });
 
-      expect(result).toBe("assetspaces/tbank-areas");
+      expect(result).toBe("assetspaces/ecorp-areas");
       expect(mockVault.getFirstLinkpathDest).toHaveBeenCalledWith(
         "e4bc670e-2618-41fc-87f8-9e3422f91514",
         file.path,

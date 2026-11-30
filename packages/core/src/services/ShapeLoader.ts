@@ -168,7 +168,7 @@ export class ShapeLoader {
     // exo:DatatypeProperty, exo:StringProperty → exo:DatatypeProperty, … —
     // resolved from the graph's own exo:Class_superClass / rdfs:subClassOf
     // edges (ticket 84bb4d08: an rdf:type-only match on Property|ObjectProperty
-    // left 291/220/200 live defs [exodev/my/tbank] without a shape).
+    // left 291/220/200 live defs [exodev/my/ecorp] without a shape).
     const propertyClassIRIs = await ShapeLoader.collectPropertyClassIRIs(
       graph,
       uidToClassIRI,

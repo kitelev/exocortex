@@ -168,7 +168,7 @@ describe("FrontmatterService.normalizeIRI — every namespace, or nothing (ticke
   it("DK8 the physical write key is canonical — updateProperty @req:eac1690d-4d17-4f00-a221-0f8bee3c697c", () => {
     const service = new FrontmatterService();
     const before = "---\nexo__Asset_uid: aaaa\n---\nbody\n";
-    const after = service.updateProperty(before, OUT_OF_MAP, "-1003912427125");
+    const after = service.updateProperty(before, OUT_OF_MAP, "-1001234567890");
     expect(after).toContain("flow__Stage_chatId:");
     // ⛔ The raw IRI must not appear as a key anywhere in the block.
     expect(after).not.toContain(`${OUT_OF_MAP}:`);
@@ -178,7 +178,7 @@ describe("FrontmatterService.normalizeIRI — every namespace, or nothing (ticke
     const service = new FrontmatterService();
     const start = "---\nexo__Asset_uid: aaaa\n---\nbody\n";
     // Write it first by full IRI, then by its prefixed spelling.
-    const once = service.updateProperty(start, OUT_OF_MAP, "-1003912427125");
+    const once = service.updateProperty(start, OUT_OF_MAP, "-1001234567890");
     const twice = service.updateProperty(once, "flow__Stage_chatId", "-999");
     const keyCount = twice
       .split("\n")
@@ -191,7 +191,7 @@ describe("FrontmatterService.normalizeIRI — every namespace, or nothing (ticke
   it("DK10 the object path (applyPatch) forms the same key @req:eac1690d-4d17-4f00-a221-0f8bee3c697c", () => {
     const patched = FrontmatterService.applyPatch(
       { exo__Asset_uid: "aaaa" },
-      { [OUT_OF_MAP]: "-1003912427125" },
+      { [OUT_OF_MAP]: "-1001234567890" },
     );
     expect(Object.keys(patched)).toContain("flow__Stage_chatId");
     expect(Object.keys(patched)).not.toContain(OUT_OF_MAP);

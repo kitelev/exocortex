@@ -2,7 +2,7 @@ import { Namespace } from "../../../../src/domain/models/rdf/Namespace";
 
 /**
  * Issue #4350 — a namespace prefix may carry INTERNAL hyphens
- * (`device-work-macbook`, `tbank-nessy`). Before the fix the prefix grammar was
+ * (`device-work-macbook`, `ecorp-corpbot`). Before the fix the prefix grammar was
  * `[a-z][a-zA-Z0-9]*`, `fromPropertyKey` returned null for such a key, and the
  * converter dropped the key without a trace.
  *
@@ -23,7 +23,7 @@ describe("Namespace — hyphenated prefixes (issue #4350)", () => {
   });
 
   it("[N2] forPrefix accepts hyphen-separated runs and rejects every other hyphen placement", () => {
-    for (const ok of ["tbank-nessy", "device-work-macbook", "a-b", "exo-ims", "my-tBox2"]) {
+    for (const ok of ["ecorp-corpbot", "device-work-macbook", "a-b", "exo-ims", "my-tBox2"]) {
       expect(Namespace.forPrefix(ok)?.iri.value).toBe(
         `https://exocortex.my/ontology/${ok}#`,
       );
@@ -36,10 +36,10 @@ describe("Namespace — hyphenated prefixes (issue #4350)", () => {
 
   it("[N3] fromTermIRI inverts a hyphenated term IRI back to prefix + local name", () => {
     const term = Namespace.fromTermIRI(
-      "https://exocortex.my/ontology/tbank-nessy#LessonLearned",
+      "https://exocortex.my/ontology/ecorp-corpbot#LessonLearned",
     );
     expect(term).not.toBeNull();
-    expect(term!.namespace.prefix).toBe("tbank-nessy");
+    expect(term!.namespace.prefix).toBe("ecorp-corpbot");
     expect(term!.localName).toBe("LessonLearned");
   });
 

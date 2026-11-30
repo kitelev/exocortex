@@ -15,8 +15,8 @@
  * passes (`DynamicCommandButtonGroupBuilder.extractPrototypeIRI` — the bare
  * direct prototype UID from the instance's frontmatter).
  *
- * Motivating case: prototype «Покурить» a717a21b with child prototypes
- * «Покурить сигарету» / «Покурить ploom» — a single «Mark Done Post Factum»
+ * Motivating case: prototype «Прогуляться» a717a21b with child prototypes
+ * «Прогулка в перерыв» / «Прогулка» — a single «Mark Done Post Factum»
  * binding on the parent must surface the button on instances of all three.
  *
  * REVERT-VERIFY (integration-test-revert-verify rule): reverting the

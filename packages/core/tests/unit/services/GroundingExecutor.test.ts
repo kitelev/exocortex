@@ -1421,7 +1421,7 @@ describe("GroundingExecutor", () => {
         const E1 = "e1111111-1111-2222-3333-444444444444";
         const E2 = "e2222222-1111-2222-3333-444444444444";
         const E1_FOLDER = "assetspaces/kitelev/exoas-my/my-efforts";
-        const E2_FOLDER = "assetspaces/kitelev/exoas-tbank/work-efforts";
+        const E2_FOLDER = "assetspaces/kitelev/exoas-ecorp/work-efforts";
         const refToFrontmatter = jest.fn(async (ref: string) => {
           if (ref === O1)
             return { exo__Ontology_effortsOntology: `"[[${E1}]]"` };
@@ -1700,7 +1700,7 @@ describe("GroundingExecutor", () => {
       it("substitutes $nowCompact within labelTemplate", async () => {
         const grounding = makeGrounding({
           type: GroundingType.CREATE_INSTANCE,
-          targetClass: "kitelev__Supervision",
+          targetClass: "kitelev__Consultation",
           targetFolder: "03 Knowledge/kitelev",
           labelTemplate: "Осознал, что делаю шелуху $nowCompact",
         });
@@ -1731,7 +1731,7 @@ describe("GroundingExecutor", () => {
         );
         const grounding = makeGrounding({
           type: GroundingType.CREATE_INSTANCE,
-          targetClass: "kitelev__Supervision",
+          targetClass: "kitelev__Consultation",
           targetFolder: "03 Knowledge/kitelev",
           labelTemplate: "$target.exo__Asset_label $nowCompact",
           // Simulate Universal Default Template PD writing empty exo__Asset_label.
@@ -1786,7 +1786,7 @@ describe("GroundingExecutor", () => {
 
         const grounding = makeGrounding({
           type: GroundingType.CREATE_INSTANCE,
-          targetClass: "kitelev__Supervision",
+          targetClass: "kitelev__Consultation",
           targetFolder: "03 Knowledge/kitelev",
           labelTemplate: "$target.exo__Asset_label $nowCompact",
         });

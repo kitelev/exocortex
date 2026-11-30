@@ -85,7 +85,7 @@ describe("findInputSchemaViolation — req 656bd2d9", () => {
     // `ems__Effort_priority`" and ships a `create-task` call carrying
     // `ems__Effort_blocker`, while that command's grounding declares only
     // `label`. 95 / 17 / 50 assets carry the property in vault-exodev / vault-my
-    // / vault-tbank (canaries 1749 / 717 / 1061), so the refusal would have hit
+    // / vault-ecorp (canaries 1749 / 717 / 1061), so the refusal would have hit
     // the founder's task capture on every use.
     const g = makeGrounding({ inputSchema: CREATE_TASK_SCHEMA });
 

@@ -837,7 +837,7 @@ describe("ParityValidator — empty remote tree (@req:029c90ee-e10b-4398-909e-c2
    * The commit that shipped the short-circuit argued «an empty tree only ever
    * occurs at the first commit, so both sides of the diff are empty». That is
    * FALSE: issue #4184's own incident was a delete-to-empty on a NON-first
-   * commit (`exoas-bot-messages-tbank`, `54b40857` "delete README"). B1/B2 both
+   * commit (`exoas-bot-messages-ecorp`, `54b40857` "delete README"). B1/B2 both
    * start from a repo that was born empty, so neither exercises the asymmetric
    * case — a repo with a real prior sync (watermark base == local) whose remote
    * then loses everything.

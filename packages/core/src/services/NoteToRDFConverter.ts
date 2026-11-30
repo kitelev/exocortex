@@ -1496,7 +1496,7 @@ export class NoteToRDFConverter {
       const wikilink = this.extractWikilink(cleaned);
       const target = (wikilink ?? cleaned).trim();
       // Prefix shape from Namespace (issue #4350: hyphenated prefixes such as
-      // `tbank-nessy__` are namespaced classes too, so `expandClassValue` must
+      // `ecorp-corpbot__` are namespaced classes too, so `expandClassValue` must
       // not be the only one of the two to know it).
       const dunder = target.indexOf("__");
       const looksLikeNamespacedClass =

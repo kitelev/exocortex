@@ -19,7 +19,7 @@
  * Desktop↔Mobile parity).
  *
  * Descriptor shape (mirrors a proven registry descriptor, e.g.
- * `mudriy/exoas-tbank`):
+ * `colleaguej/exoas-ecorp`):
  *   - `exo__Instance_class` — `[[<ASSET_SPACE_CLASS_UID>]]` (the discriminator
  *     `isAssetSpaceFrontmatter` matches).
  *   - `exo__AssetSpace_source` — the plain `https://github.com/<owner>/<repo>`

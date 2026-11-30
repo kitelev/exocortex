@@ -299,7 +299,7 @@ export function missingRequiredInputError(key: string): string {
  * `ems__Effort_blocker`, while `create-task`'s grounding declares only `label`.
  * An undeclared-key refusal therefore breaks the founder's live task-capture
  * flow — 95 / 17 / 50 assets carry `ems__Effort_blocker` in vault-exodev /
- * vault-my / vault-tbank (canaries 1749 / 717 / 1061). The ticket's own bad call
+ * vault-my / vault-ecorp (canaries 1749 / 717 / 1061). The ticket's own bad call
  * (`--input '{"value":"…"}'`) is still refused, by the required clause: it
  * supplies no `label`, and `create-task` declares no `defaultValue`,
  * `labelTemplate` or `omitLabel`.

@@ -11,7 +11,7 @@
  * can refuse to evaluate instead.
  *
  * Only the SPARQL TEXT outside string literals, IRIs and comments is scanned:
- * of the 38 live query bodies (vault-my / vault-exodev / vault-tbank,
+ * of the 38 live query bodies (vault-my / vault-exodev / vault-ecorp,
  * 2026-10-30), 7 carry `$` inside a string — regex anchors, and `"$1"` in
  * `REPLACE(…, "$1")` in 3 of them — and none of those is a token.
  *

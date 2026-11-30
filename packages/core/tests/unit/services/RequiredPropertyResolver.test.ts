@@ -593,7 +593,7 @@ describe("createTripleStoreRequiredPropertyResolver", () => {
    * definitions across the three vaults, and 400 of 408 superClass parents on
    * vault-exodev (measured 2026-09-22). The end effect was that NO class with a
    * declared required property produced a single form field — 0 of 23 / 17 / 20
-   * classes on vault-exodev / my / tbank, measured through the production
+   * classes on vault-exodev / my / ecorp, measured through the production
    * loader. The same class had already been half-closed for the RANGE position
    * (ticket dc04eded, PR #4254), whose fix sits BELOW the domain `continue` and
    * was therefore unreachable on live data.

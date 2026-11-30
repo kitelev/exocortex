@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutant for issue #4350 — the converter's Instance_class validator kept its own literal prefix regex. Reverting it leaves `tbank-nessy__Lesson Learned` accepted by the validator while expandClassValue refuses it, i.e. the asset loads and its class triple silently disappears. `red_re` anchors on the `● <suite> › [Xn]` failure header, not on a bare key: jest echoes neighbouring `it(...)` source lines in its diff context (integration-test-revert-verify §A44/§A104).",
+  "_doc": "Revert-verify mutant for issue #4350 — the converter's Instance_class validator kept its own literal prefix regex. Reverting it leaves `ecorp-corpbot__Lesson Learned` accepted by the validator while expandClassValue refuses it, i.e. the asset loads and its class triple silently disappears. `red_re` anchors on the `● <suite> › [Xn]` failure header, not on a bare key: jest echoes neighbouring `it(...)` source lines in its diff context (integration-test-revert-verify §A44/§A104).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",

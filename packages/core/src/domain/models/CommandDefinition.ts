@@ -291,7 +291,7 @@ export interface GroundingDefinition {
   /**
    * Opt-in flag for `create_instance` groundings: when `true`, the modal
    * pre-fills the `label` input with `${prototype.exo__Asset_label} YYYY-MM-DD`
-   * (e.g. `Morning Wim Hof 2026-05-17`).
+   * (e.g. `Morning breathing practice 2026-05-17`).
    *
    * Restores the legacy v15.38 `CreateInstanceCommand` behaviour that was lost
    * when commands migrated to the vault-driven exocmd pipeline (commit

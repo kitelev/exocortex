@@ -1760,7 +1760,7 @@ export class CommandResolver {
    * prototype always created an `ems__Task`. The "universal" pattern was
    * documentation drift, never implemented. Production vault was migrated
    * to one-Command-per-prototype (2026-05-26): new dedicated Commands for
-   * Meeting / FleetingNote / SelfObservation, `bb00efed` trimmed to
+   * Meeting / FleetingNote / Observation, `bb00efed` trimmed to
    * Task-only, catch-all binding `90f56f1b` removed.
    *
    * The multi-Grounding dispatch loop below remains as a defensive runtime

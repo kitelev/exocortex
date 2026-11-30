@@ -27,7 +27,7 @@ const ONT = "https://exocortex.my/ontology/";
 
 const EX_UID = "22222222-2222-4222-8222-222222222222";
 const CHAP_UID = "11111111-1111-4111-8111-111111111111";
-const CLASS_UID = "c0bb287d-e2a5-4b18-82a7-04155c6f6750"; // tbank-nessy__LessonLearned (live UID)
+const CLASS_UID = "c0bb287d-e2a5-4b18-82a7-04155c6f6750"; // ecorp-corpbot__LessonLearned (live UID)
 const LESSON_UID = "33333333-3333-4333-8333-333333333333";
 
 function mkFile(uid: string, dir: string): IFile {
@@ -36,7 +36,7 @@ function mkFile(uid: string, dir: string): IFile {
 
 const EX_FILE = mkFile(EX_UID, "notes");
 const CHAP_FILE = mkFile(CHAP_UID, "notes");
-const CLASS_FILE = mkFile(CLASS_UID, "tbank-nessy");
+const CLASS_FILE = mkFile(CLASS_UID, "ecorp-corpbot");
 const LESSON_FILE = mkFile(LESSON_UID, "notes");
 
 const FM_BY_PATH: Record<string, IFrontmatter> = {
@@ -51,12 +51,12 @@ const FM_BY_PATH: Record<string, IFrontmatter> = {
     exo__Instance_class: ["[[ems__Task]]"],
     "device-work-macbook__Exercise_chapter": `[[${CHAP_UID}]]`,
     devicework__Exercise_chapter: `[[${CHAP_UID}]]`,
-    "tbank-nessy__LessonLearned_text": "урок",
-    tbanknessy__LessonLearned_text: "урок",
+    "ecorp-corpbot__LessonLearned_text": "урок",
+    ecorpcorpbot__LessonLearned_text: "урок",
   },
   [CLASS_FILE.path]: {
     exo__Asset_uid: CLASS_UID,
-    exo__Asset_label: "tbank-nessy__LessonLearned",
+    exo__Asset_label: "ecorp-corpbot__LessonLearned",
     exo__Instance_class: ["[[exo__Class]]"],
   },
   [LESSON_FILE.path]: {
@@ -120,8 +120,8 @@ describe("NoteToRDFConverter — hyphenated namespace prefixes (issue #4350)", (
   it("[C2] a datatype property in a hyphenated namespace emits its literal", async () => {
     const triples = await converter.convertNote(EX_FILE);
 
-    expect(objectsOf(triples, `${ONT}tbanknessy#LessonLearned_text`)).toEqual(["урок"]);
-    expect(objectsOf(triples, `${ONT}tbank-nessy#LessonLearned_text`)).toEqual(["урок"]);
+    expect(objectsOf(triples, `${ONT}ecorpcorpbot#LessonLearned_text`)).toEqual(["урок"]);
+    expect(objectsOf(triples, `${ONT}ecorp-corpbot#LessonLearned_text`)).toEqual(["урок"]);
   });
 
   it("[C3] a [[uid]] reference to a hyphen-labelled class resolves to its symbolic class IRI, like any other namespace", async () => {
@@ -132,7 +132,7 @@ describe("NoteToRDFConverter — hyphenated namespace prefixes (issue #4350)", (
     expect(classes).toContain(`${ONT}ems#Task`);
     // Pre-fix this was the class FILE IRI (`obsidian://…/c0bb287d….md`): the
     // label did not parse, so the dual-IRI bridge never applied to it.
-    expect(classes).toContain(`${ONT}tbank-nessy#LessonLearned`);
+    expect(classes).toContain(`${ONT}ecorp-corpbot#LessonLearned`);
     expect(classes).not.toContain(converter.notePathToIRI(CLASS_FILE.path).value);
   });
 
@@ -163,12 +163,12 @@ describe("NoteToRDFConverter — hyphenated namespace prefixes (issue #4350)", (
     });
 
     // canary — the unhyphenated shape has always been rejected
-    expect(converter.validateExocortexAsset(fm("tbanknessy__Lesson Learned"))?.code).toBe(
+    expect(converter.validateExocortexAsset(fm("ecorpcorpbot__Lesson Learned"))?.code).toBe(
       "INVALID_INSTANCE_CLASS_IRI",
     );
     // `expandClassValue` refuses the IRI either way; the validator must agree,
     // or the asset loads while its class triple silently disappears.
-    expect(converter.validateExocortexAsset(fm("tbank-nessy__Lesson Learned"))?.code).toBe(
+    expect(converter.validateExocortexAsset(fm("ecorp-corpbot__Lesson Learned"))?.code).toBe(
       "INVALID_INSTANCE_CLASS_IRI",
     );
   });
