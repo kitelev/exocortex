@@ -8,7 +8,7 @@ import { rewriteContent } from "../../../src/utils/wikilinkRewriter.js";
  *
  * Pre-Phase-3 behaviour collapsed every shape to bare `[[NewBase]]` — the
  * regex captured the anchor in a non-capturing group and discarded it. This
- * destroyed deep links inside long notes (e.g. `[[BAD-2026-W21#Понедельник]]`
+ * destroyed deep links inside long notes (e.g. `[[PLAN-2026-W21#Понедельник]]`
  * lost its `Понедельник` section pointer on UUID-canon rename). Phase 3c
  * fixes that by capturing the anchor and re-emitting it under the new target.
  */

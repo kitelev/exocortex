@@ -113,7 +113,7 @@ describe(`hostFunctions.isEpisodeOngoing — INSTANT bounds [req 0fc2c853]`, () 
   });
 
   it(`[E5] ${REQ} an OPEN interval (startTimestamp, no endTimestamp) is ongoing — the shape of the one live carrier`, () => {
-    // `818179d5` ("Заклинило шею") is exactly this shape: a startTimestamp and no end. Same
+    // `818179d5` ("Событие А") is exactly this shape: a startTimestamp and no end. Same
     // "you forgot to close this" reading the open DAY period carries.
     expect(
       isEpisodeOngoing(episode({ life__Episode_startTimestamp: "2026-08-10T01:00:00" })),

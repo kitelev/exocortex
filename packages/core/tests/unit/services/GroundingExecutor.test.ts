@@ -1702,7 +1702,7 @@ describe("GroundingExecutor", () => {
           type: GroundingType.CREATE_INSTANCE,
           targetClass: "kitelev__Record",
           targetFolder: "03 Knowledge/kitelev",
-          labelTemplate: "Осознал, что делаю шелуху $nowCompact",
+          labelTemplate: "Наблюдение А $nowCompact",
         });
 
         const result = await executor.execute(grounding, TARGET_IRI, FILE_PATH);
@@ -1710,7 +1710,7 @@ describe("GroundingExecutor", () => {
         expect(result.success).toBe(true);
         const [, content] = writer.createFile.mock.calls[0];
         expect(content).toMatch(
-          /exo__Asset_label: Осознал, что делаю шелуху \d{4}-\d{2}-\d{2}-\d{2}-\d{2}/,
+          /exo__Asset_label: Наблюдение А \d{4}-\d{2}-\d{2}-\d{2}-\d{2}/,
         );
       });
 
@@ -1724,7 +1724,7 @@ describe("GroundingExecutor", () => {
           [
             "---",
             'exo__Asset_uid: "deaa0051-0236-4cae-b2a5-2b156c3c127a"',
-            'exo__Asset_label: "Осознал, что делаю шелуху"',
+            'exo__Asset_label: "Наблюдение А"',
             "---",
             "Body",
           ].join("\n"),
@@ -1743,7 +1743,7 @@ describe("GroundingExecutor", () => {
         expect(result.success).toBe(true);
         const [, content] = writer.createFile.mock.calls[0];
         expect(content).toMatch(
-          /exo__Asset_label: Осознал, что делаю шелуху \d{4}-\d{2}-\d{2}-\d{2}-\d{2}/,
+          /exo__Asset_label: Наблюдение А \d{4}-\d{2}-\d{2}-\d{2}-\d{2}/,
         );
         expect(content).not.toMatch(/exo__Asset_label:\s*$/m);
       });
@@ -1771,14 +1771,14 @@ describe("GroundingExecutor", () => {
 
       it("substitutes $target.exo__Asset_label by reading target frontmatter (production shape)", async () => {
         // Production shape: user clicks the prototype-instance whose file
-        // contains `exo__Asset_label: «Осознал, что делаю шелуху»`. The
+        // contains `exo__Asset_label: «Наблюдение А»`. The
         // executor reads target frontmatter (triggered by `$target.` in
         // labelTemplate) and substitutes the value.
         reader.readFile.mockResolvedValue(
           [
             "---",
             'exo__Asset_uid: "deaa0051-0236-4cae-b2a5-2b156c3c127a"',
-            'exo__Asset_label: "Осознал, что делаю шелуху"',
+            'exo__Asset_label: "Наблюдение А"',
             "---",
             "Body",
           ].join("\n"),
@@ -1796,7 +1796,7 @@ describe("GroundingExecutor", () => {
         expect(result.success).toBe(true);
         const [, content] = writer.createFile.mock.calls[0];
         expect(content).toMatch(
-          /exo__Asset_label: Осознал, что делаю шелуху \d{4}-\d{2}-\d{2}-\d{2}-\d{2}/,
+          /exo__Asset_label: Наблюдение А \d{4}-\d{2}-\d{2}-\d{2}-\d{2}/,
         );
       });
 

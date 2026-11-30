@@ -83,8 +83,8 @@ const NESTED_MAP_FM =
 
 /** Aliases with a comment BETWEEN items. */
 const COMMENT_IN_LIST_FM =
-  `---\nexo__Asset_uid: u1\naliases:\n  - "Протокол GAPS"\n  # Английские\n` +
-  `  - "GAPS Diet"\n  # Эпонимные\n  - "Диета Кэмпбелл-МакБрайд"\n---\nBody\n`;
+  `---\nexo__Asset_uid: u1\naliases:\n  - "Протокол Альфа"\n  # Английские\n` +
+  `  - "Alpha Method"\n  # Эпонимные\n  - "Метод Иванова-Петрова"\n---\nBody\n`;
 
 /**
  * Aliases whose FIRST line after the key is a comment — the shape every one of
@@ -95,9 +95,9 @@ const COMMENT_IN_LIST_FM =
  * that only breaks this one hide behind the other.
  */
 const COMMENT_FIRST_FM =
-  `---\nexo__Asset_uid: u1\nexo__Asset_label: "Диета GAPS"\naliases:\n` +
-  `  # Русские\n  - "Диета GAPS"\n  - "GAPS-диета"\n  # Английские\n` +
-  `  - "GAPS Diet"\n---\nBody\n`;
+  `---\nexo__Asset_uid: u1\nexo__Asset_label: "Метод Альфа"\naliases:\n` +
+  `  # Русские\n  - "Метод Альфа"\n  - "Альфа-метод"\n  # Английские\n` +
+  `  - "Alpha Method"\n---\nBody\n`;
 
 function createMockWriter() {
   return {
@@ -197,9 +197,9 @@ describe("FrontmatterService.parseObject — list continuation (issue #4314)", (
 
   it("[P6] a comment between items neither ends the array nor pollutes a value", () => {
     expect(fm.parseObject(COMMENT_IN_LIST_FM)?.aliases).toEqual([
-      '"Протокол GAPS"',
-      '"GAPS Diet"',
-      '"Диета Кэмпбелл-МакБрайд"',
+      '"Протокол Альфа"',
+      '"Alpha Method"',
+      '"Метод Иванова-Петрова"',
     ]);
   });
 
@@ -208,9 +208,9 @@ describe("FrontmatterService.parseObject — list continuation (issue #4314)", (
     // still empty at the comment, so the terminator hit before any item, and
     // property_append then rewrote the property from scratch.
     expect(fm.parseObject(COMMENT_FIRST_FM)?.aliases).toEqual([
-      '"Диета GAPS"',
-      '"GAPS-диета"',
-      '"GAPS Diet"',
+      '"Метод Альфа"',
+      '"Альфа-метод"',
+      '"Alpha Method"',
     ]);
   });
 
@@ -377,16 +377,16 @@ describe("FrontmatterService.parseObject — list continuation (issue #4314)", (
       makeGrounding({
         type: GroundingType.PROPERTY_APPEND,
         targetProperty: "aliases",
-        appendExpression: '"GAPS Diet"',
+        appendExpression: '"Alpha Method"',
       }),
       TARGET_IRI,
       FILE_PATH,
     );
     expect(result.success).toBe(true);
     expect(writtenYaml(writer).aliases).toEqual([
-      "Протокол GAPS",
-      "GAPS Diet",
-      "Диета Кэмпбелл-МакБрайд",
+      "Протокол Альфа",
+      "Alpha Method",
+      "Метод Иванова-Петрова",
     ]);
   });
 
@@ -404,11 +404,11 @@ describe("FrontmatterService.parseObject — list continuation (issue #4314)", (
       FILE_PATH,
     );
     expect(result.success).toBe(true);
-    // "Диета GAPS" is the label AND already the first alias → dedup keeps three.
+    // "Метод Альфа" is the label AND already the first alias → dedup keeps three.
     expect(writtenYaml(writer).aliases).toEqual([
-      "Диета GAPS",
-      "GAPS-диета",
-      "GAPS Diet",
+      "Метод Альфа",
+      "Альфа-метод",
+      "Alpha Method",
     ]);
   });
 

@@ -123,7 +123,7 @@ describe("NoteToRDFConverter — Issue #2959 regression", () => {
       const taskFrontmatter: IFrontmatter = {
         exo__Instance_class: ["[[ems__Task]]"],
         ems__Effort_status: "[[ems__EffortStatusDone]]",
-        exo__Asset_label: "Заполнить таблетницу на 2026-W18",
+        exo__Asset_label: "Еженедельная задача на 2026-W18",
       };
 
       mockVault.getFrontmatter.mockImplementation((f: IFile) => {

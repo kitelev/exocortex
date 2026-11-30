@@ -436,17 +436,17 @@ describe("PrintNameRuleService — 📍 ongoing life__Episode via INSTANT bounds
   });
 
   it("[C4] @req:0fc2c853-b292-45e7-aa85-cf9091bd3032 the live OPEN shape — a Date-valued startTimestamp with no end keeps its 📍", () => {
-    // `818179d5` ("Заклинило шею") is this shape, and an unquoted YAML timestamp reaches the
+    // `818179d5` ("Событие А") is this shape, and an unquoted YAML timestamp reaches the
     // plugin as a Date (measured 2026-10-03, js-yaml 5.4.2 / YAML11_SCHEMA).
     const { resolver } = episodeVault();
     const rendered = resolver.resolve({
       metadata: instantEpisodeMeta({
         startTs: new Date("2026-08-04T00:00:00Z"),
-        label: "Заклинило шею",
+        label: "Событие А",
       }),
       basename: "instant-open",
     });
-    expect(rendered).toBe("📍 Заклинило шею · 04.08.2026 00:00");
+    expect(rendered).toBe("📍 Событие А · 04.08.2026 00:00");
   });
 
   it("[C5] @req:0fc2c853-b292-45e7-aa85-cf9091bd3032 a DAY-bounded episode in the SAME vault is untouched — negative control for the instant branch", () => {
