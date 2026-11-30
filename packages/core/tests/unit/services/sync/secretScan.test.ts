@@ -34,7 +34,7 @@ describe("scanForSecrets", () => {
 
   it("passes clean payloads and short token-like strings", () => {
     const files = new Map([
-      ["a.md", "ghp_tooShort and github_pat_short_short are not tokens"],
+      ["a.md", "ghp_short and github_pat_short_short are not tokens"],
     ]);
     expect(scanForSecrets(files)).toEqual([]);
   });

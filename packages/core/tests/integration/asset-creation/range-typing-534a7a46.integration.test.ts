@@ -152,7 +152,7 @@ const TARGET_PATH = "01 Inbox/target.md";
 // the production input for the ARRAY emission point (K18/K19); no other axis
 // in this file reads this key.
 const TARGET_MULTI_KEY = "flow__Stage_chatIds";
-const TARGET_MULTI_VALUES = ["-1003912427125", "-1002000000001"];
+const TARGET_MULTI_VALUES = ["-1001234567890", "-1000000000001"];
 const TARGET_CONTENT = [
   "---",
   "exo__Asset_uid: 11111111-2222-3333-4444-555555555555",
@@ -219,12 +219,12 @@ describe("create_instance / property_set type a scalar by the declared range (ti
     const content = await createdContent(
       fs,
       exec,
-      createGrounding("flow__Stage_chatId", "-1003912427125"),
+      createGrounding("flow__Stage_chatId", "-1001234567890"),
     );
     // Before this ticket the leading `-` (a YAML indicator) forced quoting, so
     // the converter tagged it xsd:string under an xsd:integer range.
     expect(lineOf(content, "flow__Stage_chatId")).toBe(
-      "flow__Stage_chatId: -1003912427125",
+      "flow__Stage_chatId: -1001234567890",
     );
   });
 
@@ -249,7 +249,7 @@ describe("create_instance / property_set type a scalar by the declared range (ti
     const withPortContent = await createdContent(
       fs,
       withPort,
-      createGrounding("flow__Stage_untyped", "-1003912427125"),
+      createGrounding("flow__Stage_untyped", "-1001234567890"),
     );
 
     const fs2 = new InMemoryFileSystem();
@@ -257,7 +257,7 @@ describe("create_instance / property_set type a scalar by the declared range (ti
     const withoutPortContent = await createdContent(
       fs2,
       executorWith(fs2),
-      createGrounding("flow__Stage_untyped", "-1003912427125"),
+      createGrounding("flow__Stage_untyped", "-1001234567890"),
     );
 
     // The two runs differ only in the uid the executor mints, so compare the
@@ -268,7 +268,7 @@ describe("create_instance / property_set type a scalar by the declared range (ti
     // And pin the pre-ticket shape literally, so the equality above cannot be
     // satisfied by BOTH sides regressing together.
     expect(lineOf(withPortContent, "flow__Stage_untyped")).toBe(
-      'flow__Stage_untyped: "-1003912427125"',
+      'flow__Stage_untyped: "-1001234567890"',
     );
   });
 
@@ -276,10 +276,10 @@ describe("create_instance / property_set type a scalar by the declared range (ti
     const content = await createdContent(
       fs,
       executorWith(fs),
-      createGrounding("flow__Stage_chatId", "-1003912427125"),
+      createGrounding("flow__Stage_chatId", "-1001234567890"),
     );
     expect(lineOf(content, "flow__Stage_chatId")).toBe(
-      'flow__Stage_chatId: "-1003912427125"',
+      'flow__Stage_chatId: "-1001234567890"',
     );
   });
 
@@ -310,8 +310,8 @@ describe("create_instance / property_set type a scalar by the declared range (ti
     // xsd:integer range keeps it BARE.
     expect(blockOf(content, TARGET_MULTI_KEY)).toEqual([
       `${TARGET_MULTI_KEY}:`,
-      "  - -1003912427125",
-      "  - -1002000000001",
+      "  - -1001234567890",
+      "  - -1000000000001",
     ]);
   });
 
@@ -323,8 +323,8 @@ describe("create_instance / property_set type a scalar by the declared range (ti
     );
     expect(blockOf(content, TARGET_MULTI_KEY)).toEqual([
       `${TARGET_MULTI_KEY}:`,
-      '  - "-1003912427125"',
-      '  - "-1002000000001"',
+      '  - "-1001234567890"',
+      '  - "-1000000000001"',
     ]);
   });
 
@@ -341,7 +341,7 @@ describe("create_instance / property_set type a scalar by the declared range (ti
     expect(result.success).toBe(true);
     // ⛔ The xsd:STRING case is the only one that DISCRIMINATES on this path, and
     // the reason is worth keeping: property_set writes an untyped value VERBATIM,
-    // so a canonical integer under xsd:integer produces `-1003912427125` either
+    // so a canonical integer under xsd:integer produces `-1001234567890` either
     // way — typed or not. An axis written on that value is green because
     // `substitutedValue` already happens to be bare, not because the range was
     // read (self-satisfying-metric-weak-verifier). It was written that way first

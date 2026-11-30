@@ -346,7 +346,7 @@ export class PrintNameRuleService {
     // walk did. It read fail-closed only BY ACCIDENT of a downstream guard (`extractClassKeys`
     // rejects a non-string), not by decision here, and the two branches disagreed about the same
     // input. ⛤ This is also the branch that carries most of the traffic: 14 of the 16 `matchPath`
-    // values in vault-my are single-component (tbank 8 of 9, exodev 14 of 16). The remaining 2 ARE
+    // values in vault-my are single-component (ecorp 8 of 9, exodev 14 of 16). The remaining 2 ARE
     // dot-paths (`exo__Asset_prototype.exo__Instance_class`), so #4058's walk has live users too —
     // do not read this branch's majority as a reason to weaken that one.
     //

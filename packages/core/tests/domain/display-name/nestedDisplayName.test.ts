@@ -69,7 +69,7 @@ function baseVault(): FM[] {
     },
     {
       exo__Asset_uid: REVIEW_CLASS,
-      exo__Asset_label: "tbank__Review",
+      exo__Asset_label: "ecorp__Review",
       exo__Instance_class: "[[exo__Class]]",
     },
     {
@@ -79,7 +79,7 @@ function baseVault(): FM[] {
     },
     {
       exo__Asset_uid: PROP_QUARTER,
-      exo__Asset_label: "tbank__Review_quarter",
+      exo__Asset_label: "ecorp__Record_period",
       exo__Instance_class: "[[exo__ObjectProperty]]",
     },
 
@@ -114,9 +114,9 @@ function baseVault(): FM[] {
 
     {
       exo__Asset_uid: REVIEW_SPEC,
-      exo__Asset_label: "spec: tbank__Review",
+      exo__Asset_label: "spec: ecorp__Review",
       exo__Instance_class: "[[exo__DisplayNameSpec]]",
-      exo__DisplayNameSpec_appliesToClass: `[[${REVIEW_CLASS}|tbank__Review]]`,
+      exo__DisplayNameSpec_appliesToClass: `[[${REVIEW_CLASS}|ecorp__Review]]`,
       exo__DisplayNameSpec_priority: 100,
       exo__DisplayNameSpec_separator: " ",
     },
@@ -140,9 +140,9 @@ function baseVault(): FM[] {
 function review(quarterRef: string): FM {
   return {
     exo__Asset_uid: REVIEW,
-    exo__Asset_label: "ОС a.a.aleksin",
-    exo__Instance_class: `[[${REVIEW_CLASS}|tbank__Review]]`,
-    tbank__Review_quarter: quarterRef,
+    exo__Asset_label: "ОС colleague.b",
+    exo__Instance_class: `[[${REVIEW_CLASS}|ecorp__Review]]`,
+    ecorp__Record_period: quarterRef,
   };
 }
 

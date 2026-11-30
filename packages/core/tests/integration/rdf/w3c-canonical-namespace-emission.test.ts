@@ -14,7 +14,7 @@
  *
  * The stakes: `RDFVocabularyMapper` ALREADY emits `exo__Class_superClass` as the
  * canonical `rdfs:subClassOf` predicate — measured 2026-08-16 at **319 uses in
- * vault-my** (and 293 / 378 in vault-tbank / vault-exodev respectively, so the
+ * vault-my** (and 293 / 378 in vault-ecorp / vault-exodev respectively, so the
  * phenomenon is not vault-my-specific). Before this change the ASSET DEFINING
  * that term emitted `https://exocortex.my/ontology/rdfs#subClassOf` — definition
  * and usage sat under two IRIs that never joined. The `subClassOf` case below

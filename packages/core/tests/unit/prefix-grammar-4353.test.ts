@@ -141,21 +141,21 @@ describe("prefix grammar #4353 — core", () => {
     it("[A6] queries a hyphenated enum class by its term IRI and its _rank property", async () => {
       const rows = [
         new Map<string, unknown>([
-          ["instance", `${BASE}tbank-nessy#LessonLearnedOpen`],
+          ["instance", `${BASE}ecorp-corpbot#LessonLearnedOpen`],
           ["label", "Open"],
         ]),
       ];
-      const store = storeAnsweringFor(`${BASE}tbank-nessy#LessonLearned`, rows);
+      const store = storeAnsweringFor(`${BASE}ecorp-corpbot#LessonLearned`, rows);
 
       const values = await new EnumValueResolver(store).resolve(
-        "tbank-nessy__LessonLearned",
+        "ecorp-corpbot__LessonLearned",
       );
 
       expect(values).toEqual([
-        { value: "[[tbank-nessy__LessonLearnedOpen]]", label: "Open" },
+        { value: "[[ecorp-corpbot__LessonLearnedOpen]]", label: "Open" },
       ]);
       const query = String(store.query.mock.calls[0][0]);
-      expect(query).toContain(`<${BASE}tbank-nessy#LessonLearned_rank>`);
+      expect(query).toContain(`<${BASE}ecorp-corpbot#LessonLearned_rank>`);
     });
 
     it("[A7] offers a hyphenated enum INSTANCE as a resolvable wikilink", async () => {
@@ -182,8 +182,8 @@ describe("prefix grammar #4353 — core", () => {
       expect(propertyNameToUri("aiKnow__Memory_title")).toBe(
         "aiKnow:Memory_title",
       );
-      expect(propertyNameToUri("tbank-nessy__LessonLearned_note")).toBe(
-        "tbank-nessy:LessonLearned_note",
+      expect(propertyNameToUri("ecorp-corpbot__LessonLearned_note")).toBe(
+        "ecorp-corpbot:LessonLearned_note",
       );
       expect(propertyNameToUri("exo003__Alias_alias")).toBe(
         "exo003:Alias_alias",
@@ -201,7 +201,7 @@ describe("prefix grammar #4353 — core", () => {
       // (integration-test-revert-verify §A33, measured on this very axis).
       const cases: Array<[string, string]> = [
         ["aiKnow__Memory_title", "aiKnow:Memory_title"],
-        ["tbank-nessy__LessonLearned_note", "tbank-nessy:LessonLearned_note"],
+        ["ecorp-corpbot__LessonLearned_note", "ecorp-corpbot:LessonLearned_note"],
         ["exo003__Alias_alias", "exo003:Alias_alias"],
       ];
       for (const [name, compact] of cases) {
@@ -224,7 +224,7 @@ describe("prefix grammar #4353 — core", () => {
 
     it("[A10] extractPropertyLabel strips a camelCase/hyphenated/digit prefix", () => {
       expect(extractPropertyLabel("aiKnow__Memory_title")).toBe("Title");
-      expect(extractPropertyLabel("tbank-nessy__LessonLearned_rootCause")).toBe(
+      expect(extractPropertyLabel("ecorp-corpbot__LessonLearned_rootCause")).toBe(
         "Root Cause",
       );
       expect(extractPropertyLabel("exo003__Alias_alias")).toBe("Alias");

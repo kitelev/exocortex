@@ -331,7 +331,7 @@ describe("CommandExecutionFlow", () => {
     it("is no-op when grounding type is not create_instance", async () => {
       const store = await makeStoreWithAssetLabel(
         TARGET_IRI,
-        "Morning Wim Hof",
+        "Morning breathing practice",
       );
       const { flow } = makeFlow({ tripleStore: store });
       const grounding: GroundingDefinition = {
@@ -352,7 +352,7 @@ describe("CommandExecutionFlow", () => {
     it("is no-op when targetIRI is null (global Palette surface without active file)", async () => {
       const store = await makeStoreWithAssetLabel(
         TARGET_IRI,
-        "Morning Wim Hof",
+        "Morning breathing practice",
       );
       const { flow } = makeFlow({ tripleStore: store });
       const grounding: GroundingDefinition = {
@@ -407,7 +407,7 @@ describe("CommandExecutionFlow", () => {
     it("does not overwrite an existing non-empty defaultValue (user-explicit wins)", async () => {
       const store = await makeStoreWithAssetLabel(
         TARGET_IRI,
-        "Morning Wim Hof",
+        "Morning breathing practice",
       );
       const { flow } = makeFlow({ tripleStore: store });
       const grounding: GroundingDefinition = {
@@ -439,7 +439,7 @@ describe("CommandExecutionFlow", () => {
     it("leaves non-label fields untouched even when prefill is active", async () => {
       const store = await makeStoreWithAssetLabel(
         TARGET_IRI,
-        "Morning Wim Hof",
+        "Morning breathing practice",
       );
       const { flow } = makeFlow({ tripleStore: store });
       const grounding: GroundingDefinition = {
@@ -462,7 +462,7 @@ describe("CommandExecutionFlow", () => {
         {
           name: "label",
           type: "text",
-          defaultValue: "Morning Wim Hof 2026-05-17",
+          defaultValue: "Morning breathing practice 2026-05-17",
         },
         { name: "note", type: "multiline" },
       ]);

@@ -189,8 +189,8 @@ describe("CommandDefinition", () => {
 
     it("should represent binding with targetPrototype and display options", () => {
       const binding = {
-        id: "bind-remove-start-pokurit",
-        label: "Remove start for Pokurit",
+        id: "bind-remove-start-walk",
+        label: "Remove start for Walk",
         commandRef: "cmd-remove-start",
         targetPrototype: "a717a21b-a960-4795-9caa-04aeaba730ee",
         position: "inline",

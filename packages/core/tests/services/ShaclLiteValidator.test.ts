@@ -1499,7 +1499,7 @@ describe('validate — sh:datatype lexical conformance of converter-tagged liter
 // so the lexical table above is consulted for the xsd:integer tag too. Without that
 // every whole number under a non-integer numeric range (gYear, decimal, long, …)
 // would become a strict-tag violation (live delta on aaadac12: +17/+15/+15
-// [vault-exodev / vault-my / vault-tbank], all pmi__Model_originYear + b5a670e8).
+// [vault-exodev / vault-my / vault-ecorp], all pmi__Model_originYear + b5a670e8).
 describe('validate — sh:datatype lexical conformance of the xsd:integer converter tag (@req:d553b1a4-c312-4819-964d-fe6dae0a50e1)', () => {
   const PMI = 'https://exocortex.my/ontology/pmi#';
   const REQ = '@req:d553b1a4-c312-4819-964d-fe6dae0a50e1';

@@ -96,11 +96,11 @@ describe("CommandResolver.findBindings — ad-hoc namespace IRI → label round-
       uid: "binding-kitelev-adhoc",
       commandRef: "cmd-adhoc",
       targetClassIri:
-        "https://exocortex.my/ontology/kitelev#SelfObservationPrototype",
+        "https://exocortex.my/ontology/kitelev#ObservationPrototype",
     });
 
     const bindings = await resolver.findBindings(
-      "kitelev__SelfObservationPrototype",
+      "kitelev__ObservationPrototype",
     );
 
     expect(bindings).toHaveLength(1);

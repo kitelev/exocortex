@@ -152,7 +152,7 @@ export class PropertyCleanupService {
     // An earlier revision of this comment (and of commit 45d32a2c) said "169",
     // counting every `$`+digit bucket; that predicate was WIDER than "corrupts"
     // and inflated the figure 2.1×. The corrected sweep is deduped by
-    // assetspace-relative path: 16 (vault-my) + 16 (vault-tbank) + 79
+    // assetspace-relative path: 16 (vault-my) + 16 (vault-ecorp) + 79
     // (vault-exodev), the first 16 being the same shared assetspace mounted
     // twice ⇒ 79 distinct. Hits by form: `$$` 147 · `$1` 44 · `` $` `` 8 ·
     // `$&` 6 · `$'` 4.

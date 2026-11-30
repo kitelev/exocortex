@@ -115,7 +115,7 @@ describe(`NoteToRDFConverter ↔ RDFSerializer number-tag parity (d5ad5217) ${RE
   it.each([
     [0, "integer"],
     [-7, "integer"],
-    [166774905, "integer"],
+    [987654321, "integer"],
     [1e3, "integer"],
     [0.5, "decimal"],
     [-0.25, "decimal"],

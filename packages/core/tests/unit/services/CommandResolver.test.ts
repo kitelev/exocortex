@@ -385,7 +385,7 @@ describe("CommandResolver", () => {
       await store.addAll([
         new Triple(groundingSubject, Namespace.RDF.term("type"), Namespace.EXOCMD.term("Grounding")),
         new Triple(groundingSubject, Namespace.EXO.term("Asset_uid"), new Literal("gnd-prefill")),
-        new Triple(groundingSubject, Namespace.EXO.term("Asset_label"), new Literal("Create Wim Hof session")),
+        new Triple(groundingSubject, Namespace.EXO.term("Asset_label"), new Literal("Create breathing practice session")),
         new Triple(groundingSubject, Namespace.EXOCMD.term("Grounding_type"), new Literal("[[4367e2d6-6c92-450a-becb-abce1fb07682]]")),
         new Triple(
           groundingSubject,
@@ -395,7 +395,7 @@ describe("CommandResolver", () => {
       ]);
       await addCommandAsset(store, {
         uid: "cmd-prefill",
-        label: "Create Wim Hof Session",
+        label: "Create Breathing Practice Session",
         groundingRef: "gnd-prefill",
       });
 

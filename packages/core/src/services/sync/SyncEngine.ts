@@ -2199,7 +2199,7 @@ export class SyncEngine {
       // ── Cross-path consolidation (#3729) ────────────────────────────────
       // A resolved conflict whose asset's remote copy lives at a DIFFERENT
       // path than the conflict path (a co-located rename of the SAME asset:
-      // local `tbank-efforts/X.md` ↔ remote `og/X.md`). The conflict path is
+      // local `ecorp-efforts/X.md` ↔ remote `groupx/X.md`). The conflict path is
       // ABSENT on the remote, yet some SIBLING remote path still holds EXACTLY
       // the blob the resolution was based on (`baseRemoteSha`) — that sibling
       // IS the stale remote copy. Without this, the per-path TOCTOU below reads
@@ -3965,7 +3965,7 @@ export class SyncEngine {
       // (no recorded mount base, no submodule HEAD to backfill — REST/tarball
       // private mounts, mobile). Historically this DEAD-ENDED at `full-conflict`
       // and froze the WHOLE repo, pushing/pulling nothing and establishing no
-      // watermark (the empirical exoas-tbank work-MacBook deadlock, WBS
+      // watermark (the empirical exoas-ecorp work-MacBook deadlock, WBS
       // bde445cd). With the A2 merge/quarantine layer available, reconcile
       // ZERO-LOSS against the byte-identical subset instead: the normal cycle
       // PULLS remote-only files, PUSHES local-only files, and routes overlapping

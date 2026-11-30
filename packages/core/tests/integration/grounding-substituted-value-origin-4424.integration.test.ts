@@ -324,7 +324,7 @@ describe("req 992f0a75 — property_set: substituted value serialised, authored 
       substitutionGrounding("flow__Stage_chatId", "$input.chatId"),
       TARGET_IRI,
       FILE_PATH,
-      { chatId: "-1003912427125" },
+      { chatId: "-1001234567890" },
     );
 
     expect(result.success).toBe(true);
@@ -334,10 +334,10 @@ describe("req 992f0a75 — property_set: substituted value serialised, authored 
     // ticket 534a7a46 removed — so the typing conjunct of the gate is what
     // this axis pins.
     expect(lineOf(fs.getContent(), "flow__Stage_chatId")).toBe(
-      "flow__Stage_chatId: -1003912427125",
+      "flow__Stage_chatId: -1001234567890",
     );
     expect(parseFrontmatterAsReader(fs.getContent()).flow__Stage_chatId).toBe(
-      -1003912427125,
+      -1001234567890,
     );
   });
 

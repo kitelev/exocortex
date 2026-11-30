@@ -27,7 +27,7 @@ import { findUidByAssetLabel } from "../../../src/utilities/assetLabelLookup";
  *   - a subclass two hops below Task never reached the Task workflow (req 915b20b2),
  *   - a short-name `Grounding_targetClass` never got its UID (#3212).
  * #4352 widened which labels parse (hyphenated prefixes) and so spread the gap
- * to classes like `tbank-public__ProteusReport`, where it had worked by accident.
+ * to classes like `ecorp-public__SystemAReport`, where it had worked by accident.
  *
  * Every axis below builds its store with `NoteToRDFConverter.convertNote`, so a
  * label is whatever the converter makes of it — nothing is seeded by hand.
@@ -42,8 +42,8 @@ const EFFORT = U(3); // ems__Effort ⊑ exo__Asset
 const TASK = U(4); // ems__Task ⊑ ems__Effort
 const MEETING = U(5); // ems__Meeting ⊑ ems__Task
 const WEBPAGE = U(6); // lit__WebPage ⊑ exo__Asset
-const PROTEUS = U(7); // tbank-public__ProteusReport ⊑ lit__WebPage
-const ATLAS = U(8); // tbank-public__AtlasReport ⊑ tbank-public__ProteusReport
+const SYSTEMA = U(7); // ecorp-public__SystemAReport ⊑ lit__WebPage
+const SYSTEMB = U(8); // ecorp-public__SystemBReport ⊑ ecorp-public__SystemAReport
 const HUMAN = U(9); // "Мой класс задач" (a Literal label) ⊑ ems__Task
 const WCT = U(10); // ems__WaitingCheckTask ⊑ ems__Task
 const WCT2 = U(11); // ems__WaitingCheckTask2 ⊑ ems__WaitingCheckTask
@@ -89,8 +89,8 @@ const FM: Record<string, IFrontmatter> = {
   [TASK]: cls(TASK, "ems__Task", EFFORT),
   [MEETING]: cls(MEETING, "ems__Meeting", TASK),
   [WEBPAGE]: cls(WEBPAGE, "lit__WebPage", EXO_ASSET),
-  [PROTEUS]: cls(PROTEUS, "tbank-public__ProteusReport", WEBPAGE),
-  [ATLAS]: cls(ATLAS, "tbank-public__AtlasReport", PROTEUS),
+  [SYSTEMA]: cls(SYSTEMA, "ecorp-public__SystemAReport", WEBPAGE),
+  [SYSTEMB]: cls(SYSTEMB, "ecorp-public__SystemBReport", SYSTEMA),
   [HUMAN]: cls(HUMAN, "Мой класс задач", TASK),
   [WCT]: cls(WCT, "ems__WaitingCheckTask", TASK),
   [WCT2]: cls(WCT2, "ems__WaitingCheckTask2", WCT),
@@ -190,15 +190,15 @@ describe("symbolic label lookup over a converter-built store (issue #4354)", () 
         .filter((t) => t.predicate.value.endsWith("exo#Asset_label"))
         .map((t) => t.object.constructor.name);
     expect(await label(TASK)).toEqual(["IRI"]);
-    expect(await label(PROTEUS)).toEqual(["IRI"]);
+    expect(await label(SYSTEMA)).toEqual(["IRI"]);
     expect(await label(HUMAN)).toEqual(["Literal"]);
   });
 
   it("[L1] findUidByAssetLabel finds a class by its prefix__Local label (term-IRI form)", async () => {
     expect(await findUidByAssetLabel(store, "ems__Task")).toBe(TASK);
     expect(
-      await findUidByAssetLabel(store, "tbank-public__ProteusReport"),
-    ).toBe(PROTEUS);
+      await findUidByAssetLabel(store, "ecorp-public__SystemAReport"),
+    ).toBe(SYSTEMA);
   });
 
   it("[L2] findUidByAssetLabel still finds a human label (Literal form) and returns null for an unknown one", async () => {
@@ -209,10 +209,10 @@ describe("symbolic label lookup over a converter-built store (issue #4354)", () 
 
   it("[A1] the ancestor walk climbs through hyphen-prefixed symbolic superclasses to the root", async () => {
     const d = depthsOf(
-      await new CommandResolver(store).getClassAncestorsWithDepth(ATLAS),
+      await new CommandResolver(store).getClassAncestorsWithDepth(SYSTEMB),
     );
-    expect(d["tbank-public__ProteusReport"]).toBe(1);
-    expect(d[PROTEUS]).toBe(1);
+    expect(d["ecorp-public__SystemAReport"]).toBe(1);
+    expect(d[SYSTEMA]).toBe(1);
     expect(d["lit__WebPage"]).toBe(2);
     expect(d[WEBPAGE]).toBe(2);
     expect(d["exo__Asset"]).toBe(3);
@@ -318,8 +318,8 @@ describe("symbolic label lookup over a converter-built store (issue #4354)", () 
   it("[R2] resolveLabelByUID folds a term-IRI label back to its key form (#4007)", async () => {
     const resolver = new CommandResolver(store);
     expect(await resolver.resolveLabelByUID(TASK)).toBe("ems__Task");
-    expect(await resolver.resolveLabelByUID(PROTEUS)).toBe(
-      "tbank-public__ProteusReport",
+    expect(await resolver.resolveLabelByUID(SYSTEMA)).toBe(
+      "ecorp-public__SystemAReport",
     );
   });
 

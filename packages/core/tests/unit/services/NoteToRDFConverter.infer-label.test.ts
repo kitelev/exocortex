@@ -233,9 +233,9 @@ describe("Issue #3101: Infer exo__Asset_label from filename", () => {
 
     it("should fall back to basename for plain (non-class-like) files when label missing", async () => {
       const file: IFile = {
-        path: "03 Knowledge/kitelev/Wim Hof (Person).md",
-        basename: "Wim Hof (Person)",
-        name: "Wim Hof (Person).md",
+        path: "03 Knowledge/kitelev/Jane Doe (Person).md",
+        basename: "Jane Doe (Person)",
+        name: "Jane Doe (Person).md",
         parent: null,
       };
 
@@ -257,7 +257,7 @@ describe("Issue #3101: Infer exo__Asset_label from filename", () => {
         (t) =>
           (t.predicate.value === rdfsLabelIRI || t.predicate.value === exoAssetLabelIRI) &&
           t.object instanceof Literal &&
-          (t.object as Literal).value === "Wim Hof (Person)",
+          (t.object as Literal).value === "Jane Doe (Person)",
       );
       expect(basenameLabel).toBeDefined();
     });

@@ -11,7 +11,7 @@
  * unresolvable loop (`exosync quarantine resolve` is a no-op; every sync
  * re-defers the same phantom). Empirically deterministic across sessions on
  * `vault-exodev`/`exoas-shared-private` asset `617d340c` (folder-anchor
- * `$shared-private-assets/to-tbank`), confirmed 2026-07-05 and 2026-07-12.
+ * `$shared-private-assets/to-ecorp`), confirmed 2026-07-05 and 2026-07-12.
  *
  * The `matchLocalVsRemote` copy-vs-rename guard skipped cross-path evidence only
  * for `kind === "change"` — leaving a cross-path `kind === "delete"` of a
@@ -42,10 +42,10 @@ function makeEngine(): SyncEngine {
 
 const UID = "617d340c-abc7-4cb3-824d-ef97b70e9943";
 // Live asset path (folder-anchor, carries the correct trailing `#` locally).
-const REAL = "shared-private-assets/to-tbank/617d340c.md";
+const REAL = "shared-private-assets/to-ecorp/617d340c.md";
 // Dead tmp/transient path from an old move — present ONLY in the stale
 // watermark base, absent on both the remote head and the local disk.
-const PHANTOM = "shared-private-assets/tmp-to-tbank/617d340c.md";
+const PHANTOM = "shared-private-assets/tmp-to-ecorp/617d340c.md";
 
 /** Invoke the private conflict-grouping method with real inputs. */
 function match(

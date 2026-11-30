@@ -169,7 +169,7 @@ export class Namespace {
   /**
    * The ONE definition of a namespace-prefix shape: a lowercase letter, then
    * alphanumerics, optionally continued by hyphen-separated alphanumeric runs
-   * (`ems`, `aiKnow`, `tbank-nessy`, `device-work-macbook`). A hyphen may sit
+   * (`ems`, `aiKnow`, `ecorp-corpbot`, `device-work-macbook`). A hyphen may sit
    * only BETWEEN runs — never first, last or doubled — which is exactly where
    * SPARQL's `PN_PREFIX` production allows it, so every prefix accepted here is
    * also a legal `PREFIX p: <…>` name and a legal IRI path segment.

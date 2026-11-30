@@ -2275,7 +2275,7 @@ describe("SyncEngine — #3475 phantom/empty commits (detected content already i
 
 // ZERO-LOSS no-base first-sync reconcile (REST/tarball private mounts, mobile).
 //
-// Empirical trigger (work-MacBook exoas-tbank, 2026-06-20 — WBS bde445cd): a
+// Empirical trigger (work-MacBook exoas-ecorp, 2026-06-20 — WBS bde445cd): a
 // PRIVATE AssetSpace mounted via REST/tarball (PAT) has NO git-submodule HEAD,
 // so the #3590 backfill (`localBaseShaProvider`) returns null, and no mount base
 // was recorded (`mountBaseStore` empty) — `tryMountBaseBootstrap` returns null.
@@ -2299,7 +2299,7 @@ describe("SyncEngine — zero-loss no-base first-sync reconcile (REST/mobile)", 
   ): MergeLayerPort => ({ resolve: async (i) => fn(i) });
 
   // The REST/tarball/mobile shape: no recorded mount base, no submodule-HEAD
-  // provider → `tryMountBaseBootstrap` returns null (the exoas-tbank case).
+  // provider → `tryMountBaseBootstrap` returns null (the exoas-ecorp case).
   const SHARED = "assets/shared.md";
   const OVERLAP = "assets/overlap.md";
   const REMOTE_ONLY = "assets/remote-only.md";
@@ -2307,7 +2307,7 @@ describe("SyncEngine — zero-loss no-base first-sync reconcile (REST/mobile)", 
 
   it("core: an overlapping divergence QUARANTINES both versions instead of dead-ending at full-conflict (revert-verify target)", async () => {
     // No watermark, no mount base, no provider → no 3-way base. Local diverges
-    // from the remote head on the SAME path (the og/48a1b9f0 analog).
+    // from the remote head on the SAME path (the groupx/48a1b9f0 analog).
     const gh = new FakeGitHubRepo({ [OVERLAP]: mdAsset("u1", "remote-divergent") });
     const local = new FakeLocalFiles({ [OVERLAP]: mdAsset("u1", "local-divergent") });
     const store = new InMemoryQuarantineStore();
