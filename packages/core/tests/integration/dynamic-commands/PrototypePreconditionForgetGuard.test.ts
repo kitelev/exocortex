@@ -95,9 +95,9 @@ const UNIVERSAL_TARGET_CLASSES = new Set(["exo__Asset"]);
  */
 const PROTOTYPE_TARGET_SUFFIX = /Prototype$/;
 const KNOWN_NON_LIFECYCLE_TARGET_CLASSES = new Map<string, string>([
-  ["agr__Position", "agreements domain — not an Effort"],
-  ["agr__MetaRule", "agreements domain — not an Effort"],
-  ["agr__Agreement", "agreements domain — not an Effort"],
+  ["agr__Position", "separate domain — not an Effort"],
+  ["agr__MetaRule", "separate domain — not an Effort"],
+  ["agr__Agreement", "separate domain — not an Effort"],
   ["concept__Concept", "knowledge domain — not an Effort"],
   ["exodev__RFC", "document, not an Effort"],
   ["exo__Class", "TBox class asset (label spelling)"],
