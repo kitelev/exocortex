@@ -79,6 +79,7 @@ module.exports = {
   // Setup files
   setupFilesAfterEnv: [
     "<rootDir>/tests/setup-reflect-metadata.ts",
+    "<rootDir>/tests/setup-obsidian-dom.ts",
   ],
   // Cache configuration
   cacheDirectory: "<rootDir>/.jest-cache",

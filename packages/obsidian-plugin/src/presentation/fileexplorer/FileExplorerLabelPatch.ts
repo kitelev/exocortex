@@ -19,7 +19,7 @@ import { Plugin, TFile } from "obsidian";
  * fresh-vault / starter-kit-tarball install path where metadata parsing is
  * still in flight when the plugin enables (Finding 4, UX audit 2026-04-14).
  *
- * Issue #2802. Source: Ваня Холькин vault asset
+ * Issue #2802. Source: an early user's vault asset
  * `37a88fda-74f3-4b26-bc93-8ebdac701c70`, 09:32 2026-04-12.
  */
 
@@ -69,7 +69,7 @@ export class FileExplorerLabelPatch {
 
     this.plugin.registerEvent(
       this.app.workspace.on("layout-change", () => {
-        setTimeout(() => this.patchAll(), 100);
+        window.setTimeout(() => this.patchAll(), 100);
       })
     );
   }
@@ -94,7 +94,7 @@ export class FileExplorerLabelPatch {
     if (!this.enabled) return;
     const titles = document.getElementsByClassName("nav-file-title");
     for (const title of Array.from(titles)) {
-      if (title instanceof HTMLElement) this.patchTitle(title);
+      if (title.instanceOf(HTMLElement)) this.patchTitle(title);
     }
   }
 
@@ -129,7 +129,7 @@ export class FileExplorerLabelPatch {
 
     contentEl.classList.add(HIDDEN_TEXT_CLASS);
 
-    const overlay = document.createElement("span");
+    const overlay = createSpan();
     overlay.className = OVERLAY_SPAN_CLASS;
     overlay.textContent = label;
     overlay.setAttribute("data-exo-source-path", dataPath);
@@ -150,14 +150,14 @@ export class FileExplorerLabelPatch {
 
       for (const mutation of mutations) {
         for (const node of Array.from(mutation.addedNodes)) {
-          if (!(node instanceof HTMLElement)) continue;
+          if (!node.instanceOf(HTMLElement)) continue;
 
           if (node.classList?.contains("nav-file-title")) {
             this.patchTitle(node);
           } else {
             const titles = node.getElementsByClassName("nav-file-title");
             for (const title of Array.from(titles)) {
-              if (title instanceof HTMLElement) this.patchTitle(title);
+              if (title.instanceOf(HTMLElement)) this.patchTitle(title);
             }
           }
         }
