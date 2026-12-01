@@ -32,13 +32,13 @@ describe("FrontmatterService.normalizeIRI — every namespace, or nothing (ticke
     expect(FrontmatterService.normalizeIRI(OUT_OF_MAP)).toBe(
       "flow__Stage_chatId",
     );
-    // A second out-of-map namespace that is live in the vaults, so the axis is
-    // not pinned to one lucky prefix.
+    // A second out-of-map namespace, so the axis is not pinned to one lucky
+    // prefix.
     expect(
       FrontmatterService.normalizeIRI(
-        "https://exocortex.my/ontology/agr#Norm_acceptedOn",
+        "https://exocortex.my/ontology/sample#ItemBase_recordedOn",
       ),
-    ).toBe("agr__Norm_acceptedOn");
+    ).toBe("sample__ItemBase_recordedOn");
   });
 
   it("DK2 PAIRED CONTROL — a namespace INSIDE the map is unchanged @req:eac1690d-4d17-4f00-a221-0f8bee3c697c", () => {
