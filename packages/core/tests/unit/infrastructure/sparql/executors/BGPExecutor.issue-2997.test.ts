@@ -217,7 +217,7 @@ describe("BGPExecutor — Issue #2997 Phase 3 literal-safety guard", () => {
         type: "bgp",
         triples: [
           {
-            subject: { type: "literal", value: "Барик (Area)" },
+            subject: { type: "literal", value: "Пример (Area)" },
             predicate: path,
             object: { type: "variable", value: "o" },
           },
@@ -231,7 +231,7 @@ describe("BGPExecutor — Issue #2997 Phase 3 literal-safety guard", () => {
       expect(loggedDiagnostic(lastCall)).toMatchObject({
         executor: "BGPExecutor",
         position: "subject",
-        value: "Барик (Area)",
+        value: "Пример (Area)",
         hint: expect.stringContaining("Wikilink"),
       });
     });
@@ -248,7 +248,7 @@ describe("BGPExecutor — Issue #2997 Phase 3 literal-safety guard", () => {
         type: "bgp",
         triples: [
           {
-            subject: { type: "literal", value: "Барик (Area)" },
+            subject: { type: "literal", value: "Пример (Area)" },
             predicate: path,
             object: { type: "variable", value: "o" },
           },
@@ -272,7 +272,7 @@ describe("BGPExecutor — Issue #2997 Phase 3 literal-safety guard", () => {
         type: "bgp",
         triples: [
           {
-            subject: { type: "literal", value: "Барик (Area)" },
+            subject: { type: "literal", value: "Пример (Area)" },
             predicate: path,
             object: { type: "variable", value: "o" },
           },
