@@ -447,6 +447,85 @@ git rebase --continue
 
 **Reference**: PR #339 - 6 minute wait from merge to release
 
+### `npm-audit-exocortex` is red: a new advisory on a transitive dependency
+
+**Problem**: `npm-audit-exocortex` fails on `main` and on every open PR although nobody touched the dependencies. The failing step is the alert ratchet, `scripts/check-dependabot-alert-baseline.mjs`: a key outside `scripts/dependabot-alerts.baseline.json`. The check is not required and does not block releases, but it stays red until the lock changes.
+
+**Symptoms**:
+
+```
+❌ check-dependabot-alert-baseline: 2 NEW vulnerable package
+   ⛔ <root>::cross-spawn::GHSA-ghv9-86vm-4v8m — critical · ...
+   ⛔ <root>::glob::GHSA-qxr8-q827-836c — moderate · ...
+```
+
+**Root Cause**: a new advisory was published for a package that the root `package-lock.json` carries only as a transitive dependency. Two shapes look the same in the log and need different fixes:
+
+1. The requirers' ranges already admit a patched version (cross-spawn 7.0.6 was required as `^7.0.x`, patched in 7.1.0).
+2. The requirers pin a release line that has no patched version (jest 30.5.2 asks for `glob ^13.0.6`; the fix exists only in 14.0.6).
+
+**Solution**:
+
+Find the vulnerable copies and what npm offers. `npm audit` reads the lock alone, so no install is needed:
+
+```bash
+npm audit --json > /tmp/audit.json   # rc 1 whenever anything is reported
+node -e '
+const v = require(process.argv[1]).vulnerabilities;
+for (const name of process.argv.slice(2)) {
+  if (!v[name]) { console.log(name, "- not reported"); continue; }
+  console.log(name, v[name].severity, "\n  copies:", v[name].nodes.join(", "), "\n  fixAvailable:", JSON.stringify(v[name].fixAvailable));
+}' /tmp/audit.json glob cross-spawn
+```
+
+Shape 1 — move the lock entry, nothing else:
+
+```bash
+npm update --package-lock-only cross-spawn
+```
+
+Shape 2 — `fixAvailable` only offers a major downgrade of the requirer. Add a per-requirer override to the root `package.json`:
+
+```json
+"overrides": {
+  "@jest/reporters": { "glob": "^14.0.6" },
+  "jest-config": { "glob": "^14.0.6" },
+  "jest-runtime": { "glob": "^14.0.6" }
+}
+```
+
+An override alone does not move entries that are already in the lock. Drop the nested entries, then let npm re-resolve them:
+
+```bash
+node -e '
+const fs = require("fs");
+const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+const nested = /^node_modules\/(@jest\/reporters|jest-config|jest-runtime)\/node_modules\/glob(\/|$)/;
+for (const key of Object.keys(lock.packages)) if (nested.test(key)) delete lock.packages[key];
+fs.writeFileSync("package-lock.json", JSON.stringify(lock, null, 2) + "\n");
+'
+npm install --package-lock-only --ignore-scripts
+```
+
+⛔ The versioned key form (`"glob@13.x": "^14.0.6"`) left the lock unchanged with both `npm install --package-lock-only` and `npm update --package-lock-only glob`; the second also moved the unrelated root copy.
+
+Verify before pushing:
+
+```bash
+node scripts/check-dependabot-alert-baseline.mjs   # rc 0: only baselined keys, nothing stale
+npm audit --omit=dev --audit-level=high            # the production gate, rc 0
+npm ci --dry-run --ignore-scripts                  # the lock agrees with package.json
+git diff --stat                                    # only package.json and package-lock.json
+```
+
+An override that jumps a major version is judged by CI, not by the lock: the requirer has to keep working with the newer package. If the suites fail, the remaining option is to accept the key as known debt (`--update`, see the header of the ratchet script) and say why in the PR.
+
+**Is the vulnerable copy shipped?** That is a separate question, and the `dev` flag in the lock does not answer it: the plugin bundles packages that are declared as dev dependencies. Search the built bundles (`packages/cli/dist/index.js`, the plugin `main.js`) for a string literal taken from the package's own source, and confirm the method with a literal from a package that is known to be bundled. Minified names do not survive bundling; string literals do.
+
+**Prevention**: none at the source, since advisories arrive from outside. The ratchet is the detector. Rewriting the lock also records `"obsidian": "latest"` instead of `"*"` in two places; that is npm normalising the field, not part of the fix.
+
+**Reference**: PR #4646 — cross-spawn GHSA-ghv9-86vm-4v8m (shape 1) and glob GHSA-qxr8-q827-836c inside jest (shape 2); the ratchet went from rc 1 to rc 0 and all checks stayed green.
+
 ---
 
 ## TypeScript & Lint Issues
