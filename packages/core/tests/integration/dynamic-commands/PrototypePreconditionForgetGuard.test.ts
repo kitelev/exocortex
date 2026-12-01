@@ -111,8 +111,8 @@ const KNOWN_NON_LIFECYCLE_TARGET_CLASSES = new Map<string, string>([
  * ⛤ `categories` is the set of `exocmd__Command_category` values of every
  * command bound to this targetClass, and it is what keeps the "creation" bucket
  * a MECHANISM rather than one more hand-listed string. Measured 2026-09-27:
- * `ems__BookReadingSession` is targeted by exactly one binding, whose command
- * `start-book-reading` is `category: creation` with a `create_instance`
+ * `ems__ActivityUSession` is targeted by exactly one binding, whose command
+ * `start-activity-u` is `category: creation` with a `create_instance`
  * grounding — it creates the instance, so it correctly carries no
  * not-a-prototype clause. Listing the class by name would have covered that one
  * asset and none of its successors; keying on the category covers both.
