@@ -3,7 +3,7 @@
  *
  * The guard at PropertyPathExecutor.execute:51 fires when a literal leaks
  * into the subject or object position of a property-path operation. Issue
- * #3282 root-caused this to label-form wikilinks like `[[Барик (Area)]]`:
+ * #3282 root-caused this to label-form wikilinks like `[[Пример (Area)]]`:
  * when NoteToRDFConverter.valueToRDFObject cannot resolve the linkpath via
  * getFirstLinkpathDest, the value is stored as a bare RDFLiteral and any
  * downstream property-path query (`?s ems:Effort_area/ems:Area_parent* ?a`)
@@ -97,7 +97,7 @@ describe("PropertyPathExecutor literal-safety guard (Issue #3282)", () => {
 
   const labelLiteral: TripleElement = {
     type: "literal" as const,
-    value: "Барик (Area)",
+    value: "Пример (Area)",
   };
   const oneOrMorePath: PropertyPath = {
     type: "path",
@@ -122,7 +122,7 @@ describe("PropertyPathExecutor literal-safety guard (Issue #3282)", () => {
         const diagnostic = loggedDiagnostic(lastCall);
         expect(diagnostic).toMatchObject({
           position: "subject",
-          value: "Барик (Area)",
+          value: "Пример (Area)",
           hint: expect.stringContaining("Wikilink"),
         });
         expect(typeof (diagnostic as { path: unknown }).path).toBe("string");
@@ -140,7 +140,7 @@ describe("PropertyPathExecutor literal-safety guard (Issue #3282)", () => {
         expect(results).toEqual([]);
         expect(errorSpy).toHaveBeenCalled();
         const diagnostic = loggedDiagnostic(errorSpy.mock.calls[errorSpy.mock.calls.length - 1]);
-        expect(diagnostic).toMatchObject({ position: "object", value: "Барик (Area)" });
+        expect(diagnostic).toMatchObject({ position: "object", value: "Пример (Area)" });
       } finally {
         errorSpy.mockRestore();
       }

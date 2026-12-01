@@ -30,7 +30,7 @@ const OFFSET_HOURS = 5;
 const REQ = "@req:0fc2c853-b292-45e7-aa85-cf9091bd3032";
 
 function episode(props: Record<string, unknown>): Record<string, unknown> {
-  return { exo__Asset_label: "Перелёт Алматы—Новосибирск", ...props };
+  return { exo__Asset_label: "Перелёт А—Б", ...props };
 }
 
 describe(`hostFunctions.isEpisodeOngoing — INSTANT bounds [req 0fc2c853]`, () => {

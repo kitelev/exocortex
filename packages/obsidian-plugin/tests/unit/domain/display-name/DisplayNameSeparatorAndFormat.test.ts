@@ -147,7 +147,7 @@ function serving(fm: Record<string, unknown>): Record<string, unknown> {
 const FULL = {
   meal__DishServing_rating: 6.5,
   meal__DishServing_dish: "Панкейки",
-  meal__DishServing_place: "Teplo",
+  meal__DishServing_place: "Venue",
   exo__Event_timestamp: "2026-07-31T11:30:00",
 };
 
@@ -156,7 +156,7 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
     it("@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff renders every field when all are present", () => {
       const r = resolverFor([...baseFixtures(), ...servingSpecFixtures(" · ")]);
       expect(r.resolve({ metadata: serving(FULL), basename: "x" })).toBe(
-        "6.5 · Панкейки · Teplo · 31.07",
+        "6.5 · Панкейки · Venue · 31.07",
       );
     });
 
@@ -164,7 +164,7 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
       const r = resolverFor([...baseFixtures(), ...servingSpecFixtures(" · ")]);
       const { meal__DishServing_rating: _drop, ...noRating } = FULL;
       expect(r.resolve({ metadata: serving(noRating), basename: "x" })).toBe(
-        "Панкейки · Teplo · 31.07",
+        "Панкейки · Venue · 31.07",
       );
     });
 
@@ -172,7 +172,7 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
       const r = resolverFor([...baseFixtures(), ...servingSpecFixtures(" · ")]);
       const { exo__Event_timestamp: _drop, ...noTs } = FULL;
       expect(r.resolve({ metadata: serving(noTs), basename: "x" })).toBe(
-        "6.5 · Панкейки · Teplo",
+        "6.5 · Панкейки · Venue",
       );
     });
 
@@ -181,11 +181,11 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
       const name = r.resolve({
         metadata: serving({
           meal__DishServing_dish: "Тирамису",
-          meal__DishServing_place: "Teplo",
+          meal__DishServing_place: "Venue",
         }),
         basename: "x",
       });
-      expect(name).toBe("Тирамису · Teplo");
+      expect(name).toBe("Тирамису · Venue");
     });
 
     it("@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff collapses a MIDDLE empty field without doubling the separator", () => {
@@ -207,7 +207,7 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
         metadata: serving({ ...FULL, meal__DishServing_dish: "Кофе · Латте" }),
         basename: "x",
       });
-      expect(name).toBe("6.5 · Кофе · Латте · Teplo · 31.07");
+      expect(name).toBe("6.5 · Кофе · Латте · Venue · 31.07");
     });
   });
 
@@ -218,7 +218,7 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
         metadata: serving({ ...FULL, exo__Event_timestamp: "2026-01-31T13:28:20" }),
         basename: "x",
       });
-      expect(name).toBe("6.5 · Панкейки · Teplo · 31.01");
+      expect(name).toBe("6.5 · Панкейки · Venue · 31.01");
     });
 
     it("@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff formats a Date to the SAME literal digits (no tz shift, no quotes, no .000Z)", () => {
@@ -228,7 +228,7 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
         metadata: serving({ ...FULL, exo__Event_timestamp: new Date("2026-01-31T13:28:20Z") }),
         basename: "x",
       });
-      expect(name).toBe("6.5 · Панкейки · Teplo · 31.01");
+      expect(name).toBe("6.5 · Панкейки · Venue · 31.01");
       expect(name).not.toContain("Z");
       expect(name).not.toContain('"');
     });
@@ -239,7 +239,7 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
         metadata: serving({ ...FULL, exo__Event_timestamp: "как-нибудь потом" }),
         basename: "x",
       });
-      expect(name).toBe("6.5 · Панкейки · Teplo · как-нибудь потом");
+      expect(name).toBe("6.5 · Панкейки · Venue · как-нибудь потом");
     });
 
     it("@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff never fabricates a component the value does not carry", () => {
@@ -269,7 +269,7 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
       const r = resolverFor([...baseFixtures(), ...servingSpecFixtures(undefined)]);
       // Parts are concatenated with no separator, exactly as before this change.
       expect(r.resolve({ metadata: serving(FULL), basename: "x" })).toBe(
-        "6.5ПанкейкиTeplo31.07",
+        "6.5ПанкейкиVenue31.07",
       );
     });
   });
@@ -304,12 +304,12 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
       const name = r.resolve({
         metadata: serving({
           meal__DishServing_dish: "Тирамису",
-          meal__DishServing_place: "Teplo",
+          meal__DishServing_place: "Venue",
         }),
         basename: "x",
       });
       // Prefix marker preserved AND the core's separator semantics still collapse the empties.
-      expect(name).toBe("🍽 Тирамису · Teplo");
+      expect(name).toBe("🍽 Тирамису · Venue");
     });
   });
 });

@@ -236,7 +236,7 @@ export class DisplayNameTemplateEngine {
    * placeholder) and the trailing literal (after the last placeholder) are AFFIXES, not fields.
    * That is what keeps a composed prefix marker attached to the name rather than becoming a
    * field of its own: composing a "🍽 " prefix spec over a separator-bearing core must render
-   * "🍽 Тирамису · Teplo", never "🍽 · Тирамису · Teplo" (req 1a6525eb, AC-D).
+   * "🍽 Тирамису · Venue", never "🍽 · Тирамису · Venue" (req 1a6525eb, AC-D).
    */
   private renderWithSeparator(
     separator: string,
