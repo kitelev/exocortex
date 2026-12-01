@@ -19,7 +19,7 @@ const PRINTED_PROPERTY_UID = "7d58de40-d941-4a66-88e2-13afc4fdc41d";
 const PRINTED_LITERAL_UID = "4d5437c9-788e-4a6d-9be0-4af3a84554f4";
 const DATATYPE_PROPERTY_UID = "ae56ca4c-b610-42a4-a25d-058c23673296";
 
-const DISH_CLASS_UID = "cc78dcc2-e01f-4e9c-98eb-b734f41b1e63";
+const ENTRY_CLASS_UID = "cc78dcc2-e01f-4e9c-98eb-b734f41b1e63";
 const SPEC_UID = "aaaaaaaa-0000-4000-8000-000000000001";
 const PLAIN_SPEC_UID = "aaaaaaaa-0000-4000-8000-000000000002";
 const PREFIX_SPEC_UID = "aaaaaaaa-0000-4000-8000-000000000003";
@@ -64,7 +64,7 @@ function propertyDef(uid: string, label: string): Fixture {
 }
 
 const PROP_RATING = "bbbbbbbb-0000-4000-8000-00000000000a";
-const PROP_DISH = "bbbbbbbb-0000-4000-8000-00000000000b";
+const PROP_ITEM = "bbbbbbbb-0000-4000-8000-00000000000b";
 const PROP_PLACE = "bbbbbbbb-0000-4000-8000-00000000000c";
 const PROP_TS = "bbbbbbbb-0000-4000-8000-00000000000d";
 const PROP_LABEL = "bbbbbbbb-0000-4000-8000-00000000000e";
@@ -74,16 +74,16 @@ function baseFixtures(): Fixture[] {
   return [
     {
       // CLASS-DEF — without it the spec's appliesToClass would not resolve to the label form.
-      path: `${DISH_CLASS_UID}.md`,
+      path: `${ENTRY_CLASS_UID}.md`,
       frontmatter: {
-        exo__Asset_uid: DISH_CLASS_UID,
+        exo__Asset_uid: ENTRY_CLASS_UID,
         exo__Instance_class: [`[[${EXO_CLASS_METACLASS}]]`],
-        exo__Asset_label: "meal__DishServing",
+        exo__Asset_label: "log__Entry",
       },
     },
-    propertyDef(PROP_RATING, "meal__DishServing_rating"),
-    propertyDef(PROP_DISH, "meal__DishServing_dish"),
-    propertyDef(PROP_PLACE, "meal__DishServing_place"),
+    propertyDef(PROP_RATING, "log__Entry_rating"),
+    propertyDef(PROP_ITEM, "log__Entry_item"),
+    propertyDef(PROP_PLACE, "log__Entry_place"),
     propertyDef(PROP_TS, "exo__Event_timestamp"),
     propertyDef(PROP_LABEL, "exo__Asset_label"),
   ];
@@ -109,21 +109,21 @@ function printedProperty(
   };
 }
 
-/** The separator-bearing serving spec: rating · dish · place · timestamp(DD.MM). */
-function servingSpecFixtures(separator?: string): Fixture[] {
+/** The separator-bearing entry spec: rating · item · place · timestamp(DD.MM). */
+function entrySpecFixtures(separator?: string): Fixture[] {
   return [
     {
       path: `${SPEC_UID}.md`,
       frontmatter: {
         exo__Asset_uid: SPEC_UID,
         exo__Instance_class: [`[[${DISPLAY_NAME_SPEC_UID}]]`],
-        exo__DisplayNameSpec_appliesToClass: `[[${DISH_CLASS_UID}|meal__DishServing]]`,
+        exo__DisplayNameSpec_appliesToClass: `[[${ENTRY_CLASS_UID}|log__Entry]]`,
         exo__DisplayNameSpec_priority: 100,
         ...(separator === undefined ? {} : { exo__DisplayNameSpec_separator: separator }),
       },
     },
     printedProperty("cccccccc-0000-4000-8000-000000000001", SPEC_UID, 1, PROP_RATING),
-    printedProperty("cccccccc-0000-4000-8000-000000000002", SPEC_UID, 2, PROP_DISH),
+    printedProperty("cccccccc-0000-4000-8000-000000000002", SPEC_UID, 2, PROP_ITEM),
     printedProperty("cccccccc-0000-4000-8000-000000000003", SPEC_UID, 3, PROP_PLACE),
     printedProperty("cccccccc-0000-4000-8000-000000000004", SPEC_UID, 4, PROP_TS, "DD.MM"),
   ];
@@ -140,48 +140,48 @@ function resolverFor(files: Fixture[]): DisplayNameResolver {
   );
 }
 
-function serving(fm: Record<string, unknown>): Record<string, unknown> {
-  return { exo__Instance_class: [`[[${DISH_CLASS_UID}|meal__DishServing]]`], ...fm };
+function entry(fm: Record<string, unknown>): Record<string, unknown> {
+  return { exo__Instance_class: [`[[${ENTRY_CLASS_UID}|log__Entry]]`], ...fm };
 }
 
 const FULL = {
-  meal__DishServing_rating: 6.5,
-  meal__DishServing_dish: "Панкейки",
-  meal__DishServing_place: "Venue",
+  log__Entry_rating: 6.5,
+  log__Entry_item: "Панкейки",
+  log__Entry_place: "Venue",
   exo__Event_timestamp: "2026-07-31T11:30:00",
 };
 
 describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff]", () => {
   describe("AC-A — separator joins only NON-EMPTY parts", () => {
     it("@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff renders every field when all are present", () => {
-      const r = resolverFor([...baseFixtures(), ...servingSpecFixtures(" · ")]);
-      expect(r.resolve({ metadata: serving(FULL), basename: "x" })).toBe(
+      const r = resolverFor([...baseFixtures(), ...entrySpecFixtures(" · ")]);
+      expect(r.resolve({ metadata: entry(FULL), basename: "x" })).toBe(
         "6.5 · Панкейки · Venue · 31.07",
       );
     });
 
     it("@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff drops the LEADING separator when the first field is empty", () => {
-      const r = resolverFor([...baseFixtures(), ...servingSpecFixtures(" · ")]);
-      const { meal__DishServing_rating: _drop, ...noRating } = FULL;
-      expect(r.resolve({ metadata: serving(noRating), basename: "x" })).toBe(
+      const r = resolverFor([...baseFixtures(), ...entrySpecFixtures(" · ")]);
+      const { log__Entry_rating: _drop, ...noRating } = FULL;
+      expect(r.resolve({ metadata: entry(noRating), basename: "x" })).toBe(
         "Панкейки · Venue · 31.07",
       );
     });
 
     it("@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff drops the TRAILING separator when the last field is empty", () => {
-      const r = resolverFor([...baseFixtures(), ...servingSpecFixtures(" · ")]);
+      const r = resolverFor([...baseFixtures(), ...entrySpecFixtures(" · ")]);
       const { exo__Event_timestamp: _drop, ...noTs } = FULL;
-      expect(r.resolve({ metadata: serving(noTs), basename: "x" })).toBe(
+      expect(r.resolve({ metadata: entry(noTs), basename: "x" })).toBe(
         "6.5 · Панкейки · Venue",
       );
     });
 
     it("@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff leaves exactly ONE separator when both ends are empty", () => {
-      const r = resolverFor([...baseFixtures(), ...servingSpecFixtures(" · ")]);
+      const r = resolverFor([...baseFixtures(), ...entrySpecFixtures(" · ")]);
       const name = r.resolve({
-        metadata: serving({
-          meal__DishServing_dish: "Тирамису",
-          meal__DishServing_place: "Venue",
+        metadata: entry({
+          log__Entry_item: "Тирамису",
+          log__Entry_place: "Venue",
         }),
         basename: "x",
       });
@@ -189,10 +189,10 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
     });
 
     it("@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff collapses a MIDDLE empty field without doubling the separator", () => {
-      const r = resolverFor([...baseFixtures(), ...servingSpecFixtures(" · ")]);
+      const r = resolverFor([...baseFixtures(), ...entrySpecFixtures(" · ")]);
       const name = r.resolve({
-        metadata: serving({
-          meal__DishServing_dish: "Омлет",
+        metadata: entry({
+          log__Entry_item: "Омлет",
           exo__Event_timestamp: "2026-07-31T09:40:00",
         }),
         basename: "x",
@@ -202,9 +202,9 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
     });
 
     it("@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff never splits a VALUE that itself contains the separator", () => {
-      const r = resolverFor([...baseFixtures(), ...servingSpecFixtures(" · ")]);
+      const r = resolverFor([...baseFixtures(), ...entrySpecFixtures(" · ")]);
       const name = r.resolve({
-        metadata: serving({ ...FULL, meal__DishServing_dish: "Кофе · Латте" }),
+        metadata: entry({ ...FULL, log__Entry_item: "Кофе · Латте" }),
         basename: "x",
       });
       expect(name).toBe("6.5 · Кофе · Латте · Venue · 31.07");
@@ -213,19 +213,19 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
 
   describe("AC-B — vault-declared value format", () => {
     it("@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff formats an ISO string per the declared DD.MM", () => {
-      const r = resolverFor([...baseFixtures(), ...servingSpecFixtures(" · ")]);
+      const r = resolverFor([...baseFixtures(), ...entrySpecFixtures(" · ")]);
       const name = r.resolve({
-        metadata: serving({ ...FULL, exo__Event_timestamp: "2026-01-31T13:28:20" }),
+        metadata: entry({ ...FULL, exo__Event_timestamp: "2026-01-31T13:28:20" }),
         basename: "x",
       });
       expect(name).toBe("6.5 · Панкейки · Venue · 31.01");
     });
 
     it("@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff formats a Date to the SAME literal digits (no tz shift, no quotes, no .000Z)", () => {
-      const r = resolverFor([...baseFixtures(), ...servingSpecFixtures(" · ")]);
+      const r = resolverFor([...baseFixtures(), ...entrySpecFixtures(" · ")]);
       const name = r.resolve({
         // A zone-less YAML timestamp parses to a Date read as UTC.
-        metadata: serving({ ...FULL, exo__Event_timestamp: new Date("2026-01-31T13:28:20Z") }),
+        metadata: entry({ ...FULL, exo__Event_timestamp: new Date("2026-01-31T13:28:20Z") }),
         basename: "x",
       });
       expect(name).toBe("6.5 · Панкейки · Venue · 31.01");
@@ -234,9 +234,9 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
     });
 
     it("@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff FAILS OPEN — a non-date value prints unchanged", () => {
-      const r = resolverFor([...baseFixtures(), ...servingSpecFixtures(" · ")]);
+      const r = resolverFor([...baseFixtures(), ...entrySpecFixtures(" · ")]);
       const name = r.resolve({
-        metadata: serving({ ...FULL, exo__Event_timestamp: "как-нибудь потом" }),
+        metadata: entry({ ...FULL, exo__Event_timestamp: "как-нибудь потом" }),
         basename: "x",
       });
       expect(name).toBe("6.5 · Панкейки · Venue · как-нибудь потом");
@@ -250,7 +250,7 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
           frontmatter: {
             exo__Asset_uid: SPEC_UID,
             exo__Instance_class: [`[[${DISPLAY_NAME_SPEC_UID}]]`],
-            exo__DisplayNameSpec_appliesToClass: `[[${DISH_CLASS_UID}|meal__DishServing]]`,
+            exo__DisplayNameSpec_appliesToClass: `[[${ENTRY_CLASS_UID}|log__Entry]]`,
             exo__DisplayNameSpec_priority: 100,
           },
         },
@@ -259,16 +259,16 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
       ];
       const r = resolverFor(files);
       expect(
-        r.resolve({ metadata: serving({ exo__Event_timestamp: "2026-01-31" }), basename: "x" }),
+        r.resolve({ metadata: entry({ exo__Event_timestamp: "2026-01-31" }), basename: "x" }),
       ).toBe("2026-01-31");
     });
   });
 
   describe("AC-C — no separator declared ⇒ the v1 path, unchanged", () => {
     it("@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff keeps the legacy join(\"\") behaviour when no separator is declared", () => {
-      const r = resolverFor([...baseFixtures(), ...servingSpecFixtures(undefined)]);
+      const r = resolverFor([...baseFixtures(), ...entrySpecFixtures(undefined)]);
       // Parts are concatenated with no separator, exactly as before this change.
-      expect(r.resolve({ metadata: serving(FULL), basename: "x" })).toBe(
+      expect(r.resolve({ metadata: entry(FULL), basename: "x" })).toBe(
         "6.5ПанкейкиVenue31.07",
       );
     });
@@ -278,14 +278,14 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
     it("@req:1a6525eb-0c6e-4063-980b-8c1bd7bef0ff composes a prefix spec over a separator-bearing core spec", () => {
       const files: Fixture[] = [
         ...baseFixtures(),
-        ...servingSpecFixtures(" · "),
+        ...entrySpecFixtures(" · "),
         // A higher-priority spec contributing ONLY a prefix marker.
         {
           path: `${PREFIX_SPEC_UID}.md`,
           frontmatter: {
             exo__Asset_uid: PREFIX_SPEC_UID,
             exo__Instance_class: [`[[${DISPLAY_NAME_SPEC_UID}]]`],
-            exo__DisplayNameSpec_appliesToClass: `[[${DISH_CLASS_UID}|meal__DishServing]]`,
+            exo__DisplayNameSpec_appliesToClass: `[[${ENTRY_CLASS_UID}|log__Entry]]`,
             exo__DisplayNameSpec_priority: 200,
           },
         },
@@ -302,9 +302,9 @@ describe("printName separator + value format [@req:1a6525eb-0c6e-4063-980b-8c1bd
       ];
       const r = resolverFor(files);
       const name = r.resolve({
-        metadata: serving({
-          meal__DishServing_dish: "Тирамису",
-          meal__DishServing_place: "Venue",
+        metadata: entry({
+          log__Entry_item: "Тирамису",
+          log__Entry_place: "Venue",
         }),
         basename: "x",
       });

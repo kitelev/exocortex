@@ -19,7 +19,7 @@
       "expect": ["P3"]
     },
     "M2_creation_bucket_removed": {
-      "_note": "Back to name-based buckets only: ems__BookReadingSession (one binding, a create-from-prototype command) becomes unrecognised again — the very member the issue named.",
+      "_note": "Back to name-based buckets only: ems__ActivityUSession (one binding, a create-from-prototype command) becomes unrecognised again — the very member the issue named.",
       "from": "  if (categories.size > 0 && [...categories].every((c) => c === \"creation\")) {\n    return \"creation-target\";\n  }\n",
       "to": "",
       "expect": ["P2", "P3"]
