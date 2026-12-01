@@ -57,6 +57,15 @@
     "brace-expansion@5.x": "5.0.12",
     "jest-environment-obsidian": {
       "jest-mock": "^30.4.1"
+    },
+    "@jest/reporters": {
+      "glob": "^14.0.6"
+    },
+    "jest-config": {
+      "glob": "^14.0.6"
+    },
+    "jest-runtime": {
+      "glob": "^14.0.6"
     }
   },
   "devDependencies": {
