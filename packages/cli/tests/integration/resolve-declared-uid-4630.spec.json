@@ -1,0 +1,127 @@
+{
+  "_doc": "Revert-verify mutants for issue #4630 — `resolve` falls back from file NAMES to the uid an asset DECLARES (`findFilesDeclaringUuid`, `declaredUid`). Run from anywhere after replacing the path placeholders: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Axis names are R<N>[letter], matching the test titles. Every expected red set was written down before the run, and no two mutants share one.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/resolve.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../packages/cli\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/resolve-declared-uid-4630.integration.test.ts --verbose 2>&1",
+  "red_re": "›\\s+(R\\d+[a-z]?)\\s",
+  "_note_control_axes": "R9 carries no mutant of its own BY DESIGN: its subject is that a uid nothing is named after, nothing declares and nothing mentions is still 'UUID not found'. No single-site mutation of the lookup makes such a uid resolve — a file has to pass the text pre-filter first — so R9 must stay GREEN under every mutant here.",
+  "mutants": {
+    "M1_only_file_names_are_looked_at": {
+      "_note": "The pre-#4630 lookup: nothing is named after the uid, so nothing is found. Every axis that resolves through a declared uid goes red — including R16, R17 and R18, which resolve a title-named note; the 'still not found' boundaries stay green. (R16 was missing from the set as first written down, before R17 and R18 existed; the first run showed it.)",
+      "from": "  if (named.length > 0) return named;\n\n  const declaredUnderAnotherName = await findFilesDeclaringUuid(",
+      "to": "  if (named.length >= 0) return named;\n\n  const declaredUnderAnotherName = await findFilesDeclaringUuid(",
+      "expect": [
+        "R2",
+        "R3",
+        "R4",
+        "R6",
+        "R8",
+        "R10a",
+        "R10b",
+        "R10c",
+        "R12",
+        "R16",
+        "R17",
+        "R18"
+      ]
+    },
+    "M2_mentioning_the_uid_counts_as_declaring_it": {
+      "_note": "The text pre-filter promoted to the verdict: a uid held by another property (R5), a file whose frontmatter does not parse (R11), a fragment contained in a longer uid (R14) and a uid that is a list (R15) all resolve.",
+      "from": "      const declared = declaredUid(frontmatter);",
+      "to": "      const declared: string | null = mentionsUuid.test(frontmatter)\n        ? uuidLower\n        : declaredUid(frontmatter);",
+      "expect": ["R5", "R11", "R14", "R15"]
+    },
+    "M3_a_fragment_matches_without_partial": {
+      "_note": "The exact comparison loosened to containment for every call.",
+      "from": "        partial\n          ? declaredLower.includes(uuidLower)\n          : declaredLower === uuidLower",
+      "to": "        partial || true\n          ? declaredLower.includes(uuidLower)\n          : declaredLower === uuidLower",
+      "expect": ["R14"]
+    },
+    "M4_partial_demands_the_whole_uid": {
+      "_note": "`--partial` no longer lists the assets whose declared uid merely contains the fragment.",
+      "from": "        partial\n          ? declaredLower.includes(uuidLower)\n          : declaredLower === uuidLower",
+      "to": "        partial && false\n          ? declaredLower.includes(uuidLower)\n          : declaredLower === uuidLower",
+      "expect": ["R8"]
+    },
+    "M5_declarations_are_added_to_a_name_match": {
+      "_note": "The rejected alternative: read files even when a name matched, and add the declarations. A second file declaring the uid joins the result, so a uid that is a file name stops resolving to one file.",
+      "from": "  if (named.length > 0) return named;",
+      "to": "  if (named.length > 0)\n    return [\n      ...named,\n      ...(await findFilesDeclaringUuid(namedOtherwise, uuidLower, partial)),\n    ];",
+      "expect": ["R1", "R7"]
+    },
+    "M6_the_reported_uuid_is_read_off_the_file_name": {
+      "_note": "The file is found, but the output names it by its file stem instead of the uid it declares.",
+      "from": "        declaredAt[index] = declared;",
+      "to": "        declaredAt[index] = extractUuidFromFilename(\n          basename(markdownFiles[index]),\n        );",
+      "expect": ["R6"]
+    },
+    "M7_declared_uid_compared_case_sensitively": {
+      "_note": "A uid declared in upper case no longer equals its lower-case form.",
+      "from": "      const declaredLower = declared.toLowerCase();",
+      "to": "      const declaredLower = declared;",
+      "expect": ["R10b", "R10c"]
+    },
+    "M8_text_prefilter_is_case_sensitive": {
+      "_note": "The pre-filter drops a frontmatter block that writes the uid in upper case only (R10b). R10c stays green: its block also carries the uid in lower case, so it reaches the parser — the pair is what tells this mutant from M7. (In the first run R10c went red here too: its lower-case mention sat in the note BODY, which the lookup had stopped reading. The fixture was moved into the frontmatter and both mutants re-run.)",
+      "from": "  const mentionsUuid = new RegExp(uuidLower, \"i\");",
+      "to": "  const mentionsUuid = new RegExp(uuidLower);",
+      "expect": ["R10b"]
+    },
+    "M9_the_requested_uid_is_not_lower_cased": {
+      "_note": "An upper-case uid on the command line no longer equals the lower-cased declared uid.",
+      "from": "  const uuidLower = uuid.toLowerCase();",
+      "to": "  const uuidLower = uuid;",
+      "expect": ["R10a"]
+    },
+    "M10_a_list_is_read_as_its_first_item": {
+      "_note": "A uid that is not a plain string is coerced into one.",
+      "from": "  return typeof value === \"string\" && value.trim() !== \"\" ? value.trim() : null;",
+      "to": "  const text = Array.isArray(value) ? String(value[0]) : value;\n  return typeof text === \"string\" && text.trim() !== \"\" ? text.trim() : null;",
+      "expect": ["R15"]
+    },
+    "M11_hidden_folders_are_searched": {
+      "_note": "The walk enters hidden folders, so a declaration under `.trash/` resolves.",
+      "from": "        if (!entry.name.startsWith(\".\") && entry.name !== \"node_modules\") {",
+      "to": "        if (entry.name !== \"node_modules\") {",
+      "expect": ["R13"]
+    },
+    "M12_the_uid_is_read_by_a_line_pattern_not_the_parser": {
+      "_note": "The rejected alternative: a line pattern instead of the product's frontmatter reader. It disagrees with the graph in both directions — it finds a uid in frontmatter the reader cannot parse (R11) and keeps the quotes of a quoted uid, so that one is no longer found (R12).",
+      "from": "  const value = parseYamlFrontmatterTolerant(frontmatter)?.exo__Asset_uid;",
+      "to": "  const value = /^exo__Asset_uid:\\s*(\\S+)\\s*$/m.exec(frontmatter)?.[1];",
+      "expect": ["R11", "R12"]
+    },
+    "M13_an_unreadable_file_fails_the_lookup": {
+      "_note": "A file that cannot be read aborts the whole lookup instead of being passed over.",
+      "from": "        continue; // unreadable, or gone since the walk — not a match",
+      "to": "        throw new Error(`cannot read ${markdownFiles[index]}`);",
+      "expect": ["R16"]
+    },
+    "M14_a_block_longer_than_the_head_is_given_up_on": {
+      "_note": "The whole-file read is never reached: a frontmatter block that does not end inside the head is treated as no block.",
+      "from": "  if (wholeFileIsInHead || !/^\\uFEFF?---/.test(headText)) return null;",
+      "to": "  if (wholeFileIsInHead || headText.length > 0) return null;",
+      "expect": ["R17"]
+    },
+    "M15_both_steps_are_always_searched": {
+      "_note": "The rejected alternative: search the files named after another uuid on every miss. It returns the second declarer too — and, which is why it was rejected, it makes every lookup of a date- or title-named note pay for a read of every file in the vault.",
+      "from": "  if (declaredUnderAnotherName.length > 0) return declaredUnderAnotherName;\n  return findFilesDeclaringUuid(namedAfterAnotherUuid, uuidLower, partial);",
+      "to": "  return [\n    ...declaredUnderAnotherName,\n    ...(await findFilesDeclaringUuid(\n      namedAfterAnotherUuid,\n      uuidLower,\n      partial,\n    )),\n  ];",
+      "expect": ["R18"]
+    },
+    "M16_files_named_after_another_uuid_are_never_searched": {
+      "_note": "The second step dropped: an asset whose file name carries another uuid than the one it declares is not found.",
+      "from": "  return findFilesDeclaringUuid(namedAfterAnotherUuid, uuidLower, partial);",
+      "to": "  return [];",
+      "expect": ["R4"]
+    }
+  }
+}
