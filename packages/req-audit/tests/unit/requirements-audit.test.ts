@@ -97,8 +97,15 @@ describe("parsePriority", () => {
   it("parses P3", () => {
     expect(parsePriority("[[uid|req__RequirementPriorityP3]]")).toBe("P3");
   });
-  it("returns null for a strip-canon (no alias) wikilink", () => {
-    expect(parsePriority("[[01d50c3d-ade2-4b5f-a35c-f9fd120debd3]]")).toBeNull();
+  it("reads a strip-canon (no alias) wikilink of a known priority UID", () => {
+    // Was pinned to `null` (fail-open on every bare UID). Strip-canon `[[uid]]` is
+    // the canonical wikilink form, and 12 live requirements carry their priority
+    // that way (ems__Bug 9a883a6c).
+    expect(parsePriority("[[01d50c3d-ade2-4b5f-a35c-f9fd120debd3]]")).toBe("P0");
+    expect(parsePriority("[[2c58b8ec-8a68-463b-a694-dfe6afeb861b]]")).toBe("P1");
+  });
+  it("still returns null for a strip-canon wikilink of an UNKNOWN uid (fail-open kept)", () => {
+    expect(parsePriority("[[00000000-0000-4000-8000-000000000000]]")).toBeNull();
   });
   it("returns null for empty / non-string", () => {
     expect(parsePriority(undefined)).toBeNull();
@@ -157,6 +164,20 @@ describe("parseBindingClasses", () => {
     expect(parseBindingClasses(undefined)).toEqual([]);
     expect(parseBindingClasses("no enum here")).toEqual([]);
   });
+  it("@req:547ef066-9155-4ec2-9893-fdc31c4674ea reads strip-canon (no alias) binding-class wikilinks, ui-acceptance included", () => {
+    // ems__Bug 9a883a6c: 12 live requirements carry bare-UID binding classes. A
+    // bare ui-acceptance UID matters most — it switches the jest-tag exemption.
+    expect(
+      parseBindingClasses([
+        "[[f8841786-64c2-42a9-8b45-2d33fd6be87c]]",
+        "[[cc677c5f-b4ac-4ec3-9baa-e7ab79b78113]]",
+      ]),
+    ).toEqual(["integration", "unit"]);
+    expect(parseBindingClasses("[[9709619c-e16d-4501-89ed-3c2abd6af87d]]")).toEqual([
+      "ui-acceptance",
+    ]);
+    expect(parseBindingClasses("[[00000000-0000-4000-8000-000000000000]]")).toEqual([]);
+  });
 });
 
 describe("parseStatus", () => {
@@ -171,6 +192,56 @@ describe("parseStatus", () => {
   });
   it("returns null when absent", () => {
     expect(parseStatus(undefined)).toBeNull();
+  });
+  it("@req:99e06488-2da6-48fe-bd64-30c1e20bca0f reads every status from a strip-canon (no alias) wikilink", () => {
+    // ems__Bug 9a883a6c: 6 active requirements carry `[[fccf8fa4-…]]`; the gate
+    // read them as status null and never judged them.
+    expect(parseStatus("[[fccf8fa4-8004-41ee-9102-595a588e9be7]]")).toBe("Active");
+    expect(parseStatus("[[4bd932c2-2507-4a2d-b3f2-163e096bfa81]]")).toBe("Approved");
+    expect(parseStatus("[[8de37d19-57ca-41ee-b61b-f9e46c2f9d28]]")).toBe("Deprecated");
+    expect(parseStatus("[[601bb075-ccf6-4d70-8a05-f6fd669c42b7]]")).toBe("Draft");
+    expect(parseStatus("[[cb2e9a63-081e-46fa-89b9-7ed479516a62]]")).toBe("Proposed");
+    expect(parseStatus("[[FCCF8FA4-8004-41EE-9102-595A588E9BE7]]")).toBe("Active");
+  });
+  it("still returns null for a strip-canon wikilink of an UNKNOWN uid (fail-open kept)", () => {
+    expect(parseStatus("[[00000000-0000-4000-8000-000000000000]]")).toBeNull();
+  });
+});
+
+describe("strip-canon enum resolution (ems__Bug 9a883a6c)", () => {
+  // The full table of the `$req` enum members, as published in kitelev/exoas-req.
+  const ENUM: Array<[string, (v: string) => unknown, unknown]> = [
+    ["fccf8fa4-8004-41ee-9102-595a588e9be7", parseStatus, "Active"],
+    ["4bd932c2-2507-4a2d-b3f2-163e096bfa81", parseStatus, "Approved"],
+    ["8de37d19-57ca-41ee-b61b-f9e46c2f9d28", parseStatus, "Deprecated"],
+    ["601bb075-ccf6-4d70-8a05-f6fd669c42b7", parseStatus, "Draft"],
+    ["cb2e9a63-081e-46fa-89b9-7ed479516a62", parseStatus, "Proposed"],
+    ["01d50c3d-ade2-4b5f-a35c-f9fd120debd3", parsePriority, "P0"],
+    ["2c58b8ec-8a68-463b-a694-dfe6afeb861b", parsePriority, "P1"],
+    ["481c3be1-d05c-4b78-8a3c-c61308d40bf1", parsePriority, "P2"],
+    ["3c28e0c7-7cf8-4041-9230-d37a04d3981e", parsePriority, "P3"],
+    ["aefdb1a3-ae87-4d4e-93fb-fb989a243c0c", parseBindingClasses, ["component"]],
+    ["d58c8af5-6366-4b79-aa2a-74b187e461f0", parseBindingClasses, ["e2e"]],
+    ["1132e93c-6943-49eb-b7ad-4fbd20eee636", parseBindingClasses, ["gui-bdd"]],
+    ["f8841786-64c2-42a9-8b45-2d33fd6be87c", parseBindingClasses, ["integration"]],
+    ["9709619c-e16d-4501-89ed-3c2abd6af87d", parseBindingClasses, ["ui-acceptance"]],
+    ["cc677c5f-b4ac-4ec3-9baa-e7ab79b78113", parseBindingClasses, ["unit"]],
+  ];
+
+  it("resolves every one of the 15 enum members from a strip-canon [[uid]]", () => {
+    for (const [uid, parse, want] of ENUM) {
+      expect([uid, parse(`[[${uid}]]`)]).toEqual([uid, want]);
+    }
+  });
+
+  it("an alias carrying a local-name still decides — even when it disagrees with the UID (base behaviour kept)", () => {
+    // UID of Active, alias of Draft: the alias was read before the fix and still is.
+    expect(parseStatus("[[fccf8fa4-8004-41ee-9102-595a588e9be7|req__RequirementStatusDraft]]")).toBe("Draft");
+    expect(parsePriority("[[01d50c3d-ade2-4b5f-a35c-f9fd120debd3|req__RequirementPriorityP3]]")).toBe("P3");
+  });
+
+  it("a plain alias with no local-name is resolved through the UID", () => {
+    expect(parseStatus("[[fccf8fa4-8004-41ee-9102-595a588e9be7|Active]]")).toBe("Active");
   });
 });
 
