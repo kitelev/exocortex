@@ -11,6 +11,7 @@ export type EffortStatus =
   | "ems__EffortStatusBacklog"
   | "ems__EffortStatusDoing"
   | "ems__EffortStatusWaiting"
+  | "ems__EffortStatusReview"
   | "ems__EffortStatusDone"
   | "ems__EffortStatusTrashed";
 
@@ -22,6 +23,7 @@ export type EffortStatusName =
   | "Backlog"
   | "Doing"
   | "Waiting"
+  | "Review"
   | "Done"
   | "Trashed";
 

@@ -443,6 +443,7 @@ SELECT ?area ?label ?parent WHERE {
 | Backlog | `ems:EffortStatusBacklog` | `ems__EffortStatusBacklog` |
 | Waiting | `ems:EffortStatusWaiting` | `ems__EffortStatusWaiting` |
 | Doing   | `ems:EffortStatusDoing`   | `ems__EffortStatusDoing`   |
+| Review  | `ems:EffortStatusReview`  | `ems__EffortStatusReview`  |
 | Done    | `ems:EffortStatusDone`    | `ems__EffortStatusDone`    |
 | Trashed | `ems:EffortStatusTrashed` | `ems__EffortStatusTrashed` |
 

@@ -20,22 +20,21 @@ import { EffortStatus } from "./EffortStatus";
  * disk becomes a dangling wikilink no workflow can express. Resolve the
  * `ems__EffortStatus<Name>` asset before adding one.
  *
- * ⛤ A FOURTH holder mirrors this vocabulary in symbolic form for the UI
- * dropdown — `EFFORT_STATUS_OPTIONS` in `EffortStatusOptions.ts`. It is a
- * write-side option list rather than a parser, so it is deliberately out of
- * scope here; the next edit to the vocabulary must still visit it (issue #4121).
+ * Holders of the same vocabulary outside this file (state on 2026-12-03,
+ * req `0e871925-0942-4c14-84f8-a109b34d27f5`):
  *
- * ⛔ A FIFTH holder sits in the plugin — `FALLBACK_EFFORT_STATUS_VALUES` in
- * `PropertySchemas.ts` — and it CANNOT be derived from here today, for a
- * structural reason worth recording. That file is loaded by the Playwright
- * component-test graph, where a RUNTIME import of this package pulls the core
- * barrel, which reaches `CommandResolver` and its `tsyringe` decorators, and
- * `reflect-metadata` is not present in that context. It imports core TYPES only
- * (erased at compile time) precisely for that reason. Deriving it needs a
- * barrel-free subpath, which resolves in NONE of the three layers that map this
- * package (jest `moduleNameMapper`, the root `tsconfig` paths and the plugin's
- * own — all anchor on the exact name). Adding one is its own unit of work with
- * its own revert-verify; issue #4122.
+ * - `EFFORT_STATUS_OPTIONS` (`EffortStatusOptions.ts`, symbolic form, plugin
+ *   create window) — DERIVED: the canon minus `MANUAL_SELECTION_EXCLUDED_STATUSES`
+ *   (issue #4121).
+ * - `FALLBACK_EFFORT_STATUS_VALUES` (plugin `PropertySchemas.ts`, property
+ *   editor) — UIDs DERIVED from this table (issue #4122), but its ORDER is an
+ *   authored list (`FALLBACK_STATUS_ORDER`, UX order, `Draft` last) that leaves
+ *   `REVIEW` out by hand — it does not read the exclusion set.
+ * - NOT derived, named as they are: the status list of the plugin's
+ *   `DynamicAssetCreationModal` (four literal UIDs: Draft / «Active» = Doing /
+ *   Done / Cancelled) and the resolver path of `PropertySchemas`
+ *   (`refreshEnumValues` / `getEffortStatusValues`, read from the graph via
+ *   `EnumValueResolver`, which production code does not instantiate today).
  */
 export const EFFORT_STATUS_UID: Readonly<Record<EffortStatus, string>> = {
   [EffortStatus.DRAFT]: "c42245d0-01de-4c35-bfcf-d910445ea28e",
@@ -57,10 +56,11 @@ export const EFFORT_STATUS_UID: Readonly<Record<EffortStatus, string>> = {
  * Its July removal (#3801) was about exactly that noise — a status anyone could
  * enter and nothing could leave.
  *
- * ⛤ ONE export beside the canon, so the derived pickers stay derived: a new
- * status still appears in every picker without a second edit, unless it is
- * deliberately named here. Every manual list reads this set:
- * `EFFORT_STATUS_OPTIONS` (core) and the plugin's `FALLBACK_STATUS_ORDER`.
+ * ⛤ ONE export beside the canon, so a DERIVED picker stays derived: a new
+ * status still appears in `EFFORT_STATUS_OPTIONS` without a second edit, unless
+ * it is deliberately named here. The plugin's `FALLBACK_STATUS_ORDER` is an
+ * authored list and leaves `REVIEW` out by hand; the other non-derived lists
+ * are named in the header of `EFFORT_STATUS_UID` above.
  *
  * ⛔ Reading is NOT affected — the normaliser, the workflow table and the label
  * lookup still resolve every canon member, `REVIEW` included.

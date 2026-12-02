@@ -45,6 +45,24 @@ export class StatusSelectPropertyField {
       this.selectEl = dropdown.selectEl;
       dropdown.selectEl.addClass("property-field-status-select");
 
+      // A status the list does not offer (Review — entered only by the
+      // submit-review command, req 0e871925) must still be SHOWN as the
+      // current value: without its own option the <select> falls back to the
+      // first option. It is added disabled, so it cannot be picked by hand.
+      const currentValue = this.normalizeValue(value);
+      if (
+        currentValue &&
+        !EFFORT_STATUS_OPTIONS.some((option) => option.value === currentValue)
+      ) {
+        dropdown.addOption(
+          currentValue,
+          StatusSelectPropertyField.getLabel(currentValue),
+        );
+        const offOption =
+          dropdown.selectEl.options[dropdown.selectEl.options.length - 1];
+        if (offOption) offOption.disabled = true;
+      }
+
       // Add empty option if not required
       if (!property.required) {
         dropdown.addOption("", "Not specified");
