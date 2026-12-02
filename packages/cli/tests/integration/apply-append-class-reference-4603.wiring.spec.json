@@ -1,0 +1,35 @@
+{
+  "_doc": "Revert-verify mutants for issue #4603 / ems__Bug 3abb3977 on the WIRING in `apply`, not the logic. Companion of packages/core/tests/unit/services/GroundingExecutor.append-reference-4603.spec.json (the logic) and of apply-append-class-reference-4603.engine.spec.json (the same integration axes against the engine). Run from anywhere after replacing the path placeholders: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Axis names are W<N>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/apply.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../packages/cli\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-append-class-reference-4603.integration.test.ts --verbose 2>&1",
+  "red_re": "›\\s+(W\\d+)\\s",
+  "mutants": {
+    "M1_the_real_run_gets_no_declared_ranges": {
+      "_note": "`apply` stops handing the executor the vault's declared ranges on the real run: the class is written bare again although the engine is intact. Type-preserving (the option is optional).",
+      "from": "      declaredRanges: createTripleStoreDeclaredRanges(tripleStore),",
+      "to": "      declaredRanges: options.dryRun\n        ? createTripleStoreDeclaredRanges(tripleStore)\n        : undefined,",
+      "expect": ["W1", "W6"]
+    },
+    "M2_dry_run_asks_the_preflight_only_with_yes": {
+      "_note": "The pre-flight is skipped on a plain `--dry-run`: the wrong key previews as 'would apply' while the real run refuses it.",
+      "from": "    const missingInput = findMissingInputError(command.grounding, userInput);",
+      "to": "    const missingInput = options.yes\n      ? findMissingInputError(command.grounding, userInput)\n      : null;",
+      "expect": ["W4"]
+    },
+    "M3_dry_run_preflight_is_shown_no_input": {
+      "_note": "The pre-flight is asked without the caller's input, so a correct call is refused too.",
+      "from": "    const missingInput = findMissingInputError(command.grounding, userInput);",
+      "to": "    const missingInput = findMissingInputError(command.grounding, {});",
+      "expect": ["W5"]
+    }
+  }
+}
