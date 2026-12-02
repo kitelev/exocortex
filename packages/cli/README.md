@@ -528,13 +528,24 @@ npx @kitelev/exocortex-cli resolve a1b2c3d4-e5f6-7890-abcd-ef1234567890 --vault 
 npx @kitelev/exocortex-cli resolve a1b2 --partial --format path --vault ~/vault
 ```
 
-| Argument / Option | Default      | Description                                       |
-| ----------------- | ------------ | ------------------------------------------------- |
-| `<uuid>`          | **required** | Full or partial UUID to resolve                   |
-| `--vault <path>`  | cwd          | Path to Obsidian vault                            |
-| `--format <type>` | `uri`        | Output format: `uri`, `path`, or `json`           |
-| `--output <type>` | `text`       | Response format: `text` or `json` (for MCP tools) |
-| `--partial`       | off          | Match partial UUIDs (returns all matches)         |
+What a UUID resolves to:
+
+- A file **named** after the UUID (`<uuid>.md`, `<uuid> - title.md`) wins, alone, and is found without reading any file.
+- When no file name carries it, the asset whose frontmatter **declares** it (`exo__Asset_uid`) is returned — a note named by title, a daily note named by date. A UUID that only appears in another property or in the body is not a match. The reported `uuid` is the declared one.
+- Without `--partial`, the argument has to be the whole UUID or a leading part of it up to a dash (`resolve a1b2c3d4`), for a file name and for a declared UUID alike.
+- With `--partial`, the files whose name contains the fragment and the assets that declare a UUID containing it are listed together.
+
+A UUID that is a file name costs one directory walk. A UUID no file is named after costs one short read per file on top of it (about 2.5 s on a 74,000-file vault). Hidden folders are not searched, and symlinked files and folders are not followed.
+
+| Argument / Option | Default      | Description                                                         |
+| ----------------- | ------------ | ------------------------------------------------------------------- |
+| `<uuid>`          | **required** | Full or partial UUID: a file name, else a declared `exo__Asset_uid` |
+| `--vault <path>`  | cwd          | Path to Obsidian vault                                              |
+| `--format <type>` | `uri`        | Output format: `uri`, `path`, or `json`                             |
+| `--output <type>` | `text`       | Response format: `text` or `json` (for MCP tools)                   |
+| `--partial`       | off          | Match partial UUIDs (returns all matches)                           |
+
+A file named after **another** UUID than the one it declares is searched last, and only when nothing else matched, with or without `--partial`: that step reads the head of every remaining file.
 
 ### scaffold
 
