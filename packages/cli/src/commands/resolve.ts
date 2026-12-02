@@ -45,7 +45,9 @@ export interface ResolveOptions {
  *
  * A file NAMED after the uid wins. When no file name carries it, the asset
  * whose frontmatter DECLARES it (`exo__Asset_uid`) is returned — a note with a
- * title or a date for a name (issue #4630).
+ * title or a date for a name (issue #4630). With `--partial`, the files whose
+ * name contains the fragment and the assets that declare a uid containing it
+ * are listed together.
  */
 export function resolveCommand(): Command {
   return new Command("resolve")
@@ -166,8 +168,13 @@ const NAMED_AFTER_A_UUID =
  *      87,847 files across three live vaults, 2026-12-02);
  *   2. files named after ANOTHER uuid than the one they declare — a data defect
  *      (1 live file), but one the graph still serves under the declared uid.
- *      Reached only when step 1 found nothing, because it reads the head of
+ *      Reached only when nothing else was found, because it reads the head of
  *      every remaining file.
+ *
+ * `--partial` asks "which assets carry this fragment", not "which file is
+ * this uid", so there a name match does not end the search: the declarations
+ * of step 1 are listed next to it (review of PR #4654). Step 2 keeps its
+ * place — last, and only when names and step 1 gave nothing.
  */
 async function findFilesWithUuid(
   vaultPath: string,
@@ -216,14 +223,16 @@ async function findFilesWithUuid(
   }
 
   walk(vaultPath);
-  if (named.length > 0) return named;
+  if (!partial && named.length > 0) return named;
 
   const declaredUnderAnotherName = await findFilesDeclaringUuid(
     namedOtherwise,
     uuidLower,
     partial,
   );
-  if (declaredUnderAnotherName.length > 0) return declaredUnderAnotherName;
+  // `named` is empty here unless `--partial`; a file is in one list only.
+  const found = [...named, ...declaredUnderAnotherName];
+  if (found.length > 0) return found;
   return findFilesDeclaringUuid(namedAfterAnotherUuid, uuidLower, partial);
 }
 
@@ -253,10 +262,14 @@ const RESOLVE_READ_CONCURRENCY = 16;
  *
  * The verdict belongs to the product's own reader — `matchFrontmatterBlock` +
  * `parseYamlFrontmatterTolerant`, the pair the vault adapter reads frontmatter
- * with — so `resolve` and the graph cannot disagree on what a file declares.
+ * with — so `resolve` reads a declaration the way the graph does.
  * The text test in front of it is only a pre-filter (a frontmatter block that
  * does not mention the uid cannot declare it): a uid held by another property
  * is not a declaration, and the body is not looked at.
+ *
+ * Without `--partial` the declared uid has to BE the argument or start with it
+ * up to a dash — the two shapes the file-name test accepts, so a leading
+ * segment (`resolve 3b584ede`) finds a declared uid as it finds a file name.
  *
  * Matches come back in the order of `markdownFiles`, whatever order the reads
  * finish in.
@@ -286,13 +299,14 @@ async function findFilesDeclaringUuid(
       }
       if (frontmatter === null || !mentionsUuid.test(frontmatter)) continue;
 
-      const declared = declaredUid(frontmatter);
+      const declared = declaredUid(frontmatter, markdownFiles[index]);
       if (declared === null) continue;
       const declaredLower = declared.toLowerCase();
       if (
         partial
           ? declaredLower.includes(uuidLower)
-          : declaredLower === uuidLower
+          : declaredLower === uuidLower ||
+            declaredLower.startsWith(uuidLower + "-")
       ) {
         declaredAt[index] = declared;
       }
@@ -322,8 +336,8 @@ async function findFilesDeclaringUuid(
  * The whole file is read in one case only: the head opens a block that does
  * not end inside the head (a block longer than the head, or a closing fence
  * the cut falls into). A block that ends inside the head is the block the
- * full text has — the closing fence is a line start of three dashes, which
- * the rest of the file cannot undo.
+ * full text has — a closing fence is a line that starts with three dashes,
+ * and the first such line of the head is the first of the file.
  *
  * Head and whole file are read through ONE open handle: reading the path a
  * second time could meet another file than the one whose head was judged.
@@ -343,8 +357,9 @@ async function readFrontmatterBody(
     const inHead = matchFrontmatterBlock(headText);
     if (inHead !== null) return inHead.body;
     // No block in the head: the whole file was the head, or it does not even
-    // open with a fence — either way there is none to look for.
-    if (wholeFileIsInHead || !/^\uFEFF?---/.test(headText)) return null;
+    // open with a fence — either way there is none to look for. A RUN of byte
+    // order marks may precede the fence: the reader skips all of them (#4452).
+    if (wholeFileIsInHead || !/^\uFEFF*---/.test(headText)) return null;
     // The head was read BY POSITION, which leaves the handle at the start of
     // the file — so this reads the whole of it (axis R17).
     return matchFrontmatterBlock(await file.readFile("utf-8"))?.body ?? null;
@@ -353,9 +368,15 @@ async function readFrontmatterBody(
   }
 }
 
-/** The `exo__Asset_uid` a frontmatter body declares, or `null` when it declares none. */
-function declaredUid(frontmatter: string): string | null {
-  const value = parseYamlFrontmatterTolerant(frontmatter)?.exo__Asset_uid;
+/**
+ * The `exo__Asset_uid` a frontmatter body declares, or `null` when it declares
+ * none. `filePath` only names the file in the reader's own warnings.
+ */
+function declaredUid(frontmatter: string, filePath: string): string | null {
+  const value = parseYamlFrontmatterTolerant(
+    frontmatter,
+    filePath,
+  )?.exo__Asset_uid;
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
 }
 

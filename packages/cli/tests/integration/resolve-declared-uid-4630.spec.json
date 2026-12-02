@@ -15,9 +15,9 @@
   "_note_control_axes": "R9 carries no mutant of its own BY DESIGN: its subject is that a uid nothing is named after, nothing declares and nothing mentions is still 'UUID not found'. No single-site mutation of the lookup makes such a uid resolve — a file has to pass the text pre-filter first — so R9 must stay GREEN under every mutant here.",
   "mutants": {
     "M1_only_file_names_are_looked_at": {
-      "_note": "The pre-#4630 lookup: nothing is named after the uid, so nothing is found. Every axis that resolves through a declared uid goes red — including R16, R17 and R18, which resolve a title-named note; the 'still not found' boundaries stay green. (R16 was missing from the set as first written down, before R17 and R18 existed; the first run showed it.)",
-      "from": "  if (named.length > 0) return named;\n\n  const declaredUnderAnotherName = await findFilesDeclaringUuid(",
-      "to": "  if (named.length >= 0) return named;\n\n  const declaredUnderAnotherName = await findFilesDeclaringUuid(",
+      "_note": "The pre-#4630 lookup: nothing is named after the uid, so nothing is found. Every axis that resolves through a declared uid goes red — including R16, R17 and R18, which resolve a title-named note; the 'still not found' boundaries stay green. (R16 was missing from the set as first written down, before R17 and R18 existed; the first run showed it.) R23 and R24 stay green: a name answers them.",
+      "from": "  if (!partial && named.length > 0) return named;",
+      "to": "  if (named.length >= 0) return named;",
       "expect": [
         "R2",
         "R3",
@@ -31,32 +31,53 @@
         "R16",
         "R17",
         "R18",
-        "R19a"
+        "R19a",
+        "R20",
+        "R21",
+        "R22"
       ]
     },
     "M2_mentioning_the_uid_counts_as_declaring_it": {
       "_note": "The text pre-filter promoted to the verdict: a uid held by another property (R5), a file whose frontmatter does not parse (R11), a fragment contained in a longer uid (R14) and a uid that is a list (R15) all resolve.",
-      "from": "      const declared = declaredUid(frontmatter);",
-      "to": "      const declared: string | null = mentionsUuid.test(frontmatter)\n        ? uuidLower\n        : declaredUid(frontmatter);",
+      "from": "      const declared = declaredUid(frontmatter, markdownFiles[index]);",
+      "to": "      const declared: string | null = mentionsUuid.test(frontmatter)\n        ? uuidLower\n        : declaredUid(frontmatter, markdownFiles[index]);",
       "expect": ["R5", "R11", "R14", "R15"]
     },
     "M3_a_fragment_matches_without_partial": {
       "_note": "The exact comparison loosened to containment for every call.",
-      "from": "        partial\n          ? declaredLower.includes(uuidLower)\n          : declaredLower === uuidLower",
-      "to": "        partial || true\n          ? declaredLower.includes(uuidLower)\n          : declaredLower === uuidLower",
+      "from": "        partial\n          ? declaredLower.includes(uuidLower)\n          : declaredLower === uuidLower ||\n            declaredLower.startsWith(uuidLower + \"-\")",
+      "to": "        partial || true\n          ? declaredLower.includes(uuidLower)\n          : declaredLower === uuidLower ||\n            declaredLower.startsWith(uuidLower + \"-\")",
       "expect": ["R14"]
     },
     "M4_partial_demands_the_whole_uid": {
-      "_note": "`--partial` no longer lists the assets whose declared uid merely contains the fragment.",
-      "from": "        partial\n          ? declaredLower.includes(uuidLower)\n          : declaredLower === uuidLower",
-      "to": "        partial && false\n          ? declaredLower.includes(uuidLower)\n          : declaredLower === uuidLower",
+      "_note": "`--partial` no longer lists the assets whose declared uid merely contains the fragment. R22 stays green: its fragment is a leading segment, which the exact rule accepts as well.",
+      "from": "        partial\n          ? declaredLower.includes(uuidLower)\n          : declaredLower === uuidLower ||\n            declaredLower.startsWith(uuidLower + \"-\")",
+      "to": "        partial && false\n          ? declaredLower.includes(uuidLower)\n          : declaredLower === uuidLower ||\n            declaredLower.startsWith(uuidLower + \"-\")",
       "expect": ["R8"]
     },
+    "M19_a_declared_uid_has_to_be_the_whole_argument": {
+      "_note": "Review of PR #4654 (LOW): without `--partial` the file-name test accepts a leading segment (`resolve 3b584ede`), the declaration test did not — the same argument found a file by name and missed it by declaration. Written down before the run.",
+      "from": "          : declaredLower === uuidLower ||\n            declaredLower.startsWith(uuidLower + \"-\")",
+      "to": "          : declaredLower === uuidLower",
+      "expect": ["R21"]
+    },
     "M5_declarations_are_added_to_a_name_match": {
-      "_note": "The rejected alternative: read files even when a name matched, and add the declarations. A second file declaring the uid joins the result, so a uid that is a file name stops resolving to one file.",
-      "from": "  if (named.length > 0) return named;",
-      "to": "  if (named.length > 0)\n    return [\n      ...named,\n      ...(await findFilesDeclaringUuid(namedOtherwise, uuidLower, partial)),\n    ];",
-      "expect": ["R1", "R7"]
+      "_note": "The rejected alternative: read files even when a name matched, and add the declarations. A second file declaring the uid joins the result, so a uid that is a file name stops resolving to one file — also in the leading-segment shape (R23).",
+      "from": "  if (!partial && named.length > 0) return named;",
+      "to": "  if (!partial && named.length > 0)\n    return [\n      ...named,\n      ...(await findFilesDeclaringUuid(namedOtherwise, uuidLower, partial)),\n    ];",
+      "expect": ["R1", "R7", "R23"]
+    },
+    "M20_with_partial_a_name_match_hides_the_declarations": {
+      "_note": "Review of PR #4654 (MEDIUM): what `--partial` lists depended on whether some file NAME happened to contain the fragment — then the assets declaring a uid with it were left out. Written down before the run.",
+      "from": "  if (!partial && named.length > 0) return named;",
+      "to": "  if (named.length > 0) return named;",
+      "expect": ["R22"]
+    },
+    "M21_the_partial_listing_forgets_the_name_matches": {
+      "_note": "The other half of the same change: the declarations are listed, the files named after the fragment are not — not even when nothing declares it (R24, the listing `--partial` has always given). Written down before the run.",
+      "from": "  const found = [...named, ...declaredUnderAnotherName];",
+      "to": "  const found = [...declaredUnderAnotherName];",
+      "expect": ["R22", "R24"]
     },
     "M6_the_reported_uuid_is_read_off_the_file_name": {
       "_note": "The file is found, but the output names it by its file stem instead of the uid it declares.",
@@ -96,7 +117,7 @@
     },
     "M12_the_uid_is_read_by_a_line_pattern_not_the_parser": {
       "_note": "The rejected alternative: a line pattern instead of the product's frontmatter reader. It disagrees with the graph in both directions — it finds a uid in frontmatter the reader cannot parse (R11) and keeps the quotes of a quoted uid, so that one is no longer found (R12).",
-      "from": "  const value = parseYamlFrontmatterTolerant(frontmatter)?.exo__Asset_uid;",
+      "from": "  const value = parseYamlFrontmatterTolerant(\n    frontmatter,\n    filePath,\n  )?.exo__Asset_uid;",
       "to": "  const value = /^exo__Asset_uid:\\s*(\\S+)\\s*$/m.exec(frontmatter)?.[1];",
       "expect": ["R11", "R12"]
     },
@@ -108,20 +129,26 @@
     },
     "M14_a_block_longer_than_the_head_is_given_up_on": {
       "_note": "The whole-file read is never reached: a frontmatter block that does not end inside the head is treated as no block.",
-      "from": "    if (wholeFileIsInHead || !/^\\uFEFF?---/.test(headText)) return null;",
+      "from": "    if (wholeFileIsInHead || !/^\\uFEFF*---/.test(headText)) return null;",
       "to": "    if (wholeFileIsInHead || headText.length > 0) return null;",
-      "expect": ["R17", "R19a"]
+      "expect": ["R17", "R19a", "R20"]
     },
     "M17_the_head_read_moves_the_handle": {
       "_note": "Head and whole file are read through one open handle (CodeQL js/file-system-race on the first version, which read the path twice). The whole-file read starts where the handle stands, so it depends on the head having been read BY POSITION: read from the current position instead, the handle stands after the head: the long block loses its opening fence (R17), and where the closing fence starts right after the head it is taken for an OPENING one — the declared uid is lost (R19a) and a line of the body passes for a declaration (R19b). R19b is what tells this mutant from M14. Written down before the run.",
       "from": "    const { bytesRead } = await file.read(head, 0, head.length, 0);",
       "to": "    const { bytesRead } = await file.read(head, 0, head.length, null);",
-      "expect": ["R17", "R19a", "R19b"]
+      "expect": ["R17", "R19a", "R19b", "R20"]
+    },
+    "M18_only_one_byte_order_mark_is_allowed_before_the_fence": {
+      "_note": "Review of PR #4654 (LOW): the pre-check before the whole-file read allowed one byte order mark where the reader skips a run, so a long block behind two of them was given up on while `query` listed the asset. Written down before the run.",
+      "from": "    if (wholeFileIsInHead || !/^\\uFEFF*---/.test(headText)) return null;",
+      "to": "    if (wholeFileIsInHead || !/^\\uFEFF?---/.test(headText)) return null;",
+      "expect": ["R20"]
     },
     "M15_both_steps_are_always_searched": {
       "_note": "The rejected alternative: search the files named after another uuid on every miss. It returns the second declarer too — and, which is why it was rejected, it makes every lookup of a date- or title-named note pay for a read of every file in the vault.",
-      "from": "  if (declaredUnderAnotherName.length > 0) return declaredUnderAnotherName;\n  return findFilesDeclaringUuid(namedAfterAnotherUuid, uuidLower, partial);",
-      "to": "  return [\n    ...declaredUnderAnotherName,\n    ...(await findFilesDeclaringUuid(\n      namedAfterAnotherUuid,\n      uuidLower,\n      partial,\n    )),\n  ];",
+      "from": "  if (found.length > 0) return found;\n  return findFilesDeclaringUuid(namedAfterAnotherUuid, uuidLower, partial);",
+      "to": "  return [\n    ...found,\n    ...(await findFilesDeclaringUuid(\n      namedAfterAnotherUuid,\n      uuidLower,\n      partial,\n    )),\n  ];",
       "expect": ["R18"]
     },
     "M16_files_named_after_another_uuid_are_never_searched": {

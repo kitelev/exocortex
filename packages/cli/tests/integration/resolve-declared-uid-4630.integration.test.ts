@@ -29,6 +29,12 @@
  * one read of one open file: a block whose closing fence starts right after the
  * head is read from its START (R19a), not from where the head ended — where a
  * line of the body would pass for a declaration (R19b).
+ *
+ * R20 – R24 come from the review of PR #4654: a run of byte order marks before
+ * a long block (R20); a leading segment of a declared uid, which the file-name
+ * test has always accepted (R21); and `--partial`, which lists name matches
+ * and declarations together (R22) without changing either the exact lookup
+ * (R23) or a partial lookup that only names answer (R24).
  */
 import {
   jest,
@@ -70,6 +76,17 @@ const NAME_OF_THE_SECOND_DECLARER = "46300000-0000-4000-8000-0000000000d4";
 const FENCE_AT_THE_CUT = "46300000-0000-4000-8000-0000000000e1";
 /** Written in the BODY of that note, between two rules — never declared. */
 const ONLY_BEHIND_THE_FENCE = "46300000-0000-4000-8000-0000000000e2";
+/** Declared by a long block that follows TWO byte order marks. */
+const BEHIND_TWO_BOMS = "46300000-0000-4000-8000-0000000000e3";
+/** Declared only; no file name starts with its first segment. */
+const DECLARED_LEADING_SEGMENT = "4630f1f1";
+const DECLARED_BY_ITS_SEGMENT = `${DECLARED_LEADING_SEGMENT}-0000-4000-8000-0000000000f1`;
+/** One fragment in a file NAME and in a uid another file only DECLARES. */
+const SHARED_SEGMENT = "4630abab";
+const NAMED_WITH_THE_SEGMENT = `${SHARED_SEGMENT}-0000-4000-8000-0000000000a9`;
+const DECLARED_WITH_THE_SEGMENT = `${SHARED_SEGMENT}-0000-4000-8000-0000000000aa`;
+/** A tail only that file's NAME carries: no other file declares a uid with it. */
+const TAIL_ONLY_A_NAME_CARRIES = "0000000000a9";
 
 const asset = (uidLine: string, extra: string[] = [], body = "Body"): string =>
   [
@@ -159,6 +176,33 @@ function buildVault(): string {
   write(
     "notes/Fence right after the head.md",
     `${opening}${"a".repeat(fill)}${closingQuote}---\nexo__Asset_uid: ${ONLY_BEHIND_THE_FENCE}\n---\n\nBody\n`,
+  );
+
+  // Two byte order marks, then a block longer than the head: the reader skips
+  // the whole run (#4452), so the pre-check before the whole-file read must too.
+  write(
+    "notes/Two byte order marks.md",
+    [
+      `\uFEFF\uFEFF---`,
+      `padding: "${"a".repeat(RESOLVE_FRONTMATTER_HEAD_BYTES + 512)}"`,
+      `exo__Asset_uid: ${BEHIND_TWO_BOMS}`,
+      "---",
+      "",
+      "Body",
+      "",
+    ].join("\n"),
+  );
+  write(
+    "notes/Leading segment.md",
+    asset(`exo__Asset_uid: ${DECLARED_BY_ITS_SEGMENT}`),
+  );
+  write(
+    `notes/${NAMED_WITH_THE_SEGMENT}.md`,
+    asset(`exo__Asset_uid: ${NAMED_WITH_THE_SEGMENT}`),
+  );
+  write(
+    "notes/Declares a uid with the segment.md",
+    asset(`exo__Asset_uid: ${DECLARED_WITH_THE_SEGMENT}`),
   );
 
   write("notes/Declares it too.md", asset(`exo__Asset_uid: ${DECLARED_TWICE}`));
@@ -369,6 +413,38 @@ describe("Issue #4630 — resolve finds the asset that DECLARES the uid", () => 
   it("R19b a uid-looking line behind that fence, in the body, is not a declaration", async () => {
     await run(ONLY_BEHIND_THE_FENCE);
     expectNotFound(ONLY_BEHIND_THE_FENCE);
+  });
+
+  it("R20 a long block behind a RUN of byte order marks is read whole too", async () => {
+    await run(BEHIND_TWO_BOMS);
+    expect(found()).toEqual([path.join("notes", "Two byte order marks.md")]);
+  });
+
+  it("R21 the leading segment of a DECLARED uid resolves it, as it resolves a file name", async () => {
+    await run(DECLARED_LEADING_SEGMENT);
+    expect(found()).toEqual([path.join("notes", "Leading segment.md")]);
+  });
+
+  it("R22 --partial lists the file whose NAME contains the fragment together with the asset that DECLARES a uid containing it", async () => {
+    await run(SHARED_SEGMENT, ["--partial"]);
+    expect(found()).toEqual([
+      path.join("notes", `${NAMED_WITH_THE_SEGMENT}.md`),
+      path.join("notes", "Declares a uid with the segment.md"),
+    ]);
+  });
+
+  it("R23 without --partial the file NAMED after that segment still wins alone", async () => {
+    await run(SHARED_SEGMENT);
+    expect(found()).toEqual([
+      path.join("notes", `${NAMED_WITH_THE_SEGMENT}.md`),
+    ]);
+  });
+
+  it("R24 --partial still lists a file by its NAME when nothing else declares the fragment", async () => {
+    await run(TAIL_ONLY_A_NAME_CARRIES, ["--partial"]);
+    expect(found()).toEqual([
+      path.join("notes", `${NAMED_WITH_THE_SEGMENT}.md`),
+    ]);
   });
 
   it("R18 a declaration in a file named by title is returned alone — files named after another uuid are searched only when it is not there", async () => {
