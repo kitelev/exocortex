@@ -426,7 +426,7 @@ function asStringArray(value: unknown): string[] {
  * the lookup is a constant. A UID outside it stays unresolved (fail-open, as
  * before); a new enum member in `exoas-req` needs a row here.
  */
-const REQ_ENUM_LABEL_BY_UID: Readonly<Record<string, string>> = {
+export const REQ_ENUM_LABEL_BY_UID: Readonly<Record<string, string>> = {
   "fccf8fa4-8004-41ee-9102-595a588e9be7": "req__RequirementStatusActive",
   "4bd932c2-2507-4a2d-b3f2-163e096bfa81": "req__RequirementStatusApproved",
   "8de37d19-57ca-41ee-b61b-f9e46c2f9d28": "req__RequirementStatusDeprecated",

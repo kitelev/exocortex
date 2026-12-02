@@ -23,6 +23,8 @@ export interface ReqSpec {
   uid: string;
   label: string;
   status?: StatusForm;
+  /** A raw `req__Requirement_status` value, written as is (overrides `status`). */
+  statusRaw?: string;
   /** Section uid (written `"[[uid]]"`), a raw value, or null for none. */
   section?: string | null;
   sectionRaw?: string;
@@ -64,7 +66,7 @@ export function writeReq(dir: string, r: ReqSpec): string {
     "aliases:",
     `  - ${quoted(r.label)}`,
     `exo__Asset_isDefinedBy: "[[${ANCHOR}]]"`,
-    statusLine(r.status ?? "active-alias"),
+    r.statusRaw !== undefined ? `req__Requirement_status: ${r.statusRaw}` : statusLine(r.status ?? "active-alias"),
     `req__Requirement_priority: "[[2c58b8ec-8a68-463b-a694-dfe6afeb861b|req__RequirementPriorityP1]]"`,
     `req__Requirement_bindingClass: "[[f8841786-64c2-42a9-8b45-2d33fd6be87c|req__RequirementBindingClassIntegration]]"`,
   ];

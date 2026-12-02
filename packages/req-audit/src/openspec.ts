@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, statSync, writeFileSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { scanMarkdownAssets, type MarkdownAsset, type MarkdownScan } from "./assets.js";
-import { corpusFromScan, type OutputFormat } from "./audit.js";
+import { corpusFromScan, REQ_ENUM_LABEL_BY_UID, type OutputFormat } from "./audit.js";
 
 /**
  * `requirements-audit openspec` — compile the ACTIVE requirements of the graph
@@ -56,6 +56,9 @@ export type RefusalKind =
   | "empty-scenario"
   | "outline-without-examples"
   | "examples-malformed"
+  | "background-after-scenario"
+  | "gherkin-outside-block"
+  | "status-mismatch"
   | "section-no-folder"
   | "section-bad-folder"
   | "section-no-purpose"
@@ -192,17 +195,23 @@ function foldName(name: string): string {
 /* gherkin                                                             */
 /* ------------------------------------------------------------------ */
 
-const FENCE_OPEN_RE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+const FENCE_OPEN_RE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
 const STEP_RE = /^(Given|When|Then|And|But)\b(.*)$/;
 const STAR_STEP_RE = /^\*\s+(.*)$/;
-const FEATURE_RE = /^Feature\s*:(.*)$/i;
-const BACKGROUND_RE = /^Background\s*:/i;
-const OUTLINE_RE = /^Scenario (?:Outline|Template)\s*:(.*)$/i;
-const SCENARIO_RE = /^(?:Scenario|Example)\s*:(.*)$/i;
-const EXAMPLES_RE = /^(?:Examples|Scenarios)\s*:/i;
-const RULE_RE = /^Rule\s*:/i;
+// Gherkin keywords are case-sensitive: a wrapped step line that starts with
+// «background:» or «example:» is text, not structure.
+const FEATURE_RE = /^Feature\s*:(.*)$/;
+const BACKGROUND_RE = /^Background\s*:/;
+const OUTLINE_RE = /^Scenario (?:Outline|Template)\s*:(.*)$/;
+const SCENARIO_RE = /^(?:Scenario|Example)\s*:(.*)$/;
+const EXAMPLES_RE = /^(?:Examples|Scenarios)\s*:/;
+const RULE_RE = /^Rule\s*:/;
+/** A line that is gherkin structure or a scenario step (case-sensitive keywords). */
+const GHERKIN_LINE_RE =
+  /^(?:(?:Feature|Background|Rule|Scenario|Scenario Outline|Scenario Template|Example|Examples)\s*:|(?:Given|When|Then)\s)/;
 
 interface FenceOpen {
+  indent: number;
   char: string;
   length: number;
   info: string;
@@ -212,13 +221,19 @@ interface FenceOpen {
 function fenceOpener(line: string): FenceOpen | null {
   const m = FENCE_OPEN_RE.exec(line);
   if (!m) return null;
-  if (m[1][0] === "`" && m[2].includes("`")) return null;
-  return { char: m[1][0], length: m[1].length, info: m[2].trim() };
+  if (m[2][0] === "`" && m[3].includes("`")) return null;
+  return { indent: m[1].length, char: m[2][0], length: m[2].length, info: m[3].trim() };
 }
 
+/**
+ * A line that closes `open`: the same fence char, at least as long, indented at
+ * most 3 columns past the opener (CommonMark). A deeper-indented fence — a
+ * Gherkin DocString delimited by backticks — does NOT close the block; it is
+ * an opener inside it, and that is refused (`fence-in-block`).
+ */
 function closesFence(line: string, open: FenceOpen): boolean {
-  const m = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
-  return m !== null && m[1][0] === open.char && m[1].length >= open.length;
+  const m = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/.exec(line);
+  return m !== null && m[1].length <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;
 }
 
 /**
@@ -233,7 +248,8 @@ function gherkinBlocks(body: string): { blocks: string[][]; problems: GherkinPro
   for (let i = 0; i < lines.length; i++) {
     const open = fenceOpener(lines[i]);
     if (!open) continue;
-    const isGherkin = open.info.toLowerCase() === "gherkin";
+    // CommonMark: the language is the first word of the info string.
+    const isGherkin = (open.info.split(/\s+/)[0] ?? "").toLowerCase() === "gherkin";
     const block: string[] = [];
     let closed = false;
     let j = i + 1;
@@ -250,13 +266,26 @@ function gherkinBlocks(body: string): { blocks: string[][]; problems: GherkinPro
       }
       block.push(lines[j]);
     }
-    if (isGherkin) {
-      if (closed) blocks.push(block);
-      else
+    const kind = isGherkin ? "gherkin block" : `${open.info.length > 0 ? JSON.stringify(open.info) : "plain"} code block`;
+    if (!closed) {
+      // Any unclosed fence hides the rest of the body — a later gherkin block too.
+      problems.push({
+        kind: "unclosed-block",
+        message: `the ${kind} opened on line ${i + 1} of the body is never closed — everything after it is hidden`,
+      });
+    } else if (isGherkin) {
+      blocks.push(block);
+    } else {
+      // A gherkin block cut short by a bare fence inside it (a nested JSON
+      // payload) leaves its tail in the NEXT fenced block; so does a gherkin
+      // block swallowed by an unlabelled one. Either way its steps are here.
+      const stray = block.findIndex((l) => GHERKIN_LINE_RE.test(l.trim()));
+      if (stray !== -1) {
         problems.push({
-          kind: "unclosed-block",
-          message: `the gherkin block opened on line ${i + 1} of the body is never closed by a line of backticks only`,
+          kind: "gherkin-outside-block",
+          message: `the ${kind} opened on line ${i + 1} of the body holds a gherkin line ("${oneLine(block[stray]).slice(0, 80)}") — it would not reach the folder`,
         });
+      }
     }
     i = j;
   }
@@ -274,7 +303,13 @@ interface DraftScenario {
 
 interface BlockState {
   feature: string | null;
+  /** The Feature's own Background — what a Rule starts from. */
+  featureBackground: Step[];
+  /** The Background in force: the Feature's, plus the current Rule's own. */
   background: Step[];
+  inRule: boolean;
+  /** Scenarios started since the last Feature or Rule line. */
+  scenariosInScope: number;
   drafts: DraftScenario[];
   mode: "none" | "bg" | "sc" | "examples";
   current: DraftScenario | null;
@@ -284,6 +319,7 @@ interface BlockState {
 function pushStep(st: BlockState, step: Step): void {
   if (st.mode === "bg") {
     st.background.push(step);
+    if (!st.inRule) st.featureBackground.push(step);
   } else {
     const cur = st.current;
     // A block without scenario headers holds several scenarios in a row: a
@@ -293,6 +329,7 @@ function pushStep(st: BlockState, step: Step): void {
     if (cur === null || startsNewCycle) {
       const draft: DraftScenario = { name: null, outline: false, background: [...st.background], steps: [step], tables: [] };
       st.drafts.push(draft);
+      st.scenariosInScope += 1;
       st.current = draft;
       st.mode = "sc";
     } else {
@@ -315,10 +352,25 @@ function substitute(text: string, header: string[], row: string[]): string {
   return out;
 }
 
+/** A scenario as one block yields it; `unnamed` ones are numbered per requirement. */
+interface BlockScenario extends Scenario {
+  unnamed: boolean;
+}
+
 /** Read one gherkin block into scenarios (Background applied, outlines expanded). */
-function parseBlock(lines: string[]): ParsedGherkin {
+function parseBlock(lines: string[]): { scenarios: BlockScenario[]; problems: GherkinProblem[] } {
   const problems: GherkinProblem[] = [];
-  const st: BlockState = { feature: null, background: [], drafts: [], mode: "none", current: null, lastStep: null };
+  const st: BlockState = {
+    feature: null,
+    featureBackground: [],
+    background: [],
+    inRule: false,
+    scenariosInScope: 0,
+    drafts: [],
+    mode: "none",
+    current: null,
+    lastStep: null,
+  };
   const reset = (mode: BlockState["mode"]): void => {
     st.mode = mode;
     st.current = null;
@@ -331,15 +383,29 @@ function parseBlock(lines: string[]): ParsedGherkin {
     let m: RegExpExecArray | null;
     if ((m = FEATURE_RE.exec(line))) {
       st.feature = oneLine(m[1]) || null;
+      st.featureBackground = [];
       st.background = [];
+      st.inRule = false;
+      st.scenariosInScope = 0;
       reset("none");
       continue;
     }
     if (BACKGROUND_RE.test(line)) {
+      if (st.scenariosInScope > 0) {
+        // Its steps would reach no scenario of the scope — lost.
+        problems.push({
+          kind: "background-after-scenario",
+          message: `a Background stands after a scenario of its ${st.inRule ? "Rule" : "Feature"} — its steps would reach no scenario`,
+        });
+      }
       reset("bg");
       continue;
     }
     if (RULE_RE.test(line)) {
+      // A Rule starts from the Feature's Background; its own Background adds to it.
+      st.inRule = true;
+      st.background = [...st.featureBackground];
+      st.scenariosInScope = 0;
       reset("none");
       continue;
     }
@@ -354,6 +420,7 @@ function parseBlock(lines: string[]): ParsedGherkin {
         tables: [],
       };
       st.drafts.push(draft);
+      st.scenariosInScope += 1;
       st.current = draft;
       st.mode = "sc";
       st.lastStep = null;
@@ -408,17 +475,12 @@ function parseBlock(lines: string[]): ParsedGherkin {
     if (st.lastStep !== null) st.lastStep.text = oneLine(`${st.lastStep.text} ${line}`);
   }
 
-  const scenarios: Scenario[] = [];
-  const unnamedCount = st.drafts.filter((d) => d.name === null).length;
-  let unnamedIndex = 0;
+  const scenarios: BlockScenario[] = [];
   for (const draft of st.drafts) {
-    let base: string;
-    if (draft.name === null) {
-      unnamedIndex += 1;
-      base = (st.feature ?? "Scenario") + (unnamedCount > 1 ? ` — ${unnamedIndex}` : "");
-    } else {
-      base = draft.name.length > 0 ? draft.name : (st.feature ?? "Scenario");
-    }
+    // An unnamed scenario is named after its Feature line; the number is set
+    // per REQUIREMENT (parseRequirementBody), not per block.
+    const unnamed = draft.name === null;
+    const base = draft.name !== null && draft.name.length > 0 ? draft.name : (st.feature ?? "Scenario");
     if (draft.steps.length === 0) {
       problems.push({ kind: "empty-scenario", message: `scenario "${base}" has no steps — OpenSpec would drop it silently` });
       continue;
@@ -426,7 +488,7 @@ function parseBlock(lines: string[]): ParsedGherkin {
     // Background steps go first, and only to a scenario with steps of its own.
     const steps = [...draft.background, ...draft.steps];
     if (!draft.outline) {
-      scenarios.push({ name: base, steps });
+      scenarios.push({ name: base, steps, unnamed });
       continue;
     }
     const rows = draft.tables.flatMap((t) =>
@@ -443,6 +505,7 @@ function parseBlock(lines: string[]): ParsedGherkin {
       scenarios.push({
         name: `${substitute(base, header, row)} — example ${k + 1}`,
         steps: steps.map((x) => ({ keyword: x.keyword, text: oneLine(substitute(x.text, header, row)) })),
+        unnamed: false,
       });
     });
   }
@@ -455,15 +518,26 @@ export function parseRequirementBody(body: string): ParsedGherkin {
   if (blocks.length === 0 && problems.length === 0) {
     return { scenarios: [], problems: [{ kind: "no-scenario-block", message: "the body has no gherkin block" }] };
   }
-  const scenarios: Scenario[] = [];
+  const raw: BlockScenario[] = [];
   for (const block of blocks) {
     const parsed = parseBlock(block);
-    scenarios.push(...parsed.scenarios);
+    raw.push(...parsed.scenarios);
     problems.push(...parsed.problems);
   }
-  if (scenarios.length === 0 && problems.length === 0) {
+  if (raw.length === 0 && problems.length === 0) {
     problems.push({ kind: "no-scenario", message: "the gherkin blocks hold no scenario with steps" });
   }
+  // Unnamed scenarios that share a name across the requirement's blocks are
+  // numbered «— 1», «— 2», … in source order; a lone one keeps the bare name.
+  const share = new Map<string, number>();
+  for (const s of raw) if (s.unnamed) share.set(s.name, (share.get(s.name) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  const scenarios: Scenario[] = raw.map((s) => {
+    if (!s.unnamed || (share.get(s.name) ?? 0) < 2) return { name: s.name, steps: s.steps };
+    const k = (seen.get(s.name) ?? 0) + 1;
+    seen.set(s.name, k);
+    return { name: `${s.name} — ${k}`, steps: s.steps };
+  });
   return { scenarios, problems };
 }
 
@@ -504,7 +578,35 @@ export function buildOpenSpec(reqsPath: string, scan: MarkdownScan): OpenSpecBui
   const sections = new Map<string, SectionRecord>();
   for (const asset of scan.assets) {
     if (asset.path.split("/").some((seg) => seg === "node_modules" || seg === ".git")) continue;
-    if (isSpecSection(asset.metadata)) sections.set(assetUid(asset), sectionFrom(asset));
+    // A frontmatter fence the scanner does not see (a BOM, or CRLF line ends):
+    // the file would be no asset at all — not counted, not refused.
+    if (Object.keys(asset.metadata).length === 0 && /^(\uFEFF---|---\r\n)/.test(asset.body ?? "")) {
+      refuse({ kind: "unparseable-file", subject: asset.path, path: asset.path, message: "the frontmatter fence is not recognised (a byte order mark or CRLF line ends) — the file would vanish from the corpus" });
+      continue;
+    }
+    if (!isSpecSection(asset.metadata)) continue;
+    const section = sectionFrom(asset);
+    const twin = sections.get(section.uid);
+    if (twin !== undefined) {
+      refuse({ kind: "duplicate-uid", subject: section.uid, path: `${twin.path}, ${section.path}`, message: "two specification sections share the uid" });
+      continue;
+    }
+    sections.set(section.uid, section);
+  }
+
+  // The status is the link's TARGET (RFC 5e1cd48e). The audit's classifier reads
+  // a status label in the alias first; when the label and the target disagree on
+  // «active», the build would include or drop the requirement on the label's
+  // word — so the disagreement is refused instead.
+  for (const r of corpus.requirements) {
+    const raw = asStrings(assetByPath.get(r.path)?.metadata["req__Requirement_status"])[0] ?? "";
+    const target = referenceUid(raw);
+    const targetStatus = /RequirementStatus([A-Za-z]+)/.exec(target === null ? "" : (REQ_ENUM_LABEL_BY_UID[target] ?? ""))?.[1];
+    const aliasStatus = /RequirementStatus([A-Za-z]+)/.exec(/\|([^\]]*)\]\]/.exec(raw)?.[1] ?? "")?.[1];
+    if (targetStatus === undefined || aliasStatus === undefined) continue;
+    if ((targetStatus.toLowerCase() === "active") !== (aliasStatus.toLowerCase() === "active")) {
+      refuse({ kind: "status-mismatch", subject: r.uid.toLowerCase(), path: r.path, message: `the status link points at ${targetStatus} but its label says ${aliasStatus}` });
+    }
   }
 
   const active = corpus.requirements.filter((r) => r.status?.toLowerCase() === "active");
@@ -752,13 +854,18 @@ export async function runOpenSpec(options: OpenSpecRunOptions): Promise<number> 
 
   let written = false;
   let usageError: string | null = null;
-  if (build.refusals.length === 0) {
+  const exists = `${target} already exists — a build never mixes with an earlier one; remove it or pass another --out`;
+  if (build.refusals.length > 0) {
+    // Nothing is written either way; a wrong --out is still a usage error (2),
+    // whatever the corpus says — the caller must not mistake it for a refusal.
+    if (existsSync(target)) usageError = exists;
+  } else {
     mkdirSync(outRoot, { recursive: true });
     try {
       mkdirSync(target);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      usageError = `${target} already exists — a build never mixes with an earlier one; remove it or pass another --out`;
+      usageError = exists;
     }
     if (usageError === null) {
       for (const spec of build.specs) {

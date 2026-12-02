@@ -315,6 +315,123 @@ describe("OpenSpec build — req b58b31fd (the folder)", () => {
     expect(res.stdout).toContain("1 active requirement(s) in the corpus, 1 compiled into 1 spec file(s), 1 scenario(s)");
     expect(existsSync(join(out, "openspec", "specs", "cli", "spec.md"))).toBe(true);
   });
+
+  it("O12 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 Gherkin keywords are case-sensitive — a wrapped line that starts with «background:» or «example:» stays part of its step", async () => {
+    const c = corpus("o12");
+    standardSections(c.dir);
+    const body = [
+      "```gherkin",
+      "Feature: f",
+      "  Scenario: wrapped keywords",
+      "    Given a note whose text is",
+      "      background: the second line",
+      "    When it is read, as in the",
+      "      example: [[uid|label]] in a frontmatter value",
+      "    Then nothing moves",
+      "```",
+    ].join("\n");
+    writeReq(c.dir, { uid: U1, label: "req(exo): wrapped keywords", section: SEC_CLI, shortName: "Wrapped keywords", body });
+    const out = join(c.root, "out");
+    const { code, summary } = await build(c.reqs, out);
+    expect(code).toBe(0);
+    expect(summary.scenarios).toBe(1);
+    expect(spec(out, "cli")).toContain(
+      "#### Scenario: wrapped keywords\n- **GIVEN** a note whose text is background: the second line\n" +
+        "- **WHEN** it is read, as in the example: [[uid|label]] in a frontmatter value\n- **THEN** nothing moves\n",
+    );
+  });
+
+  it("O13 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 a block is gherkin by the FIRST word of its info string («gherkin title=…» too)", async () => {
+    const c = corpus("o13");
+    standardSections(c.dir);
+    const body = [simpleBlock("first block"), "", simpleBlock("second block").replace("```gherkin", "```gherkin title=second")].join("\n");
+    writeReq(c.dir, { uid: U1, label: "req(exo): two blocks", section: SEC_CLI, shortName: "Two blocks", body });
+    const out = join(c.root, "out");
+    const { code, summary } = await build(c.reqs, out);
+    expect(code).toBe(0);
+    expect(summary.scenarios).toBe(2);
+    expect(spec(out, "cli")).toContain("#### Scenario: second block\n");
+  });
+
+  it("O14 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 a Rule's own Background applies only inside that Rule; the Feature's applies everywhere", async () => {
+    const c = corpus("o14");
+    standardSections(c.dir);
+    const body = [
+      "```gherkin",
+      "Feature: rules",
+      "  Background:",
+      "    Given the feature holds",
+      "  Rule: one",
+      "    Background:",
+      "      Given only rule one holds",
+      "    Scenario: in rule one",
+      "      When a",
+      "      Then b",
+      "  Rule: two",
+      "    Scenario: in rule two",
+      "      When c",
+      "      Then d",
+      "```",
+    ].join("\n");
+    writeReq(c.dir, { uid: U1, label: "req(exo): rules", section: SEC_CLI, shortName: "Rules", body });
+    const out = join(c.root, "out");
+    const { code } = await build(c.reqs, out);
+    expect(code).toBe(0);
+    const text = spec(out, "cli");
+    expect(text).toContain("#### Scenario: in rule one\n- **GIVEN** the feature holds\n- **GIVEN** only rule one holds\n- **WHEN** a\n");
+    expect(text).toContain("#### Scenario: in rule two\n- **GIVEN** the feature holds\n- **WHEN** c\n");
+  });
+
+  it("O15 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 unnamed scenarios take the Feature line's name and are numbered per requirement, across its blocks", async () => {
+    const c = corpus("o15");
+    standardSections(c.dir);
+    const featured = ["```gherkin", "Feature: catalog import", "Given a catalog", "When it is imported", "Then rows appear", "Given an empty catalog", "Then nothing appears", "```"].join("\n");
+    const one = ["```gherkin", "Given a", "Then b", "```"].join("\n");
+    writeReq(c.dir, { uid: U1, label: "req(exo): featured", section: SEC_CLI, shortName: "Featured", body: featured });
+    writeReq(c.dir, { uid: U2, label: "req(exo): two blocks, one unnamed each", section: SEC_CLI, shortName: "Two blocks", body: `${one}\n\n${one.replace("Given a", "Given c")}` });
+    const out = join(c.root, "out");
+    const { code } = await build(c.reqs, out);
+    expect(code).toBe(0);
+    const [first, second] = spec(out, "cli").split("### Requirement: ").filter((b) => b.includes("**ID**"));
+    expect(first).toContain("#### Scenario: catalog import — 1\n- **GIVEN** a catalog\n");
+    expect(first).toContain("#### Scenario: catalog import — 2\n- **GIVEN** an empty catalog\n");
+    expect(second).toContain("#### Scenario: Scenario — 1\n- **GIVEN** a\n");
+    expect(second).toContain("#### Scenario: Scenario — 2\n- **GIVEN** c\n");
+  });
+
+  it("O16 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 a But step is a step of its own, not a wrapped line of the previous one", async () => {
+    const c = corpus("o16");
+    standardSections(c.dir);
+    const body = ["```gherkin", "Feature: f", "  Scenario: with but", "    Given g", "    When w", "    Then the asset moves", "    But its uid does not change", "```"].join("\n");
+    writeReq(c.dir, { uid: U1, label: "req(exo): but", section: SEC_CLI, shortName: "But step", body });
+    const out = join(c.root, "out");
+    const { code } = await build(c.reqs, out);
+    expect(code).toBe(0);
+    expect(spec(out, "cli")).toContain("- **THEN** the asset moves\n- **BUT** its uid does not change\n");
+  });
+
+  it("O17 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 an existing openspec folder is a usage error (2) even when the corpus is refused too", async () => {
+    const { reqs, out, dir } = healthy("o17");
+    writeReq(dir, { uid: U2, label: "req(exo): no section", section: null, shortName: "No section", body: simpleBlock() });
+    mkdirSync(join(out, "openspec"), { recursive: true });
+    const { code, summary } = await build(reqs, out);
+    expect(code).toBe(2);
+    expect(summary.error).toContain("already exists");
+    expect(listFiles(join(out, "openspec"))).toEqual([]);
+  });
+
+  it("O18 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 a placeholder in an outline's NAME is substituted per Examples row too", async () => {
+    const c = corpus("o18");
+    standardSections(c.dir);
+    const body = ["```gherkin", "Feature: f", "  Scenario Outline: prefix <p> resolves", '    When asked for "<p>"', "    Then it answers", "    Examples:", "      | p |", "      | rdf |", "      | sh |", "```"].join("\n");
+    writeReq(c.dir, { uid: U1, label: "req(exo): named outline", section: SEC_CLI, shortName: "Named outline", body });
+    const out = join(c.root, "out");
+    const { code } = await build(c.reqs, out);
+    expect(code).toBe(0);
+    const text = spec(out, "cli");
+    expect(text).toContain("#### Scenario: prefix rdf resolves — example 1\n");
+    expect(text).toContain("#### Scenario: prefix sh resolves — example 2\n");
+  });
 });
 
 describe("OpenSpec build refuses instead of losing — req 6bee44a9", () => {
@@ -492,5 +609,145 @@ describe("OpenSpec build refuses instead of losing — req 6bee44a9", () => {
     const { code, summary } = await build(reqs, out);
     expect(code).toBe(0);
     expect(summary.refusals).toEqual([]);
+  });
+  it("R18 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a DocString fenced with backticks inside a scenario is refused — its indented closer must not end the gherkin block", async () => {
+    const { reqs, out, dir } = healthy("r18");
+    const body = [
+      "```gherkin",
+      "Feature: f",
+      "  Scenario: a doc string",
+      "    Given a note whose body is",
+      "      ```",
+      "      line one",
+      "      ```",
+      "    When it is read",
+      "    Then it is whole",
+      "  Scenario: after it",
+      "    Given g",
+      "    Then t",
+      "```",
+    ].join("\n");
+    writeReq(dir, { uid: U2, label: "req(exo): doc string", section: SEC_CLI, shortName: "Doc string", body });
+    await expectRefused(reqs, out, "fence-in-block", U2);
+  });
+
+  it("R19 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a Background after a scenario of its Feature is refused — its steps would reach no scenario", async () => {
+    const { reqs, out, dir } = healthy("r19");
+    const body = ["```gherkin", "Feature: f", "  Scenario: s", "    Given g", "    Then t", "  Background:", "    Given too late", "```"].join("\n");
+    writeReq(dir, { uid: U2, label: "req(exo): late background", section: SEC_CLI, shortName: "Late background", body });
+    await expectRefused(reqs, out, "background-after-scenario", U2);
+  });
+
+  it("R20 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a status link whose label and target disagree on «active» is refused, in both directions", async () => {
+    const { reqs, out, dir } = healthy("r20");
+    writeReq(dir, { uid: U2, label: "req(exo): target active, label approved", section: SEC_CLI, shortName: "Target active", statusRaw: '"[[fccf8fa4-8004-41ee-9102-595a588e9be7|req__RequirementStatusApproved]]"', body: simpleBlock() });
+    writeReq(dir, { uid: U3, label: "req(exo): target approved, label active", section: SEC_CLI, shortName: "Target approved", statusRaw: '"[[4bd932c2-2507-4a2d-b3f2-163e096bfa81|req__RequirementStatusActive]]"', body: simpleBlock() });
+    const refusals = await expectRefused(reqs, out, "status-mismatch", U2);
+    expect(refusals.filter((r) => r.kind === "status-mismatch").map((r) => r.subject)).toEqual([U2, U3]);
+  });
+
+  it("R21 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a requirement file with a byte order mark or CRLF line ends is refused by path, not dropped from the corpus", async () => {
+    const { reqs, out, dir } = healthy("r21");
+    const plain = readFileSync(writeReq(dir, { uid: U2, label: "req(exo): bom", section: SEC_CLI, shortName: "Bom", body: simpleBlock() }), "utf-8");
+    writeFileSync(join(dir, `${U2}.md`), `\uFEFF${plain}`);
+    const crlf = readFileSync(writeReq(dir, { uid: U3, label: "req(exo): crlf", section: SEC_CLI, shortName: "Crlf", body: simpleBlock() }), "utf-8");
+    writeFileSync(join(dir, `${U3}.md`), crlf.replace(/\n/g, "\r\n"));
+    const refusals = await expectRefused(reqs, out, "unparseable-file", `exoas-exo-reqs/exo-reqs/${U2}.md`);
+    expect(refusals.filter((r) => r.kind === "unparseable-file").map((r) => r.subject)).toEqual([
+      `exoas-exo-reqs/exo-reqs/${U2}.md`,
+      `exoas-exo-reqs/exo-reqs/${U3}.md`,
+    ]);
+  });
+
+  it("R22 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 two specification sections with one uid are refused with both files", async () => {
+    const { reqs, out } = healthy("r22");
+    writeSection(join(reqs, "exoas-ems-reqs", "ems-reqs"), { uid: SEC_CLI, label: "Другой раздел", folder: "zzz", purpose: PURPOSE_CORE });
+    const refusals = await expectRefused(reqs, out, "duplicate-uid", SEC_CLI);
+    expect(refusals.find((r) => r.kind === "duplicate-uid")?.path).toBe(
+      `exoas-ems-reqs/ems-reqs/${SEC_CLI}.md, exoas-exo-reqs/exo-reqs/${SEC_CLI}.md`,
+    );
+  });
+
+  it("R23 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 Examples outside an outline, a non-row line in Examples, and a row WIDER than its header are refused", async () => {
+    const { reqs, out, dir } = healthy("r23");
+    const outside = ["```gherkin", "Feature: f", "  Scenario: s", "    Given g", "    Then t", "    Examples:", "      | x |", "      | 1 |", "```"].join("\n");
+    const stray = ["```gherkin", "Feature: f", "  Scenario Outline: o", "    Given <x>", "    Then <y>", "    Examples:", "      | x | y |", "      | 1 | 2 |", "    Then x", "```"].join("\n");
+    const wide = ["```gherkin", "Feature: f", "  Scenario Outline: o", "    Given <x>", "    Then t", "    Examples:", "      | x |", "      | 1 | 2 |", "```"].join("\n");
+    writeReq(dir, { uid: U2, label: "req(exo): examples outside", section: SEC_CLI, shortName: "Outside", body: outside });
+    writeReq(dir, { uid: U3, label: "req(exo): stray line", section: SEC_CLI, shortName: "Stray", body: stray });
+    writeReq(dir, { uid: U4, label: "req(exo): wide row", section: SEC_CLI, shortName: "Wide", body: wide });
+    const refusals = await expectRefused(reqs, out, "examples-malformed", U2);
+    const bad = refusals.filter((r) => r.kind === "examples-malformed");
+    expect(bad.map((r) => r.subject)).toEqual([U2, U3, U4]);
+    expect(bad[1].message).toContain("is not a table row");
+  });
+
+  it("R24 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a label that opens with a level-1 heading or a tilde fence is refused as markup", async () => {
+    const { reqs, out, dir } = healthy("r24");
+    writeReq(dir, { uid: U2, label: "# a level-one heading", section: SEC_CLI, shortName: "H1 label", body: simpleBlock() });
+    writeReq(dir, { uid: U3, label: "~~~ a tilde fence", section: SEC_CLI, shortName: "Tilde label", body: simpleBlock() });
+    const refusals = await expectRefused(reqs, out, "markup-text", U2);
+    expect(refusals.filter((r) => r.kind === "markup-text").map((r) => r.subject)).toEqual([U2, U3]);
+  });
+
+  it("R25 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a scenario with Background steps but none of its own is refused as empty", async () => {
+    const { reqs, out, dir } = healthy("r25");
+    const body = ["```gherkin", "Feature: f", "  Background:", "    Given shared", "  Scenario: real", "    When w", "    Then t", "  Scenario: only the background", "```"].join("\n");
+    writeReq(dir, { uid: U2, label: "req(exo): background only", section: SEC_CLI, shortName: "Background only", body });
+    const refusals = await expectRefused(reqs, out, "empty-scenario", U2);
+    expect(refusals.find((r) => r.kind === "empty-scenario")?.message).toContain("only the background");
+  });
+
+  it("R26 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 two active uids that differ only in case are one uid — refused", async () => {
+    const { reqs, out, dir } = healthy("r26");
+    writeReq(join(dir, "..", "..", "exoas-ems-reqs", "ems-reqs"), { uid: "AAAAAAAA-0000-4000-8000-000000000001", label: "req(ems): upper", section: SEC_CLI, shortName: "Upper", body: simpleBlock() });
+    writeReq(dir, { uid: "aaaaaaaa-0000-4000-8000-000000000001", label: "req(exo): lower", section: SEC_CORE, shortName: "Lower", body: simpleBlock() });
+    await expectRefused(reqs, out, "duplicate-uid", "aaaaaaaa-0000-4000-8000-000000000001");
+  });
+
+  it("R27 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a short name ending in one closing «#» is refused like a longer run", async () => {
+    const { reqs, out, dir } = healthy("r27");
+    writeReq(dir, { uid: U2, label: "req(exo): one hash", section: SEC_CLI, shortName: "Name #", body: simpleBlock() });
+    await expectRefused(reqs, out, "no-short-name", U2);
+  });
+
+  it("R28 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a section folder «..» is refused and nothing is written outside --out", async () => {
+    const c = corpus("r28");
+    const DOTS = "e5e5e5e5-0000-4000-8000-000000000001";
+    writeSection(c.dir, { uid: DOTS, label: "Наверх", folder: "..", purpose: PURPOSE_CLI });
+    writeReq(c.dir, { uid: U1, label: "req(exo): climbs", section: DOTS, shortName: "Climbs", body: simpleBlock() });
+    const out = join(c.root, "deep", "out");
+    await expectRefused(c.reqs, out, "section-bad-folder", DOTS);
+    expect(listFiles(join(c.root, "deep"))).toEqual([]);
+  });
+  it("R29 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 the text report names each refusal with its kind, subject and file path", async () => {
+    const { reqs, out, dir } = healthy("r29");
+    writeReq(dir, { uid: U2, label: "req(exo): no section", section: null, shortName: "No section", body: simpleBlock() });
+    const errors: string[] = [];
+    jest.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+    jest.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const code = await runOpenSpec({ reqs, out, output: "text" });
+    jest.restoreAllMocks();
+    expect(code).toBe(1);
+    expect(errors).toContain(`  [no-section] ${U2} (exoas-exo-reqs/exo-reqs/${U2}.md): the requirement has no req__Requirement_section`);
+  });
+
+  it("R30 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a bare fence inside a gherkin block (a nested payload) cuts it short — the steps it pushes out are refused, not lost", async () => {
+    const { reqs, out, dir } = healthy("r30");
+    const body = ["```gherkin", "Feature: f", "  Scenario: a payload", "    Given the payload", "  ```", '  {"a": 1}', "  ```", "    Then it is accepted", "```"].join("\n");
+    writeReq(dir, { uid: U2, label: "req(exo): nested payload", section: SEC_CLI, shortName: "Nested payload", body });
+    await expectRefused(reqs, out, "gherkin-outside-block", U2);
+  });
+
+  it("R31 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 an unclosed fence of any kind, and a gherkin block swallowed by an unlabelled one, are refused", async () => {
+    const { reqs, out, dir } = healthy("r31");
+    const swallowed = [simpleBlock("kept"), "", "```text", "a note", "", simpleBlock("swallowed")].join("\n");
+    const unclosed = [simpleBlock("kept"), "", "```json", '{"open": true}'].join("\n");
+    writeReq(dir, { uid: U2, label: "req(exo): swallowed", section: SEC_CLI, shortName: "Swallowed", body: swallowed });
+    writeReq(dir, { uid: U3, label: "req(exo): unclosed json", section: SEC_CLI, shortName: "Unclosed json", body: unclosed });
+    const refusals = await expectRefused(reqs, out, "gherkin-outside-block", U2);
+    expect(refusals.filter((r) => r.kind === "unclosed-block").map((r) => r.subject)).toEqual([U3]);
   });
 });
