@@ -132,6 +132,22 @@ in `NoteToRDFConverter.valueToRDFObject:953-983`). Two-iteration discipline
 on subsequent PRs (#3201, #3203, #3204) caught issues pre-merge — zero
 follow-up hotfixes needed.
 
+**Outside those paths, give the same second reader to a PR that changes what a
+user-facing CLI command returns** — what it finds, lists or prints. The list
+above names the paths where a defect corrupts data; it is not a list of the
+only places worth a review. Run the `code-reviewer` agent before merging and
+read the non-required checks as well (CodeQL is not a required check — see the
+hub `CLAUDE.md`, «Required CI Checks»).
+
+**Empirical reference (PR #4654, `resolve`, 2026-12-02):** `resolve.ts` is on
+none of the paths above and the PR had 14/14 required checks green. CodeQL
+reported a high-severity file-system race, and the reviewer one medium and two
+low findings (`--partial` hid assets that only declare the UUID; a run of byte
+order marks before a long frontmatter block; a leading UUID segment matched a
+file name but not a declared UUID). All were fixed before the merge; none had
+been caught by the PR's own tests and mutants (22 tests and 17 mutants at the
+time of the review).
+
 ## Cross-repo migration RFC checklist
 
 For RFCs migrating vault data (typed predicates, property renames,
