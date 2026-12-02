@@ -132,6 +132,11 @@ export {
   // actually use (PR #4299 review, LOW-1).
   missingInputError,
   findMissingInput,
+  // ems__Bug 3abb3977 — the same verdict already WORDED for the grounding type
+  // that is missing its input (`property_set` / `property_append` /
+  // `property_replace`), so the CLI pre-flight prints exactly what the
+  // executing path would have returned.
+  findMissingInputError,
   // req 656bd2d9 — the SECOND, independent pre-flight: the command's own
   // declared `exocmd__Grounding_inputSchema` contract. Separate from the
   // value-template check above (different source, different gate), and shared

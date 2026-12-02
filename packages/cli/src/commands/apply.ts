@@ -32,8 +32,7 @@ import {
   createVaultFrontmatterRefToFolderResolver,
   createVaultFrontmatterRefToFrontmatterResolver,
   registerDefaultHostFunctions,
-  findMissingInput,
-  missingInputError,
+  findMissingInputError,
   findInputSchemaViolation,
   vaultPathToIRI,
   IRI,
@@ -550,11 +549,13 @@ async function executeOnTarget(
   // the dry-run early return, so the preview and the real run share not just
   // the same function but the same call site, and cannot drift by construction.
   //
-  // Independent of the `findMissingInput` check below, which reads a value
-  // TEMPLATE and is deliberately gated to `property_set`. This one reads the
-  // declared schema, which no grounding carries by accident, and it fires for a
-  // key the schema does not declare (silently written into a created asset's
-  // frontmatter otherwise) or for a required key that nothing declared supplies.
+  // Independent of the `findMissingInputError` check below, which reads a value
+  // TEMPLATE and is deliberately gated to the types whose executing branch
+  // substitutes one (`property_set`, `property_append`, `property_replace`).
+  // This one reads the declared schema, which no grounding carries by accident,
+  // and it fires for a key the schema does not declare (silently written into a
+  // created asset's frontmatter otherwise) or for a required key that nothing
+  // declared supplies.
   const schemaViolation = findInputSchemaViolation(command.grounding, userInput);
   if (schemaViolation !== null) {
     console.error(
@@ -566,7 +567,7 @@ async function executeOnTarget(
   // Dry-run
   if (options.dryRun) {
     // Issue #4298 — a preview that cannot fail is not a preview. Ask the SAME
-    // code the executor uses (`missingInputHint`, via `findMissingInput`) whether
+    // code the executor uses (`missingInputHint`, via `findMissingInputError`) whether
     // any statically-known value template references an input we were not given,
     // and refuse with the SAME wording and a non-zero exit — so a call copied
     // from a green dry-run actually runs.
@@ -574,10 +575,10 @@ async function executeOnTarget(
     // Silent by construction about `targetValueQuery` steps: their template is
     // produced by running a query, so it does not exist yet. Guessing there
     // could refuse a call that would have succeeded — worse than the false-green.
-    const missingInput = findMissingInput(command.grounding, userInput);
+    const missingInput = findMissingInputError(command.grounding, userInput);
     if (missingInput !== null) {
       console.error(
-        `❌ "${command.name}" cannot run on "${vaultRelative}": ${missingInputError(missingInput)}`,
+        `❌ "${command.name}" cannot run on "${vaultRelative}": ${missingInput}`,
       );
       return failed;
     }
@@ -703,6 +704,9 @@ async function executeOnTarget(
       // store, so `apply` and the button reach one implementation, not two.
       // Without it BOTH paths kept typing by SHAPE while `cli create` /
       // `cli set-property` typed by the declaration (ticket 2227d660).
+      // Issue #4603 — the same port tells `property_append` / `property_replace`
+      // that a class-ranged property (`exo__Instance_class`) takes REFERENCES,
+      // so a bare uid passed to them is written as the link it stands for.
       declaredRanges: createTripleStoreDeclaredRanges(tripleStore),
     },
   );
