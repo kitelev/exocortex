@@ -1,0 +1,37 @@
+{
+  "_doc": "Revert-verify mutants for req 0e871925-0942-4c14-84f8-a109b34d27f5 (RFC d30dbf54, phase 2 — the Review status): the property editor keeps Review out of its fallback list but still labels it «На проверке» in UID and name form. Axes V<N> live in packages/obsidian-plugin/tests/unit/property-editor/PropertySchemas.reviewStatus.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/domain/property-editor/PropertySchemas.ts",
+  "env_var": "SUT",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"${SUT%%/packages/obsidian-plugin/src/*}\" && node ./node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/property-editor/PropertySchemas.reviewStatus.test.ts --runInBand --verbose 2>&1",
+  "mutants": {
+    "P1_review_in_picker": {
+      "_note": "Review added to the manual order: the fallback list offers it by UID (V1). V2 reds too, by mechanism: getStatusLabel finds a UID-form value in the picker list FIRST and returns its tail label «Review», so «На проверке» is never reached — the picker list and the label lookup share one table (measured by the driver, 2026-12-03).",
+      "from": "  EffortStatus.WAITING,\n  EffortStatus.DONE,\n",
+      "to": "  EffortStatus.WAITING,\n  EffortStatus.REVIEW,\n  EffortStatus.DONE,\n",
+      "expect": ["V1", "V2"]
+    },
+    "P2_uid_label_path_dropped": {
+      "_note": "getStatusLabel no longer reads through the canon: Review written by UID (what submit-review writes) shows the raw link (V2); name form still labelled.",
+      "from": "  const canonSymbol = EFFORT_STATUS_BY_UID[normalized];\n",
+      "to": "  const canonSymbol = EFFORT_STATUS_BY_UID[\"\"];\n",
+      "expect": ["V2"]
+    },
+    "P3_review_label_missing": {
+      "_note": "No label entry for Review: neither form gets «На проверке» (V2, V3).",
+      "from": "  emseffortstatusreview: \"На проверке\",\n",
+      "to": "  emseffortstatusreviewx: \"На проверке\",\n",
+      "expect": ["V2", "V3"]
+    }
+  }
+}

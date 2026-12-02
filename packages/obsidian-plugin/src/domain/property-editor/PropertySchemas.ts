@@ -7,7 +7,11 @@ import type {
   ClassPropertyResolver,
   RequiredPropertyFieldType,
 } from "@kitelev/exocortex-core";
-import { EFFORT_STATUS_UID, EffortStatus } from "@kitelev/exocortex-core/domain/constants";
+import {
+  EFFORT_STATUS_BY_UID,
+  EFFORT_STATUS_UID,
+  EffortStatus,
+} from "@kitelev/exocortex-core/domain/constants";
 import { PropertySchemaService } from "./PropertySchemaService";
 
 export type PropertyFieldType =
@@ -67,6 +71,11 @@ export interface SizeEnumValue {
  *
  * ⛔ Не заменять на `Object.keys(EFFORT_STATUS_UID)` — это молча переставит
  * `Draft` на первую позицию.
+ *
+ * ⛔ `Review` («На проверке») здесь НЕТ намеренно: он входит в
+ * `MANUAL_SELECTION_EXCLUDED_STATUSES` канона — ставится только командой
+ * «Сдать на проверку» (req `0e871925-0942-4c14-84f8-a109b34d27f5`, RFC
+ * `d30dbf54`). Подпись при чтении даёт `getStatusLabel`, а не этот список.
  */
 const FALLBACK_STATUS_ORDER: readonly EffortStatus[] = [
   EffortStatus.BACKLOG,
@@ -377,6 +386,7 @@ const SYMBOLIC_STATUS_LABEL_FALLBACK: Record<string, string> = {
   emseffortstatustodo: "To Do",
   emseffortstatusdoing: "Doing",
   emseffortstatuswaiting: "Waiting",
+  emseffortstatusreview: "На проверке",
   emseffortstatusdone: "Done",
   emseffortstatustrashed: "Trashed",
 };
@@ -420,6 +430,15 @@ export function getStatusLabel(statusUri: string | null | undefined): string {
   const symbolicKey = normalized.replace(/_/g, "");
   const symbolicLabel = SYMBOLIC_STATUS_LABEL_FALLBACK[symbolicKey];
   if (symbolicLabel) return symbolicLabel;
+
+  // A canon status that is NOT in the picker list (Review — req 0e871925) is
+  // still written by its command in UID form; read it through the canon.
+  const canonSymbol = EFFORT_STATUS_BY_UID[normalized];
+  if (canonSymbol) {
+    const canonLabel =
+      SYMBOLIC_STATUS_LABEL_FALLBACK[canonSymbol.toLowerCase().replace(/_/g, "")];
+    if (canonLabel) return canonLabel;
+  }
 
   return statusUri;
 }

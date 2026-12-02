@@ -1,6 +1,6 @@
 /**
  * Plugin-side `Scaffold validation settings` writer (RFC f402002b, M1.5 —
- * Desktop↔Mobile parity). Writes the 4 validation-check `setting__Setting`
+ * Desktop↔Mobile parity). Writes the 5 validation-check `setting__Setting`
  * instances co-located in a chosen ontology's folder, giving `Validate vault`
  * an enabled-set to read. Mirrors the CLI `scaffold validation-settings`
  * defaults + asset template byte-for-byte, but writes through a structural
@@ -15,14 +15,17 @@ import {
   CHECK_ID_CO_LOCATION,
   CHECK_ID_UID_UNIQUENESS,
   CHECK_ID_DAG_ONTOLOGY_IMPORTS,
+  CHECK_ID_FILENAME_UID,
 } from "@kitelev/exocortex-core";
 
 /** setting__Setting class UID (exoas-exo/setting/, RFC f402002b M1.1). */
 const SETTING_CLASS_UID = "35cf35fb-935f-4d35-a150-939f29109aec";
 
 /**
- * The M1 scaffold default: uid-uniqueness ON, the rest OFF. uid-uniqueness is
- * the cheapest, always-safe, fully-portable integrity check (runs on mobile);
+ * The scaffold default: uid-uniqueness and filename-uid ON, the rest OFF. Both
+ * are cheap, fully-portable UID-canon checks over path + frontmatter (run on
+ * mobile): uid-uniqueness flags a uid shared by two files, filename-uid flags a
+ * UUID-named file whose declared string uid is another uid (RFC dc99ef69);
  * SHACL/co-location/DAG are opt-in.
  */
 export const SCAFFOLD_DEFAULTS: ReadonlyArray<{
@@ -34,6 +37,7 @@ export const SCAFFOLD_DEFAULTS: ReadonlyArray<{
   { checkId: CHECK_ID_CO_LOCATION, label: "co-location", value: false },
   { checkId: CHECK_ID_SHACL, label: "shacl", value: false },
   { checkId: CHECK_ID_DAG_ONTOLOGY_IMPORTS, label: "dag-ontology-imports", value: false },
+  { checkId: CHECK_ID_FILENAME_UID, label: "filename-uid", value: true },
 ];
 
 function settingAsset(
@@ -74,7 +78,7 @@ export interface ScaffoldedSetting {
 }
 
 /**
- * Writes the 4 validation-check `setting__Setting` instances co-located in the
+ * Writes the 5 validation-check `setting__Setting` instances co-located in the
  * chosen ontology's folder. `newUid` is injected (Obsidian wires
  * `crypto.randomUUID` — SEC-001: never `Math.random`); `nowIso` is injected so
  * the template is deterministic under test.

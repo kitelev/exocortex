@@ -16,14 +16,15 @@ import { VaultNotFoundError } from "../utils/errors/index.js";
 
 /**
  * CLI vault-check reader (RFC f402002b, M1.5): a single fs-walk yields the warm
- * asset array, which powers the portable uid-uniqueness + co-location checks.
+ * asset array, which powers the portable uid-uniqueness, co-location and filename-uid checks.
  *
  * The SHACL and DAG runners are intentionally absent here: SHACL needs the
  * triple-build (`exocortex validate schema`) and DAG the imports graph
  * (`exocortex audit ontology-imports`) — both remain the CLI source-of-truth as
  * standalone commands; wiring them into `validate vault`'s runShacl/runDag
  * thunks is the M2 unification. Enabling either check here therefore fails LOUD
- * (never a silent skip). The scaffold default (uid-uniqueness only) runs clean.
+ * (never a silent skip). The scaffold default (uid-uniqueness + filename-uid)
+ * runs clean.
  */
 class CliFsCheckReader implements IVaultCheckReader {
   constructor(private readonly vaultPath: string) {}
@@ -47,7 +48,8 @@ export interface ValidateVaultOptions {
 
 /**
  * `exocortex validate vault` (RFC f402002b, M1.5) — runs the configurable
- * vault-integrity checks (uid-uniqueness / co-location / SHACL / DAG) from the
+ * vault-integrity checks (uid-uniqueness / co-location / SHACL / DAG /
+ * filename-uid) from the
  * enabled-set declared by validation-check `setting__Setting` instances
  * (created by `scaffold validation-settings`). `--all` runs every known check.
  *

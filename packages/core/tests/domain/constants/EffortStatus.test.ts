@@ -17,6 +17,10 @@ describe("EffortStatus", () => {
     expect(EffortStatus.WAITING).toBe("ems__EffortStatusWaiting");
   });
 
+  it("should have REVIEW constant", () => {
+    expect(EffortStatus.REVIEW).toBe("ems__EffortStatusReview");
+  });
+
   it("should have DONE constant", () => {
     expect(EffortStatus.DONE).toBe("ems__EffortStatusDone");
   });
@@ -25,8 +29,8 @@ describe("EffortStatus", () => {
     expect(EffortStatus.TRASHED).toBe("ems__EffortStatusTrashed");
   });
 
-  it("should have exactly 6 statuses", () => {
+  it("should have exactly 7 statuses", () => {
     const values = Object.values(EffortStatus);
-    expect(values).toHaveLength(6);
+    expect(values).toHaveLength(7);
   });
 });

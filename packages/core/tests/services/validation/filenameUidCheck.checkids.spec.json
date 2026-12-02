@@ -1,0 +1,24 @@
+{
+  "_doc": "Revert-verify mutant for req f1d250e9: filename-uid is a known check-id (checkIds.ts KNOWN_CHECK_IDS — what `validate vault --all` and readEnabledCheckIds use). Axis F11. Replace the path placeholders and run with mutant-driver.py.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/checkIds.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../../\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/services/validation/filenameUidCheck.test.ts --verbose 2>&1",
+  "mutants": {
+    "KM1_not_a_known_check_id": {
+      "_note": "The id is missing from KNOWN_CHECK_IDS: --all skips it and an enabled setting is ignored.",
+      "from": "  CHECK_ID_DAG_ONTOLOGY_IMPORTS,\n  CHECK_ID_FILENAME_UID,\n]);",
+      "to": "  CHECK_ID_DAG_ONTOLOGY_IMPORTS,\n]);",
+      "expect": ["F11"]
+    }
+  }
+}

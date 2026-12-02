@@ -1032,7 +1032,7 @@ export {
 } from "./services/sync/assetSemanticCompare";
 
 // Homoiconic vault-validation engine (RFC f402002b, M1.4): the check-runner,
-// registry, 4 checks (uid-uniqueness / co-location / SHACL / DAG), and the
+// registry, its checks (uid-uniqueness / co-location / SHACL / DAG / filename-uid), and the
 // warm one-pass reader contract consumed by the `Validate vault` command (M1.5).
 export * from "./services/validation";
 
@@ -1056,6 +1056,7 @@ export { unwrapLinkTarget } from "./domain/display-name/linkTarget";
 export {
   EFFORT_STATUS_UID,
   EFFORT_STATUS_BY_UID,
+  MANUAL_SELECTION_EXCLUDED_STATUSES,
   normalizeEffortStatus,
 } from "./domain/constants/EffortStatusCanon";
 export type { DisplayNameSettings } from "./domain/display-name/DisplayNameSettings";

@@ -53,9 +53,9 @@ describe("RFC 36347daf Phase 2 — STATUS_UID_BY_ENUM integrity", () => {
     }
   });
 
-  it("6 unique UIDs (no collisions)", () => {
+  it("7 unique UIDs (no collisions)", () => {
     const uids = Object.values(STATUS_UID_BY_ENUM);
-    expect(new Set(uids).size).toBe(6);
+    expect(new Set(uids).size).toBe(7);
   });
 
   it("pins the known status UIDs (drift catches when this fixture lies)", () => {
@@ -74,6 +74,9 @@ describe("RFC 36347daf Phase 2 — STATUS_UID_BY_ENUM integrity", () => {
     );
     expect(STATUS_UID_BY_ENUM[EffortStatus.WAITING]).toBe(
       "0610947c-6a62-41c8-9d44-7863d3ba3a8e",
+    );
+    expect(STATUS_UID_BY_ENUM[EffortStatus.REVIEW]).toBe(
+      "23117822-229d-43ab-8702-4fd72697b446",
     );
     expect(STATUS_UID_BY_ENUM[EffortStatus.DONE]).toBe(
       "7b9b3116-7c3c-438c-9618-94fe301320a6",

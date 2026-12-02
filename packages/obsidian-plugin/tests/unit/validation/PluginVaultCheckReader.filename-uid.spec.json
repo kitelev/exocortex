@@ -1,0 +1,24 @@
+{
+  "_doc": "Revert-verify mutant for req f1d250e9 (gate 2): the default registry (CheckRegistry.ts) against the plugin parity axis P1. Plugin jest maps @kitelev/exocortex-core to core/src. Replace the path placeholders and run with mutant-driver.py.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/CheckRegistry.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../../packages/obsidian-plugin\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/validation/PluginVaultCheckReader.test.ts tests/unit/validation/ValidationScaffolder.test.ts --verbose 2>&1",
+  "mutants": {
+    "RM2_not_registered_plugin": {
+      "_note": "The check is not registered under its check-id: the plugin's Validate vault reports the enabled id as unregistered.",
+      "from": "    .register({\n      id: CHECK_ID_FILENAME_UID,\n      label: \"filename-uid\",\n      run: filenameUidCheck,\n    });",
+      "to": "    .register({\n      id: `unregistered-${CHECK_ID_FILENAME_UID}`,\n      label: \"filename-uid\",\n      run: filenameUidCheck,\n    });",
+      "expect": ["P1"]
+    }
+  }
+}
