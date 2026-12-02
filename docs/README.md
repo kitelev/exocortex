@@ -36,6 +36,7 @@ docs kept at root) is in **[TAXONOMY.md](TAXONOMY.md)**.
 - [profile.md](explanation/profile.md) — Profile pitch + Apply-profile (mount-state) usage
 - [exosync.md](how-to/exosync.md) — ExoSync usage (`Exocortex: Sync`, structured merge, conflict quarantine)
 - [templating.md](how-to/templating.md) — homoiconic templating: insert tokens, insert template blocks, `body_template` grounding
+- [command-button.md](how-to/command-button.md) — build your own command button from four assets (binding, command, grounding, precondition), with a runnable CLI example
 - [../packages/obsidian-plugin/docs/release-checklist-mobile.md](../packages/obsidian-plugin/docs/release-checklist-mobile.md) — mobile release checklist
 
 ## Reference
