@@ -15,20 +15,31 @@
  * WITHOUT restoring the link. Only an axis that reads the canon can tell the two
  * repairs apart.
  */
-import { EFFORT_STATUS_UID } from "../../../src/domain/constants/EffortStatusCanon";
+import {
+  EFFORT_STATUS_UID,
+  MANUAL_SELECTION_EXCLUDED_STATUSES,
+} from "../../../src/domain/constants/EffortStatusCanon";
 import { EFFORT_STATUS_OPTIONS } from "../../../src/domain/constants";
 
 describe("@req:355d9379-ed7b-4241-9ce7-0af955653127 EFFORT_STATUS_OPTIONS derives from the canon", () => {
-  it("carries exactly the canon's symbols, in the canon's order", () => {
+  it("carries exactly the canon's symbols minus the declared exclusions, in the canon's order", () => {
+    // Amended by req 0e871925 (Review, 2026-12-03): the list is "canon minus
+    // MANUAL_SELECTION_EXCLUDED_STATUSES". The derivation stays — the set lives
+    // beside the canon, so a status added there still reaches this list
+    // without a second edit unless it is deliberately excluded.
     expect(EFFORT_STATUS_OPTIONS.map((o) => o.value)).toEqual(
-      Object.keys(EFFORT_STATUS_UID).map((s) => `[[${s}]]`),
+      Object.keys(EFFORT_STATUS_UID)
+        .filter((s) => !MANUAL_SELECTION_EXCLUDED_STATUSES.has(s as never))
+        .map((s) => `[[${s}]]`),
     );
   });
 
-  it("still offers a label for every canon status", () => {
+  it("still offers a label for every pickable canon status", () => {
     // The tail-of-symbol mapping must cover the whole canon, not most of it —
     // a status whose label came out empty would render as a blank dropdown row.
-    for (const symbol of Object.keys(EFFORT_STATUS_UID)) {
+    for (const symbol of Object.keys(EFFORT_STATUS_UID).filter(
+      (s) => !MANUAL_SELECTION_EXCLUDED_STATUSES.has(s as never),
+    )) {
       const entry = EFFORT_STATUS_OPTIONS.find(
         (o) => o.value === `[[${symbol}]]`,
       );

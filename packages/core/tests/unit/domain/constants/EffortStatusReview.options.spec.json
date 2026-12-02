@@ -1,0 +1,24 @@
+{
+  "_doc": "Revert-verify mutants for req 0e871925-0942-4c14-84f8-a109b34d27f5 (RFC d30dbf54, phase 2 — the Review status): EFFORT_STATUS_OPTIONS is the canon MINUS the declared exclusions. Axes R<N> in packages/core/tests/unit/domain/constants/EffortStatusReview.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/domain/constants/EffortStatusOptions.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/unit/domain/constants/EffortStatusReview.test.ts packages/core/tests/domain/constants/EffortStatusOptions.derivation.test.ts packages/core/tests/domain/constants/EffortStatus.test.ts --verbose 2>&1",
+  "mutants": {
+    "O1_filter_dropped": {
+      "_note": "The picker ignores the exclusion set — Review is offered by name (R4) and the list holds the whole canon (R5).",
+      "from": "    .filter((symbol) => !MANUAL_SELECTION_EXCLUDED_STATUSES.has(symbol))\n",
+      "to": "    .filter((symbol) => symbol.length > 0)\n",
+      "expect": ["R4", "R5"]
+    }
+  }
+}

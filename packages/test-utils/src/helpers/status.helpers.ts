@@ -17,6 +17,7 @@ export const STATUS_MAP: Record<EffortStatusName, EffortStatus> = {
   Backlog: "ems__EffortStatusBacklog",
   Doing: "ems__EffortStatusDoing",
   Waiting: "ems__EffortStatusWaiting",
+  Review: "ems__EffortStatusReview",
   Done: "ems__EffortStatusDone",
   Trashed: "ems__EffortStatusTrashed",
 };

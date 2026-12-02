@@ -3,6 +3,7 @@ import type { PropertySchemaDefinition } from '@plugin/domain/property-editor/Pr
 import {
   EFFORT_STATUS_VALUES,
   TASK_SIZE_VALUES,
+  getStatusLabel,
 } from '@plugin/domain/property-editor/PropertySchemas';
 
 export interface SelectFieldProps {
@@ -30,6 +31,16 @@ export const SelectField: React.FC<SelectFieldProps> = ({
 
   const normalizedValue = value?.replace(/^"|"$/g, "") || "";
 
+  // A status the list does not offer (Review — entered only by the
+  // submit-review command, req 0e871925) must still be SHOWN as the current
+  // value: without its own option a <select> falls back to the first option
+  // and the field reads «Backlog» / «Not specified» for work under review.
+  // It is rendered disabled, so it cannot be picked by hand.
+  const isOffStatus =
+    property.type === "status-select" &&
+    normalizedValue !== "" &&
+    !options.some((option) => option.value === normalizedValue);
+
   return (
     <div className="property-editor-field property-editor-select-field">
       <label className="property-editor-label">
@@ -45,6 +56,11 @@ export const SelectField: React.FC<SelectFieldProps> = ({
         onChange={handleChange}
         disabled={property.readOnly}
       >
+        {isOffStatus && (
+          <option value={normalizedValue} disabled>
+            {getStatusLabel(normalizedValue)}
+          </option>
+        )}
         {!property.required && <option value="">Not specified</option>}
         {options.map((option) => (
           <option key={option.value} value={option.value}>

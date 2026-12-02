@@ -1,5 +1,5 @@
 {
-  "_doc": "The FORGET-LEAK mutant for req 0e237a8c — the one this data-guard exists for. There is no way to `add` a file with a from→to mutation, so an existing CommandBinding is REPOINTED at the reclass command: observationally identical to a future session helpfully wiring an inline button, which would hand a guarded-property rewrite to a human in one click across every vault mounting exoas-exocmd. ⛔ D3's canary (`edges.length > 0`) deliberately has NO mutant here: it guards against the scan going blind wholesale (directory moved, predicate renamed across all 73 carriers), which a single-file from→to mutation cannot express. Its flip was measured once, 2026-09-21 — the same predicate over an EMPTY directory leaves the offending-edge assertion vacuously GREEN and reds the canary; the reason also sits in a comment at the assertion itself (integration-test-revert-verify §A43). ⛔ M10/M11 were added DURING review and are the reason D3 now parses instead of line-matching: against the pre-fix regex BOTH reddened NOTHING — a measured false negative that defeated the file's central promise, since production resolves both forms and renders the button.",
+  "_doc": "The FORGET-LEAK mutant for req 0e237a8c — the one this data-guard exists for. There is no way to `add` a file with a from→to mutation, so an existing CommandBinding is REPOINTED at the reclass command: observationally identical to a future session helpfully wiring an inline button, which would hand a guarded-property rewrite to a human in one click across every vault mounting exoas-exocmd. ⛔ D3's canary (`edges.length > 0`) deliberately has NO mutant here: it guards against the scan going blind wholesale (directory moved, predicate renamed across all 73 carriers), which a single-file from→to mutation cannot express. Its flip was measured once, 2026-09-21 — the same predicate over an EMPTY directory leaves the offending-edge assertion vacuously GREEN and reds the canary; the reason also sits in a comment at the assertion itself (integration-test-revert-verify §A43). ⛔ M10/M11 were added DURING review and are the reason D3 now parses instead of line-matching: against the pre-fix regex BOTH reddened NOTHING — a measured false negative that defeated the file's central promise, since production resolves both forms and renders the button. ⛤ Subject repointed 2026-12-03 (req 0e871925, exoas-exocmd bump to 466a149): the former subject 049728cb («Log Supervision → kitelev__SupervisionPrototype binding») was removed from exoas-exocmd by cbfe0ae (moved to a private asset space); the new subject 51fb012f («Set Status Done → Task binding», command 923520d1) has the same quoted-wikilink command line, so all three mutants keep their shape.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -10,7 +10,7 @@
     "packages/test-utils/node_modules"
   ],
   "red_re": "› (D\\d+) ",
-  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/exoas-exocmd/exocmd/049728cb-4865-42ea-80e3-a27e77a412ac.md",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/exoas-exocmd/exocmd/51fb012f-7e47-4671-b322-d48a251c8445.md",
   "harness": "cd \"$(dirname {subject})/../../core\" && node ../../node_modules/jest/bin/jest.js tests/integration/dynamic-commands/replace-instance-class-shape.test.ts --verbose 2>&1",
   "mutants": {
     "M8_binding_points_at_reclass": {
@@ -21,13 +21,13 @@
     },
     "M10_binding_points_at_reclass_block_scalar": {
       "_note": "Same forget-leak as M8 but written as a YAML BLOCK SCALAR — valid YAML that js-yaml folds into the same wikilink string, so production resolves it and renders the button. Predicted D3.",
-      "from": "\nexocmd__CommandBinding_command: \"[[115271f5-87ac-4866-9695-1295d2403bdf]]\"\n",
+      "from": "\nexocmd__CommandBinding_command: \"[[923520d1-1892-4a6c-88ea-9552250a7cbe]]\"\n",
       "to": "\nexocmd__CommandBinding_command: >\n  [[7f1b47a3-9997-4d1f-9c6f-9ca52b06f778]]\n",
       "expect": ["D3"]
     },
     "M11_binding_points_at_reclass_block_list": {
       "_note": "Same forget-leak written as a single-item YAML BLOCK LIST — the shape the sibling data-guard's own parser explicitly handles. Predicted D3.",
-      "from": "\nexocmd__CommandBinding_command: \"[[115271f5-87ac-4866-9695-1295d2403bdf]]\"\n",
+      "from": "\nexocmd__CommandBinding_command: \"[[923520d1-1892-4a6c-88ea-9552250a7cbe]]\"\n",
       "to": "\nexocmd__CommandBinding_command:\n  - \"[[7f1b47a3-9997-4d1f-9c6f-9ca52b06f778]]\"\n",
       "expect": ["D3"]
     }

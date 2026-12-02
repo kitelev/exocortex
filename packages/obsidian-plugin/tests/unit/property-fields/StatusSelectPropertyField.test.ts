@@ -393,3 +393,48 @@ describe("StatusSelectPropertyField", () => {
     });
   });
 });
+
+/**
+ * req 0e871925-0942-4c14-84f8-a109b34d27f5 — Review is not in
+ * EFFORT_STATUS_OPTIONS, yet an effort IN Review must show «На проверке», not
+ * the first option the <select> falls back to. Axes U<N> are machine keys for
+ * the mutant driver.
+ */
+describe("@req:0e871925-0942-4c14-84f8-a109b34d27f5 StatusSelectPropertyField shows a status the list does not offer", () => {
+  const REVIEW_UID = "23117822-229d-43ab-8702-4fd72697b446";
+  const property = {
+    uri: "ems:status",
+    name: "ems__Effort_status",
+    label: "Status",
+    fieldType: PropertyFieldType.StatusSelect,
+  };
+
+  it.each([
+    ["UID form (what submit-review writes)", `[[${REVIEW_UID}]]`],
+    ["name form (the create window writes it)", "[[ems__EffortStatusReview]]"],
+  ])("U1 an effort in Review shows «На проверке», disabled — %s", (_name, value) => {
+    const containerEl = document.createElement("div");
+    const field = new StatusSelectPropertyField(containerEl, {
+      property,
+      value,
+      onChange: jest.fn(),
+    });
+    const select = field.getSelectEl()!;
+    const shown = select.options[select.selectedIndex];
+    expect(shown.textContent).toBe("На проверке");
+    expect(shown.disabled).toBe(true);
+  });
+
+  it("U2 an offered status adds no extra option", () => {
+    const containerEl = document.createElement("div");
+    const field = new StatusSelectPropertyField(containerEl, {
+      property,
+      value: "[[ems__EffortStatusDoing]]",
+      onChange: jest.fn(),
+    });
+    const select = field.getSelectEl()!;
+    expect(select.options[select.selectedIndex].textContent).toBe("Doing");
+    expect(select.options).toHaveLength(EFFORT_STATUS_OPTIONS.length + 1);
+    expect(Array.from(select.options).some((o) => o.disabled)).toBe(false);
+  });
+});

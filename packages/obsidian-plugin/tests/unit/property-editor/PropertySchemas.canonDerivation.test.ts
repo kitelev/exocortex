@@ -2,6 +2,7 @@ import { FALLBACK_EFFORT_STATUS_VALUES } from "../../../src/domain/property-edit
 import {
   EFFORT_STATUS_UID,
   EffortStatus,
+  MANUAL_SELECTION_EXCLUDED_STATUSES,
 } from "@kitelev/exocortex-core/domain/constants";
 
 /**
@@ -34,9 +35,13 @@ describe("FALLBACK_EFFORT_STATUS_VALUES выведен из канона", () =>
     }
   });
 
-  it("представлены ВСЕ статусы канона, ровно по одному разу", () => {
+  // Уточнено req 0e871925 (Review, 2026-12-03): «все статусы канона, кроме
+  // объявленных в MANUAL_SELECTION_EXCLUDED_STATUSES» — Review ставится только
+  // командой и в списке выбора отсутствует намеренно.
+  it("представлены ВСЕ выбираемые статусы канона, ровно по одному разу", () => {
     const labels = FALLBACK_EFFORT_STATUS_VALUES.map((e) => e.label).sort();
     const expected = (Object.keys(EFFORT_STATUS_UID) as EffortStatus[])
+      .filter((s) => !MANUAL_SELECTION_EXCLUDED_STATUSES.has(s))
       .map(labelOf)
       .sort();
     expect(labels).toEqual(expected);

@@ -340,6 +340,7 @@ Draft → Backlog → Analysis → ToDo → Doing → Done
 - `ems__EffortStatusBacklog` - Queued for future
 - `ems__EffortStatusWaiting` - Parked, waiting on someone or something
 - `ems__EffortStatusDoing` - Currently active
+- `ems__EffortStatusReview` - «На проверке»: work handed in by `submit-review`, awaiting `accept-review` (→ Done) or `return-to-work` (→ Doing); not offered in status pickers
 - `ems__EffortStatusDone` - Completed
 - `ems__EffortStatusTrashed` - Cancelled/deleted
 

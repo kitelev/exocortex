@@ -19,7 +19,11 @@
  * for fixture factories.
  */
 
-import { EFFORT_STATUS_UID } from "./EffortStatusCanon";
+import {
+  EFFORT_STATUS_UID,
+  MANUAL_SELECTION_EXCLUDED_STATUSES,
+} from "./EffortStatusCanon";
+import type { EffortStatus } from "./EffortStatus";
 
 /**
  * Effort status values with label and wikilink, for UI dropdowns and selects.
@@ -45,6 +49,10 @@ import { EFFORT_STATUS_UID } from "./EffortStatusCanon";
  * needs its keys; the coordinated `NoteToRDFConverter` + starter-kit ASK
  * migration the file header defers is untouched.
  *
+ * ⛔ Statuses in `MANUAL_SELECTION_EXCLUDED_STATUSES` (today `Review`, entered
+ * only by a command — req `0e871925-0942-4c14-84f8-a109b34d27f5`) are left out:
+ * the list is "the canon minus the declared exclusions", still derived.
+ *
  * ⚠ The label is the symbol's tail (`ems__EffortStatusBacklog` → `Backlog`),
  * which reproduces every label this table carried by hand — measured, not
  * assumed. A future status whose human label is NOT its tail (a space, as the
@@ -54,10 +62,12 @@ export const EFFORT_STATUS_OPTIONS: ReadonlyArray<{
   readonly value: string;
   readonly label: string;
 }> = Object.freeze(
-  Object.keys(EFFORT_STATUS_UID).map((symbol) =>
-    Object.freeze({
-      value: `[[${symbol}]]`,
-      label: symbol.replace(/^ems__EffortStatus/, ""),
-    }),
-  ),
+  (Object.keys(EFFORT_STATUS_UID) as EffortStatus[])
+    .filter((symbol) => !MANUAL_SELECTION_EXCLUDED_STATUSES.has(symbol))
+    .map((symbol) =>
+      Object.freeze({
+        value: `[[${symbol}]]`,
+        label: symbol.replace(/^ems__EffortStatus/, ""),
+      }),
+    ),
 );
