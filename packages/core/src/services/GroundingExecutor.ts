@@ -591,6 +591,22 @@ export class ServiceRegistry {
 const MAX_COMPOSITE_DEPTH = 20;
 
 /**
+ * Issue #4601 — the waits, in milliseconds, between the re-reads of a file
+ * that read back EMPTY (`readPastEmptyGap`).
+ *
+ * A writer that rewrites a file in place leaves it empty between its
+ * `open(O_TRUNC)` and its `write`. Measured 2026-12-02 on macOS with Node
+ * writers (`writeFileSync` and `fs.promises.writeFile`, 400 writes of a 2 kB
+ * file each): the file stayed empty for 0.02–0.06 ms at the median and for
+ * 0.35 ms at most. The first wait is about 30 times that maximum; the later
+ * ones are margin for writers that were NOT measured (another runtime, a
+ * loaded machine). A file that really is empty costs 200 ms PER READ that
+ * goes through the ladder — a composite pays it for its snapshot and again
+ * for the step that then refuses.
+ */
+const EMPTY_TARGET_REREAD_DELAYS_MS: readonly number[] = [10, 40, 150];
+
+/**
  * Executes grounding actions for dynamic commands (RFC-009 §5.4).
  *
  * The "write side" of the Dynamic Command System. Once a precondition passes,
@@ -682,6 +698,7 @@ export class GroundingExecutor {
   private readonly declaredRanges?: DeclaredRangesResolver;
   private readonly clock: IClock;
   private readonly uidGen: IUidGenerator;
+  private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(
     fileReader: IFileSystemReader,
@@ -718,6 +735,10 @@ export class GroundingExecutor {
       // source) both write paths stay BYTE-IDENTICAL to their pre-ticket output:
       // fail-open by construction, so a vault with no mounted TBox keeps working.
       declaredRanges?: DeclaredRangesResolver;
+      // Issue #4601 — the wait between re-reads of a file that read back
+      // empty (see `readPastEmptyGap`). Injectable so a test drives the
+      // re-read ladder without real timers; defaults to `setTimeout`.
+      sleep?: (ms: number) => Promise<void>;
     },
   ) {
     this.frontmatterService = new FrontmatterService();
@@ -733,6 +754,9 @@ export class GroundingExecutor {
     this.namedQueryRunner = options?.namedQueryRunner;
     this.declaredRanges = options?.declaredRanges;
     this.clock = options?.clock ?? liveClock();
+    this.sleep =
+      options?.sleep ??
+      ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     this.uidGen = options?.uidGenerator ?? liveUidGenerator();
   }
 
@@ -919,6 +943,71 @@ export class GroundingExecutor {
       updated,
       "exo__Asset_updatedAt",
       DateFormatter.toLocalTimestamp(this.clock.now()),
+    );
+  }
+
+  /**
+   * Issue #4601 — a read that does not take an EMPTY file at its word.
+   *
+   * A zero-length read of a file that exists is not evidence of an empty
+   * asset. A writer that rewrites a file in place (`open(O_TRUNC)`, then
+   * `write`) leaves it EMPTY between the two calls, and a reader landing in
+   * that window gets "" for a file that is whole a moment later.
+   *
+   * So an empty read is taken again after a short wait — long enough for the
+   * other writer to finish (see `EMPTY_TARGET_REREAD_DELAYS_MS`). What comes
+   * back after the last wait is returned as it is, empty or not: the callers
+   * differ in what an empty file means to them.
+   *
+   * Used by the reads whose result decides what gets written: the
+   * read-modify-write steps (through `readTargetForMutation`), the composite's
+   * rollback snapshot, the service_call snapshot, and the `$target` reads of
+   * `create_instance`. One such read stays plain on purpose — the comparison
+   * read in `stampServiceCallTarget`, where "" ends in no write.
+   *
+   * ⚠ Scope, stated so nobody reads more into it: this closes the EMPTY read.
+   * A read that lands inside the other writer's `write` call returns a PREFIX
+   * of the file (measured on files of 20 kB and up); that form still parses
+   * and is not detected here.
+   */
+  private async readPastEmptyGap(filePath: string): Promise<string> {
+    let content = await this.fileReader.readFile(filePath);
+    for (const delayMs of EMPTY_TARGET_REREAD_DELAYS_MS) {
+      if (content.length > 0) return content;
+      await this.sleep(delayMs);
+      content = await this.fileReader.readFile(filePath);
+    }
+    return content;
+  }
+
+  /**
+   * Issue #4601 — the READ half of every read-modify-write step: the target
+   * read past the empty gap, and REFUSED if it is still empty.
+   *
+   * A step builds what it writes from what it read. On "" most of them
+   * rebuilt the asset from nothing: `updateProperty` opens a fresh frontmatter
+   * block holding only the step's own key (`property_set`, `property_append`,
+   * `property_increment`, both class flips), `property_delete` writes the
+   * emptiness back, `body_template` writes a body with no frontmatter. That is
+   * how `apply set-label` next to an in-place writer left exactly `aliases` +
+   * `exo__Asset_updatedAt` behind: its append step read "" and wrote a block
+   * holding those two keys (its own, and the executor's last-modified stamp).
+   * Three branches already refused such input without writing
+   * (`property_replace`, `property_shift`, `workflow_transition`); for them
+   * the change is the re-read and the wording of the refusal.
+   *
+   * The refusal costs no asset anything: an asset is never zero bytes (it
+   * carries at least its uid), and a step that mutates a property or a body
+   * has nothing to act on in an empty file.
+   */
+  private async readTargetForMutation(filePath: string): Promise<string> {
+    const content = await this.readPastEmptyGap(filePath);
+    if (content.length > 0) return content;
+    throw new Error(
+      `Target file "${filePath}" reads back empty (0 bytes). An asset is never empty, ` +
+        `so it is either being rewritten by another process or has lost its content; ` +
+        `refusing to build its frontmatter from an empty read (issue #4601). ` +
+        `This step wrote nothing — check the file and re-run the command.`,
     );
   }
 
@@ -1363,7 +1452,7 @@ export class GroundingExecutor {
       effectiveFilePath = targetPathResult.path;
     }
 
-    const content = await this.fileReader.readFile(effectiveFilePath);
+    const content = await this.readTargetForMutation(effectiveFilePath);
     const updated = this.stampUpdatedAt(
       content,
       this.frontmatterService.updateProperty(
@@ -1504,7 +1593,7 @@ export class GroundingExecutor {
       };
     }
 
-    const content = await this.fileReader.readFile(filePath);
+    const content = await this.readTargetForMutation(filePath);
     const updated = this.stampUpdatedAt(
       content,
       this.frontmatterService.removeProperty(content, grounding.targetProperty),
@@ -1540,10 +1629,13 @@ export class GroundingExecutor {
       return { success: true };
     }
 
-    // Capture state before execution for rollback
+    // Capture state before execution for rollback. Read past the empty gap
+    // (issue #4601): a snapshot taken while another process is mid-rewrite of
+    // the file would be "", and a rollback has nothing to restore from that.
+    // A file that does not exist still throws on the first read, as before.
     let originalContent: string | undefined;
     try {
-      originalContent = await this.fileReader.readFile(filePath);
+      originalContent = await this.readPastEmptyGap(filePath);
     } catch {
       // File might not exist for service_call-only composites
     }
@@ -1869,7 +1961,10 @@ export class GroundingExecutor {
   ): Promise<ServiceCallSnapshot | undefined> {
     if (!filePath) return undefined;
     if (!(await this.fileReader.fileExists(filePath))) return undefined;
-    const bytes = await this.fileReader.readFile(filePath);
+    // Issue #4601 — past the empty gap: a snapshot read as "" would make an
+    // untouched target look changed afterwards (a spurious last-modified
+    // stamp) and would lose the rename-to-uid candidate below.
+    const bytes = await this.readPastEmptyGap(filePath);
     const uidRaw = this.frontmatterService.parseObject(bytes)?.exo__Asset_uid;
     const uid =
       typeof uidRaw === "string" ? uidRaw.trim().replace(/^"|"$/g, "") : "";
@@ -1933,6 +2028,9 @@ export class GroundingExecutor {
     const path = await this.locateServiceCallTarget(filePath, snapshot);
     if (path === undefined) return;
     const before = snapshot.bytes;
+    // A plain read on purpose (issue #4601): an `after` read as "" ends in no
+    // write at all — `stampUpdatedAt` returns frontmatter-less content
+    // unchanged, and the `stamped === after` check below then returns.
     const after = await this.fileReader.readFile(path);
     if (after === before) return;
     const ownProperty =
@@ -1966,7 +2064,7 @@ export class GroundingExecutor {
   }
 
   private async executeConvertToTask(filePath: string): Promise<ExecutionResult> {
-    const content = await this.fileReader.readFile(filePath);
+    const content = await this.readTargetForMutation(filePath);
     // Issue #3222: route the hardcoded class label through the same
     // execution-time resolver as create_instance (#3220) so the written
     // exo__Instance_class is UUID-canon when a resolver is wired; falls back
@@ -1986,7 +2084,7 @@ export class GroundingExecutor {
   }
 
   private async executeConvertToProject(filePath: string): Promise<ExecutionResult> {
-    const content = await this.fileReader.readFile(filePath);
+    const content = await this.readTargetForMutation(filePath);
     // Issue #3222: see executeConvertToTask — same UID-canon resolution.
     const classRef = await this.resolveClassRefToUid("ems__Project");
     const updated = this.stampUpdatedAt(
@@ -2063,7 +2161,7 @@ export class GroundingExecutor {
     //    frontmatter the create_instance step (or the existing file) wrote.
     let content: string;
     try {
-      content = await this.fileReader.readFile(targetFilePath);
+      content = await this.readTargetForMutation(targetFilePath);
     } catch (error) {
       return {
         success: false,
@@ -2219,7 +2317,11 @@ export class GroundingExecutor {
     if (needsTargetRead && targetIRI && targetFilePath) {
       let targetContent: string;
       try {
-        targetContent = await this.fileReader.readFile(targetFilePath);
+        // Issue #4601 — past the empty gap: on "" the target's frontmatter
+        // parses as absent, so what the new asset takes from the target (its
+        // inheritance rules, `$target.<prop>` values, the cloned body) comes
+        // out empty, and the asset is created all the same.
+        targetContent = await this.readPastEmptyGap(targetFilePath);
       } catch (error) {
         return {
           success: false,
@@ -3037,7 +3139,9 @@ export class GroundingExecutor {
       path = /\.md$/i.test(base) ? base : `${base}.md`;
     }
     try {
-      const content = await this.fileReader.readFile(path);
+      // Issue #4601 — past the empty gap: "" reads as «not a prototype» and
+      // the backlink is silently dropped.
+      const content = await this.readPastEmptyGap(path);
       return this.frontmatterService.parseObject(content) ?? null;
     } catch {
       return null;
@@ -3545,7 +3649,15 @@ export class GroundingExecutor {
     // Restore the click-target source file to its pre-composite content.
     // Skipped when there was nothing on disk to begin with (e.g. service_call-
     // only composites where filePath never existed).
-    if (originalContent !== undefined) {
+    //
+    // Issue #4601 — a ZERO-LENGTH snapshot is not restored. The snapshot is
+    // read past the empty gap, so a zero-length one means the file stayed
+    // empty through the whole re-read ladder: either it really was empty, or
+    // another writer held it empty that long. The two cannot be told apart,
+    // and writing "" back would empty an asset in the second case. The price
+    // is paid in the first: a failed composite on a file that really was
+    // empty leaves whatever its steps wrote instead of emptying it again.
+    if (originalContent !== undefined && originalContent.length > 0) {
       try {
         await this.fileWriter.updateFile(filePath, originalContent);
       } catch (rollbackError) {
@@ -3800,7 +3912,7 @@ export class GroundingExecutor {
       };
     }
 
-    const content = await this.fileReader.readFile(filePath);
+    const content = await this.readTargetForMutation(filePath);
     const targetFrontmatter =
       this.frontmatterService.parseObject(content) ?? {};
 
@@ -3969,7 +4081,7 @@ export class GroundingExecutor {
       };
     }
 
-    const content = await this.fileReader.readFile(filePath);
+    const content = await this.readTargetForMutation(filePath);
     const targetFrontmatter =
       this.frontmatterService.parseObject(content) ?? {};
 
@@ -4172,7 +4284,7 @@ export class GroundingExecutor {
       };
     }
 
-    const content = await this.fileReader.readFile(filePath);
+    const content = await this.readTargetForMutation(filePath);
     const fm = this.frontmatterService.parseObject(content) ?? {};
     const raw = fm[grounding.targetProperty];
 
@@ -4249,7 +4361,7 @@ export class GroundingExecutor {
       };
     }
 
-    const content = await this.fileReader.readFile(filePath);
+    const content = await this.readTargetForMutation(filePath);
     const fm = this.frontmatterService.parseObject(content) ?? {};
     const raw = fm[grounding.targetProperty];
 
@@ -4329,7 +4441,7 @@ export class GroundingExecutor {
     }
 
     // 1. Read target frontmatter.
-    const content = await this.fileReader.readFile(filePath);
+    const content = await this.readTargetForMutation(filePath);
     const fm = this.frontmatterService.parseObject(content) ?? {};
 
     // 2. Resolve the asset's class references (any class — UID-canon, alias, or
