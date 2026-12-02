@@ -46,6 +46,10 @@
  *       on the target read changes nothing about the created asset
  *   E14 a service_call whose service changes nothing: the gap on the snapshot
  *       read does not make the executor write to the target
+ *   E17 the same call with the gap on the comparison read AFTER the service:
+ *       no write either (that read is plain on purpose)
+ *   E16 the DEFAULT wait is a real one: with no `sleep` injected, the re-reads
+ *       of an empty target are at least 8 / 35 / 140 ms apart
  *   E15 create_instance on the degraded backlink path: the gap on the target
  *       read does not drop the `exo__Asset_prototype` backlink
  */
@@ -131,6 +135,8 @@ function makeFs(seed: string) {
   let targetWrites = 0;
   /** Reads of the target and — when `orderedSleep` is used — the waits, in order. */
   const events: string[] = [];
+  /** Wall-clock time of every read of the target (E16 only looks at it). */
+  const readTimes: number[] = [];
 
   const reader = {
     readFile: jest.fn(async (path: string) => {
@@ -138,6 +144,7 @@ function makeFs(seed: string) {
       if (path === FILE_PATH) {
         targetReads += 1;
         events.push("read");
+        readTimes.push(performance.now());
         if (gapOpen) {
           gapOpen = false;
           return "";
@@ -173,6 +180,7 @@ function makeFs(seed: string) {
     reader,
     writer,
     events,
+    readTimes,
     gapOnRead: (n: number) => gapReads.add(n),
     gapAfterWrite: (n: number) => {
       gapAfterWriteN = n;
@@ -768,7 +776,7 @@ describe("#4601 GroundingExecutor never rebuilds an asset from an empty read", (
     }
   });
 
-  it("E14 a service_call whose service changes nothing: the gap on the snapshot read does not make the executor write to the target", async () => {
+  describe("a service_call whose service changes nothing", () => {
     const grounding = gnd({
       type: GroundingType.SERVICE_CALL,
       targetProperty: "noop-service-4601",
@@ -779,25 +787,40 @@ describe("#4601 GroundingExecutor never rebuilds an asset from an empty read", (
       return r;
     };
 
-    const clean = makeFs(SEED);
-    const cleanRun = await makeExecutor(clean, undefined, {
-      registry: registry(),
-    }).exec.execute(grounding, TARGET_IRI, FILE_PATH);
-    expect(cleanRun.success).toBe(true);
-    expect(clean.targetWritesContent()).toHaveLength(0);
-    const positions = clean.targetReads();
-    // The snapshot before the call and the comparison read after it.
-    expect(positions).toBe(2);
+    /** Runs the call with the gap on read `gapAt(reads of the clean run)`. */
+    async function runWithGap(gapAt: (cleanReads: number) => number) {
+      const clean = makeFs(SEED);
+      const cleanRun = await makeExecutor(clean, undefined, {
+        registry: registry(),
+      }).exec.execute(grounding, TARGET_IRI, FILE_PATH);
+      expect(cleanRun.success).toBe(true);
+      expect(clean.targetWritesContent()).toHaveLength(0);
+      // The snapshot before the call and the comparison read after it.
+      expect(clean.targetReads()).toBeGreaterThanOrEqual(2);
 
-    const fs = makeFs(SEED);
-    fs.gapOnRead(1);
-    const res = await makeExecutor(fs, undefined, {
-      registry: registry(),
-    }).exec.execute(grounding, TARGET_IRI, FILE_PATH);
+      const fs = makeFs(SEED);
+      fs.gapOnRead(gapAt(clean.targetReads()));
+      const res = await makeExecutor(fs, undefined, {
+        registry: registry(),
+      }).exec.execute(grounding, TARGET_IRI, FILE_PATH);
+      return { fs, res };
+    }
 
-    expect(res.success).toBe(true);
-    expect(fs.targetWritesContent()).toHaveLength(0);
-    expect(fs.files.get(FILE_PATH)).toBe(SEED);
+    it("E14 the gap on the snapshot read does not make the executor write to the target", async () => {
+      const { fs, res } = await runWithGap(() => 1);
+
+      expect(res.success).toBe(true);
+      expect(fs.targetWritesContent()).toHaveLength(0);
+      expect(fs.files.get(FILE_PATH)).toBe(SEED);
+    });
+
+    it("E17 the gap on the comparison read after the service does not make the executor write either", async () => {
+      const { fs, res } = await runWithGap((cleanReads) => cleanReads);
+
+      expect(res.success).toBe(true);
+      expect(fs.targetWritesContent()).toHaveLength(0);
+      expect(fs.files.get(FILE_PATH)).toBe(SEED);
+    });
   });
 
   it("E15 create_instance on the degraded backlink path: the gap on the target read does not drop the exo__Asset_prototype backlink", async () => {
@@ -853,5 +876,27 @@ describe("#4601 GroundingExecutor never rebuilds an asset from an empty read", (
     } finally {
       errorLog.mockRestore();
     }
+  });
+
+  it("E16 the default wait is a real one: with no sleep injected the re-reads of an empty target are at least 8, 35 and 140 ms apart", async () => {
+    const fs = makeFs("");
+    // No `sleep` option: the executor's own `setTimeout`-based wait is used.
+    const exec = new GroundingExecutor(
+      fs.reader,
+      fs.writer,
+      new ServiceRegistry(),
+      undefined,
+      { clock: frozenClock(CLOCK_ISO) },
+    );
+
+    await exec.execute(BRANCHES[0].grounding, TARGET_IRI, FILE_PATH);
+
+    expect(fs.readTimes).toHaveLength(4);
+    const gaps = fs.readTimes.slice(1).map((time, i) => time - fs.readTimes[i]);
+    // LOWER bounds only, each a little under its wait (10 / 40 / 150 ms): a
+    // loaded runner makes the gaps longer, never shorter.
+    expect(gaps[0]).toBeGreaterThanOrEqual(8);
+    expect(gaps[1]).toBeGreaterThanOrEqual(35);
+    expect(gaps[2]).toBeGreaterThanOrEqual(140);
   });
 });

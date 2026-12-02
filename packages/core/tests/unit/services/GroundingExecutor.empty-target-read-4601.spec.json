@@ -44,7 +44,8 @@
         "E7",
         "E9",
         "E10",
-        "E11"
+        "E11",
+        "E16"
       ],
       "_note": "The pre-#4601 read of the ten read-modify-write steps, restored in one place: whatever the first read returns is used, empty or not. Type-preserving. Every axis that needs a step to re-read or to refuse goes red (E10/E11 on their input conjunct: four reads never happen). The snapshot and `$target` axes (E5, E12–E15) stay green — those reads do not go through this method — and so does E8."
     },
@@ -72,7 +73,8 @@
         "E12",
         "E13",
         "E14",
-        "E15"
+        "E15",
+        "E16"
       ],
       "_note": "The re-read alone, for every caller of `readPastEmptyGap`: the ladder is empty, so a step that reads in the gap fails at once, and the snapshots and `$target` reads take the empty string at its word. E4 and E9 stay green — the refusal still holds. E12 is red on its input conjunct (the relabel step is refused, so nothing was written)."
     },
@@ -104,7 +106,7 @@
     "M5_the_ladder_stops_after_its_first_wait": {
       "from": "const EMPTY_TARGET_REREAD_DELAYS_MS: readonly number[] = [10, 40, 150];",
       "to": "const EMPTY_TARGET_REREAD_DELAYS_MS: readonly number[] = [10];",
-      "expect": ["E6", "E7", "E10", "E11", "E12"],
+      "expect": ["E6", "E7", "E10", "E11", "E12", "E16"],
       "_note": "The ladder's reach: a gap that outlasts one 10 ms wait is no longer waited out. E10/E11/E12 are red on their input conjuncts (two reads instead of four; the relabel step of E12 is refused)."
     },
     "M7_the_composite_snapshot_is_a_plain_read": {
@@ -116,13 +118,13 @@
     "M8_the_wait_is_started_but_not_awaited": {
       "from": "      await this.sleep(delayMs);\n      content = await this.fileReader.readFile(filePath);",
       "to": "      void this.sleep(delayMs);\n      content = await this.fileReader.readFile(filePath);",
-      "expect": ["E10"],
+      "expect": ["E10", "E16"],
       "_note": "A dropped `await` (the repo's lint config does not flag floating promises): the ladder degenerates into four reads in a row. The call counts E6/E7 look at are unchanged, so only the ordering axis sees it."
     },
     "M9_the_reread_comes_before_the_wait": {
       "from": "      await this.sleep(delayMs);\n      content = await this.fileReader.readFile(filePath);",
       "to": "      content = await this.fileReader.readFile(filePath);\n      await this.sleep(delayMs);",
-      "expect": ["E11"],
+      "expect": ["E11", "E16"],
       "_note": "The two lines of the ladder swapped: every re-read happens immediately and the wait follows it, so the first two reads are back to back."
     },
     "M10_create_instance_reads_its_target_plainly": {
@@ -143,10 +145,22 @@
       "expect": ["E15"],
       "_note": "The degraded backlink path: an empty read says «not a prototype» and the backlink is silently dropped."
     },
+    "M13_the_default_wait_does_not_wait": {
+      "from": "      ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));",
+      "to": "      ((ms: number) => Promise.resolve(void ms));",
+      "expect": ["E16"],
+      "_note": "The production default of the `sleep` option, which every other axis replaces with a stub: resolved at once, it turns the ladder into four reads in a row."
+    },
+    "M14_an_empty_comparison_read_is_written_back": {
+      "from": "    if (stamped === after) return;",
+      "to": "    if (stamped === after && after.length > 0) return;",
+      "expect": ["E17"],
+      "_note": "The reason the comparison read of `stampServiceCallTarget` may stay a plain read: read as empty it must end in no write. With the guard narrowed the empty string is written over the asset."
+    },
     "M6a_property_set_reads_the_target_directly": {
       "from": "    const content = await this.readTargetForMutation(effectiveFilePath);",
       "to": "    const content = await this.fileReader.readFile(effectiveFilePath);",
-      "expect": ["E2", "E3a", "E3g", "E4a", "E6", "E7", "E10", "E11"],
+      "expect": ["E2", "E3a", "E3g", "E4a", "E6", "E7", "E10", "E11", "E16"],
       "_note": "Wiring of one call site: this branch alone goes back to the plain read. Its own axis pair goes red, plus every composite axis that routes through the branch."
     },
     "M6b_property_delete_reads_the_target_directly": {

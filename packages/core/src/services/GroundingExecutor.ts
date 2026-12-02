@@ -591,8 +591,8 @@ export class ServiceRegistry {
 const MAX_COMPOSITE_DEPTH = 20;
 
 /**
- * Issue #4601 — the waits, in milliseconds, a read-modify-write step spends
- * re-reading a target that read back EMPTY before it gives up on it.
+ * Issue #4601 — the waits, in milliseconds, between the re-reads of a file
+ * that read back EMPTY (`readPastEmptyGap`).
  *
  * A writer that rewrites a file in place leaves it empty between its
  * `open(O_TRUNC)` and its `write`. Measured 2026-12-02 on macOS with Node
@@ -600,8 +600,9 @@ const MAX_COMPOSITE_DEPTH = 20;
  * file each): the file stayed empty for 0.02–0.06 ms at the median and for
  * 0.35 ms at most. The first wait is about 30 times that maximum; the later
  * ones are margin for writers that were NOT measured (another runtime, a
- * loaded machine), and they cap the cost of a target that really is empty at
- * 200 ms.
+ * loaded machine). A file that really is empty costs 200 ms PER READ that
+ * goes through the ladder — a composite pays it for its snapshot and again
+ * for the step that then refuses.
  */
 const EMPTY_TARGET_REREAD_DELAYS_MS: readonly number[] = [10, 40, 150];
 
@@ -734,8 +735,8 @@ export class GroundingExecutor {
       // source) both write paths stay BYTE-IDENTICAL to their pre-ticket output:
       // fail-open by construction, so a vault with no mounted TBox keeps working.
       declaredRanges?: DeclaredRangesResolver;
-      // Issue #4601 — the wait between re-reads of a target that read back
-      // empty (see `readTargetForMutation`). Injectable so a test drives the
+      // Issue #4601 — the wait between re-reads of a file that read back
+      // empty (see `readPastEmptyGap`). Injectable so a test drives the
       // re-read ladder without real timers; defaults to `setTimeout`.
       sleep?: (ms: number) => Promise<void>;
     },
@@ -958,10 +959,11 @@ export class GroundingExecutor {
    * back after the last wait is returned as it is, empty or not: the callers
    * differ in what an empty file means to them.
    *
-   * Used by every read whose result DECIDES what gets written: the
+   * Used by the reads whose result decides what gets written: the
    * read-modify-write steps (through `readTargetForMutation`), the composite's
    * rollback snapshot, the service_call snapshot, and the `$target` reads of
-   * `create_instance`.
+   * `create_instance`. One such read stays plain on purpose — the comparison
+   * read in `stampServiceCallTarget`, where "" ends in no write.
    *
    * ⚠ Scope, stated so nobody reads more into it: this closes the EMPTY read.
    * A read that lands inside the other writer's `write` call returns a PREFIX
