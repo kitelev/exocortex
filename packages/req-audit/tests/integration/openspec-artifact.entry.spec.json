@@ -1,5 +1,5 @@
 {
- "_doc": "Revert-verify mutants for the runnable entry of the CI OpenSpec artifact (openspec-artifact.ts) — reqs ad69513f (A<N>) and 19b8d64c (P<N>). Replace the path placeholder, then from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file>.",
+ "_doc": "Revert-verify mutants for the runnable entry of the CI OpenSpec artifact (openspec-artifact.ts) — reqs ad69513f (A<N>) and 19b8d64c (P<N>). Replace the path placeholder, then from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Every `expect` is the red set of a driver run (2026-12-03, control 0 red); each mutant reds only the axes of its own guard.",
  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/req-audit/src/openspec-artifact.ts",
  "symlink_node_modules": [

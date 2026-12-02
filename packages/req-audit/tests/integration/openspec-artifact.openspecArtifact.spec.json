@@ -1,5 +1,5 @@
 {
- "_doc": "Revert-verify mutants for the CI OpenSpec artifact — reqs ad69513f (axes A<N>) and 19b8d64c (axes P<N>), RFC 5e1cd48e §Этап 1 (CI), T7 of ee13a9c5. Replace the path placeholder, then from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file>.",
+ "_doc": "Revert-verify mutants for the CI OpenSpec artifact — reqs ad69513f (axes A<N>) and 19b8d64c (axes P<N>), RFC 5e1cd48e §Этап 1 (CI), T7 of ee13a9c5. Replace the path placeholder, then from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Every `expect` is the red set of a driver run (2026-12-03, control 0 red); each mutant reds only the axes of its own guard.",
  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/req-audit/src/openspecArtifact.ts",
  "symlink_node_modules": [
@@ -61,11 +61,10 @@
   },
   "M7_build_vs_audit_count_dropped": {
    "from": "  if (parsed.activeRequirements !== audit.activeTotal) {",
-   "to": "  if (parsed.activeRequirements === audit.activeTotal) {",
+   "to": "  if (parsed.activeRequirements < 0) {",
    "expect": [
     "A11"
-   ],
-   "_note": "=== turns the check into its negation; the healthy fixtures (active 3 = audit 3) then report a false problem too, so every axis that builds a healthy corpus goes red with it."
+   ]
   },
   "M8_partial_build_passes": {
    "from": "  if (parsed.requirements !== parsed.activeRequirements) {",
@@ -118,11 +117,10 @@
   },
   "M15_spec_ids_unchecked": {
    "from": "  if (JSON.stringify(expectedIds) !== JSON.stringify(listedIds)) {",
-   "to": "  if (JSON.stringify(expectedIds) === JSON.stringify(listedIds)) {",
+   "to": "  if (expectedIds.length < 0) {",
    "expect": [
     "A8b"
-   ],
-   "_note": "=== negates the id check: every healthy build then reports its ids as a problem, so the healthy-corpus axes go red with A8b."
+   ]
   },
   "M16_list_vs_show_unchecked": {
    "from": "    if (typeof s.requirementCount === \"number\" && s.requirementCount !== reqs.length) {",

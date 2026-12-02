@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach } from "@jest/globals";
+import { describe, it, expect, beforeAll, afterAll, afterEach, jest } from "@jest/globals";
 import { execFileSync, spawnSync } from "child_process";
 import { createServer, type Server } from "http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
@@ -47,6 +47,10 @@ const EMS = "exoas-ems-reqs";
 const STUB = join(repoRoot(), "packages", "req-audit", "tests", "helpers", "openspec-stub.mjs");
 const TSX = join(repoRoot(), "node_modules", ".bin", "tsx");
 const ENTRY = join(repoRoot(), "packages", "req-audit", "src", "openspec-artifact.ts");
+
+// Every axis spawns the real T6 build (tsx) — seconds each, more under load
+// (A9 runs five): the 5 s default would turn load into a red axis.
+jest.setTimeout(120_000);
 
 const roots: string[] = [];
 const savedEnv = { ...process.env };
