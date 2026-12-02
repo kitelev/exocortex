@@ -507,15 +507,21 @@ describe("the poll — a requirements edit yields a new artifact without a code 
       DECLARED_REQS_ASSETSPACES.map((assetspace) => ({ assetspace, sha: git(join(reqs, assetspace), "rev-parse", "HEAD").trim() })),
     );
     await expect(remoteHeads([...DECLARED_REQS_ASSETSPACES, "exoas-missing-reqs"], base)).rejects.toThrow(/exoas-missing-reqs/);
-    await expect(remoteHeads([], base)).rejects.toThrow(/empty corpus list/);
-    expect(() => artifactName([])).toThrow(/empty corpus list/);
-    // an EMPTY repository answers ls-remote with exit 0 and no line: no sha is no key
-    execFileSync("git", ["init", "-q", "--bare", join(base.replace("file://", ""), "exoas-empty-reqs.git")]);
-    await expect(remoteHeads(["exoas-empty-reqs"], base)).rejects.toThrow(/exoas-empty-reqs\.git HEAD gave no sha/);
 
     const wf = readFileSync(join(repoRoot(), ".github", "workflows", "requirements-openspec.yml"), "utf-8");
     expect(wf.match(/exoas-[\w-]*reqs/g)).toBeNull();
     expect(wf).not.toMatch(/secrets\./);
+  });
+
+  it("P1b @req:19b8d64c-74f1-4004-8591-e019138d4da7 an EMPTY repository answers ls-remote with exit 0 and no line — no sha is no key", async () => {
+    const { base } = remotes("p1b");
+    execFileSync("git", ["init", "-q", "--bare", join(base.replace("file://", ""), "exoas-empty-reqs.git")]);
+    await expect(remoteHeads(["exoas-empty-reqs"], base)).rejects.toThrow(/exoas-empty-reqs\.git HEAD gave no sha/);
+  });
+
+  it("P1c @req:19b8d64c-74f1-4004-8591-e019138d4da7 an empty list of reqs repositories gives no key — never the state «openspec»", async () => {
+    await expect(remoteHeads([], "file:///nonexistent/")).rejects.toThrow(/empty corpus list/);
+    expect(() => artifactName([])).toThrow(/empty corpus list/);
   });
 
   const P2_NAME = "openspec_exoas-exo-reqs-aaaaaaaaaaaa_exoas-ems-reqs-bbbbbbbbbbbb";

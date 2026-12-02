@@ -29,8 +29,10 @@
     "A6",
     "A7",
     "A8",
-    "A8b"
-   ]
+    "A8b",
+    "A8c"
+   ],
+   "_note": "Every axis whose verdict is `invalid` also asserts its exit 1 — the code this mutant zeroes."
   },
   "M3_input_floor_dropped": {
    "from": "  if (audit.inputIntegrityViolation) return broken(`input integrity: ${audit.inputIntegrityViolation}`);",
@@ -217,7 +219,7 @@
    "from": "    const sha = res.stdout.split(\"\\t\")[0].trim();\n    if (res.code !== 0 || !SHA_RE.test(sha)) {",
    "to": "    const sha = res.stdout.split(\"\\t\")[0].trim();\n    if (res.code !== 0) {",
    "expect": [
-    "P1"
+    "P1b"
    ]
   },
   "M29_persisted_header_sent": {
@@ -260,14 +262,14 @@
    "to": "  if (names.length < 0) throw new Error(\"no declared reqs assetspace — an empty corpus list is a broken input\");",
    "expect": [
     "A10c",
-    "P1"
+    "P1c"
    ]
   },
   "M35_empty_state_named": {
    "from": "  if (heads.length === 0) throw new Error(\"no declared reqs assetspace — an empty corpus list is a broken input\");",
    "to": "  if (heads.length < 0) throw new Error(\"no declared reqs assetspace — an empty corpus list is a broken input\");",
    "expect": [
-    "P1"
+    "P1c"
    ]
   },
   "M36_list_exit_code_ignored": {
