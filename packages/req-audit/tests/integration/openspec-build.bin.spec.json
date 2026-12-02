@@ -1,0 +1,42 @@
+{
+ "_doc": "Revert-verify mutants for the OpenSpec build of req-audit — reqs b58b31fd (axes O<N>) and 6bee44a9 (axes R<N>), RFC 5e1cd48e §Этап 1. Replace the path placeholder, then from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Every `expect` list is the red set of a driver run (2026-12-03, control 0 red); the two lists wider than the mutant's theme say why in `_note`.",
+ "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+ "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/req-audit/src/bin.ts",
+ "symlink_node_modules": [
+  "node_modules",
+  "packages/req-audit/node_modules"
+ ],
+ "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/req-audit/jest.config.js packages/req-audit/tests/integration/openspec-build.integration.test.ts --verbose 2>&1",
+ "red_re": "›\\s+([OR]\\d+[a-z]?)\\s",
+ "mutants": {
+  "B1_openspec_word_not_recognised": {
+   "from": "  if (argv[0] === \"openspec\") {",
+   "to": "  if (argv[0] === \"openspec-x\") {",
+   "expect": [
+    "O11"
+   ]
+  },
+  "B2_out_accepted_in_audit_mode": {
+   "from": "  } else if (out.out !== undefined) {",
+   "to": "  } else if (out.out === \"\\u0000\") {",
+   "expect": [
+    "O11"
+   ]
+  },
+  "B3_audit_flags_accepted_in_openspec_mode": {
+   "from": "      if (out[flag] !== undefined) throw new Error(`--${flag} does not apply to the openspec mode`);",
+   "to": "      if (out[flag] === null) throw new Error(`--${flag} does not apply to the openspec mode`);",
+   "expect": [
+    "O11"
+   ]
+  },
+  "B4_openspec_dispatches_to_audit": {
+   "from": "  if (parsed.mode === \"openspec\") {",
+   "to": "  if (parsed.mode === \"audit-x\") {",
+   "expect": [
+    "O11"
+   ],
+   "_note": "The shipped cli.ts would run the audit (and fail on unknown --out) instead of the build."
+  }
+ }
+}
