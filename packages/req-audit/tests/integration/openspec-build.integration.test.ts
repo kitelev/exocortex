@@ -477,7 +477,8 @@ describe("OpenSpec build refuses instead of losing — req 6bee44a9", () => {
     const body = ["```gherkin", "Feature: f", "  Scenario: s", "    Given a payload", "    ```json", '    {"a": 1}', "    Then t", "```"].join("\n");
     writeReq(dir, { uid: U2, label: "req(exo): fence inside", section: SEC_CLI, shortName: "Fence inside", body });
     // A ~~~ line does not close a ``` block (another fence char) — it opens one.
-    const tilde = ["```gherkin", "Feature: f", "  Scenario: s", "    Given a payload", "    ~~~", "    Then t", "```"].join("\n");
+    // Indented 2, so only the fence CHAR keeps it from closing the block.
+    const tilde = ["```gherkin", "Feature: f", "  Scenario: s", "    Given a payload", "  ~~~", "    Then t", "```"].join("\n");
     writeReq(dir, { uid: U3, label: "req(exo): tilde inside", section: SEC_CLI, shortName: "Tilde inside", body: tilde });
     const refusals = await expectRefused(reqs, out, "fence-in-block", U2);
     expect(refusals.filter((r) => r.kind === "fence-in-block").map((r) => r.subject)).toEqual([U2, U3]);
