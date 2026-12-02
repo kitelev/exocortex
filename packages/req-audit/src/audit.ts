@@ -2,7 +2,11 @@ import { existsSync, statSync } from "fs";
 import { readFile } from "fs/promises";
 import { dirname, resolve } from "path";
 import * as glob from "glob";
-import { scanMarkdownAssets, type DroppedAsset } from "./assets.js";
+import {
+  scanMarkdownAssets,
+  type DroppedAsset,
+  type MarkdownScan,
+} from "./assets.js";
 
 /**
  * RFC 0003 (requirements management) P1 — traceability checker.
@@ -422,7 +426,7 @@ function asStringArray(value: unknown): string[] {
  * the lookup is a constant. A UID outside it stays unresolved (fail-open, as
  * before); a new enum member in `exoas-req` needs a row here.
  */
-const REQ_ENUM_LABEL_BY_UID: Readonly<Record<string, string>> = {
+export const REQ_ENUM_LABEL_BY_UID: Readonly<Record<string, string>> = {
   "fccf8fa4-8004-41ee-9102-595a588e9be7": "req__RequirementStatusActive",
   "4bd932c2-2507-4a2d-b3f2-163e096bfa81": "req__RequirementStatusApproved",
   "8de37d19-57ca-41ee-b61b-f9e46c2f9d28": "req__RequirementStatusDeprecated",
@@ -541,7 +545,19 @@ function isVendoredPath(relPath: string): boolean {
  * {@link loadRequirements} is the requirements-only view of this.
  */
 export async function loadCorpus(reqsPath: string): Promise<CorpusScan> {
-  const { assets, dropped } = await scanMarkdownAssets(reqsPath);
+  return corpusFromScan(reqsPath, await scanMarkdownAssets(reqsPath));
+}
+
+/**
+ * Classify an already-scanned markdown tree into the requirements corpus — the
+ * body of {@link loadCorpus}, split out so the OpenSpec build
+ * (`openspec.ts`) classifies requirements through the SAME code path as the
+ * audit. One classifier is what makes "requirements in the build" and
+ * "`activeTotal` in the audit report" the same number by construction rather
+ * than by two loaders agreeing (RFC `5e1cd48e` AC1).
+ */
+export function corpusFromScan(reqsPath: string, scan: MarkdownScan): CorpusScan {
+  const { assets, dropped } = scan;
   const requirements: RequirementRecord[] = [];
   // Resolve evidence paths against the committed reqs tree. An evidence path
   // counts as resolving ONLY when it points to an existing file INSIDE the reqs

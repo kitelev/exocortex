@@ -1,0 +1,835 @@
+{
+ "_doc": "Revert-verify mutants for the OpenSpec build of req-audit — reqs b58b31fd (axes O<N>) and 6bee44a9 (axes R<N>), RFC 5e1cd48e §Этап 1. Replace the path placeholder, then from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Every `expect` list is the red set of a driver run (2026-12-03, control 0 red); the two lists wider than the mutant's theme say why in `_note`.",
+ "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+ "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/req-audit/src/openspec.ts",
+ "symlink_node_modules": [
+  "node_modules",
+  "packages/req-audit/node_modules"
+ ],
+ "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/req-audit/jest.config.js packages/req-audit/tests/integration/openspec-build.integration.test.ts --verbose 2>&1",
+ "red_re": "›\\s+([OR]\\d+[a-z]?)\\s",
+ "mutants": {
+  "M1_every_status_counts_as_active": {
+   "from": "  const active = corpus.requirements.filter((r) => r.status?.toLowerCase() === \"active\");",
+   "to": "  const active = corpus.requirements.filter((r) => r.status !== null);",
+   "expect": [
+    "O1",
+    "O9",
+    "R15",
+    "R16",
+    "R37"
+   ],
+   "_note": "The active filter is the whole of AC5's second half: an approved requirement must not reach the folder. O9 goes red too: its fixture carries an approved requirement (U3), so the mutant counts and builds three. Also red: R37 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M2_empty_corpus_passes": {
+   "from": "  if (active.length === 0) {",
+   "to": "  if (active.length < 0) {",
+   "expect": [
+    "R15"
+   ],
+   "_note": "An empty corpus would build an empty folder, which the validator passes vacuously (RFC review)."
+  },
+  "M3_duplicate_uid_tolerated": {
+   "from": "    if (paths.length > 1)",
+   "to": "    if (paths.length > 2)",
+   "expect": [
+    "R13",
+    "R26"
+   ],
+   "_note": "Two files, one uid: only the duplicate-uid refusal names them. Also red: R26 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M4_cycle_refusal_dropped": {
+   "from": "        refuse({ kind: \"section-cycle\", subject: section.uid, path: section.path, message: `section \"${section.label}\" is its own ancestor through req__SpecSection_parent` });\n        break;",
+   "to": "        break;",
+   "expect": [
+    "R11"
+   ],
+   "_note": "Without the refusal the cyclic sections only drop their requirements — silently, if nothing else refuses."
+  },
+  "M5_folderless_section_passes": {
+   "from": "        refuse({ kind: \"section-no-folder\", subject: section.uid, path: section.path, message: `section \"${section.label}\" has no req__SpecSection_folder` });\n        ok = false;",
+   "to": "        ok = false;",
+   "expect": [
+    "R11"
+   ]
+  },
+  "M6_any_folder_string_passes": {
+   "from": "const FOLDER_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;",
+   "to": "const FOLDER_RE = /^.+$/;",
+   "expect": [
+    "R11",
+    "R28"
+   ],
+   "_note": "The kebab-case check also keeps writes inside --out (R11 feeds `../escape`). Also red: R28 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M7_purposeless_section_passes": {
+   "from": "        refuse({ kind: \"section-no-purpose\", subject: section.uid, path: section.path, message: `section \"${section.label}\" has no req__SpecSection_purpose — OpenSpec requires a Purpose` });\n        ok = false;",
+   "to": "        ok = false;",
+   "expect": [
+    "R11"
+   ]
+  },
+  "M8_unknown_parent_passes": {
+   "from": "          refuse({ kind: \"section-parent-unknown\", subject: section.uid, path: section.path, message: `the parent of section \"${section.label}\" (${JSON.stringify(parentRaw)}) is not a specification section of the corpus` });\n          ok = false;",
+   "to": "          ok = false;",
+   "expect": [
+    "R11"
+   ]
+  },
+  "M9_resolved_ancestor_walked_again": {
+   "from": "      if (folderOf.has(cursor)) break; // an ancestor already resolved (or refused)",
+   "to": "      if (folderOf.has(cursor) && cursor === null) break; // an ancestor already resolved (or refused)",
+   "expect": [
+    "R11"
+   ],
+   "_note": "Walking a resolved ancestor again repeats its refusal (R11: the purpose-less parent of CHILD)."
+  },
+  "M10_shared_folder_passes": {
+   "from": "    if (uids.size < 2) continue;",
+   "to": "    if (uids.size < 3) continue;",
+   "expect": [
+    "R11"
+   ],
+   "_note": "Two sections writing one spec.md."
+  },
+  "M11_unparseable_file_passes": {
+   "from": "    refuse({ kind: \"unparseable-file\", subject: d.path, path: d.path, message: `the file ${d.reason}` });",
+   "to": "    void d;",
+   "expect": [
+    "R10"
+   ]
+  },
+  "M12_missing_section_reads_as_unknown": {
+   "from": "    if (sectionRaw === undefined || sectionRaw === null || sectionRaw === \"\") {\n      refuseReq(\"no-section\"",
+   "to": "    if (sectionRaw === \"\\u0000\") {\n      refuseReq(\"no-section\"",
+   "expect": [
+    "R7",
+    "R14",
+    "R29"
+   ],
+   "_note": "The requirement is still refused, but as unknown-section — the message would send the reader to the wrong fix. Also red: R29 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M13_unknown_section_passes": {
+   "from": "      if (section === undefined) {\n        refuseReq(\"unknown-section\"",
+   "to": "      if (section === null) {\n        refuseReq(\"unknown-section\"",
+   "expect": [
+    "R7"
+   ],
+   "_note": "The requirement is skipped by the later `section === undefined` continue — dropped with no refusal of its own."
+  },
+  "M14_missing_name_passes": {
+   "from": "      refuseReq(\"no-short-name\", \"the requirement has no req__Requirement_shortName\");\n      ok = false;",
+   "to": "      ok = false;",
+   "expect": [
+    "R8",
+    "R14"
+   ]
+  },
+  "M15_trimmed_name_passes": {
+   "from": "    } else if (openSpecName(name) !== name) {",
+   "to": "    } else if (openSpecName(name) !== openSpecName(name)) {",
+   "expect": [
+    "R8",
+    "R27"
+   ],
+   "_note": "OpenSpec strips a closing `#` run: the heading would name another requirement than the graph. Also red: R27 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M16_collision_case_sensitive": {
+   "from": "      const fold = foldName(name);",
+   "to": "      const fold = name;",
+   "expect": [
+    "R9"
+   ],
+   "_note": "OpenSpec folds case and spaces when it judges two spellings of one name."
+  },
+  "M17_collision_across_sections": {
+   "from": "      const list = namesBySection.get(section.uid) ?? [];",
+   "to": "      const list = namesBySection.get(\"\") ?? [];",
+   "expect": [
+    "R9"
+   ]
+  },
+  "M18_markup_label_passes": {
+   "from": "    if (readsAsMarkup(text)) {",
+   "to": "    if (readsAsMarkup(text) && text.length < 0) {",
+   "expect": [
+    "R12",
+    "R24"
+   ],
+   "_note": "Also red: R24 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M19_metadata_line_not_markup": {
+   "from": "|| /^\\*\\*[^*]+\\*\\*:/.test(text)",
+   "to": "|| /^\\*\\*[^*]+\\*\\*:$^/.test(text)",
+   "expect": [
+    "R12"
+   ],
+   "_note": "A `**Note**:` label is read by OpenSpec as metadata, not as the requirement text."
+  },
+  "M20_fence_not_markup": {
+   "from": "|| /^(`{3,}|~{3,})/.test(text)",
+   "to": "|| /^(`{3,}|~{3,})$^/.test(text)",
+   "expect": [
+    "R12",
+    "R24"
+   ],
+   "_note": "A purpose opening a fence would hide the rest of the file. Also red: R24 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M21_no_block_reads_as_no_scenario": {
+   "from": "  if (blocks.length === 0 && problems.length === 0) {",
+   "to": "  if (blocks.length < 0 && problems.length === 0) {",
+   "expect": [
+    "R1",
+    "R14"
+   ]
+  },
+  "M22_blocks_without_scenario_pass": {
+   "from": "  if (raw.length === 0 && problems.length === 0) {",
+   "to": "  if (raw.length < 0 && problems.length === 0) {",
+   "expect": [
+    "R2"
+   ],
+   "_note": "A requirement with no scenario would reach the folder — OpenSpec only warns on it."
+  },
+  "M23_hollow_scenario_passes": {
+   "from": "    if (draft.steps.length === 0) {",
+   "to": "    if (draft.steps.length < 0) {",
+   "expect": [
+    "R3",
+    "R25"
+   ],
+   "_note": "A header with no steps is written — and OpenSpec drops it silently. Also red: R25 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M24_unclosed_block_accepted": {
+   "from": "    if (!closed) {",
+   "to": "    if (!closed && !isGherkin) {",
+   "expect": [
+    "R4",
+    "R14"
+   ]
+  },
+  "M25_fence_inside_block_passes": {
+   "from": "      if (isGherkin && fenceOpener(lines[j])) {",
+   "to": "      if (isGherkin && fenceOpener(lines[j]) && j < 0) {",
+   "expect": [
+    "R5",
+    "R18",
+    "R33",
+    "R34"
+   ],
+   "_note": "Also red: R18, R33, R34 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M26_tilde_closes_backticks": {
+   "from": "  return m !== null && indentCols(line) <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;",
+   "to": "  return m !== null && indentCols(line) <= open.indent + 3 && m[2].length >= open.length;",
+   "expect": [
+    "R5"
+   ],
+   "_note": "A ~~~ line would close the ``` block early and drop the steps after it."
+  },
+  "M27_inline_backticks_read_as_fence": {
+   "from": "  if (m[2][0] === \"`\" && m[3].includes(\"`\")) return null;",
+   "to": "  if (m[2][0] === \"`\" && m[3].includes(\"`\") && m.length < 0) return null;",
+   "expect": [
+    "O4"
+   ],
+   "_note": "CommonMark: ```npm test``` is inline code, not a fence opener (the OpenSpec 2.2.0 reader agrees)."
+  },
+  "M28_outline_without_rows_passes": {
+   "from": "    if (rows.length === 0) {",
+   "to": "    if (rows.length < 0) {",
+   "expect": [
+    "R6"
+   ],
+   "_note": "The outline would expand into nothing — silently."
+  },
+  "M29_ragged_row_accepted": {
+   "from": "      else if (cells.length !== table.header.length)",
+   "to": "      else if (cells.length < 0)",
+   "expect": [
+    "R6",
+    "R23"
+   ],
+   "_note": "Also red: R23 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M30_split_on_when": {
+   "from": "      cur !== null && cur.name === null && step.keyword === \"GIVEN\" && cur.steps.some((x) => x.keyword === \"THEN\");",
+   "to": "      cur !== null && cur.name === null && step.keyword === \"WHEN\" && cur.steps.some((x) => x.keyword === \"THEN\");",
+   "expect": [
+    "O5",
+    "O15"
+   ],
+   "_note": "Also red: O15 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M31_named_scenario_split": {
+   "from": "      cur !== null && cur.name === null && step.keyword === \"GIVEN\" && cur.steps.some((x) => x.keyword === \"THEN\");",
+   "to": "      cur !== null && cur.name !== undefined && step.keyword === \"GIVEN\" && cur.steps.some((x) => x.keyword === \"THEN\");",
+   "expect": [
+    "O5"
+   ]
+  },
+  "M32_wrapped_line_dropped": {
+   "from": "    if (st.lastStep !== null) st.lastStep.text = oneLine(`${st.lastStep.text} ${line}`);",
+   "to": "    if (st.lastStep !== null && line.length < 0) st.lastStep.text = oneLine(`${st.lastStep.text} ${line}`);",
+   "expect": [
+    "O4",
+    "O12"
+   ],
+   "_note": "Also red: O12 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M33_comment_kept_as_text": {
+   "from": "    if (line.length === 0 || line.startsWith(\"#\") || line.startsWith(\"@\")) continue;",
+   "to": "    if (line.length === 0 || line.startsWith(\"#!\") || line.startsWith(\"@\")) continue;",
+   "expect": [
+    "O4"
+   ]
+  },
+  "M34_background_dropped": {
+   "from": "    const steps = [...draft.background, ...draft.steps];",
+   "to": "    const steps = [...draft.steps];",
+   "expect": [
+    "O6",
+    "O7",
+    "O14",
+    "O21"
+   ],
+   "_note": "Also red: O14, O21 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M35_placeholders_kept": {
+   "from": "    out = out.split(`<${name}>`).join(row[k] ?? \"\");",
+   "to": "    out = out.split(`<${name}>`).join(`<${name}>`);",
+   "expect": [
+    "O7",
+    "O18"
+   ],
+   "_note": "Also red: O18 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M36_requirements_in_scan_order": {
+   "from": "    return x < y ? -1 : x > y ? 1 : 0;\n  };",
+   "to": "    return x < y ? 0 : x > y ? 0 : 0;\n  };",
+   "expect": [
+    "O8"
+   ],
+   "_note": "The scan walks by path; O8 puts U3 in a folder that sorts first."
+  },
+  "M37_files_in_uid_order": {
+   "from": "    specs: [...specs.values()].sort((a, b) => (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0)),",
+   "to": "    specs: [...specs.values()].sort((a, b) => (a.folder < b.folder ? 0 : a.folder > b.folder ? 0 : 0)),",
+   "expect": [
+    "O9"
+   ]
+  },
+  "M38_trailing_blank_line_kept": {
+   "from": "  return `${out.join(\"\\n\").replace(/\\n+$/, \"\")}\\n`;",
+   "to": "  return `${out.join(\"\\n\")}\\n`;",
+   "expect": [
+    "O8"
+   ]
+  },
+  "M39_writes_into_existing_folder": {
+   "from": "      mkdirSync(target);",
+   "to": "      mkdirSync(target, { recursive: true });",
+   "expect": [
+    "O10"
+   ],
+   "_note": "A build mixed into a stale openspec/ folder keeps files of sections that no longer exist."
+  },
+  "M40_writes_despite_refusals": {
+   "from": "  if (build.refusals.length > 0) {\n    // Nothing is written either way",
+   "to": "  if (build.refusals.length < 0) {\n    // Nothing is written either way",
+   "expect": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10",
+    "R11",
+    "R12",
+    "R13",
+    "R14",
+    "R15",
+    "R18",
+    "R19",
+    "R20",
+    "R21",
+    "R22",
+    "R23",
+    "R24",
+    "R25",
+    "R26",
+    "R27",
+    "R28",
+    "R30",
+    "R31",
+    "R32",
+    "R33",
+    "R34",
+    "R35",
+    "R36",
+    "R38",
+    "R39"
+   ],
+   "_note": "Refusal means nothing written: the half-built folder would read as complete. Also red: R18, R19, R20, R21, R22, R23, R24, R25, R26, R27, R28, R30, R31, R32, R33, R34, R35, R36, R38, R39 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M41_refusal_exits_zero": {
+   "from": "  return build.refusals.length > 0 ? 1 : 0;",
+   "to": "  return build.refusals.length > 0 ? 0 : 0;",
+   "expect": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10",
+    "R11",
+    "R12",
+    "R13",
+    "R14",
+    "R15",
+    "R18",
+    "R19",
+    "R20",
+    "R21",
+    "R22",
+    "R23",
+    "R24",
+    "R25",
+    "R26",
+    "R27",
+    "R28",
+    "R29",
+    "R30",
+    "R31",
+    "R32",
+    "R33",
+    "R34",
+    "R35",
+    "R36",
+    "R38",
+    "R39"
+   ],
+   "_note": "Also red: R18, R19, R20, R21, R22, R23, R24, R25, R26, R27, R28, R29, R30, R31, R32, R33, R34, R35, R36, R38, R39 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M42_section_class_unrecognised": {
+   "from": "    return lower.includes(SPEC_SECTION_CLASS_UID) || /\\breq__specsection\\b(?!_)/.test(lower);",
+   "to": "    return lower.includes(`x${SPEC_SECTION_CLASS_UID}`) || /\\breq__specsection\\b(?!_)/.test(lower);",
+   "expect": [
+    "O1",
+    "O2",
+    "O3",
+    "O4",
+    "O5",
+    "O6",
+    "O7",
+    "O8",
+    "O9",
+    "O11",
+    "O12",
+    "O13",
+    "O14",
+    "O15",
+    "O16",
+    "O18",
+    "O19",
+    "O20",
+    "O21",
+    "R5",
+    "R7",
+    "R9",
+    "R11",
+    "R12",
+    "R14",
+    "R16",
+    "R17",
+    "R22",
+    "R28",
+    "R33",
+    "R34",
+    "R37"
+   ],
+   "_note": "With no section recognised every active requirement is refused unknown-section: every axis that builds a folder goes red, and so does every refusal axis that asserts an EXACT list. R1-R6, R8, R10, R13 and R15 stay green - they assert only that their own refusal is among the rest. Also red: O12, O13, O14, O15, O16, O18, O19, O20, O21, R5, R22, R28, R33, R34, R37 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M43_alias_reference_unresolved": {
+   "from": "const REF_UID_RE = new RegExp(`^\\\\s*(?:\\\\[\\\\[\\\\s*)?(${UUID_RE_SRC})\\\\s*(?:[|\\\\]]|$)`);",
+   "to": "const REF_UID_RE = new RegExp(`^\\\\s*(?:\\\\[\\\\[\\\\s*)?(${UUID_RE_SRC})\\\\s*(?:[\\\\]]|$)`);",
+   "expect": [
+    "O2",
+    "R20"
+   ],
+   "_note": "The alias form `[[uid|label]]` of the section link resolves by its uid. Also red: R20 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M44_closer_at_any_indent": {
+   "from": "  return m !== null && indentCols(line) <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;",
+   "to": "  return m !== null && m[2][0] === open.char && m[2].length >= open.length;",
+   "expect": [
+    "R33",
+    "R34"
+   ],
+   "_note": "Review HIGH: a DocString's indented ``` would end the gherkin block; the steps and scenarios after it were lost with exit 0. Also red: R33, R34 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M45_background_keyword_case_insensitive": {
+   "from": "const BACKGROUND_RE = /^Background\\s*:/;",
+   "to": "const BACKGROUND_RE = /^Background\\s*:/i;",
+   "expect": [
+    "O12"
+   ],
+   "_note": "A wrapped line «background: …» would open a Background and swallow the steps after it."
+  },
+  "M46_scenario_keyword_case_insensitive": {
+   "from": "const SCENARIO_RE = /^(?:Scenario|Example)\\s*:(.*)$/;",
+   "to": "const SCENARIO_RE = /^(?:Scenario|Example)\\s*:(.*)$/i;",
+   "expect": [
+    "O12"
+   ]
+  },
+  "M47_info_string_must_be_exact": {
+   "from": "    const isGherkin = (open.info.split(/\\s+/)[0] ?? \"\").toLowerCase() === \"gherkin\";",
+   "to": "    const isGherkin = open.info.toLowerCase() === \"gherkin\";",
+   "expect": [
+    "O13"
+   ],
+   "_note": "A «gherkin title=…» block would be skipped while the first block keeps the requirement alive."
+  },
+  "M48_rule_keeps_previous_background": {
+   "from": "      st.background = [...st.featureBackground];",
+   "to": "      st.background = [...st.background];",
+   "expect": [
+    "O14"
+   ],
+   "_note": "Rule one's Background would leak into rule two."
+  },
+  "M49_rule_background_counted_as_feature": {
+   "from": "    if (!st.inRule) st.featureBackground.push(step);",
+   "to": "    st.featureBackground.push(step);",
+   "expect": [
+    "O14"
+   ]
+  },
+  "M50_late_background_passes": {
+   "from": "      if (st.scenariosInScope > 0) {",
+   "to": "      if (st.scenariosInScope < 0) {",
+   "expect": [
+    "R19",
+    "R36"
+   ],
+   "_note": "Also red: R36 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M51_status_mismatch_passes": {
+   "from": "    if ((targetStatus.toLowerCase() === \"active\") !== (aliasStatus.toLowerCase() === \"active\")) {",
+   "to": "    if ((targetStatus.toLowerCase() === \"active\") !== (aliasStatus.toLowerCase() === \"active\") && raw.length < 0) {",
+   "expect": [
+    "R20"
+   ],
+   "_note": "Review MEDIUM: the label would decide «active» against the link target the RFC names."
+  },
+  "M52_bom_and_crlf_files_vanish": {
+   "from": "/^(\\uFEFF---|---\\r\\n)/.test(asset.body ?? \"\")",
+   "to": "/^(\\uFEFF---|---\\r\\n)/.test(\"\")",
+   "expect": [
+    "R21",
+    "R38"
+   ],
+   "_note": "Review MEDIUM: such a file is no asset at all for the scanner — not counted, not refused. Also red: R38 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M53_duplicate_section_uid_last_wins": {
+   "from": "    if (twin !== undefined) {\n      refuse({ kind: \"duplicate-uid\", subject: section.uid",
+   "to": "    if (twin === null) {\n      refuse({ kind: \"duplicate-uid\", subject: section.uid",
+   "expect": [
+    "R22"
+   ]
+  },
+  "M54_examples_outside_outline_ignored": {
+   "from": "      if (cur === null || !cur.outline) {",
+   "to": "      if (cur === null) {",
+   "expect": [
+    "R23"
+   ],
+   "_note": "Review W1: the table's rows would attach to a plain scenario and never expand."
+  },
+  "M55_stray_line_in_examples_dropped": {
+   "from": "      if (!line.startsWith(\"|\")) {",
+   "to": "      if (!line.startsWith(\"|\") && line.length < 0) {",
+   "expect": [
+    "R23"
+   ],
+   "_note": "Review W2: R23 pins the message, because the stray line still fails as a row of the wrong width."
+  },
+  "M56_wide_row_accepted": {
+   "from": "      else if (cells.length !== table.header.length)",
+   "to": "      else if (cells.length < table.header.length)",
+   "expect": [
+    "R23"
+   ],
+   "_note": "Review W6: R6 has only a NARROW row; the wide one needed its own input."
+  },
+  "M57_level_one_heading_not_markup": {
+   "from": "  return /^#{1,6}(\\s|$)/.test(text)",
+   "to": "  return /^#{2,6}(\\s|$)/.test(text)",
+   "expect": [
+    "R24"
+   ],
+   "_note": "Review W3: OpenSpec then drops the NEXT requirement from show, and validate errors."
+  },
+  "M58_tilde_fence_not_markup": {
+   "from": "/^(`{3,}|~{3,})/.test(text)",
+   "to": "/^(`{3,})/.test(text)",
+   "expect": [
+    "R24"
+   ],
+   "_note": "Review W4."
+  },
+  "M59_background_only_scenario_emitted": {
+   "from": "    if (draft.steps.length === 0) {",
+   "to": "    if ([...draft.background, ...draft.steps].length === 0) {",
+   "expect": [
+    "R25"
+   ],
+   "_note": "Review W5: a scenario of Background steps only would be written as if it asserted something."
+  },
+  "M60_uid_case_sensitive": {
+   "from": "    const key = r.uid.toLowerCase();\n    pathsByUid.set",
+   "to": "    const key = r.uid;\n    pathsByUid.set",
+   "expect": [
+    "R26"
+   ],
+   "_note": "Review W7."
+  },
+  "M61_single_hash_kept": {
+   "from": "return name.replace(/[ \\t]+#+[ \\t]*$/, \"\").trim();",
+   "to": "return name.replace(/[ \\t]+##+[ \\t]*$/, \"\").trim();",
+   "expect": [
+    "R27"
+   ],
+   "_note": "Review W8: R8 tests only « ##»."
+  },
+  "M62_dot_dot_folder_passes": {
+   "from": "const FOLDER_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;",
+   "to": "const FOLDER_RE = /^[^/]+$/;",
+   "expect": [
+    "R28"
+   ],
+   "_note": "Review W9: under this mutant the reviewer's build wrote spec.md OUTSIDE --out."
+  },
+  "M63_unclosed_foreign_fence_passes": {
+   "from": "    if (!closed) {",
+   "to": "    if (!closed && isGherkin) {",
+   "expect": [
+    "R31"
+   ],
+   "_note": "Round-2 review (orchestrator M1b): an unclosed non-gherkin fence hides the rest of the body."
+  },
+  "M64_gherkin_in_foreign_fence_passes": {
+   "from": "      if (stray !== -1) {",
+   "to": "      if (stray < -1) {",
+   "expect": [
+    "R30",
+    "R31",
+    "R32"
+   ],
+   "_note": "Round-2 review (orchestrator M1a/M1b): the tail of a gherkin block cut short by a bare fence lands in the next fence. Also red: R32 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M65_two_unnamed_not_numbered": {
+   "from": "    if (!s.unnamed || (share.get(s.name) ?? 0) < 2) return { name: s.name, steps: s.steps };",
+   "to": "    if (!s.unnamed || (share.get(s.name) ?? 0) < 3) return { name: s.name, steps: s.steps };",
+   "expect": [
+    "O5",
+    "O15"
+   ],
+   "_note": "Round-2 review (orchestrator M3): 7 live requirements had 2-5 scenarios all named «Scenario»."
+  },
+  "M66_unnamed_ignores_feature": {
+   "from": "    const base = draft.name !== null && draft.name.length > 0 ? draft.name : (st.feature ?? \"Scenario\");",
+   "to": "    const base = draft.name !== null && draft.name.length > 0 ? draft.name : \"Scenario\";",
+   "expect": [
+    "O15"
+   ],
+   "_note": "Orchestrator X1."
+  },
+  "M67_but_not_a_step": {
+   "from": "const STEP_RE = /^(Given|When|Then|And|But)\\b(.*)$/;",
+   "to": "const STEP_RE = /^(Given|When|Then|And)\\b(.*)$/;",
+   "expect": [
+    "O16"
+   ],
+   "_note": "Orchestrator X6: the corpus holds 7 But steps."
+  },
+  "M68_text_refusal_without_path": {
+   "from": "    for (const r of build.refusals) console.error(`  [${r.kind}] ${r.subject} (${r.path}): ${r.message}`);",
+   "to": "    for (const r of build.refusals) console.error(`  [${r.kind}] ${r.subject}: ${r.message}`);",
+   "expect": [
+    "R29"
+   ],
+   "_note": "Orchestrator X7."
+  },
+  "M69_existing_folder_after_refusal_is_1": {
+   "from": "    if (existsSync(target)) usageError = exists;",
+   "to": "    if (existsSync(target) && target.length < 0) usageError = exists;",
+   "expect": [
+    "O17"
+   ],
+   "_note": "Orchestrator L4."
+  },
+  "M70_nesting_dropped": {
+   "from": "      const path = base === null || !ownOk[k] ? null : base === \"\" ? (chain[k].folder as string) : `${base}/${chain[k].folder}`;",
+   "to": "      const path = base === null || !ownOk[k] ? null : (chain[k].folder as string);",
+   "expect": [
+    "O2",
+    "O9"
+   ],
+   "_note": "Orchestrator X3. Also red: O9 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+  },
+  "M71_purpose_is_label": {
+   "from": "        purpose: section.purpose ?? \"\",",
+   "to": "        purpose: section.label,",
+   "expect": [
+    "O2"
+   ],
+   "_note": "Orchestrator X4."
+  },
+  "M72_text_is_name": {
+   "from": "    out.push(`### Requirement: ${r.name}`, `**ID**: ${r.uid}`, \"\", r.text, \"\");",
+   "to": "    out.push(`### Requirement: ${r.name}`, `**ID**: ${r.uid}`, \"\", r.name, \"\");",
+   "expect": [
+    "O3"
+   ],
+   "_note": "Orchestrator X5."
+  },
+  "M73_example_name_unsubstituted": {
+   "from": "        name: `${substitute(base, header, row)} — example ${k + 1}`,",
+   "to": "        name: `${base} — example ${k + 1}`,",
+   "expect": [
+    "O18"
+   ],
+   "_note": "Orchestrator X8."
+  },
+  "M74_tail_steps_only_given_when_then": {
+   "from": "(?:Given|When|Then|And|But)\\s|\\*\\s)/;",
+   "to": "(?:Given|When|Then)\\s)/;",
+   "expect": [
+    "R32"
+   ],
+   "_note": "Review round 2 HIGH: a tail of And/But/* steps pushed out of a cut block was lost with exit 0."
+  },
+  "M75_tail_steps_only_then": {
+   "from": "(?:Given|When|Then|And|But)\\s|\\*\\s)/;",
+   "to": "(?:Then|And|But)\\s|\\*\\s)/;",
+   "expect": [
+    "R32"
+   ],
+   "_note": "Review round 2 X5: a «When» tail."
+  },
+  "M76_indent_in_characters": {
+   "from": "  return m !== null && indentCols(line) <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;",
+   "to": "  return m !== null && m[1].length <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;",
+   "expect": [
+    "R33"
+   ],
+   "_note": "Review round 2: two tabs are 8 columns, not 2 characters — a tab-indented DocString closed the block."
+  },
+  "M77_closer_bound_plus_five": {
+   "from": "  return m !== null && indentCols(line) <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;",
+   "to": "  return m !== null && indentCols(line) <= open.indent + 5 && m[2][0] === open.char && m[2].length >= open.length;",
+   "expect": [
+    "R34"
+   ],
+   "_note": "Review round 2 X1: R34 pins the exact refusal set — under the mutant the DocString closes the block and its tail adds a second refusal kind."
+  },
+  "M78_closer_bound_absolute": {
+   "from": "  return m !== null && indentCols(line) <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;",
+   "to": "  return m !== null && indentCols(line) <= 3 && m[2][0] === open.char && m[2].length >= open.length;",
+   "expect": [
+    "O19"
+   ],
+   "_note": "Review round 2 X3: a gherkin block in a list item would never close."
+  },
+  "M79_deeper_closer_accepted": {
+   "from": "        if (isGherkin && indentCols(lines[j]) > open.indent) {",
+   "to": "        if (isGherkin && indentCols(lines[j]) > open.indent + 99) {",
+   "expect": [
+    "R35"
+   ],
+   "_note": "Review round 2 MEDIUM: the tail of the cut block sat in prose, outside any block."
+  },
+  "M80_labelled_prose_read_as_gherkin": {
+   "from": "        return unlabelled && GHERKIN_LINE_RE.test(l.trim());",
+   "to": "        return GHERKIN_LINE_RE.test(l.trim());",
+   "expect": [
+    "O20"
+   ],
+   "_note": "Review round 2 MEDIUM: false refusals on prose in ```text / ```markdown."
+  },
+  "M81_swallowed_block_unseen": {
+   "from": "        if (inner !== null && (inner.info.split(/\\s+/)[0] ?? \"\").toLowerCase() === \"gherkin\") return true;",
+   "to": "        if (inner !== null && (inner.info.split(/\\s+/)[0] ?? \"\").toLowerCase() === \"gherkin\" && l.length < 0) return true;",
+   "expect": [
+    "R31"
+   ],
+   "_note": "Orchestrator M1b: a gherkin block swallowed by a labelled one."
+  },
+  "M82_unnamed_scenario_not_counted": {
+   "from": "      st.scenariosInScope += 1;\n      st.current = draft;\n      st.mode = \"sc\";\n    } else {",
+   "to": "      st.current = draft;\n      st.mode = \"sc\";\n    } else {",
+   "expect": [
+    "R36"
+   ],
+   "_note": "Review round 2 X7."
+  },
+  "M83_rule_keeps_scenario_count": {
+   "from": "      st.background = [...st.featureBackground];\n      st.scenariosInScope = 0;",
+   "to": "      st.background = [...st.featureBackground];",
+   "expect": [
+    "O21"
+   ],
+   "_note": "Review round 2 X8: a false refusal of a Background at the head of a later Rule."
+  },
+  "M84_feature_keeps_scenario_count": {
+   "from": "      st.inRule = false;\n      st.scenariosInScope = 0;",
+   "to": "      st.inRule = false;",
+   "expect": [
+    "O21"
+   ],
+   "_note": "Review round 2 X12."
+  },
+  "M85_status_compared_exactly": {
+   "from": "    if ((targetStatus.toLowerCase() === \"active\") !== (aliasStatus.toLowerCase() === \"active\")) {",
+   "to": "    if (targetStatus.toLowerCase() !== aliasStatus.toLowerCase()) {",
+   "expect": [
+    "R37"
+   ],
+   "_note": "Review round 2 X10: only a disagreement on «active» changes what is built."
+  },
+  "M86_bom_only_with_lf": {
+   "from": "/^(\\uFEFF---|---\\r\\n)/",
+   "to": "/^(\\uFEFF---\\n|---\\r\\n)/",
+   "expect": [
+    "R38"
+   ],
+   "_note": "Review round 2 X11."
+  },
+  "M87_tab_counts_one_column": {
+   "from": "    else if (ch === \"\\t\") c += 4 - (c % 4);",
+   "to": "    else if (ch === \"\\t\") c += 1;",
+   "expect": [
+    "R33"
+   ],
+   "_note": "Orchestrator round 3 G3: the tab arithmetic of indentCols, separately from closesFence (M76)."
+  },
+  "M88_empty_block_passes": {
+   "from": "    if (closed && block.every((l) => l.trim().length === 0)) {",
+   "to": "    if (closed && block.length < 0 && block.every((l) => l.trim().length === 0)) {",
+   "expect": [
+    "R39"
+   ],
+   "_note": "Orchestrator round 3: a DocString as the last element of a scenario left an empty block and its text in prose, rc=0. Mutating the PREDICATE inside every() is vacuous here: an empty block has no lines, and every() over none is true whatever the predicate (first driver run: 0 red) — hence a conjunct on the block itself."
+  }
+ }
+}
