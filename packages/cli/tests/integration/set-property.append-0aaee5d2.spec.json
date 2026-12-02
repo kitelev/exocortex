@@ -1,0 +1,83 @@
+{
+  "_doc": "Revert-verify mutants for req 0aaee5d2-d0ab-4bb3-8cae-4a8189187352 (RFC c9ba1882 step 1): set-property refuses a scalar over a non-empty list on disk; --append adds one value. The harness drives the REAL setPropertyCommand() with command-line arguments against a temp vault and judges the bytes on disk. Expectations written BEFORE the run; red sets are pairwise distinct (integration-test-revert-verify §A110/§A147). cli-jest maps @kitelev/exocortex-core onto core/src, so no core rebuild is needed between mutants.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([RA]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/set-property.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true NODE_OPTIONS=--experimental-vm-modules node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/set-property.append-0aaee5d2.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "M1_refusal_removed": {
+      "from": "  if (!Array.isArray(onDisk) || onDisk.length === 0) return;",
+      "to": "  if (property !== \"\\u0000\") return;",
+      "expect": ["R1", "R2", "R3", "R4", "R5"],
+      "_note": "The refusal is gone: every scalar over a list is written again — the measured defect of 17.22.33 (RFC §С1). Type-preserving (a constant-true condition, not a bare return)."
+    },
+    "M2_refusal_only_for_lists_longer_than_one": {
+      "from": "  if (!Array.isArray(onDisk) || onDisk.length === 0) return;",
+      "to": "  if (!Array.isArray(onDisk) || onDisk.length <= 1) return;",
+      "expect": ["R3"],
+      "_note": "A one-item list is treated as a scalar; R1/R2/R4/R5 (two items) still refuse."
+    },
+    "M11_empty_list_counted_as_list": {
+      "from": "  if (!Array.isArray(onDisk) || onDisk.length === 0) return;",
+      "to": "  if (!Array.isArray(onDisk) || onDisk.length < 0) return;",
+      "expect": ["R8"],
+      "_note": "The empty-list decision of the requirement: `key: []` holds no value, so a scalar over it must be written. Shares the anchor with M1/M2 — the driver applies each mutant to the pristine source (§A94)."
+    },
+    "M3_flow_list_not_a_list": {
+      "from": "          assertNotScalarOverList(property, value, onDisk);",
+      "to": "          if (!new RegExp(`^${yamlKey}: \\\\[`, \"m\").test(original)) assertNotScalarOverList(property, value, onDisk);",
+      "expect": ["R4"],
+      "_note": "A flow list `[a, b]` on disk escapes the refusal; block lists still refuse."
+    },
+    "M4_input_scalar_bypasses_refusal": {
+      "from": "          assertNotScalarOverList(property, value, onDisk);",
+      "to": "          if (options.input === undefined) assertNotScalarOverList(property, value, onDisk);",
+      "expect": ["R2"],
+      "_note": "Only the --property/--value door refuses; --input with a scalar writes over the list."
+    },
+    "M5_dry_run_bypasses_refusal": {
+      "from": "          assertNotScalarOverList(property, value, onDisk);",
+      "to": "          if (!options.dryRun) assertNotScalarOverList(property, value, onDisk);",
+      "expect": ["R5"],
+      "_note": "--dry-run previews a write the real call would refuse — a decision surface that lies."
+    },
+    "M6_dedup_removed": {
+      "from": "  if (existing.some((item) => identityOf(item) === added)) return null;",
+      "to": "  if (existing.length < 0) return null;",
+      "expect": ["A2", "A3"],
+      "_note": "A repeated --append writes the value a second time (A2), and a bare link next to its aliased form is added (A3)."
+    },
+    "M7_prepend_instead_of_append": {
+      "from": "  return [...existing, serialized];",
+      "to": "  return [serialized, ...existing];",
+      "expect": ["A1", "A4", "A5"],
+      "_note": "The new value lands FIRST: A1/A5 (list of two) and the scalar half of A4 see the wrong order; A9 (empty list → one item) cannot tell."
+    },
+    "M8_append_with_array_allowed": {
+      "from": "          if (Array.isArray(value)) {",
+      "to": "          if (false && Array.isArray(value)) {",
+      "expect": ["A6"],
+      "_note": "The 10-space anchor is the --append branch only (the 2-space `if (Array.isArray(value))` of serializeForWrite does not contain it)."
+    },
+    "M9_append_skips_guarded_fence": {
+      "from": "        if (guardedRoute !== undefined) {",
+      "to": "        if (guardedRoute !== undefined && !options.append) {",
+      "expect": ["A7"],
+      "_note": "Under --append the state-machine guard is skipped and the status is written as a list item."
+    },
+    "M10_alias_link_not_equal_to_bare": {
+      "from": "    listItemIdentity(decodeYamlSequenceItem(raw));",
+      "to": "    decodeYamlSequenceItem(raw);",
+      "expect": ["A3"],
+      "_note": "Identity compares the decoded text: `[[uid|Alias]]` and `[[uid]]` become two items. A2 (byte-identical repeat) still dedups — the pair with M6 is distinct."
+    }
+  }
+}

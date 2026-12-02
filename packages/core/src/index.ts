@@ -312,6 +312,14 @@ export {
   type DeclaredRangeTyping,
   STRING_SCALAR_PROPERTIES,
 } from "./utilities/yamlScalar";
+// List-item helpers of `property_append` (#4379, ems__Bug 530f895d), exposed for
+// `cli set-property --append` (req 0aaee5d2-d0ab-4bb3-8cae-4a8189187352): ONE
+// identity of a list item for both writers, not a copy in the CLI.
+export {
+  decodeYamlSequenceItem,
+  listItemIdentity,
+  blockScalarAsSequenceItem,
+} from "./utilities/yamlScalar";
 // Tolerant YAML frontmatter parse (#3800) — bare yaml.load throws on a
 // duplicated mapping key → the whole asset collapses to {} at every read
 // (invisible & unrepairable). Retries `{ json: true }` (last-wins) on throw.

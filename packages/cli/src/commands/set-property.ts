@@ -6,6 +6,9 @@ import {
   serializeYamlScalar,
   STRING_SCALAR_PROPERTIES,
   emptyPropertyValueForm,
+  decodeYamlSequenceItem,
+  listItemIdentity,
+  blockScalarAsSequenceItem,
 } from "@kitelev/exocortex-core";
 import { NodeFsAdapter } from "../adapters/NodeFsAdapter.js";
 import { WikilinkValidator } from "../services/WikilinkValidator.js";
@@ -104,11 +107,74 @@ function assertNonEmptyValue(property: string, value: unknown): void {
   );
 }
 
+/**
+ * A SCALAR written over a NON-EMPTY list on disk is refused before any write
+ * (req 0aaee5d2-d0ab-4bb3-8cae-4a8189187352, RFC c9ba1882 step 1).
+ *
+ * The write itself is a whole-value replacement, so `--value <one link>` on a
+ * list of two links used to answer rc=0 / `"changed":true` and leave ONE link
+ * on disk — values lost behind a success code (RFC c9ba1882 §С1, CLI 17.22.33).
+ *
+ * ⛤ The ground is the FORM ON DISK (`parseObject` returns an array), not the
+ * TBox cardinality: the three properties of the RFC's signals
+ * (`exo__Asset_relates`, `aliases`, `exocmd__Grounding_propertyDefault`) do
+ * not declare `Multiple` (RFC §С6), so a cardinality rule would not see them.
+ *
+ * ⛔ An EMPTY list (`key: []`, a bare `key:`) is not refused: it holds no value
+ * to lose, and a scalar over it is the same write it was before.
+ *
+ * The message carries the property, the count on disk and BOTH ways out — the
+ * requirement locks that COMPOSITION (not the phrasing). Its wording avoids the
+ * substrings `classifyMessage` routes on ("modified", "Invalid", "not found",
+ * "Not a"), so it exits 1 (GENERAL_ERROR), like the EMPTY-value refusal.
+ */
+function assertNotScalarOverList(
+  property: string,
+  value: unknown,
+  onDisk: unknown,
+): void {
+  if (Array.isArray(value)) return;
+  if (!Array.isArray(onDisk) || onDisk.length === 0) return;
+  const n = onDisk.length;
+  throw new Error(
+    `Refusing to replace a list with a scalar: "${property}" has ${n} value${n === 1 ? "" : "s"} on disk. ` +
+      `Use --append to add one value, or --input with a JSON array to replace the whole list.`,
+  );
+}
+
+/**
+ * `--append` (req 0aaee5d2) — the list that results from appending ONE value,
+ * with the semantics of the `property_append` grounding step:
+ * - property absent, or an empty list on disk → a list of one;
+ * - a scalar on disk → it becomes the first item (a block scalar re-indented
+ *   to stand as a list item, issue #4379), the new value the second;
+ * - the value already in the list (by the core list-item identity: a link with
+ *   an alias is the same item as the bare link) → `null`, i.e. a no-op.
+ *
+ * Existing items are returned RAW, exactly as they sit on disk, so a write
+ * changes only the line it adds. The new item is `serialized` — the same form an
+ * array element of a plain `set-property` gets (per-property quoting rule and
+ * declared range).
+ */
+function appendedList(onDisk: unknown, serialized: unknown): unknown[] | null {
+  const existing: string[] = Array.isArray(onDisk)
+    ? (onDisk as string[])
+    : onDisk !== undefined
+      ? [blockScalarAsSequenceItem(String(onDisk))]
+      : [];
+  const identityOf = (raw: string): string =>
+    listItemIdentity(decodeYamlSequenceItem(raw));
+  const added = identityOf(String(serialized));
+  if (existing.some((item) => identityOf(item) === added)) return null;
+  return [...existing, serialized];
+}
+
 interface SetPropertyOptions {
   vault: string;
   input?: string;
   property?: string;
   value?: string;
+  append?: boolean;
   skipWikilinkValidation?: boolean;
   timezone?: string;
   frozenClock?: string;
@@ -124,7 +190,9 @@ interface SetPropertyOptions {
 function resolvePropertyAndValue(options: SetPropertyOptions): {
   property: string;
   value: unknown;
+  append: boolean;
 } {
+  const flagAppend = options.append === true;
   const hasInput = options.input !== undefined;
   const hasProperty = options.property !== undefined;
 
@@ -160,7 +228,14 @@ function resolvePropertyAndValue(options: SetPropertyOptions): {
     if (!("value" in obj)) {
       throw new Error(`--input.value is required`);
     }
-    return { property: property.trim(), value: obj.value };
+    if ("append" in obj && typeof obj.append !== "boolean") {
+      throw new Error(`--input.append must be a boolean (true / false)`);
+    }
+    return {
+      property: property.trim(),
+      value: obj.value,
+      append: flagAppend || obj.append === true,
+    };
   }
 
   if (hasProperty) {
@@ -172,6 +247,7 @@ function resolvePropertyAndValue(options: SetPropertyOptions): {
     return {
       property: (options.property as string).trim(),
       value: options.value,
+      append: flagAppend,
     };
   }
 
@@ -271,6 +347,10 @@ export function setPropertyCommand(): Command {
       "Property value as a string (pair with --property; use --input for typed/array values)",
     )
     .option(
+      "--append",
+      'Append ONE value to the list instead of replacing the whole value (also `"append": true` in --input). A value already in the list is a no-op. Without it, a scalar over a non-empty list on disk is refused.',
+    )
+    .option(
       "--skip-wikilink-validation",
       "Skip [[...]] wikilink existence validation",
     )
@@ -337,8 +417,11 @@ export function setPropertyCommand(): Command {
           );
         }
 
-        const { property: rawProperty, value } =
-          resolvePropertyAndValue(options);
+        const {
+          property: rawProperty,
+          value,
+          append,
+        } = resolvePropertyAndValue(options);
         // Normalise a full-IRI-shaped property to prefixed form so the guard
         // denylists (prefixed keys) still match (mirrors executePropertySet).
         const property = FrontmatterService.normalizeIRI(rawProperty);
@@ -396,6 +479,25 @@ export function setPropertyCommand(): Command {
         // by construction, since both branches of `resolvePropertyAndValue` land here.
         assertNonEmptyValue(rawProperty, value);
 
+        // req 0aaee5d2 — the LIST-vs-SCALAR checks. Placed with the other VALUE
+        // checks, after every NAME guard (a guarded / immutable / unknown name
+        // keeps its own message, `--append` included), and before any write, so
+        // both doors (`--input` and `--property/--value`) and `--dry-run` refuse
+        // alike. The on-disk form is read under the CANONICAL key (#3944), the
+        // key the write below goes to.
+        const fm = new FrontmatterService();
+        const yamlKey = canonicalYamlKey(property);
+        const onDisk = (fm.parseObject(original) ?? {})[yamlKey];
+        if (append) {
+          if (Array.isArray(value)) {
+            throw new Error(
+              `--append adds ONE value; got an array for "${property}". To replace the whole list use --input with a JSON array (without --append).`,
+            );
+          }
+        } else {
+          assertNotScalarOverList(property, value, onDisk);
+        }
+
         // Wikilink existence validation — the CLI/Bash write path bypasses the
         // PreToolUse validate-wikilinks hook, so validate here like `create`.
         if (!options.skipWikilinkValidation) {
@@ -423,22 +525,30 @@ export function setPropertyCommand(): Command {
 
         // Apply the property, then bump exo__Asset_updatedAt — ONLY when the
         // property write actually changed the file (ticket 6ffac10e).
-        const fm = new FrontmatterService();
-
-        // Write under the CANONICAL YAML key (issue #3944): `exo__Asset_aliases`
-        // maps to the bare `aliases:` key so we update it in place rather than
-        // adding a duplicate literal `exo__Asset_aliases:` alongside it.
-        const yamlKey = canonicalYamlKey(property);
+        //
+        // Writes go under the CANONICAL YAML key (issue #3944, `yamlKey` above):
+        // `exo__Asset_aliases` maps to the bare `aliases:` key so we update it in
+        // place rather than adding a duplicate literal `exo__Asset_aliases:`.
+        //
         // Ticket 2227d660: the declared range is keyed by the property NAME
         // (`prefix__Name` label of the mounted def) — the canonical `aliases`
         // key has no TBox def and keeps its `STRING_SCALAR_PROPERTIES` rule.
         const declaredRange =
           await propertyNameValidator.declaredRange(property);
-        const afterSet = fm.updateProperty(
-          original,
-          yamlKey,
-          serializeForWrite(value, yamlKey, declaredRange),
-        );
+        const serialized = serializeForWrite(value, yamlKey, declaredRange);
+        let afterSet: string;
+        if (append) {
+          // A value already in the list is a no-op: the file is left as it is
+          // (not even re-serialised — a flow list `[a, b]` would otherwise be
+          // rewritten in block form by a write that changes nothing).
+          const merged = appendedList(onDisk, serialized);
+          afterSet =
+            merged === null
+              ? original
+              : fm.updateProperty(original, yamlKey, merged);
+        } else {
+          afterSet = fm.updateProperty(original, yamlKey, serialized);
+        }
         // A no-op (the property already holds this value, serialised the same
         // way) is NOT a modification: the file stays byte-identical, nothing is
         // written and exo__Asset_updatedAt is left untouched — the same
@@ -503,6 +613,7 @@ export function setPropertyCommand(): Command {
           path: vaultRelative,
           property,
           value,
+          ...(append ? { append: true } : {}),
           changed,
           ...(updatedAt ? { updatedAt } : {}),
           ...(coLocationWarning ? { coLocationWarning: true } : {}),
