@@ -16,9 +16,10 @@
     "O1",
     "O9",
     "R15",
-    "R16"
+    "R16",
+    "R37"
    ],
-   "_note": "The active filter is the whole of AC5's second half: an approved requirement must not reach the folder. O9 goes red too: its fixture carries an approved requirement (U3), so the mutant counts and builds three."
+   "_note": "The active filter is the whole of AC5's second half: an approved requirement must not reach the folder. O9 goes red too: its fixture carries an approved requirement (U3), so the mutant counts and builds three. Also red: R37 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
   },
   "M2_empty_corpus_passes": {
    "from": "  if (active.length === 0) {",
@@ -212,13 +213,15 @@
    "to": "      if (isGherkin && fenceOpener(lines[j]) && j < 0) {",
    "expect": [
     "R5",
-    "R18"
+    "R18",
+    "R33",
+    "R34"
    ],
-   "_note": "Also red: R18 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+   "_note": "Also red: R18, R33, R34 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
   },
   "M26_tilde_closes_backticks": {
-   "from": "  return m !== null && m[1].length <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;",
-   "to": "  return m !== null && m[1].length <= open.indent + 3 && m[2].length >= open.length;",
+   "from": "  return m !== null && indentCols(line) <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;",
+   "to": "  return m !== null && indentCols(line) <= open.indent + 3 && m[2].length >= open.length;",
    "expect": [
     "R5"
    ],
@@ -287,9 +290,10 @@
    "expect": [
     "O6",
     "O7",
-    "O14"
+    "O14",
+    "O21"
    ],
-   "_note": "Also red: O14 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+   "_note": "Also red: O14, O21 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
   },
   "M35_placeholders_kept": {
    "from": "    out = out.split(`<${name}>`).join(row[k] ?? \"\");",
@@ -361,9 +365,16 @@
     "R27",
     "R28",
     "R30",
-    "R31"
+    "R31",
+    "R32",
+    "R33",
+    "R34",
+    "R35",
+    "R36",
+    "R38",
+    "R39"
    ],
-   "_note": "Refusal means nothing written: the half-built folder would read as complete. Also red: R18, R19, R20, R21, R22, R23, R24, R25, R26, R27, R28, R30, R31 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+   "_note": "Refusal means nothing written: the half-built folder would read as complete. Also red: R18, R19, R20, R21, R22, R23, R24, R25, R26, R27, R28, R30, R31, R32, R33, R34, R35, R36, R38, R39 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
   },
   "M41_refusal_exits_zero": {
    "from": "  return build.refusals.length > 0 ? 1 : 0;",
@@ -397,9 +408,16 @@
     "R28",
     "R29",
     "R30",
-    "R31"
+    "R31",
+    "R32",
+    "R33",
+    "R34",
+    "R35",
+    "R36",
+    "R38",
+    "R39"
    ],
-   "_note": "Also red: R18, R19, R20, R21, R22, R23, R24, R25, R26, R27, R28, R29, R30, R31 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+   "_note": "Also red: R18, R19, R20, R21, R22, R23, R24, R25, R26, R27, R28, R29, R30, R31, R32, R33, R34, R35, R36, R38, R39 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
   },
   "M42_section_class_unrecognised": {
    "from": "    return lower.includes(SPEC_SECTION_CLASS_UID) || /\\breq__specsection\\b(?!_)/.test(lower);",
@@ -421,6 +439,10 @@
     "O15",
     "O16",
     "O18",
+    "O19",
+    "O20",
+    "O21",
+    "R5",
     "R7",
     "R9",
     "R11",
@@ -429,9 +451,12 @@
     "R16",
     "R17",
     "R22",
-    "R28"
+    "R28",
+    "R33",
+    "R34",
+    "R37"
    ],
-   "_note": "With no section recognised every active requirement is refused unknown-section: every axis that builds a folder goes red, and so does every refusal axis that asserts an EXACT list. R1-R6, R8, R10, R13 and R15 stay green - they assert only that their own refusal is among the rest. Also red: O12, O13, O14, O15, O16, O18, R22, R28 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
+   "_note": "With no section recognised every active requirement is refused unknown-section: every axis that builds a folder goes red, and so does every refusal axis that asserts an EXACT list. R1-R6, R8, R10, R13 and R15 stay green - they assert only that their own refusal is among the rest. Also red: O12, O13, O14, O15, O16, O18, O19, O20, O21, R5, R22, R28, R33, R34, R37 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
   },
   "M43_alias_reference_unresolved": {
    "from": "const REF_UID_RE = new RegExp(`^\\\\s*(?:\\\\[\\\\[\\\\s*)?(${UUID_RE_SRC})\\\\s*(?:[|\\\\]]|$)`);",
@@ -443,12 +468,13 @@
    "_note": "The alias form `[[uid|label]]` of the section link resolves by its uid. Also red: R20 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
   },
   "M44_closer_at_any_indent": {
-   "from": "  return m !== null && m[1].length <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;",
+   "from": "  return m !== null && indentCols(line) <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;",
    "to": "  return m !== null && m[2][0] === open.char && m[2].length >= open.length;",
    "expect": [
-    "R18"
+    "R33",
+    "R34"
    ],
-   "_note": "Review HIGH: a DocString's indented ``` would end the gherkin block; the steps and scenarios after it were lost with exit 0."
+   "_note": "Review HIGH: a DocString's indented ``` would end the gherkin block; the steps and scenarios after it were lost with exit 0. Also red: R33, R34 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
   },
   "M45_background_keyword_case_insensitive": {
    "from": "const BACKGROUND_RE = /^Background\\s*:/;",
@@ -492,8 +518,10 @@
    "from": "      if (st.scenariosInScope > 0) {",
    "to": "      if (st.scenariosInScope < 0) {",
    "expect": [
-    "R19"
-   ]
+    "R19",
+    "R36"
+   ],
+   "_note": "Also red: R36 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
   },
   "M51_status_mismatch_passes": {
    "from": "    if ((targetStatus.toLowerCase() === \"active\") !== (aliasStatus.toLowerCase() === \"active\")) {",
@@ -507,9 +535,10 @@
    "from": "/^(\\uFEFF---|---\\r\\n)/.test(asset.body ?? \"\")",
    "to": "/^(\\uFEFF---|---\\r\\n)/.test(\"\")",
    "expect": [
-    "R21"
+    "R21",
+    "R38"
    ],
-   "_note": "Review MEDIUM: such a file is no asset at all for the scanner — not counted, not refused."
+   "_note": "Review MEDIUM: such a file is no asset at all for the scanner — not counted, not refused. Also red: R38 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
   },
   "M53_duplicate_section_uid_last_wins": {
    "from": "    if (twin !== undefined) {\n      refuse({ kind: \"duplicate-uid\", subject: section.uid",
@@ -603,9 +632,10 @@
    "to": "      if (stray < -1) {",
    "expect": [
     "R30",
-    "R31"
+    "R31",
+    "R32"
    ],
-   "_note": "Round-2 review (orchestrator M1a/M1b): the tail of a gherkin block cut short by a bare fence lands in the next fence."
+   "_note": "Round-2 review (orchestrator M1a/M1b): the tail of a gherkin block cut short by a bare fence lands in the next fence. Also red: R32 — review-round-2 axes that pin the same guard with a second input (or, for a broad mutant, every axis that asserts a built folder or an exact refusal list)."
   },
   "M65_two_unnamed_not_numbered": {
    "from": "    if (!s.unnamed || (share.get(s.name) ?? 0) < 2) return { name: s.name, steps: s.steps };",
@@ -680,6 +710,126 @@
     "O18"
    ],
    "_note": "Orchestrator X8."
+  },
+  "M74_tail_steps_only_given_when_then": {
+   "from": "(?:Given|When|Then|And|But)\\s|\\*\\s)/;",
+   "to": "(?:Given|When|Then)\\s)/;",
+   "expect": [
+    "R32"
+   ],
+   "_note": "Review round 2 HIGH: a tail of And/But/* steps pushed out of a cut block was lost with exit 0."
+  },
+  "M75_tail_steps_only_then": {
+   "from": "(?:Given|When|Then|And|But)\\s|\\*\\s)/;",
+   "to": "(?:Then|And|But)\\s|\\*\\s)/;",
+   "expect": [
+    "R32"
+   ],
+   "_note": "Review round 2 X5: a «When» tail."
+  },
+  "M76_indent_in_characters": {
+   "from": "  return m !== null && indentCols(line) <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;",
+   "to": "  return m !== null && m[1].length <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;",
+   "expect": [
+    "R33"
+   ],
+   "_note": "Review round 2: two tabs are 8 columns, not 2 characters — a tab-indented DocString closed the block."
+  },
+  "M77_closer_bound_plus_five": {
+   "from": "  return m !== null && indentCols(line) <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;",
+   "to": "  return m !== null && indentCols(line) <= open.indent + 5 && m[2][0] === open.char && m[2].length >= open.length;",
+   "expect": [
+    "R34"
+   ],
+   "_note": "Review round 2 X1: R34 pins the exact refusal set — under the mutant the DocString closes the block and its tail adds a second refusal kind."
+  },
+  "M78_closer_bound_absolute": {
+   "from": "  return m !== null && indentCols(line) <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;",
+   "to": "  return m !== null && indentCols(line) <= 3 && m[2][0] === open.char && m[2].length >= open.length;",
+   "expect": [
+    "O19"
+   ],
+   "_note": "Review round 2 X3: a gherkin block in a list item would never close."
+  },
+  "M79_deeper_closer_accepted": {
+   "from": "        if (isGherkin && indentCols(lines[j]) > open.indent) {",
+   "to": "        if (isGherkin && indentCols(lines[j]) > open.indent + 99) {",
+   "expect": [
+    "R35"
+   ],
+   "_note": "Review round 2 MEDIUM: the tail of the cut block sat in prose, outside any block."
+  },
+  "M80_labelled_prose_read_as_gherkin": {
+   "from": "        return unlabelled && GHERKIN_LINE_RE.test(l.trim());",
+   "to": "        return GHERKIN_LINE_RE.test(l.trim());",
+   "expect": [
+    "O20"
+   ],
+   "_note": "Review round 2 MEDIUM: false refusals on prose in ```text / ```markdown."
+  },
+  "M81_swallowed_block_unseen": {
+   "from": "        if (inner !== null && (inner.info.split(/\\s+/)[0] ?? \"\").toLowerCase() === \"gherkin\") return true;",
+   "to": "        if (inner !== null && (inner.info.split(/\\s+/)[0] ?? \"\").toLowerCase() === \"gherkin\" && l.length < 0) return true;",
+   "expect": [
+    "R31"
+   ],
+   "_note": "Orchestrator M1b: a gherkin block swallowed by a labelled one."
+  },
+  "M82_unnamed_scenario_not_counted": {
+   "from": "      st.scenariosInScope += 1;\n      st.current = draft;\n      st.mode = \"sc\";\n    } else {",
+   "to": "      st.current = draft;\n      st.mode = \"sc\";\n    } else {",
+   "expect": [
+    "R36"
+   ],
+   "_note": "Review round 2 X7."
+  },
+  "M83_rule_keeps_scenario_count": {
+   "from": "      st.background = [...st.featureBackground];\n      st.scenariosInScope = 0;",
+   "to": "      st.background = [...st.featureBackground];",
+   "expect": [
+    "O21"
+   ],
+   "_note": "Review round 2 X8: a false refusal of a Background at the head of a later Rule."
+  },
+  "M84_feature_keeps_scenario_count": {
+   "from": "      st.inRule = false;\n      st.scenariosInScope = 0;",
+   "to": "      st.inRule = false;",
+   "expect": [
+    "O21"
+   ],
+   "_note": "Review round 2 X12."
+  },
+  "M85_status_compared_exactly": {
+   "from": "    if ((targetStatus.toLowerCase() === \"active\") !== (aliasStatus.toLowerCase() === \"active\")) {",
+   "to": "    if (targetStatus.toLowerCase() !== aliasStatus.toLowerCase()) {",
+   "expect": [
+    "R37"
+   ],
+   "_note": "Review round 2 X10: only a disagreement on «active» changes what is built."
+  },
+  "M86_bom_only_with_lf": {
+   "from": "/^(\\uFEFF---|---\\r\\n)/",
+   "to": "/^(\\uFEFF---\\n|---\\r\\n)/",
+   "expect": [
+    "R38"
+   ],
+   "_note": "Review round 2 X11."
+  },
+  "M87_tab_counts_one_column": {
+   "from": "    else if (ch === \"\\t\") c += 4 - (c % 4);",
+   "to": "    else if (ch === \"\\t\") c += 1;",
+   "expect": [
+    "R33"
+   ],
+   "_note": "Orchestrator round 3 G3: the tab arithmetic of indentCols, separately from closesFence (M76)."
+  },
+  "M88_empty_block_passes": {
+   "from": "    if (closed && block.every((l) => l.trim().length === 0)) {",
+   "to": "    if (closed && block.length < 0 && block.every((l) => l.trim().length === 0)) {",
+   "expect": [
+    "R39"
+   ],
+   "_note": "Orchestrator round 3: a DocString as the last element of a scenario left an empty block and its text in prose, rc=0. Mutating the PREDICATE inside every() is vacuous here: an empty block has no lines, and every() over none is true whatever the predicate (first driver run: 0 red) — hence a conjunct on the block itself."
   }
  }
 }
