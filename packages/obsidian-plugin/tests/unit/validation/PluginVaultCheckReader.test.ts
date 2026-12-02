@@ -52,8 +52,8 @@ describe("PluginVaultCheckReader", () => {
 
 describe("filename-uid through the warm plugin reader (RFC dc99ef69 parity)", () => {
   it("P1 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e the metadataCache-built context yields the same filename-uid paths as the CLI fixture (validate-vault V1/V2)", async () => {
-    const NAME_UID = "22222222-3333-4444-8555-666666666666";
-    const OTHER_UID = "77777777-6666-4555-8444-333333333333";
+    const NAME_UID = "2222abcd-3333-4444-8555-66666666cccc";
+    const OTHER_UID = "7777dcba-6666-4555-8444-3333333ddddd";
     // The fixture of the CLI axes V1 + V2, as the metadataCache would surface it.
     const reader = new PluginVaultCheckReader(
       source({

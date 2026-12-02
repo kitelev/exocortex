@@ -56,7 +56,7 @@ describe("ValidationScaffolder", () => {
     }
   });
 
-  it("P2 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e scaffolds 5 settings, one per known check, enabling exactly uid-uniqueness and filename-uid", async () => {
+  async function scaffoldOnce() {
     const { writer } = fakeWriter();
     let n = 0;
     const scaffolder = new ValidationScaffolder(
@@ -64,9 +64,17 @@ describe("ValidationScaffolder", () => {
       () => `uid-${n++}`,
       () => "2026-12-03T01:30:00+05:00",
     );
-    const created = await scaffolder.scaffold(ONTOLOGY_UID, FOLDER);
+    return scaffolder.scaffold(ONTOLOGY_UID, FOLDER);
+  }
+
+  it("P2 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e scaffolds 5 settings, one per known check", async () => {
+    const created = await scaffoldOnce();
     expect(created).toHaveLength(5);
     expect(new Set(created.map((c) => c.checkId))).toEqual(new Set(KNOWN_CHECK_IDS));
+  });
+
+  it("P3 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e enables exactly uid-uniqueness and filename-uid", async () => {
+    const created = await scaffoldOnce();
     expect(
       created
         .filter((c) => c.value)

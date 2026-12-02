@@ -17,8 +17,8 @@ import {
 
 const REQ = "@req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e";
 
-const NAME_UID = "11111111-2222-4333-8444-555555555555";
-const OTHER_UID = "99999999-8888-4777-8666-444444444444";
+const NAME_UID = "abcdef12-2222-4333-8444-55555555aaaa";
+const OTHER_UID = "9999fedc-8888-4777-8666-4444444bbbbb";
 
 function asset(path: string, fm: Record<string, unknown>): VaultAssetRecord {
   return { path, frontmatter: fm };
@@ -77,10 +77,9 @@ describe("filename-uid check (RFC dc99ef69)", () => {
     expect(findings).toEqual([]);
   });
 
-  it(`F5 ${REQ} the check is registered in the default registry and KNOWN_CHECK_IDS, and the runner reports it as fail`, async () => {
+  it(`F5 ${REQ} the check is registered in the default registry under its check-id, and the runner reports it as fail`, async () => {
     const registry = createDefaultCheckRegistry();
     expect(registry.get(CHECK_ID_FILENAME_UID)?.label).toBe("filename-uid");
-    expect(KNOWN_CHECK_IDS.has(CHECK_ID_FILENAME_UID)).toBe(true);
     const report = await new VaultCheckRunner(registry).runWithContext(
       { assets: [asset(`a/${NAME_UID}.md`, { exo__Asset_uid: OTHER_UID })] },
       [CHECK_ID_FILENAME_UID],
@@ -128,5 +127,16 @@ describe("filename-uid check (RFC dc99ef69)", () => {
       ],
     });
     expect(findings.map((f) => f.path)).toEqual([`b/${NAME_UID}.md`]);
+  });
+
+  it(`F10 ${REQ} a UUID-named file at the vault root (no folder) declaring another uid is a finding`, () => {
+    const findings = filenameUidCheck({
+      assets: [asset(`${NAME_UID}.md`, { exo__Asset_uid: OTHER_UID })],
+    });
+    expect(findings.map((f) => f.path)).toEqual([`${NAME_UID}.md`]);
+  });
+
+  it(`F11 ${REQ} the check-id is a known check-id (what validate vault --all and the enabled-set reader use)`, () => {
+    expect(KNOWN_CHECK_IDS.has(CHECK_ID_FILENAME_UID)).toBe(true);
   });
 });

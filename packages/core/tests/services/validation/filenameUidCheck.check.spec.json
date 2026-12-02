@@ -1,0 +1,78 @@
+{
+  "_doc": "Revert-verify mutants for req f1d250e9 (RFC dc99ef69 step 1): the guards of filenameUidCheck.ts against the core axes F1–F10 (filenameUidCheck.test.ts). Replace the path placeholders and run: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Axis names are F<N>; the expect sets are pairwise distinct.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/checks/filenameUidCheck.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../../../\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/services/validation/filenameUidCheck.test.ts --verbose 2>&1",
+  "mutants": {
+    "FM1_uid_never_compared_with_name": {
+      "_note": "AC3 RFC «comparison removed»: every UUID-named file with a uid is a finding, matching ones included.",
+      "from": "    if (uid.toLowerCase() === stem.toLowerCase()) continue;",
+      "to": "    if (uid.toLowerCase() === stem.toLowerCase() && uid.length < 0) continue;",
+      "expect": ["F2", "F7", "F9"]
+    },
+    "FM2_case_sensitive_compare": {
+      "_note": "AC3 RFC «compared with case»: the same uid in another case becomes a finding.",
+      "from": "    if (uid.toLowerCase() === stem.toLowerCase()) continue;",
+      "to": "    if (uid === stem) continue;",
+      "expect": ["F2"]
+    },
+    "FM3_uuid_name_guard_removed": {
+      "_note": "Non-UUID names (daily, weekly, legacy, embedded UUID) become findings.",
+      "from": "    if (!UUID_BASENAME.test(stem)) continue; // non-UUID names: not this check",
+      "to": "    if (!UUID_BASENAME.test(stem) && false) continue; // non-UUID names: not this check",
+      "expect": ["F3", "F6"]
+    },
+    "FM4_uuid_pattern_unanchored": {
+      "_note": "A UUID embedded in a longer name passes for a UUID name.",
+      "from": "const UUID_BASENAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;",
+      "to": "const UUID_BASENAME = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;",
+      "expect": ["F6"]
+    },
+    "FM5_uid_not_trimmed": {
+      "_note": "A padded uid equal to the name becomes a finding.",
+      "from": "    const uid = readUid(asset.frontmatter);",
+      "to": "    const uid =\n      readUid(asset.frontmatter) === null\n        ? null\n        : (asset.frontmatter[\"exo__Asset_uid\"] as string);",
+      "expect": ["F9"]
+    },
+    "FM6_non_string_uid_accepted": {
+      "_note": "A number/list/object uid is stringified and reported.",
+      "from": "    const uid = readUid(asset.frontmatter);",
+      "to": "    const uid =\n      readUid(asset.frontmatter) ??\n      (asset.frontmatter[\"exo__Asset_uid\"] == null\n        ? null\n        : String(asset.frontmatter[\"exo__Asset_uid\"]).trim() || null);",
+      "expect": ["F4"]
+    },
+    "FM7_findings_unsorted": {
+      "_note": "Findings come out in input order, not path order.",
+      "from": "  findings.sort((a, b) => (a.path ?? \"\").localeCompare(b.path ?? \"\"));",
+      "to": "  findings.reverse().reverse();",
+      "expect": ["F7"]
+    },
+    "FM8_case_flag_dropped": {
+      "_note": "An upper-case UUID file name is no longer recognised as a UUID name.",
+      "from": "const UUID_BASENAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;",
+      "to": "const UUID_BASENAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;",
+      "expect": ["F8"]
+    },
+    "FM9_folder_not_stripped": {
+      "_note": "The folder stays in the stem: only root-level files can match.",
+      "from": "  const name = slash >= 0 ? path.slice(slash + 1) : path;",
+      "to": "  const name = slash >= 0 ? path : path;",
+      "expect": ["F1", "F5", "F7", "F8", "F9"]
+    },
+    "FM10_md_not_stripped": {
+      "_note": "The .md extension stays in the stem: no file name is a UUID.",
+      "from": "  return name.toLowerCase().endsWith(\".md\") ? name.slice(0, -3) : name;",
+      "to": "  return name.toLowerCase().endsWith(\".md\") ? name : name;",
+      "expect": ["F1", "F5", "F7", "F8", "F9", "F10"]
+    }
+  }
+}

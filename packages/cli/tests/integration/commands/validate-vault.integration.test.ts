@@ -9,8 +9,8 @@ const ONTO_UID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const DUP_UID = "11111111-1111-4111-8111-111111111111";
 const FILENAME_UID_KEY = "0f0a0f51-429f-4f96-a4db-bace52c1e62b";
 const UID_UNIQUENESS_KEY = "ac10db25-231c-4677-8cac-647d3cf15c64";
-const NAME_UID = "22222222-3333-4444-8555-666666666666";
-const OTHER_UID = "77777777-6666-4555-8444-333333333333";
+const NAME_UID = "2222abcd-3333-4444-8555-66666666cccc";
+const OTHER_UID = "7777dcba-6666-4555-8444-3333333ddddd";
 const SETTING_CLASS_UID = "35cf35fb-935f-4d35-a150-939f29109aec";
 
 /** Write a file under an explicit name (the name need not be the uid). */
@@ -99,7 +99,7 @@ describe("validate vault + scaffold (RFC f402002b M1.5)", () => {
     expect(enabled.some((c) => c.includes("ac10db25-231c-4677-8cac-647d3cf15c64"))).toBe(true);
   });
 
-  it("V3 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e scaffold creates 5 settings and enables exactly uid-uniqueness and filename-uid", async () => {
+  it("V3 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e scaffold creates 5 settings, one per check key", async () => {
     await run(() =>
       scaffoldValidationCommand().parseAsync(
         ["--vault", vault, "--ontology", ONTO_UID, "--output", "json"],
@@ -111,13 +111,26 @@ describe("validate vault + scaffold (RFC f402002b M1.5)", () => {
       .map((f) => readFileSync(join(onto(), f), "utf-8"));
     expect(contents).toHaveLength(5);
     const keyOf = (c: string) => /setting__Setting_key: "\[\[([0-9a-f-]+)\]\]"/.exec(c)?.[1];
+    expect(new Set(contents.map(keyOf)).size).toBe(5);
+    expect(contents.some((c) => keyOf(c) === FILENAME_UID_KEY)).toBe(true);
+  });
+
+  it("V5 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e scaffold enables exactly uid-uniqueness and filename-uid", async () => {
+    await run(() =>
+      scaffoldValidationCommand().parseAsync(
+        ["--vault", vault, "--ontology", ONTO_UID, "--output", "json"],
+        { from: "user" },
+      ),
+    );
+    const contents = readdirSync(onto())
+      .filter((f) => f !== `${ONTO_UID}.md`)
+      .map((f) => readFileSync(join(onto(), f), "utf-8"));
+    const keyOf = (c: string) => /setting__Setting_key: "\[\[([0-9a-f-]+)\]\]"/.exec(c)?.[1];
     const enabledKeys = contents
       .filter((c) => c.includes("setting__Setting_value: true"))
       .map(keyOf)
       .sort();
     expect(enabledKeys).toEqual([FILENAME_UID_KEY, UID_UNIQUENESS_KEY].sort());
-    // Every one of the 5 check keys is scaffolded exactly once.
-    expect(new Set(contents.map(keyOf)).size).toBe(5);
   });
 
   it("@req:767f7d7c-3b3f-4bbe-86cd-6e02802611ae validate vault runs the scaffolded enabled-set (uid-uniqueness) and fails on a duplicate uid; passes when the duplicate is removed (revert-verify)", async () => {

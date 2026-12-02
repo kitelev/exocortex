@@ -549,7 +549,7 @@ A file named after **another** UUID than the one it declares is searched last, a
 
 ### scaffold
 
-Scaffold homoiconic configuration assets. Currently exposes one subcommand, `validation-settings`, which materializes the four validation-check `setting__Setting` instances (`uid-uniqueness=true`, the rest `false`) co-located in the chosen ontology's folder, so `validate vault` has an enabled-set to read (RFC f402002b).
+Scaffold homoiconic configuration assets. Currently exposes one subcommand, `validation-settings`, which materializes the five validation-check `setting__Setting` instances (`uid-uniqueness=true`, `filename-uid=true`, the rest `false`) co-located in the chosen ontology's folder, so `validate vault` has an enabled-set to read (RFC f402002b; `filename-uid` — RFC dc99ef69: a file named `<UUID>.md` whose `exo__Asset_uid` is another uid).
 
 ```bash
 npx @kitelev/exocortex-cli scaffold validation-settings \
