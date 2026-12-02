@@ -15,6 +15,7 @@ export { uidUniquenessCheck } from "./checks/uidUniquenessCheck";
 export { coLocationCheck } from "./checks/coLocationCheck";
 export { shaclCheck } from "./checks/shaclCheck";
 export { dagOntologyImportsCheck } from "./checks/dagOntologyImportsCheck";
+export { filenameUidCheck } from "./checks/filenameUidCheck";
 export {
   readUid,
   readIsDefinedByRef,

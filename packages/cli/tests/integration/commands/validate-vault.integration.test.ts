@@ -7,6 +7,35 @@ import { scaffoldValidationCommand } from "../../../src/commands/scaffold-valida
 
 const ONTO_UID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const DUP_UID = "11111111-1111-4111-8111-111111111111";
+const FILENAME_UID_KEY = "0f0a0f51-429f-4f96-a4db-bace52c1e62b";
+const UID_UNIQUENESS_KEY = "ac10db25-231c-4677-8cac-647d3cf15c64";
+const NAME_UID = "2222abcd-3333-4444-8555-66666666cccc";
+const OTHER_UID = "7777dcba-6666-4555-8444-3333333ddddd";
+const QUOTED_UID = "4444beef-5555-4666-8777-88888888eeee";
+const NUMBER_NAME_UID = "5555cafe-6666-4777-8888-99999999ffff";
+const SETTING_CLASS_UID = "35cf35fb-935f-4d35-a150-939f29109aec";
+
+/** Write a file under an explicit name (the name need not be the uid). */
+function writeNamed(dir: string, name: string, uid: string): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, name),
+    ["---", `exo__Asset_uid: ${uid}`, "---", "", `# ${name}`, ""].join("\n"),
+    "utf-8",
+  );
+}
+
+/** Enable exactly one check via a validation-check setting__Setting instance. */
+function enableOnly(vaultRoot: string, checkKey: string): void {
+  const uid = "33333333-4444-4555-8666-777777777777";
+  writeAsset(join(vaultRoot, "ontology"), uid, [
+    `exo__Asset_isDefinedBy: "[[${ONTO_UID}]]"`,
+    "exo__Instance_class:",
+    `  - "[[${SETTING_CLASS_UID}]]"`,
+    `setting__Setting_key: "[[${checkKey}]]"`,
+    "setting__Setting_value: true",
+  ]);
+}
 
 function writeAsset(dir: string, uid: string, fm: string[]): void {
   mkdirSync(dir, { recursive: true });
@@ -18,7 +47,7 @@ function writeAsset(dir: string, uid: string, fm: string[]): void {
 }
 
 /** Capture console + process.exitCode around a command run. */
-async function run(cmd: () => Promise<void>): Promise<{ out: string; code: number | undefined }> {
+async function run(cmd: () => Promise<unknown>): Promise<{ out: string; code: number | undefined }> {
   const logs: string[] = [];
   const origLog = console.log;
   const origErr = console.error;
@@ -52,7 +81,7 @@ describe("validate vault + scaffold (RFC f402002b M1.5)", () => {
   });
   afterEach(() => rmSync(vault, { recursive: true, force: true }));
 
-  it("@req:5b7c66a1-d32c-4369-a0c5-656f59ee0f77 scaffold creates 4 validation-check settings (uid-uniqueness=true, rest=false) co-located in the chosen ontology", async () => {
+  it("@req:5b7c66a1-d32c-4369-a0c5-656f59ee0f77 scaffold creates the validation-check settings co-located in the chosen ontology, uid-uniqueness enabled", async () => {
     const { out } = await run(() =>
       scaffoldValidationCommand().parseAsync(
         ["--vault", vault, "--ontology", ONTO_UID, "--output", "json"],
@@ -60,23 +89,50 @@ describe("validate vault + scaffold (RFC f402002b M1.5)", () => {
       ),
     );
     const result = JSON.parse(out);
-    expect(result.created).toHaveLength(4);
     // All co-located in the ontology folder.
     expect(result.targetDir).toBe(onto());
-    // Verify the defaults: exactly one (uid-uniqueness) is true.
     const files = readdirSync(onto()).filter((f) => f !== `${ONTO_UID}.md`);
-    expect(files).toHaveLength(4);
-    const trueCount = files.filter((f) =>
-      readFileSync(join(onto(), f), "utf-8").includes("setting__Setting_value: true"),
-    ).length;
-    expect(trueCount).toBe(1);
-    // The true one references the uid-uniqueness check-key.
-    const trueFile = files.find((f) =>
-      readFileSync(join(onto(), f), "utf-8").includes("setting__Setting_value: true"),
-    )!;
-    expect(readFileSync(join(onto(), trueFile), "utf-8")).toContain(
-      "ac10db25-231c-4677-8cac-647d3cf15c64",
+    expect(files).toHaveLength(result.created.length);
+    // uid-uniqueness is among the enabled settings. The count and the full enabled
+    // set are req f1d250e9 (SUPERSEDES the «4, exactly one» clause of 5b7c66a1) — V3.
+    const enabled = files
+      .map((f) => readFileSync(join(onto(), f), "utf-8"))
+      .filter((c) => c.includes("setting__Setting_value: true"));
+    expect(enabled.some((c) => c.includes("ac10db25-231c-4677-8cac-647d3cf15c64"))).toBe(true);
+  });
+
+  it("V3 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e scaffold creates 5 settings, one per check key", async () => {
+    await run(() =>
+      scaffoldValidationCommand().parseAsync(
+        ["--vault", vault, "--ontology", ONTO_UID, "--output", "json"],
+        { from: "user" },
+      ),
     );
+    const contents = readdirSync(onto())
+      .filter((f) => f !== `${ONTO_UID}.md`)
+      .map((f) => readFileSync(join(onto(), f), "utf-8"));
+    expect(contents).toHaveLength(5);
+    const keyOf = (c: string) => /setting__Setting_key: "\[\[([0-9a-f-]+)\]\]"/.exec(c)?.[1];
+    expect(new Set(contents.map(keyOf)).size).toBe(5);
+    expect(contents.some((c) => keyOf(c) === FILENAME_UID_KEY)).toBe(true);
+  });
+
+  it("V5 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e scaffold enables exactly uid-uniqueness and filename-uid", async () => {
+    await run(() =>
+      scaffoldValidationCommand().parseAsync(
+        ["--vault", vault, "--ontology", ONTO_UID, "--output", "json"],
+        { from: "user" },
+      ),
+    );
+    const contents = readdirSync(onto())
+      .filter((f) => f !== `${ONTO_UID}.md`)
+      .map((f) => readFileSync(join(onto(), f), "utf-8"));
+    const keyOf = (c: string) => /setting__Setting_key: "\[\[([0-9a-f-]+)\]\]"/.exec(c)?.[1];
+    const enabledKeys = contents
+      .filter((c) => c.includes("setting__Setting_value: true"))
+      .map(keyOf)
+      .sort();
+    expect(enabledKeys).toEqual([FILENAME_UID_KEY, UID_UNIQUENESS_KEY].sort());
   });
 
   it("@req:767f7d7c-3b3f-4bbe-86cd-6e02802611ae validate vault runs the scaffolded enabled-set (uid-uniqueness) and fails on a duplicate uid; passes when the duplicate is removed (revert-verify)", async () => {
@@ -134,5 +190,51 @@ describe("validate vault + scaffold (RFC f402002b M1.5)", () => {
     // The portable checks (uid-uniqueness, co-location) still run.
     const uid = report.results.find((r: { label: string }) => r.label === "uid-uniqueness");
     expect(uid.status).toBe("pass");
+  });
+
+  it("V1 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e with only filename-uid enabled, a UUID-named file declaring another uid fails the run (exit 1) and is named", async () => {
+    enableOnly(vault, FILENAME_UID_KEY);
+    writeNamed(join(vault, "notes"), `${NAME_UID}.md`, OTHER_UID);
+    const { out, code } = await run(() =>
+      validateVaultCommand().parseAsync(["--vault", vault, "--output", "json"], { from: "user" }),
+    );
+    const report = JSON.parse(out);
+    expect(report.results.map((r: { label: string }) => r.label)).toEqual(["filename-uid"]);
+    expect(report.results[0].status).toBe("fail");
+    expect(report.results[0].findings.map((f: { path: string }) => f.path)).toEqual([
+      `notes/${NAME_UID}.md`,
+    ]);
+    expect(report.ok).toBe(false);
+    expect(code).toBe(1);
+  });
+
+  it("V2 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e daily, weekly and non-UUID names, a case-only difference, a quoted padded uid and a number uid pass (exit 0, no findings)", async () => {
+    enableOnly(vault, FILENAME_UID_KEY);
+    writeNamed(join(vault, "pn"), "2026-12-02.md", OTHER_UID);
+    writeNamed(join(vault, "period"), "2026-W49.md", NAME_UID);
+    writeNamed(join(vault, "legacy"), "idx-rules.md", OTHER_UID);
+    writeNamed(join(vault, "notes"), `${NAME_UID}.md`, NAME_UID.toUpperCase());
+    // a quoted uid with surrounding spaces equal to the name, and a number uid
+    writeNamed(join(vault, "notes"), `${QUOTED_UID}.md`, `"  ${QUOTED_UID}  "`);
+    writeNamed(join(vault, "notes"), `${NUMBER_NAME_UID}.md`, "12345");
+    const { out, code } = await run(() =>
+      validateVaultCommand().parseAsync(["--vault", vault, "--output", "json"], { from: "user" }),
+    );
+    const report = JSON.parse(out);
+    expect(report.results.map((r: { label: string }) => r.label)).toEqual(["filename-uid"]);
+    expect(report.results[0].status).toBe("pass");
+    expect(report.results[0].findings).toEqual([]);
+    expect(code).toBeUndefined();
+  });
+
+  it("V4 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e --all runs filename-uid in the CLI and reports the offending file", async () => {
+    writeNamed(join(vault, "notes"), `${NAME_UID}.md`, OTHER_UID);
+    const { out } = await run(() =>
+      validateVaultCommand().parseAsync(["--vault", vault, "--all", "--output", "json"], { from: "user" }),
+    );
+    const report = JSON.parse(out);
+    const fu = report.results.find((r: { label: string }) => r.label === "filename-uid");
+    expect(fu.status).toBe("fail");
+    expect(fu.findings.map((f: { path: string }) => f.path)).toEqual([`notes/${NAME_UID}.md`]);
   });
 });

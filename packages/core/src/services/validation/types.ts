@@ -30,7 +30,7 @@ export interface ShaclViolationLike {
 /**
  * Everything a check needs, built ONCE per run from a warm source.
  *
- * `assets` powers the asset-array checks (uid-uniqueness, co-location) directly
+ * `assets` powers the asset-array checks (uid-uniqueness, co-location, filename-uid) directly
  * in core (mobile-portable, no platform deps). `runShacl` / `runDag` are
  * pre-bound runners injected by the reader for the two checks whose machinery is
  * platform-specific and heavy — SHACL needs a triple-store (plugin wraps

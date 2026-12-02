@@ -1,0 +1,24 @@
+{
+  "_doc": "Revert-verify mutant for req f1d250e9: filename-uid is registered in the default registry (CheckRegistry.ts). Axis F5 of filenameUidCheck.test.ts. Replace the path placeholders and run with mutant-driver.py.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/CheckRegistry.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../../\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/services/validation/filenameUidCheck.test.ts --verbose 2>&1",
+  "mutants": {
+    "RM1_not_registered": {
+      "_note": "Gate 1 mutant: the check is not registered under its check-id in the default registry — the runner reports the enabled id as unregistered.",
+      "from": "    .register({\n      id: CHECK_ID_FILENAME_UID,\n      label: \"filename-uid\",\n      run: filenameUidCheck,\n    });",
+      "to": "    .register({\n      id: `unregistered-${CHECK_ID_FILENAME_UID}`,\n      label: \"filename-uid\",\n      run: filenameUidCheck,\n    });",
+      "expect": ["F5"]
+    }
+  }
+}

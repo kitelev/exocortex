@@ -8,6 +8,7 @@ import {
   CHECK_ID_CO_LOCATION,
   CHECK_ID_UID_UNIQUENESS,
   CHECK_ID_DAG_ONTOLOGY_IMPORTS,
+  CHECK_ID_FILENAME_UID,
   readUid,
 } from "@kitelev/exocortex-core";
 import { CachingNodeFsAdapter } from "../adapters/CachingNodeFsAdapter.js";
@@ -18,14 +19,17 @@ import { VaultNotFoundError } from "../utils/errors/index.js";
 const SETTING_CLASS_UID = "35cf35fb-935f-4d35-a150-939f29109aec";
 
 /**
- * The M1 scaffold default: uid-uniqueness ON, the rest OFF. uid-uniqueness is
- * the cheapest, always-safe integrity check; SHACL/co-location/DAG are opt-in.
+ * The scaffold default: uid-uniqueness and filename-uid ON, the rest OFF. Both
+ * are cheap UID-canon checks over path + frontmatter: uid-uniqueness flags a
+ * uid shared by two files, filename-uid flags a UUID-named file whose declared
+ * string uid is another uid (RFC dc99ef69); SHACL/co-location/DAG are opt-in.
  */
 const SCAFFOLD_DEFAULTS: ReadonlyArray<{ checkId: string; label: string; value: boolean }> = [
   { checkId: CHECK_ID_UID_UNIQUENESS, label: "uid-uniqueness", value: true },
   { checkId: CHECK_ID_CO_LOCATION, label: "co-location", value: false },
   { checkId: CHECK_ID_SHACL, label: "shacl", value: false },
   { checkId: CHECK_ID_DAG_ONTOLOGY_IMPORTS, label: "dag-ontology-imports", value: false },
+  { checkId: CHECK_ID_FILENAME_UID, label: "filename-uid", value: true },
 ];
 
 function settingAsset(
@@ -61,8 +65,8 @@ export interface ScaffoldValidationOptions {
 
 /**
  * `exocortex scaffold validation-settings --vault <path> --ontology <uid>`
- * (RFC f402002b, M1.5) — creates the 4 validation-check `setting__Setting`
- * instances (uid-uniqueness=true, rest=false) co-located in the chosen
+ * (RFC f402002b, M1.5) — creates the 5 validation-check `setting__Setting`
+ * instances (uid-uniqueness=true, filename-uid=true, rest=false) co-located in the chosen
  * ontology's folder, so `validate vault` has an enabled-set to read.
  */
 /** `exocortex scaffold` parent — homoiconic scaffolding helpers (M1.5+). */
@@ -75,7 +79,7 @@ export function scaffoldCommand(): Command {
 export function scaffoldValidationCommand(): Command {
   return new Command("validation-settings")
     .description(
-      "Scaffold the 4 validation-check setting__Setting instances (uid-uniqueness=true, rest=false) co-located in the chosen ontology",
+      "Scaffold the 5 validation-check setting__Setting instances (uid-uniqueness=true, filename-uid=true, rest=false) co-located in the chosen ontology",
     )
     .requiredOption("--vault <path>", "Vault root directory")
     .requiredOption(
@@ -132,7 +136,7 @@ export function scaffoldValidationCommand(): Command {
           );
           for (const c of created) console.log(`  ${c}`);
           console.log(
-            "\nDefaults: uid-uniqueness=true, co-location/shacl/dag=false. Run 'exocortex validate vault --vault <path>'.",
+            "\nDefaults: uid-uniqueness=true, filename-uid=true, co-location/shacl/dag=false. Run 'exocortex validate vault --vault <path>'.",
           );
         }
       } catch (error) {
