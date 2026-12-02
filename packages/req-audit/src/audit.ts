@@ -412,6 +412,50 @@ function asStringArray(value: unknown): string[] {
 }
 
 /**
+ * The `$req` ontology's enum members (status / priority / binding class), keyed
+ * by asset UID — copied from the published `kitelev/exoas-req` TBox. A
+ * strip-canon wikilink `[[<uid>]]` (the canonical wikilink form since the
+ * UID-canon decision) carries no local-name, so the regex parsers below could
+ * not read it and dropped the value: a requirement whose status was written
+ * `[[fccf8fa4-…]]` was never counted active, and the always-on active-gate never
+ * judged it. This CI job clones only the requirement repos, not the TBox, so
+ * the lookup is a constant. A UID outside it stays unresolved (fail-open, as
+ * before); a new enum member in `exoas-req` needs a row here.
+ */
+const REQ_ENUM_LABEL_BY_UID: Readonly<Record<string, string>> = {
+  "fccf8fa4-8004-41ee-9102-595a588e9be7": "req__RequirementStatusActive",
+  "4bd932c2-2507-4a2d-b3f2-163e096bfa81": "req__RequirementStatusApproved",
+  "8de37d19-57ca-41ee-b61b-f9e46c2f9d28": "req__RequirementStatusDeprecated",
+  "601bb075-ccf6-4d70-8a05-f6fd669c42b7": "req__RequirementStatusDraft",
+  "cb2e9a63-081e-46fa-89b9-7ed479516a62": "req__RequirementStatusProposed",
+  "01d50c3d-ade2-4b5f-a35c-f9fd120debd3": "req__RequirementPriorityP0",
+  "2c58b8ec-8a68-463b-a694-dfe6afeb861b": "req__RequirementPriorityP1",
+  "481c3be1-d05c-4b78-8a3c-c61308d40bf1": "req__RequirementPriorityP2",
+  "3c28e0c7-7cf8-4041-9230-d37a04d3981e": "req__RequirementPriorityP3",
+  "aefdb1a3-ae87-4d4e-93fb-fb989a243c0c": "req__RequirementBindingClassComponent",
+  "d58c8af5-6366-4b79-aa2a-74b187e461f0": "req__RequirementBindingClassE2e",
+  "1132e93c-6943-49eb-b7ad-4fbd20eee636": "req__RequirementBindingClassGuiBdd",
+  "f8841786-64c2-42a9-8b45-2d33fd6be87c": "req__RequirementBindingClassIntegration",
+  "9709619c-e16d-4501-89ed-3c2abd6af87d": "req__RequirementBindingClassUiAcceptance",
+  "cc677c5f-b4ac-4ec3-9baa-e7ab79b78113": "req__RequirementBindingClassUnit",
+};
+
+const WIKILINK_TARGET_UID_RE =
+  /\[\[\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*[|\]]/;
+
+/**
+ * An enum value as the local-name parsers expect it. An aliased wikilink
+ * (`[[uid|req__RequirementStatusActive]]`) is returned unchanged, so its alias
+ * is read first exactly as before; a known UID's local-name is appended, which
+ * is what a strip-canon `[[uid]]` needs to be readable at all.
+ */
+function withEnumLocalName(raw: string): string {
+  const uid = WIKILINK_TARGET_UID_RE.exec(raw)?.[1]?.toLowerCase();
+  const label = uid ? REQ_ENUM_LABEL_BY_UID[uid] : undefined;
+  return label ? `${raw} ${label}` : raw;
+}
+
+/**
  * Parse the priority token (`P0`..`P3`) from a `req__Requirement_priority`
  * wikilink value, e.g. `"[[uid|req__RequirementPriorityP0]]"` → `"P0"`. Returns
  * null when no priority enum local-name is present (fail-open).
@@ -419,7 +463,7 @@ function asStringArray(value: unknown): string[] {
 export function parsePriority(value: unknown): string | null {
   const raw = asStringArray(value)[0];
   if (!raw) return null;
-  const m = raw.match(/RequirementPriority(P[0-3])\b/);
+  const m = withEnumLocalName(raw).match(/RequirementPriority(P[0-3])\b/);
   return m ? m[1] : null;
 }
 
@@ -432,7 +476,7 @@ export function parsePriority(value: unknown): string | null {
 export function parseBindingClasses(value: unknown): string[] {
   const out: string[] = [];
   for (const raw of asStringArray(value)) {
-    const m = raw.match(/RequirementBindingClass([A-Za-z0-9]+)/);
+    const m = withEnumLocalName(raw).match(/RequirementBindingClass([A-Za-z0-9]+)/);
     if (!m) continue;
     const token = m[1].toLowerCase();
     out.push(BINDING_CLASS_MAP[token] ?? token);
@@ -448,7 +492,7 @@ export function parseBindingClasses(value: unknown): string[] {
 export function parseStatus(value: unknown): string | null {
   const raw = asStringArray(value)[0];
   if (!raw) return null;
-  const m = raw.match(/RequirementStatus([A-Za-z]+)/);
+  const m = withEnumLocalName(raw).match(/RequirementStatus([A-Za-z]+)/);
   return m ? m[1] : null;
 }
 

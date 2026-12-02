@@ -97,8 +97,15 @@ describe("parsePriority", () => {
   it("parses P3", () => {
     expect(parsePriority("[[uid|req__RequirementPriorityP3]]")).toBe("P3");
   });
-  it("returns null for a strip-canon (no alias) wikilink", () => {
-    expect(parsePriority("[[01d50c3d-ade2-4b5f-a35c-f9fd120debd3]]")).toBeNull();
+  it("@req:99e06488-2da6-48fe-bd64-30c1e20bca0f reads a strip-canon (no alias) wikilink of a known priority UID", () => {
+    // Was pinned to `null` (fail-open on every bare UID). Strip-canon `[[uid]]` is
+    // the canonical wikilink form, and 12 live requirements carry their priority
+    // that way (ems__Bug 9a883a6c).
+    expect(parsePriority("[[01d50c3d-ade2-4b5f-a35c-f9fd120debd3]]")).toBe("P0");
+    expect(parsePriority("[[2c58b8ec-8a68-463b-a694-dfe6afeb861b]]")).toBe("P1");
+  });
+  it("still returns null for a strip-canon wikilink of an UNKNOWN uid (fail-open kept)", () => {
+    expect(parsePriority("[[00000000-0000-4000-8000-000000000000]]")).toBeNull();
   });
   it("returns null for empty / non-string", () => {
     expect(parsePriority(undefined)).toBeNull();
@@ -157,6 +164,20 @@ describe("parseBindingClasses", () => {
     expect(parseBindingClasses(undefined)).toEqual([]);
     expect(parseBindingClasses("no enum here")).toEqual([]);
   });
+  it("@req:99e06488-2da6-48fe-bd64-30c1e20bca0f reads strip-canon (no alias) binding-class wikilinks, ui-acceptance included", () => {
+    // ems__Bug 9a883a6c: 12 live requirements carry bare-UID binding classes. A
+    // bare ui-acceptance UID matters most — it switches the jest-tag exemption.
+    expect(
+      parseBindingClasses([
+        "[[f8841786-64c2-42a9-8b45-2d33fd6be87c]]",
+        "[[cc677c5f-b4ac-4ec3-9baa-e7ab79b78113]]",
+      ]),
+    ).toEqual(["integration", "unit"]);
+    expect(parseBindingClasses("[[9709619c-e16d-4501-89ed-3c2abd6af87d]]")).toEqual([
+      "ui-acceptance",
+    ]);
+    expect(parseBindingClasses("[[00000000-0000-4000-8000-000000000000]]")).toEqual([]);
+  });
 });
 
 describe("parseStatus", () => {
@@ -171,6 +192,19 @@ describe("parseStatus", () => {
   });
   it("returns null when absent", () => {
     expect(parseStatus(undefined)).toBeNull();
+  });
+  it("@req:99e06488-2da6-48fe-bd64-30c1e20bca0f reads every status from a strip-canon (no alias) wikilink", () => {
+    // ems__Bug 9a883a6c: 6 active requirements carry `[[fccf8fa4-…]]`; the gate
+    // read them as status null and never judged them.
+    expect(parseStatus("[[fccf8fa4-8004-41ee-9102-595a588e9be7]]")).toBe("Active");
+    expect(parseStatus("[[4bd932c2-2507-4a2d-b3f2-163e096bfa81]]")).toBe("Approved");
+    expect(parseStatus("[[8de37d19-57ca-41ee-b61b-f9e46c2f9d28]]")).toBe("Deprecated");
+    expect(parseStatus("[[601bb075-ccf6-4d70-8a05-f6fd669c42b7]]")).toBe("Draft");
+    expect(parseStatus("[[cb2e9a63-081e-46fa-89b9-7ed479516a62]]")).toBe("Proposed");
+    expect(parseStatus("[[FCCF8FA4-8004-41EE-9102-595A588E9BE7]]")).toBe("Active");
+  });
+  it("still returns null for a strip-canon wikilink of an UNKNOWN uid (fail-open kept)", () => {
+    expect(parseStatus("[[00000000-0000-4000-8000-000000000000]]")).toBeNull();
   });
 });
 
