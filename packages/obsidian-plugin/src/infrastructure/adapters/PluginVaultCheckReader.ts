@@ -37,7 +37,7 @@ export interface WarmVaultSource {
 /**
  * Plugin warm-cache check-reader (RFC f402002b, M1.5). One `read()` builds the
  * asset array from the warm metadataCache; the portable checks (uid-uniqueness,
- * co-location) run from it with no platform machinery — that IS the
+ * co-location, filename-uid) run from it with no platform machinery — that IS the
  * "validate on iPhone" value.
  *
  * SHACL + DAG runner thunks are deferred to M2 (the same unification the CLI

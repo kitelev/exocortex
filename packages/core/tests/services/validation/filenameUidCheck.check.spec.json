@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req f1d250e9 (RFC dc99ef69 step 1): the guards of filenameUidCheck.ts against the core axes F1–F10 (filenameUidCheck.test.ts). Replace the path placeholders and run: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Axis names are F<N>; the expect sets are pairwise distinct.",
+  "_doc": "Revert-verify mutants for req f1d250e9 (RFC dc99ef69 step 1): the guards of filenameUidCheck.ts against the core axes F1–F12 (filenameUidCheck.test.ts). Replace the path placeholders and run: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Axis names are F<N>; the expect sets are pairwise distinct.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/checks/filenameUidCheck.ts",
   "symlink_node_modules": [
@@ -51,10 +51,10 @@
       "expect": ["F4"]
     },
     "FM7_findings_unsorted": {
-      "_note": "Findings come out in input order, not path order.",
-      "from": "  findings.sort((a, b) => (a.path ?? \"\").localeCompare(b.path ?? \"\"));",
-      "to": "  findings.reverse().reverse();",
-      "expect": ["F7"]
+      "_note": "The comparator orders nothing: findings keep input order.",
+      "from": "    return pa < pb ? -1 : pa > pb ? 1 : 0;",
+      "to": "    return pa < pb ? 0 : pa > pb ? 0 : 0;",
+      "expect": ["F7", "F12"]
     },
     "FM8_case_flag_dropped": {
       "_note": "An upper-case UUID file name is no longer recognised as a UUID name.",
@@ -66,13 +66,19 @@
       "_note": "The folder stays in the stem: only root-level files can match.",
       "from": "  const name = slash >= 0 ? path.slice(slash + 1) : path;",
       "to": "  const name = slash >= 0 ? path : path;",
-      "expect": ["F1", "F5", "F7", "F8", "F9"]
+      "expect": ["F1", "F12", "F5", "F7", "F8", "F9"]
     },
     "FM10_md_not_stripped": {
       "_note": "The .md extension stays in the stem: no file name is a UUID.",
       "from": "  return name.toLowerCase().endsWith(\".md\") ? name.slice(0, -3) : name;",
       "to": "  return name.toLowerCase().endsWith(\".md\") ? name : name;",
-      "expect": ["F1", "F5", "F7", "F8", "F9", "F10"]
+      "expect": ["F1", "F10", "F12", "F5", "F7", "F8", "F9"]
+    },
+    "FM11_locale_order": {
+      "_note": "Gate 2 (orchestrator): locale order instead of code-unit order, unlike uidUniquenessCheck.",
+      "from": "    return pa < pb ? -1 : pa > pb ? 1 : 0;",
+      "to": "    return pa.localeCompare(pb);",
+      "expect": ["F12"]
     }
   }
 }

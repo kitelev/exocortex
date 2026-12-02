@@ -34,7 +34,7 @@ export interface ValidateVaultDeps {
 export interface ScaffoldValidationDeps {
   /** Open the ontology picker; resolves the chosen ontology or null on cancel. */
   pickOntology: () => Promise<OntologyChoice | null>;
-  /** Write the 4 check-Settings co-located in the chosen ontology's folder. */
+  /** Write the check-Settings co-located in the chosen ontology's folder. */
   scaffold: (choice: OntologyChoice) => Promise<ScaffoldedSetting[]>;
   notify: (message: string) => void;
 }

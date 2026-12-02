@@ -20,8 +20,9 @@ const SETTING_CLASS_UID = "35cf35fb-935f-4d35-a150-939f29109aec";
 
 /**
  * The scaffold default: uid-uniqueness and filename-uid ON, the rest OFF. Both
- * are cheap, always-safe UID-canon checks with no false positives by
- * construction (filename-uid: RFC dc99ef69); SHACL/co-location/DAG are opt-in.
+ * are cheap UID-canon checks over path + frontmatter: uid-uniqueness flags a
+ * uid shared by two files, filename-uid flags a UUID-named file whose declared
+ * string uid is another uid (RFC dc99ef69); SHACL/co-location/DAG are opt-in.
  */
 const SCAFFOLD_DEFAULTS: ReadonlyArray<{ checkId: string; label: string; value: boolean }> = [
   { checkId: CHECK_ID_UID_UNIQUENESS, label: "uid-uniqueness", value: true },

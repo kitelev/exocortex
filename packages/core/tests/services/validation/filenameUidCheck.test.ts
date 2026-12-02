@@ -139,4 +139,14 @@ describe("filename-uid check (RFC dc99ef69)", () => {
   it(`F11 ${REQ} the check-id is a known check-id (what validate vault --all and the enabled-set reader use)`, () => {
     expect(KNOWN_CHECK_IDS.has(CHECK_ID_FILENAME_UID)).toBe(true);
   });
+
+  it(`F12 ${REQ} findings are ordered by code unit, not by locale (upper-case folder before lower-case)`, () => {
+    const findings = filenameUidCheck({
+      assets: [
+        asset(`a/${NAME_UID}.md`, { exo__Asset_uid: OTHER_UID }),
+        asset(`Z/${OTHER_UID}.md`, { exo__Asset_uid: NAME_UID }),
+      ],
+    });
+    expect(findings.map((f) => f.path)).toEqual([`Z/${OTHER_UID}.md`, `a/${NAME_UID}.md`]);
+  });
 });

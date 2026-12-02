@@ -40,6 +40,11 @@ export function filenameUidCheck(ctx: CheckContext): CheckFinding[] {
       message: `filename uid "${stem}" differs from exo__Asset_uid "${uid}"`,
     });
   }
-  findings.sort((a, b) => (a.path ?? "").localeCompare(b.path ?? ""));
+  // Code-unit order, like uidUniquenessCheck (locale-independent).
+  findings.sort((a, b) => {
+    const pa = a.path ?? "";
+    const pb = b.path ?? "";
+    return pa < pb ? -1 : pa > pb ? 1 : 0;
+  });
   return findings;
 }

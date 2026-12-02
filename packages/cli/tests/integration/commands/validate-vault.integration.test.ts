@@ -11,6 +11,8 @@ const FILENAME_UID_KEY = "0f0a0f51-429f-4f96-a4db-bace52c1e62b";
 const UID_UNIQUENESS_KEY = "ac10db25-231c-4677-8cac-647d3cf15c64";
 const NAME_UID = "2222abcd-3333-4444-8555-66666666cccc";
 const OTHER_UID = "7777dcba-6666-4555-8444-3333333ddddd";
+const QUOTED_UID = "4444beef-5555-4666-8777-88888888eeee";
+const NUMBER_NAME_UID = "5555cafe-6666-4777-8888-99999999ffff";
 const SETTING_CLASS_UID = "35cf35fb-935f-4d35-a150-939f29109aec";
 
 /** Write a file under an explicit name (the name need not be the uid). */
@@ -206,12 +208,15 @@ describe("validate vault + scaffold (RFC f402002b M1.5)", () => {
     expect(code).toBe(1);
   });
 
-  it("V2 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e daily, weekly and non-UUID names and a case-only uid difference pass (exit 0, no findings)", async () => {
+  it("V2 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e daily, weekly and non-UUID names, a case-only difference, a quoted padded uid and a number uid pass (exit 0, no findings)", async () => {
     enableOnly(vault, FILENAME_UID_KEY);
     writeNamed(join(vault, "pn"), "2026-12-02.md", OTHER_UID);
     writeNamed(join(vault, "period"), "2026-W49.md", NAME_UID);
     writeNamed(join(vault, "legacy"), "idx-rules.md", OTHER_UID);
     writeNamed(join(vault, "notes"), `${NAME_UID}.md`, NAME_UID.toUpperCase());
+    // a quoted uid with surrounding spaces equal to the name, and a number uid
+    writeNamed(join(vault, "notes"), `${QUOTED_UID}.md`, `"  ${QUOTED_UID}  "`);
+    writeNamed(join(vault, "notes"), `${NUMBER_NAME_UID}.md`, "12345");
     const { out, code } = await run(() =>
       validateVaultCommand().parseAsync(["--vault", vault, "--output", "json"], { from: "user" }),
     );
