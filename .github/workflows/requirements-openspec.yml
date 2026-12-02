@@ -1,0 +1,72 @@
+name: Requirements OpenSpec
+
+# RFC 5e1cd48e §«Этап 1» (CI), fork 5 — T7 of project ee13a9c5, req
+# 19b8d64c-74f1-4004-8591-e019138d4da7: a requirements edit yields a new
+# OpenSpec artifact WITHOUT a code edit. A code edit is covered by the
+# `requirements-trace` job of ci.yml, which runs the same composite action.
+#
+# HOW (orchestrator decision 2B under the founder's mandate, 03.12.2026): a
+# poll, not a push signal. Every 15 min it reads the HEAD of each declared reqs
+# repository with an anonymous `git ls-remote` and exits within seconds when
+# main already has an unexpired artifact of that exact state (the artifact
+# NAME is the state). Otherwise it clones and runs the step. Rejected: a
+# `repository_dispatch` from the reqs repos with the main `gh` OAuth token
+# (scope `repo` — every repository) as a secret of two repos — a new leak
+# point; a narrow fine-grained token (actions:write on kitelev/exocortex only)
+# can be created only in the GitHub UI. The push signal can be added later with
+# such a token. Latency: one poll interval plus GitHub's schedule delay.
+# An artifact that EXPIRES makes the next poll rebuild the same state — by design.
+#
+# The list of reqs repositories is NOT repeated here: `poll` and `clone` read
+# DECLARED_REQS_ASSETSPACES of packages/req-audit, the same list ci.yml's
+# REQS_ASSETSPACES is pinned to by the corpus-floor test.
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even when main already has an artifact of this corpus state
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: requirements-openspec
+  cancel-in-progress: false
+
+jobs:
+  openspec:
+    if: github.repository == 'kitelev/exocortex'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node & install deps
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Poll — remote HEADs of the declared reqs repositories vs artifacts on main
+        id: poll
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          args=()
+          if [ "$FORCE" = "true" ]; then args+=(--force); fi
+          npx tsx packages/req-audit/src/openspec-artifact.ts poll "${args[@]}" >> "$GITHUB_OUTPUT"
+
+      - name: Clone the declared reqs repositories (anonymous)
+        if: steps.poll.outputs.build == 'true'
+        run: npx tsx packages/req-audit/src/openspec-artifact.ts clone --to "$RUNNER_TEMP/reqs"
+
+      - name: OpenSpec artifact
+        if: steps.poll.outputs.build == 'true'
+        uses: ./.github/actions/openspec-artifact
+        with:
+          reqs: ${{ runner.temp }}/reqs
