@@ -71,13 +71,14 @@ function standardSections(dir: string): void {
 
 async function build(reqs: string, out: string): Promise<{ code: number; summary: Summary }> {
   const logs: string[] = [];
-  jest.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
-    logs.push(args.map(String).join(" "));
+  jest.spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
+    logs.push(String(chunk));
+    return true;
   });
   jest.spyOn(console, "error").mockImplementation(() => undefined);
   const code = await runOpenSpec({ reqs, out, output: "json" });
   jest.restoreAllMocks();
-  return { code, summary: JSON.parse(logs.join("\n")) as Summary };
+  return { code, summary: JSON.parse(logs.join("")) as Summary };
 }
 
 function listFiles(dir: string): string[] {
@@ -138,7 +139,8 @@ describe("OpenSpec build — req b58b31fd (the folder)", () => {
     const c = corpus("o2");
     standardSections(c.dir);
     writeReq(c.dir, { uid: U1, label: "req(exo): a CLI behavior", section: SEC_CLI, shortName: "CLI one", body: simpleBlock() });
-    writeReq(c.dir, { uid: U2, label: "req(exo): a sync behavior", section: SEC_SYNC, shortName: "Sync one", body: simpleBlock() });
+    // The alias form of the link (`[[uid|label]]`) resolves by its uid as well.
+    writeReq(c.dir, { uid: U2, label: "req(exo): a sync behavior", sectionRaw: `"[[${SEC_SYNC}|Синхронизация]]"`, shortName: "Sync one", body: simpleBlock() });
     const out = join(c.root, "out");
     const { code } = await build(c.reqs, out);
     expect(code).toBe(0);
@@ -163,10 +165,14 @@ describe("OpenSpec build — req b58b31fd (the folder)", () => {
     standardSections(c.dir);
     writeReq(c.dir, { uid: U1, label: "req(exo): headed", section: SEC_CLI, shortName: "Headed", body: simpleBlock("one named scenario") });
     writeReq(c.dir, { uid: U2, label: "req(exo): wrapped", section: SEC_CLI, shortName: "Wrapped", body: BLOCK_CONTINUATIONS });
+    // ```npm test``` is inline code (CommonMark: a backtick fence's info has no backtick), not a fence.
+    const inline = ["```gherkin", "Feature: f", "  Scenario: inline code", "    Given the command", "      ```npm test``` runs", "    Then it passes", "```"].join("\n");
+    writeReq(c.dir, { uid: U3, label: "req(exo): inline code", section: SEC_CLI, shortName: "Inline code", body: inline });
     const out = join(c.root, "out");
     const { code } = await build(c.reqs, out);
     expect(code).toBe(0);
     const text = spec(out, "cli");
+    expect(text).toContain("- **GIVEN** the command ```npm test``` runs\n");
     expect(text).toContain(
       "#### Scenario: one named scenario\n- **GIVEN** a precondition\n- **WHEN** the action happens\n- **THEN** the outcome is observed\n",
     );
@@ -182,16 +188,20 @@ describe("OpenSpec build — req b58b31fd (the folder)", () => {
     standardSections(c.dir);
     writeReq(c.dir, { uid: U1, label: "req(exo): two cycles", section: SEC_CLI, shortName: "Two cycles", body: BLOCK_CONTINUATIONS });
     writeReq(c.dir, { uid: U2, label: "req(exo): when after then", section: SEC_CLI, shortName: "One scenario", body: BLOCK_STEPS_ONLY });
+    // A NAMED scenario is never split, whatever its steps.
+    const named = ["```gherkin", "Feature: f", "  Scenario: two cycles, one name", "    Given a", "    When b", "    Then c", "    Given d", "    Then e", "```"].join("\n");
+    writeReq(c.dir, { uid: U3, label: "req(exo): named", section: SEC_CLI, shortName: "Named", body: named });
     const out = join(c.root, "out");
     const { code, summary } = await build(c.reqs, out);
     expect(code).toBe(0);
     const text = spec(out, "cli");
-    const [first, second] = text.split("### Requirement: ").filter((b) => b.includes("**ID**"));
+    const [first, second, third] = text.split("### Requirement: ").filter((b) => b.includes("**ID**"));
     expect(first.match(/^#### Scenario: /gm)).toHaveLength(2);
     expect(first).toContain("#### Scenario: Scenario — 1\n");
     expect(first).toContain("#### Scenario: Scenario — 2\n- **GIVEN** no complete index exists yet");
     expect(second.match(/^#### Scenario: /gm)).toHaveLength(1);
-    expect(summary.scenarios).toBe(3);
+    expect(third.match(/^#### Scenario: /gm)).toHaveLength(1);
+    expect(summary.scenarios).toBe(4);
   });
 
   it("O6 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 Background steps go first, and only into a scenario that has steps of its own", async () => {
@@ -235,9 +245,10 @@ describe("OpenSpec build — req b58b31fd (the folder)", () => {
   it("O8 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 two builds of one state are byte-identical; requirements go by uid, files by section path", async () => {
     const c = corpus("o8");
     standardSections(c.dir);
-    // Written in an order different from the uid order on purpose.
-    writeReq(c.dir, { uid: U3, label: "req(exo): third", section: SEC_CLI, shortName: "Third", body: BLOCK_STEPS_ONLY });
-    writeReq(c.dir, { uid: U1, label: "req(exo): first", section: SEC_CLI, shortName: "First", body: BLOCK_WITH_BACKGROUND });
+    // The scan walks files by PATH; U3 sits in a folder that sorts first, so
+    // only an explicit uid order puts U1 above it.
+    writeReq(join(c.reqs, "aaa-reqs", "r"), { uid: U3, label: "req(exo): third", section: SEC_CLI, shortName: "Third", body: BLOCK_STEPS_ONLY });
+    writeReq(join(c.reqs, "zzz-reqs", "r"), { uid: U1, label: "req(exo): first", section: SEC_CLI, shortName: "First", body: BLOCK_WITH_BACKGROUND });
     writeReq(c.dir, { uid: U2, label: "req(exo): second", section: SEC_SYNC, shortName: "Second", body: BLOCK_CONTINUATIONS });
     const a = join(c.root, "a");
     const b = join(c.root, "b");
@@ -255,8 +266,9 @@ describe("OpenSpec build — req b58b31fd (the folder)", () => {
   it("O9 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 the build exits 0 and prints its numbers — built equals active, scenarios equal the headers written", async () => {
     const c = corpus("o9");
     standardSections(c.dir);
-    writeReq(c.dir, { uid: U1, label: "req(exo): a", section: SEC_CLI, shortName: "A", body: BLOCK_WITH_BACKGROUND });
-    writeReq(c.dir, { uid: U2, label: "req(exo): b", section: SEC_SYNC, shortName: "B", body: BLOCK_CONTINUATIONS });
+    // U1 (first by uid) is in core/sync, U2 in cli: the files still go by folder.
+    writeReq(c.dir, { uid: U1, label: "req(exo): a", section: SEC_SYNC, shortName: "A", body: BLOCK_CONTINUATIONS });
+    writeReq(c.dir, { uid: U2, label: "req(exo): b", section: SEC_CLI, shortName: "B", body: BLOCK_WITH_BACKGROUND });
     writeReq(c.dir, { uid: U3, label: "req(exo): c", status: "approved", section: SEC_CLI, shortName: "C", body: simpleBlock() });
     const out = join(c.root, "out");
     const { code, summary } = await build(c.reqs, out);
@@ -347,7 +359,11 @@ describe("OpenSpec build refuses instead of losing — req 6bee44a9", () => {
     const { reqs, out, dir } = healthy("r5");
     const body = ["```gherkin", "Feature: f", "  Scenario: s", "    Given a payload", "    ```json", '    {"a": 1}', "    Then t", "```"].join("\n");
     writeReq(dir, { uid: U2, label: "req(exo): fence inside", section: SEC_CLI, shortName: "Fence inside", body });
-    await expectRefused(reqs, out, "fence-in-block", U2);
+    // A ~~~ line does not close a ``` block (another fence char) — it opens one.
+    const tilde = ["```gherkin", "Feature: f", "  Scenario: s", "    Given a payload", "    ~~~", "    Then t", "```"].join("\n");
+    writeReq(dir, { uid: U3, label: "req(exo): tilde inside", section: SEC_CLI, shortName: "Tilde inside", body: tilde });
+    const refusals = await expectRefused(reqs, out, "fence-in-block", U2);
+    expect(refusals.filter((r) => r.kind === "fence-in-block").map((r) => r.subject)).toEqual([U2, U3]);
   });
 
   it("R6 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 an outline with no Examples rows, or a row of another width, is refused", async () => {
@@ -402,7 +418,11 @@ describe("OpenSpec build refuses instead of losing — req 6bee44a9", () => {
     writeSection(c.dir, { uid: S[5], label: "Цикл Б", folder: "cycle-b", purpose: PURPOSE_CLI, parent: S[4] });
     writeSection(c.dir, { uid: S[6], label: "Двойник 1", folder: "twin", purpose: PURPOSE_CLI });
     writeSection(c.dir, { uid: S[7], label: "Двойник 2", folder: "twin", purpose: PURPOSE_CLI });
-    S.forEach((sec, k) =>
+    // A healthy child of the purpose-less section: it is not buildable, and its
+    // parent's refusal is not repeated when the child's walk reaches it.
+    const CHILD = "a1a1a1a1-0000-4000-8000-000000000009";
+    writeSection(c.dir, { uid: CHILD, label: "Дочерний", folder: "child", purpose: PURPOSE_CLI, parent: S[2] });
+    [...S, CHILD].forEach((sec, k) =>
       writeReq(c.dir, { uid: `b2b2b2b2-0000-4000-8000-00000000000${k + 1}`, label: `req(exo): r${k}`, section: sec, shortName: `Name ${k}`, body: simpleBlock() }),
     );
     const { code, summary } = await build(c.reqs, out);

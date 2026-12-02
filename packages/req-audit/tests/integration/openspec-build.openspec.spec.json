@@ -1,0 +1,390 @@
+{
+ "_doc": "Revert-verify mutants for the OpenSpec build of req-audit — reqs b58b31fd (axes O<N>) and 6bee44a9 (axes R<N>), RFC 5e1cd48e §Этап 1. Replace the path placeholder, then from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Every `expect` list is the red set of a driver run (2026-12-03, control 0 red); the two lists wider than the mutant's theme say why in `_note`.",
+ "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+ "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/req-audit/src/openspec.ts",
+ "symlink_node_modules": [
+  "node_modules",
+  "packages/req-audit/node_modules"
+ ],
+ "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/req-audit/jest.config.js packages/req-audit/tests/integration/openspec-build.integration.test.ts --verbose 2>&1",
+ "red_re": "›\\s+([OR]\\d+[a-z]?)\\s",
+ "mutants": {
+  "M1_every_status_counts_as_active": {
+   "from": "  const active = corpus.requirements.filter((r) => r.status?.toLowerCase() === \"active\");",
+   "to": "  const active = corpus.requirements.filter((r) => r.status !== null);",
+   "expect": [
+    "O1",
+    "O9",
+    "R15",
+    "R16"
+   ],
+   "_note": "The active filter is the whole of AC5's second half: an approved requirement must not reach the folder. O9 goes red too: its fixture carries an approved requirement (U3), so the mutant counts and builds three."
+  },
+  "M2_empty_corpus_passes": {
+   "from": "  if (active.length === 0) {",
+   "to": "  if (active.length < 0) {",
+   "expect": [
+    "R15"
+   ],
+   "_note": "An empty corpus would build an empty folder, which the validator passes vacuously (RFC review)."
+  },
+  "M3_duplicate_uid_tolerated": {
+   "from": "    if (paths.length > 1)",
+   "to": "    if (paths.length > 2)",
+   "expect": [
+    "R13"
+   ],
+   "_note": "Two files, one uid: only the duplicate-uid refusal names them."
+  },
+  "M4_cycle_refusal_dropped": {
+   "from": "        refuse({ kind: \"section-cycle\", subject: section.uid, path: section.path, message: `section \"${section.label}\" is its own ancestor through req__SpecSection_parent` });\n        break;",
+   "to": "        break;",
+   "expect": [
+    "R11"
+   ],
+   "_note": "Without the refusal the cyclic sections only drop their requirements — silently, if nothing else refuses."
+  },
+  "M5_folderless_section_passes": {
+   "from": "        refuse({ kind: \"section-no-folder\", subject: section.uid, path: section.path, message: `section \"${section.label}\" has no req__SpecSection_folder` });\n        ok = false;",
+   "to": "        ok = false;",
+   "expect": [
+    "R11"
+   ]
+  },
+  "M6_any_folder_string_passes": {
+   "from": "const FOLDER_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;",
+   "to": "const FOLDER_RE = /^.+$/;",
+   "expect": [
+    "R11"
+   ],
+   "_note": "The kebab-case check also keeps writes inside --out (R11 feeds `../escape`)."
+  },
+  "M7_purposeless_section_passes": {
+   "from": "        refuse({ kind: \"section-no-purpose\", subject: section.uid, path: section.path, message: `section \"${section.label}\" has no req__SpecSection_purpose — OpenSpec requires a Purpose` });\n        ok = false;",
+   "to": "        ok = false;",
+   "expect": [
+    "R11"
+   ]
+  },
+  "M8_unknown_parent_passes": {
+   "from": "          refuse({ kind: \"section-parent-unknown\", subject: section.uid, path: section.path, message: `the parent of section \"${section.label}\" (${JSON.stringify(parentRaw)}) is not a specification section of the corpus` });\n          ok = false;",
+   "to": "          ok = false;",
+   "expect": [
+    "R11"
+   ]
+  },
+  "M9_resolved_ancestor_walked_again": {
+   "from": "      if (folderOf.has(cursor)) break; // an ancestor already resolved (or refused)",
+   "to": "      if (folderOf.has(cursor) && cursor === null) break; // an ancestor already resolved (or refused)",
+   "expect": [
+    "R11"
+   ],
+   "_note": "Walking a resolved ancestor again repeats its refusal (R11: the purpose-less parent of CHILD)."
+  },
+  "M10_shared_folder_passes": {
+   "from": "    if (uids.size < 2) continue;",
+   "to": "    if (uids.size < 3) continue;",
+   "expect": [
+    "R11"
+   ],
+   "_note": "Two sections writing one spec.md."
+  },
+  "M11_unparseable_file_passes": {
+   "from": "    refuse({ kind: \"unparseable-file\", subject: d.path, path: d.path, message: `the file ${d.reason}` });",
+   "to": "    void d;",
+   "expect": [
+    "R10"
+   ]
+  },
+  "M12_missing_section_reads_as_unknown": {
+   "from": "    if (sectionRaw === undefined || sectionRaw === null || sectionRaw === \"\") {\n      refuseReq(\"no-section\"",
+   "to": "    if (sectionRaw === \"\\u0000\") {\n      refuseReq(\"no-section\"",
+   "expect": [
+    "R7",
+    "R14"
+   ],
+   "_note": "The requirement is still refused, but as unknown-section — the message would send the reader to the wrong fix."
+  },
+  "M13_unknown_section_passes": {
+   "from": "      if (section === undefined) {\n        refuseReq(\"unknown-section\"",
+   "to": "      if (section === null) {\n        refuseReq(\"unknown-section\"",
+   "expect": [
+    "R7"
+   ],
+   "_note": "The requirement is skipped by the later `section === undefined` continue — dropped with no refusal of its own."
+  },
+  "M14_missing_name_passes": {
+   "from": "      refuseReq(\"no-short-name\", \"the requirement has no req__Requirement_shortName\");\n      ok = false;",
+   "to": "      ok = false;",
+   "expect": [
+    "R8",
+    "R14"
+   ]
+  },
+  "M15_trimmed_name_passes": {
+   "from": "    } else if (openSpecName(name) !== name) {",
+   "to": "    } else if (openSpecName(name) !== openSpecName(name)) {",
+   "expect": [
+    "R8"
+   ],
+   "_note": "OpenSpec strips a closing `#` run: the heading would name another requirement than the graph."
+  },
+  "M16_collision_case_sensitive": {
+   "from": "      const fold = foldName(name);",
+   "to": "      const fold = name;",
+   "expect": [
+    "R9"
+   ],
+   "_note": "OpenSpec folds case and spaces when it judges two spellings of one name."
+  },
+  "M17_collision_across_sections": {
+   "from": "      const list = namesBySection.get(section.uid) ?? [];",
+   "to": "      const list = namesBySection.get(\"\") ?? [];",
+   "expect": [
+    "R9"
+   ]
+  },
+  "M18_markup_label_passes": {
+   "from": "    if (readsAsMarkup(text)) {",
+   "to": "    if (readsAsMarkup(text) && text.length < 0) {",
+   "expect": [
+    "R12"
+   ]
+  },
+  "M19_metadata_line_not_markup": {
+   "from": "|| /^\\*\\*[^*]+\\*\\*:/.test(text)",
+   "to": "|| /^\\*\\*[^*]+\\*\\*:$^/.test(text)",
+   "expect": [
+    "R12"
+   ],
+   "_note": "A `**Note**:` label is read by OpenSpec as metadata, not as the requirement text."
+  },
+  "M20_fence_not_markup": {
+   "from": "|| /^(`{3,}|~{3,})/.test(text)",
+   "to": "|| /^(`{3,}|~{3,})$^/.test(text)",
+   "expect": [
+    "R12"
+   ],
+   "_note": "A purpose opening a fence would hide the rest of the file."
+  },
+  "M21_no_block_reads_as_no_scenario": {
+   "from": "  if (blocks.length === 0 && problems.length === 0) {",
+   "to": "  if (blocks.length < 0 && problems.length === 0) {",
+   "expect": [
+    "R1",
+    "R14"
+   ]
+  },
+  "M22_blocks_without_scenario_pass": {
+   "from": "  if (scenarios.length === 0 && problems.length === 0) {",
+   "to": "  if (scenarios.length < 0 && problems.length === 0) {",
+   "expect": [
+    "R2"
+   ],
+   "_note": "A requirement with no scenario would reach the folder — OpenSpec only warns on it."
+  },
+  "M23_hollow_scenario_passes": {
+   "from": "    if (draft.steps.length === 0) {",
+   "to": "    if (draft.steps.length < 0) {",
+   "expect": [
+    "R3"
+   ],
+   "_note": "A header with no steps is written — and OpenSpec drops it silently."
+  },
+  "M24_unclosed_block_accepted": {
+   "from": "      if (closed) blocks.push(block);",
+   "to": "      if (closed || block.length >= 0) blocks.push(block);",
+   "expect": [
+    "R4",
+    "R14"
+   ]
+  },
+  "M25_fence_inside_block_passes": {
+   "from": "      if (isGherkin && fenceOpener(lines[j])) {",
+   "to": "      if (isGherkin && fenceOpener(lines[j]) && j < 0) {",
+   "expect": [
+    "R5"
+   ]
+  },
+  "M26_tilde_closes_backticks": {
+   "from": "  return m !== null && m[1][0] === open.char && m[1].length >= open.length;",
+   "to": "  return m !== null && m[1].length >= open.length;",
+   "expect": [
+    "R5"
+   ],
+   "_note": "A ~~~ line would close the ``` block early and drop the steps after it."
+  },
+  "M27_inline_backticks_read_as_fence": {
+   "from": "  if (m[1][0] === \"`\" && m[2].includes(\"`\")) return null;",
+   "to": "  if (m[1][0] === \"`\" && m[2].includes(\"`\") && m.length < 0) return null;",
+   "expect": [
+    "O4"
+   ],
+   "_note": "CommonMark: ```npm test``` is inline code, not a fence opener (the OpenSpec 2.2.0 reader agrees)."
+  },
+  "M28_outline_without_rows_passes": {
+   "from": "    if (rows.length === 0) {",
+   "to": "    if (rows.length < 0) {",
+   "expect": [
+    "R6"
+   ],
+   "_note": "The outline would expand into nothing — silently."
+  },
+  "M29_ragged_row_accepted": {
+   "from": "      else if (cells.length !== table.header.length)",
+   "to": "      else if (cells.length < 0)",
+   "expect": [
+    "R6"
+   ]
+  },
+  "M30_split_on_when": {
+   "from": "      cur !== null && cur.name === null && step.keyword === \"GIVEN\" && cur.steps.some((x) => x.keyword === \"THEN\");",
+   "to": "      cur !== null && cur.name === null && step.keyword === \"WHEN\" && cur.steps.some((x) => x.keyword === \"THEN\");",
+   "expect": [
+    "O5"
+   ]
+  },
+  "M31_named_scenario_split": {
+   "from": "      cur !== null && cur.name === null && step.keyword === \"GIVEN\" && cur.steps.some((x) => x.keyword === \"THEN\");",
+   "to": "      cur !== null && cur.name !== undefined && step.keyword === \"GIVEN\" && cur.steps.some((x) => x.keyword === \"THEN\");",
+   "expect": [
+    "O5"
+   ]
+  },
+  "M32_wrapped_line_dropped": {
+   "from": "    if (st.lastStep !== null) st.lastStep.text = oneLine(`${st.lastStep.text} ${line}`);",
+   "to": "    if (st.lastStep !== null && line.length < 0) st.lastStep.text = oneLine(`${st.lastStep.text} ${line}`);",
+   "expect": [
+    "O4"
+   ]
+  },
+  "M33_comment_kept_as_text": {
+   "from": "    if (line.length === 0 || line.startsWith(\"#\") || line.startsWith(\"@\")) continue;",
+   "to": "    if (line.length === 0 || line.startsWith(\"#!\") || line.startsWith(\"@\")) continue;",
+   "expect": [
+    "O4"
+   ]
+  },
+  "M34_background_dropped": {
+   "from": "    const steps = [...draft.background, ...draft.steps];",
+   "to": "    const steps = [...draft.steps];",
+   "expect": [
+    "O6",
+    "O7"
+   ]
+  },
+  "M35_placeholders_kept": {
+   "from": "    out = out.split(`<${name}>`).join(row[k] ?? \"\");",
+   "to": "    out = out.split(`<${name}>`).join(`<${name}>`);",
+   "expect": [
+    "O7"
+   ]
+  },
+  "M36_requirements_in_scan_order": {
+   "from": "    return x < y ? -1 : x > y ? 1 : 0;\n  };",
+   "to": "    return x < y ? 0 : x > y ? 0 : 0;\n  };",
+   "expect": [
+    "O8"
+   ],
+   "_note": "The scan walks by path; O8 puts U3 in a folder that sorts first."
+  },
+  "M37_files_in_uid_order": {
+   "from": "    specs: [...specs.values()].sort((a, b) => (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0)),",
+   "to": "    specs: [...specs.values()].sort((a, b) => (a.folder < b.folder ? 0 : a.folder > b.folder ? 0 : 0)),",
+   "expect": [
+    "O9"
+   ]
+  },
+  "M38_trailing_blank_line_kept": {
+   "from": "  return `${out.join(\"\\n\").replace(/\\n+$/, \"\")}\\n`;",
+   "to": "  return `${out.join(\"\\n\")}\\n`;",
+   "expect": [
+    "O8"
+   ]
+  },
+  "M39_writes_into_existing_folder": {
+   "from": "      mkdirSync(target);",
+   "to": "      mkdirSync(target, { recursive: true });",
+   "expect": [
+    "O10"
+   ],
+   "_note": "A build mixed into a stale openspec/ folder keeps files of sections that no longer exist."
+  },
+  "M40_writes_despite_refusals": {
+   "from": "  if (build.refusals.length === 0) {",
+   "to": "  if (build.refusals.length >= 0) {",
+   "expect": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10",
+    "R11",
+    "R12",
+    "R13",
+    "R14",
+    "R15"
+   ],
+   "_note": "Refusal means nothing written: the half-built folder would read as complete."
+  },
+  "M41_refusal_exits_zero": {
+   "from": "  return build.refusals.length > 0 ? 1 : 0;",
+   "to": "  return build.refusals.length > 0 ? 0 : 0;",
+   "expect": [
+    "R1",
+    "R2",
+    "R3",
+    "R4",
+    "R5",
+    "R6",
+    "R7",
+    "R8",
+    "R9",
+    "R10",
+    "R11",
+    "R12",
+    "R13",
+    "R14",
+    "R15"
+   ]
+  },
+  "M42_section_class_unrecognised": {
+   "from": "    return lower.includes(SPEC_SECTION_CLASS_UID) || /\\breq__specsection\\b(?!_)/.test(lower);",
+   "to": "    return lower.includes(`x${SPEC_SECTION_CLASS_UID}`) || /\\breq__specsection\\b(?!_)/.test(lower);",
+   "expect": [
+    "O1",
+    "O2",
+    "O3",
+    "O4",
+    "O5",
+    "O6",
+    "O7",
+    "O8",
+    "O9",
+    "O10",
+    "O11",
+    "R7",
+    "R9",
+    "R11",
+    "R12",
+    "R14",
+    "R16",
+    "R17"
+   ],
+   "_note": "With no section recognised every active requirement is refused unknown-section: every axis that builds a folder goes red, and so does every refusal axis that asserts an EXACT list. R1-R6, R8, R10, R13 and R15 stay green - they assert only that their own refusal is among the rest."
+  },
+  "M43_alias_reference_unresolved": {
+   "from": "const REF_UID_RE = new RegExp(`^\\\\s*(?:\\\\[\\\\[\\\\s*)?(${UUID_RE_SRC})\\\\s*(?:[|\\\\]]|$)`);",
+   "to": "const REF_UID_RE = new RegExp(`^\\\\s*(?:\\\\[\\\\[\\\\s*)?(${UUID_RE_SRC})\\\\s*(?:[\\\\]]|$)`);",
+   "expect": [
+    "O2"
+   ],
+   "_note": "The alias form `[[uid|label]]` of the section link resolves by its uid."
+  }
+ }
+}

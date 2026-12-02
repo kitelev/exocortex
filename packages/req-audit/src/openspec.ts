@@ -491,11 +491,7 @@ function sectionFrom(asset: MarkdownAsset): SectionRecord {
  */
 export function buildOpenSpec(reqsPath: string, scan: MarkdownScan): OpenSpecBuild {
   const refusals: Refusal[] = [];
-  const refused = new Set<string>();
   const refuse = (r: Refusal): void => {
-    const key = `${r.kind}|${r.subject}|${r.message}`;
-    if (refused.has(key)) return;
-    refused.add(key);
     refusals.push(r);
   };
   const corpus = corpusFromScan(reqsPath, scan);
@@ -544,14 +540,12 @@ export function buildOpenSpec(reqsPath: string, scan: MarkdownScan): OpenSpecBui
     /** Per chain member: its OWN fields and its parent link are buildable. */
     const ownOk: boolean[] = [];
     const seen = new Set<string>();
-    let cycle = false;
     let cursor: string | null = uid;
     while (cursor !== null) {
       if (folderOf.has(cursor)) break; // an ancestor already resolved (or refused)
       const section: SectionRecord = sections.get(cursor) as SectionRecord;
       if (seen.has(cursor)) {
         refuse({ kind: "section-cycle", subject: section.uid, path: section.path, message: `section "${section.label}" is its own ancestor through req__SpecSection_parent` });
-        cycle = true;
         break;
       }
       seen.add(cursor);
@@ -586,10 +580,12 @@ export function buildOpenSpec(reqsPath: string, scan: MarkdownScan): OpenSpecBui
       }
       ownOk.push(ok);
     }
-    // chain[0] is the section asked for; the walk stopped at the root, at an
-    // already-resolved ancestor (`cursor`), or at a cycle. Every member of a
-    // walk that ran into a cycle leads into it, so none of them is buildable.
-    let base: string | null = cycle ? null : cursor === null ? "" : (folderOf.get(cursor) ?? null);
+    // chain[0] is the section asked for. The walk stopped at the root
+    // (cursor null → ""), at an already-resolved ancestor (its path, or null
+    // when it was refused), or at a cycle — there `cursor` is the revisited
+    // section, not resolved yet, so the base is null and no member of the
+    // walk is buildable: every one of them leads into the cycle.
+    let base: string | null = cursor === null ? "" : (folderOf.get(cursor) ?? null);
     for (let k = chain.length - 1; k >= 0; k--) {
       const path = base === null || !ownOk[k] ? null : base === "" ? (chain[k].folder as string) : `${base}/${chain[k].folder}`;
       folderOf.set(chain[k].uid, path);
@@ -724,6 +720,15 @@ export interface OpenSpecRunOptions {
   output?: OutputFormat;
 }
 
+/**
+ * One line to stdout. `process.stdout.write`, not `console.log`: the repo's
+ * eslint config forbids console logging in package sources (the Obsidian
+ * guideline), and this tool's stdout IS its product — the summary CI reads.
+ */
+function print(line: string): void {
+  process.stdout.write(`${line}\n`);
+}
+
 function scenarioCount(spec: CompiledSpec): number {
   return spec.requirements.reduce((n, r) => n + r.scenarios.length, 0);
 }
@@ -778,17 +783,17 @@ export async function runOpenSpec(options: OpenSpecRunOptions): Promise<number> 
   };
 
   if (options.output === "json") {
-    console.log(JSON.stringify(summary, null, 2));
+    print(JSON.stringify(summary, null, 2));
   } else if (usageError !== null) {
     console.error(`❌ ${usageError}`);
   } else if (build.refusals.length > 0) {
     console.error(`❌ OpenSpec build refused — ${build.refusals.length} problem(s); nothing written.`);
     for (const r of build.refusals) console.error(`  [${r.kind}] ${r.subject} (${r.path}): ${r.message}`);
   } else {
-    console.log(
+    print(
       `✅ OpenSpec build: ${build.activeRequirements} active requirement(s) in the corpus, ${compiled} compiled into ${build.specs.length} spec file(s), ${scenarios} scenario(s) → ${target}`,
     );
-    for (const s of summary.specs) console.log(`  ${s.path} — ${s.requirements} requirement(s), ${s.scenarios} scenario(s)`);
+    for (const s of summary.specs) print(`  ${s.path} — ${s.requirements} requirement(s), ${s.scenarios} scenario(s)`);
   }
 
   if (usageError !== null) return 2;
