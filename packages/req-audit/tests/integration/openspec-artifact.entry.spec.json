@@ -24,8 +24,8 @@
    ]
   },
   "W3_always_build": {
-   "from": "      console.log(`build=${seen ? \"false\" : \"true\"}`);",
-   "to": "      console.log(`build=true`);",
+   "from": "      print(`build=${seen ? \"false\" : \"true\"}`);",
+   "to": "      print(`build=true`);",
    "expect": [
     "P3"
    ]
@@ -38,8 +38,8 @@
    ]
   },
   "W5_repos_not_the_declared_list": {
-   "from": "      console.log(`repos=${DECLARED_REQS_ASSETSPACES.join(\",\")}`);",
-   "to": "      console.log(`repos=${DECLARED_REQS_ASSETSPACES.slice(1).join(\",\")}`);",
+   "from": "      print(`repos=${DECLARED_REQS_ASSETSPACES.join(\",\")}`);",
+   "to": "      print(`repos=${DECLARED_REQS_ASSETSPACES.slice(1).join(\",\")}`);",
    "expect": [
     "P3"
    ]

@@ -34,6 +34,15 @@ const USAGE = `openspec-artifact — the OpenSpec artifact of CI (RFC 5e1cd48e)
   clone --to <dir>
         shallow anonymous clones of the declared reqs assetspaces.`;
 
+/**
+ * One line to stdout. `process.stdout.write`, not `console.log`: the repo's
+ * eslint config forbids console logging in package sources, and this tool's
+ * stdout is its product (`poll` feeds $GITHUB_OUTPUT).
+ */
+function print(line: string): void {
+  process.stdout.write(`${line}\n`);
+}
+
 function take(argv: string[], flag: string): string | undefined {
   const i = argv.indexOf(flag);
   if (i === -1) return undefined;
@@ -66,7 +75,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         ? `${summary.build.requirements}/${summary.build.activeRequirements} compiled, ${summary.build.scenarios} scenario(s)`
         : "no build";
       const line = `OpenSpec artifact: ${summary.verdict} (gate ${summary.gate}, exit ${summary.exitCode}) — ${summary.name ?? "no name"}; ${counts}`;
-      if (summary.exitCode === 0) console.log(`${summary.verdict === "ok" ? "✅" : "⚠️"} ${line}`);
+      if (summary.exitCode === 0) print(`${summary.verdict === "ok" ? "✅" : "⚠️"} ${line}`);
       else console.error(`❌ ${line}`);
       for (const p of summary.problems) console.error(`  - ${p}`);
       if (summary.verdict === "refused" && summary.build) {
@@ -79,9 +88,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const heads = await remoteHeads(DECLARED_REQS_ASSETSPACES);
       const name = artifactName(heads);
       const seen = rest.includes("--force") ? false : await artifactOnMain(name);
-      console.log(`name=${name}`);
-      console.log(`repos=${DECLARED_REQS_ASSETSPACES.join(",")}`);
-      console.log(`build=${seen ? "false" : "true"}`);
+      print(`name=${name}`);
+      print(`repos=${DECLARED_REQS_ASSETSPACES.join(",")}`);
+      print(`build=${seen ? "false" : "true"}`);
       console.error(
         seen
           ? `poll: ${name} is already built on main — nothing to do`
@@ -97,7 +106,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       return 0;
     }
     if (command === "-h" || command === "--help") {
-      console.log(USAGE);
+      print(USAGE);
       return 0;
     }
     throw new Error(`Unknown command: ${command ?? "(none)"}`);
