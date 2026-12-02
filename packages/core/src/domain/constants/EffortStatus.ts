@@ -37,12 +37,19 @@
  * adding a member, resolve its `ems__EffortStatus<Name>` asset on disk —
  * every value below is written into user frontmatter, so a value with no
  * asset becomes a dangling wikilink no workflow can express.
+ *
+ * `REVIEW` (`23117822-…`, «На проверке») returned on 2026-12-02 (RFC
+ * `d30dbf54`, req `0e871925-0942-4c14-84f8-a109b34d27f5`) after its July
+ * removal (#3801). It is entered ONLY by the `submit-review` command and left by
+ * `accept-review` / `return-to-work`, so it is excluded from the manual status
+ * pickers — see `MANUAL_SELECTION_EXCLUDED_STATUSES` in `EffortStatusCanon.ts`.
  */
 export enum EffortStatus {
   DRAFT = "ems__EffortStatusDraft",
   BACKLOG = "ems__EffortStatusBacklog",
   DOING = "ems__EffortStatusDoing",
   WAITING = "ems__EffortStatusWaiting",
+  REVIEW = "ems__EffortStatusReview",
   DONE = "ems__EffortStatusDone",
   TRASHED = "ems__EffortStatusTrashed",
 }

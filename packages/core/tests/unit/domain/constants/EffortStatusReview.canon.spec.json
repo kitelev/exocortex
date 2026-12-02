@@ -1,0 +1,36 @@
+{
+  "_doc": "Revert-verify mutants for req 0e871925-0942-4c14-84f8-a109b34d27f5 (RFC d30dbf54, phase 2 — the Review status): the canon binds REVIEW to 23117822 and declares it the ONLY status excluded from the manual pickers. Axes R<N> live in packages/core/tests/unit/domain/constants/EffortStatusReview.test.ts. Run: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to your checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/domain/constants/EffortStatusCanon.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/unit/domain/constants/EffortStatusReview.test.ts packages/core/tests/domain/constants/EffortStatusOptions.derivation.test.ts packages/core/tests/domain/constants/EffortStatus.test.ts --verbose 2>&1",
+  "mutants": {
+    "C1_review_uid_wrong": {
+      "_note": "Canon points REVIEW at a UID with no TBox asset: R1 sees the value, R2 sees the UID form no longer normalising.",
+      "from": "  [EffortStatus.REVIEW]: \"23117822-229d-43ab-8702-4fd72697b446\",\n",
+      "to": "  [EffortStatus.REVIEW]: \"23117822-229d-43ab-8702-4fd72697b447\",\n",
+      "expect": ["R1", "R2"]
+    },
+    "C2_exclusion_empty": {
+      "_note": "No status excluded: Review reaches EFFORT_STATUS_OPTIONS (R4), the list grows by one (R5), the set is not {REVIEW} (R6).",
+      "from": "  new Set<EffortStatus>([EffortStatus.REVIEW]);\n",
+      "to": "  new Set<EffortStatus>([]);\n",
+      "expect": ["R4", "R5", "R6"]
+    },
+    "C3_exclusion_too_wide": {
+      "_note": "Exclusion drops another status besides Review: R5 sees Draft missing, R6 sees a second member.",
+      "from": "  new Set<EffortStatus>([EffortStatus.REVIEW]);\n",
+      "to": "  new Set<EffortStatus>([EffortStatus.REVIEW, EffortStatus.DRAFT]);\n",
+      "expect": ["R5", "R6"]
+    }
+  }
+}

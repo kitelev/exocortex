@@ -1056,6 +1056,7 @@ export { unwrapLinkTarget } from "./domain/display-name/linkTarget";
 export {
   EFFORT_STATUS_UID,
   EFFORT_STATUS_BY_UID,
+  MANUAL_SELECTION_EXCLUDED_STATUSES,
   normalizeEffortStatus,
 } from "./domain/constants/EffortStatusCanon";
 export type { DisplayNameSettings } from "./domain/display-name/DisplayNameSettings";

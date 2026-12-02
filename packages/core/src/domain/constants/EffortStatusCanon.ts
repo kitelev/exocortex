@@ -42,9 +42,31 @@ export const EFFORT_STATUS_UID: Readonly<Record<EffortStatus, string>> = {
   [EffortStatus.BACKLOG]: "753a44d5-846c-4b82-9196-4fd9a4d48777",
   [EffortStatus.DOING]: "027e78f4-6e16-4b36-b8fb-5510507d5745",
   [EffortStatus.WAITING]: "0610947c-6a62-41c8-9d44-7863d3ba3a8e",
+  [EffortStatus.REVIEW]: "23117822-229d-43ab-8702-4fd72697b446",
   [EffortStatus.DONE]: "7b9b3116-7c3c-438c-9618-94fe301320a6",
   [EffortStatus.TRASHED]: "5d14f18d-db2b-4847-9ac1-144cb93b2541",
 };
+
+/**
+ * Statuses the canon KNOWS but a person must not pick by hand from a status
+ * list (req `0e871925-0942-4c14-84f8-a109b34d27f5`, RFC `d30dbf54`).
+ *
+ * `REVIEW` is reached only through the `submit-review` command, which also
+ * stamps `endTimestamp`; a manual pick would put work "on review" with no
+ * moment of handing it in and no way the orchestrator's queue (CQ3) sees it.
+ * Its July removal (#3801) was about exactly that noise — a status anyone could
+ * enter and nothing could leave.
+ *
+ * ⛤ ONE export beside the canon, so the derived pickers stay derived: a new
+ * status still appears in every picker without a second edit, unless it is
+ * deliberately named here. Every manual list reads this set:
+ * `EFFORT_STATUS_OPTIONS` (core) and the plugin's `FALLBACK_STATUS_ORDER`.
+ *
+ * ⛔ Reading is NOT affected — the normaliser, the workflow table and the label
+ * lookup still resolve every canon member, `REVIEW` included.
+ */
+export const MANUAL_SELECTION_EXCLUDED_STATUSES: ReadonlySet<EffortStatus> =
+  new Set<EffortStatus>([EffortStatus.REVIEW]);
 
 /** The inverse, derived — never authored, so the two cannot disagree. */
 export const EFFORT_STATUS_BY_UID: Readonly<Record<string, EffortStatus>> =
