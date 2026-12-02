@@ -127,7 +127,7 @@
    "from": "    if (typeof s.requirementCount === \"number\" && s.requirementCount !== reqs.length) {",
    "to": "    if (typeof s.requirementCount === \"number\" && s.requirementCount < 0) {",
    "expect": [
-    "A8b"
+    "A8c"
    ]
   },
   "M17_requirement_total_unchecked": {
@@ -149,29 +149,29 @@
    "from": "      a.name === name &&",
    "to": "      true &&",
    "expect": [
-    "P2"
+    "P2f"
    ]
   },
   "M20_expired_artifact_counts": {
    "from": "      a.expired === false &&",
    "to": "      true &&",
    "expect": [
-    "P2"
+    "P2b"
    ]
   },
   "M21_other_branch_counts": {
    "from": "      a.workflow_run?.head_branch === \"main\" &&",
    "to": "      true &&",
    "expect": [
-    "P2"
+    "P2c"
    ]
   },
   "M22_api_failure_reads_as_unseen": {
    "from": "  if (!response.ok) throw new Error(`GET ${url} → HTTP ${response.status}`);",
    "to": "  if (response.status === 999) throw new Error(`GET ${url} → HTTP ${response.status}`);",
    "expect": [
-    "P2",
-    "P3"
+    "P2g",
+    "P3e"
    ]
   },
   "M23_short_sha_in_name": {
@@ -186,14 +186,14 @@
    "from": "    if (!existsSync(dir)) throw new Error(`declared reqs assetspace ${assetspace} is not under ${reqs}`);",
    "to": "    if (dir === \"\\u0000\") throw new Error(`declared reqs assetspace ${assetspace} is not under ${reqs}`);",
    "expect": [
-    "A10"
+    "A10b"
    ]
   },
   "M25_artifact_dir_reused": {
    "from": "  if (readdirSync(out).length > 0) return broken(`${out} is not empty — the artifact never mixes with an earlier one`);",
    "to": "  if (readdirSync(out).length < 0) return broken(`${out} is not empty — the artifact never mixes with an earlier one`);",
    "expect": [
-    "A12"
+    "A12d"
    ]
   },
   "M26_name_not_published": {
@@ -231,21 +231,21 @@
    "from": "  return [[\"git\", \"-c\", \"http.extraHeader=\", \"-c\", \"credential.helper=\", ...args], { cwd: tmpdir(), env: gitEnv() }];",
    "to": "  return [[\"git\", \"-c\", \"http.extraHeader=\", ...args], { cwd: tmpdir(), env: gitEnv() }];",
    "expect": [
-    "P7"
+    "P7b"
    ]
   },
   "M31_fork_main_counts": {
    "from": "      a.workflow_run.head_repository_id === a.workflow_run.repository_id,",
    "to": "      true,",
    "expect": [
-    "P2"
+    "P2d"
    ]
   },
   "M32_runs_without_repository_ids_count": {
    "from": "      typeof a.workflow_run.repository_id === \"number\" &&",
    "to": "      true &&",
    "expect": [
-    "P2"
+    "P2e"
    ]
   },
   "M33_broken_uploads_under_state_name": {
@@ -259,7 +259,7 @@
    "from": "  if (names.length === 0) throw new Error(\"no declared reqs assetspace — an empty corpus list is a broken input\");",
    "to": "  if (names.length < 0) throw new Error(\"no declared reqs assetspace — an empty corpus list is a broken input\");",
    "expect": [
-    "A10",
+    "A10c",
     "P1"
    ]
   },

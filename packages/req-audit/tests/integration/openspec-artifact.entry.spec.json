@@ -13,14 +13,14 @@
    "from": "      if (gate !== \"soft\" && gate !== \"hard\") throw new Error(`--gate must be soft or hard, got ${gate ?? \"nothing\"}`);",
    "to": "      if (gate === \"\\u0000\") throw new Error(`--gate must be soft or hard, got ${gate ?? \"nothing\"}`);",
    "expect": [
-    "A12"
+    "A12b"
    ]
   },
   "W2_force_ignored": {
    "from": "      const seen = rest.includes(\"--force\") ? false : await artifactOnMain(name);",
    "to": "      const seen = await artifactOnMain(name);",
    "expect": [
-    "P3"
+    "P3b"
    ]
   },
   "W3_always_build": {
@@ -41,7 +41,9 @@
    "from": "      print(`repos=${DECLARED_REQS_ASSETSPACES.join(\",\")}`);",
    "to": "      print(`repos=${DECLARED_REQS_ASSETSPACES.slice(1).join(\",\")}`);",
    "expect": [
-    "P3"
+    "P3",
+    "P3b",
+    "P3d"
    ]
   }
  }

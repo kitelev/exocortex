@@ -251,15 +251,18 @@ describe("the OpenSpec artifact step of requirements-trace — req ad69513f", ()
     expect(s.problems).toEqual(["the validator saw 2 spec file(s), the build wrote 3"]);
   });
 
-  it("A8b @req:ad69513f-4822-4ebe-9b32-fccf31536a61 OpenSpec naming other spec files than the build wrote, or listing a count its own show does not give, is red in any gate", async () => {
-    const renamed = corpus("a8b");
+  it("A8b @req:ad69513f-4822-4ebe-9b32-fccf31536a61 OpenSpec naming other spec files than the build wrote is red in any gate", async () => {
+    const { reqs, out } = corpus("a8b");
     useStub("rename-spec");
-    const r = await step(renamed.reqs, renamed.out, "soft");
+    const r = await step(reqs, out, "soft");
     expect([r.verdict, r.exitCode]).toEqual(["invalid", 1]);
     expect(r.problems).toEqual(["OpenSpec lists spec(s) [cli-renamed, core, core/sync], the build wrote [cli, core, core/sync]"]);
-    const off = corpus("a8c");
+  });
+
+  it("A8c @req:ad69513f-4822-4ebe-9b32-fccf31536a61 OpenSpec listing a count its own show does not give is red in any gate", async () => {
+    const { reqs, out } = corpus("a8c");
     useStub("list-count-off");
-    const o = await step(off.reqs, off.out, "soft");
+    const o = await step(reqs, out, "soft");
     expect([o.verdict, o.exitCode]).toEqual(["invalid", 1]);
     expect(o.problems).toEqual(["OpenSpec lists 2 requirement(s) in cli, shows 1"]);
   });
@@ -283,22 +286,26 @@ describe("the OpenSpec artifact step of requirements-trace — req ad69513f", ()
     });
   }
 
-  it("A10 @req:ad69513f-4822-4ebe-9b32-fccf31536a61 a declared reqs assetspace that gave no requirement, or was not cloned, is a broken input under the soft gate", async () => {
+  it("A10 @req:ad69513f-4822-4ebe-9b32-fccf31536a61 a declared reqs assetspace that gave no requirement is a broken input under the soft gate", async () => {
     const empty = corpus("a10", { emptyEms: true });
     useStub();
     const s = await step(empty.reqs, empty.out, "soft");
-    expect(s.verdict).toBe("broken");
-    expect(s.exitCode).toBe(2);
+    expect([s.verdict, s.exitCode, s.build]).toEqual(["broken", 2, null]);
     expect(s.problems.join("\n")).toMatch(/^input integrity: .*exoas-ems-reqs/);
-    expect(s.build).toBeNull();
+  });
 
+  it("A10b @req:ad69513f-4822-4ebe-9b32-fccf31536a61 a declared reqs assetspace that was not cloned is a broken input, named", async () => {
     const missing = corpus("a10b");
     rmSync(join(missing.reqs, EMS), { recursive: true, force: true });
+    useStub();
     const m = await step(missing.reqs, missing.out, "soft");
     expect([m.verdict, m.exitCode, m.name]).toEqual(["broken", 2, null]);
-    expect(m.problems.join("\n")).toContain("exoas-ems-reqs is not under");
+    expect(m.problems).toEqual([`declared reqs assetspace ${EMS} is not under ${missing.reqs}`]);
+  });
 
+  it("A10c @req:ad69513f-4822-4ebe-9b32-fccf31536a61 an empty list of declared reqs repositories is a broken input, never the state «openspec»", async () => {
     const none = corpus("a10c");
+    useStub();
     const n = await buildArtifact({ reqs: none.reqs, out: none.out, gate: "soft", expect: [] });
     expect([n.verdict, n.exitCode, n.name]).toEqual(["broken", 2, null]);
     expect(n.problems).toEqual(["no declared reqs assetspace — an empty corpus list is a broken input"]);
@@ -347,17 +354,35 @@ describe("the OpenSpec artifact step of requirements-trace — req ad69513f", ()
     const hard = await entry("build", "--reqs", refused.reqs, "--out", refused.out, "--gate", "hard");
     expect(hard.code).toBe(1);
     expect(hard.stderr).toContain("❌ OpenSpec artifact: refused (gate hard, exit 1)");
+  }, 180_000);
 
-    const usage = await entry("build", "--reqs", ok.reqs, "--out", join(ok.root, "o2"), "--gate", "medium");
+  function entryWithStub(): (...args: string[]) => Promise<{ code: number | null; stdout: string; stderr: string }> {
+    const env = { ...process.env, REQ_AUDIT_OPENSPEC_CMD: JSON.stringify([process.execPath, STUB]), OPENSPEC_STUB_MODE: "faithful" };
+    return (...args: string[]) => run([TSX, ENTRY, ...args], { env, timeoutMs: 120_000 });
+  }
+
+  it("A12b @req:ad69513f-4822-4ebe-9b32-fccf31536a61 the shipped entry refuses a gate other than soft or hard — a usage error", async () => {
+    const ok = corpus("a12b");
+    const usage = await entryWithStub()("build", "--reqs", ok.reqs, "--out", ok.out, "--gate", "medium");
     expect(usage.code).toBe(2);
     expect(usage.stderr).toContain("--gate must be soft or hard");
-    const typo = await entry("build", "--reqs", ok.reqs, "--out", join(ok.root, "o3"), "--gate", "soft", "--gtae", "x");
+  });
+
+  it("A12c @req:ad69513f-4822-4ebe-9b32-fccf31536a61 the shipped entry refuses an unknown option — a usage error", async () => {
+    const ok = corpus("a12c");
+    const typo = await entryWithStub()("build", "--reqs", ok.reqs, "--out", ok.out, "--gate", "soft", "--gtae", "x");
     expect(typo.code).toBe(2);
     expect(typo.stderr).toContain("Unknown option: --gtae");
-    const reused = await entry("build", "--reqs", ok.reqs, "--out", ok.out, "--gate", "soft");
+  });
+
+  it("A12d @req:ad69513f-4822-4ebe-9b32-fccf31536a61 the artifact directory never mixes with an earlier one — a non-empty --out is broken", async () => {
+    const ok = corpus("a12d");
+    mkdirSync(ok.out, { recursive: true });
+    writeFileSync(join(ok.out, "stale.txt"), "earlier\n");
+    const reused = await entryWithStub()("build", "--reqs", ok.reqs, "--out", ok.out, "--gate", "soft");
     expect(reused.code).toBe(2);
     expect(reused.stderr).toContain("is not empty");
-  }, 180_000);
+  });
 
   it("A13 @req:ad69513f-4822-4ebe-9b32-fccf31536a61 requirements-trace runs the one shared step over its anonymous clones; the gate is set once; the validator version is pinned once", () => {
     const root = repoRoot();
@@ -493,66 +518,103 @@ describe("the poll — a requirements edit yields a new artifact without a code 
     expect(wf).not.toMatch(/secrets\./);
   });
 
-  it("P2 @req:19b8d64c-74f1-4004-8591-e019138d4da7 an unexpired artifact of the same name on main means already built; expired, another branch, another name or --force mean build", async () => {
+  const P2_NAME = "openspec_exoas-exo-reqs-aaaaaaaaaaaa_exoas-ems-reqs-bbbbbbbbbbbb";
+  const P2_RUN = { head_branch: "main", repository_id: 42, head_repository_id: 42 };
+  const p2Artifact = (over: Record<string, unknown>): unknown => ({ name: P2_NAME, expired: false, workflow_run: P2_RUN, ...over });
+  async function p2Seen(listed: unknown[], code = 200): Promise<boolean> {
     process.env.GITHUB_API_URL = api;
     process.env.GITHUB_REPOSITORY = "kitelev/exocortex";
-    const name = "openspec_exoas-exo-reqs-aaaaaaaaaaaa_exoas-ems-reqs-bbbbbbbbbbbb";
-    const run = { head_branch: "main", repository_id: 42, head_repository_id: 42 };
-    const on = (over: Record<string, unknown>): unknown => ({ name, expired: false, workflow_run: run, ...over });
-    status = 200;
-    artifacts = [on({})];
-    expect(await artifactOnMain(name)).toBe(true);
-    expect(calls.at(-1)).toBe(`/repos/kitelev/exocortex/actions/artifacts?name=${encodeURIComponent(name)}&per_page=100`);
-    artifacts = [on({ expired: true })];
-    expect(await artifactOnMain(name)).toBe(false);
-    artifacts = [on({ workflow_run: { ...run, head_branch: "feat/x" } })];
-    expect(await artifactOnMain(name)).toBe(false);
-    // a fork's main is not this repository's main
-    artifacts = [on({ workflow_run: { ...run, head_repository_id: 7 } })];
-    expect(await artifactOnMain(name)).toBe(false);
-    artifacts = [on({ workflow_run: { head_branch: "main" } })];
-    expect(await artifactOnMain(name)).toBe(false);
-    artifacts = [on({ name: `${name}x` })];
-    expect(await artifactOnMain(name)).toBe(false);
-    status = 500;
-    await expect(artifactOnMain(name)).rejects.toThrow(/HTTP 500/);
-    status = 200;
+    status = code;
+    artifacts = listed;
+    try {
+      return await artifactOnMain(P2_NAME);
+    } finally {
+      status = 200;
+    }
+  }
+
+  it("P2 @req:19b8d64c-74f1-4004-8591-e019138d4da7 an unexpired artifact of the same name from this repository's main means the state is already built", async () => {
+    expect(await p2Seen([p2Artifact({})])).toBe(true);
+    expect(calls.at(-1)).toBe(`/repos/kitelev/exocortex/actions/artifacts?name=${encodeURIComponent(P2_NAME)}&per_page=100`);
   });
 
-  it("P3 @req:19b8d64c-74f1-4004-8591-e019138d4da7 the shipped poll prints build=false for a state already built on main, and build=true for a new one or under --force", async () => {
-    const { base } = remotes("p3");
-    const heads = await remoteHeads(DECLARED_REQS_ASSETSPACES, base);
-    const name = artifactName(heads);
-    const env = { ...process.env, GITHUB_API_URL: api, GITHUB_REPOSITORY: "kitelev/exocortex", REQ_AUDIT_REQS_REMOTE_BASE: base };
-    const poll = (...args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> =>
-      run([TSX, ENTRY, "poll", ...args], { env, timeoutMs: 120_000 });
+  const unseen: [string, string, () => unknown][] = [
+    ["P2b", "an expired artifact", () => p2Artifact({ expired: true })],
+    ["P2c", "an artifact of another branch", () => p2Artifact({ workflow_run: { ...P2_RUN, head_branch: "feat/x" } })],
+    ["P2d", "an artifact of a fork's main", () => p2Artifact({ workflow_run: { ...P2_RUN, head_repository_id: 7 } })],
+    ["P2e", "a run that names no repository", () => p2Artifact({ workflow_run: { head_branch: "main" } })],
+    ["P2f", "an artifact of another name", () => p2Artifact({ name: `${P2_NAME}x` })],
+  ];
+  for (const [axis, label, listed] of unseen) {
+    it(`${axis} @req:19b8d64c-74f1-4004-8591-e019138d4da7 ${label} does not stand for a built state`, async () => {
+      expect(await p2Seen([listed()])).toBe(false);
+    });
+  }
 
+  it("P2g @req:19b8d64c-74f1-4004-8591-e019138d4da7 an API that does not answer is a failure, not «nothing built»", async () => {
+    await expect(p2Seen([p2Artifact({})], 500)).rejects.toThrow(/HTTP 500/);
+  });
+
+  let p3State: { base: string; name: string } | null = null;
+  async function p3Poll(...args: string[]): Promise<{ code: number | null; stdout: string; stderr: string; name: string }> {
+    if (p3State === null) {
+      const { base } = remotes("p3");
+      p3State = { base, name: artifactName(await remoteHeads(DECLARED_REQS_ASSETSPACES, base)) };
+    }
+    const env = { ...process.env, GITHUB_API_URL: api, GITHUB_REPOSITORY: "kitelev/exocortex", REQ_AUDIT_REQS_REMOTE_BASE: p3State.base };
+    const res = await run([TSX, ENTRY, "poll", ...args], { env, timeoutMs: 120_000 });
+    return { ...res, code: res.code, name: p3State.name };
+  }
+  const builtOnMain = (name: string): unknown[] => [
+    { name, expired: false, workflow_run: { head_branch: "main", repository_id: 1, head_repository_id: 1 } },
+  ];
+  const pollOutput = (name: string, build: boolean): string =>
+    `name=${name}\nrepos=${DECLARED_REQS_ASSETSPACES.join(",")}\nbuild=${build}\n`;
+
+  it("P3 @req:19b8d64c-74f1-4004-8591-e019138d4da7 the shipped poll prints build=false for a state already built on main", async () => {
+    const first = await p3Poll("--force");
     status = 200;
-    artifacts = [{ name, expired: false, workflow_run: { head_branch: "main", repository_id: 1, head_repository_id: 1 } }];
-    const seen = await poll();
+    artifacts = builtOnMain(first.name);
+    const seen = await p3Poll();
     expect(seen.code).toBe(0);
-    expect(seen.stdout).toBe(`name=${name}\nrepos=${DECLARED_REQS_ASSETSPACES.join(",")}\nbuild=false\n`);
+    expect(seen.stdout).toBe(pollOutput(first.name, false));
+  });
 
+  it("P3b @req:19b8d64c-74f1-4004-8591-e019138d4da7 under --force the shipped poll builds a state already built, without asking the API", async () => {
+    const first = await p3Poll("--force");
+    status = 200;
+    artifacts = builtOnMain(first.name);
     const before = calls.length;
-    const forced = await poll("--force");
-    expect(forced.stdout).toBe(`name=${name}\nrepos=${DECLARED_REQS_ASSETSPACES.join(",")}\nbuild=true\n`);
+    const forced = await p3Poll("--force");
+    expect(forced.stdout).toBe(pollOutput(first.name, true));
     expect(calls.length).toBe(before);
+  });
 
-    const typo = await poll("--forse");
+  it("P3c @req:19b8d64c-74f1-4004-8591-e019138d4da7 the shipped poll refuses an unknown option rather than ignoring it", async () => {
+    const typo = await p3Poll("--forse");
     expect(typo.code).toBe(2);
     expect(typo.stdout).toBe("");
     expect(typo.stderr).toContain("Unknown option: --forse");
+  });
 
-    artifacts = [];
-    const fresh = await poll();
-    expect(fresh.stdout.split("\n")[2]).toBe("build=true");
-
-    status = 500;
-    const down = await poll();
-    expect(down.code).toBe(2);
-    expect(down.stdout).toBe("");
+  it("P3d @req:19b8d64c-74f1-4004-8591-e019138d4da7 the shipped poll prints build=true for a state with no artifact on main", async () => {
     status = 200;
-  }, 120_000);
+    artifacts = [];
+    const fresh = await p3Poll();
+    expect(fresh.code).toBe(0);
+    expect(fresh.stdout).toBe(pollOutput(fresh.name, true));
+  });
+
+  it("P3e @req:19b8d64c-74f1-4004-8591-e019138d4da7 when the API does not answer the shipped poll fails and prints no decision", async () => {
+    status = 500;
+    try {
+      const down = await p3Poll();
+      expect(down.code).toBe(2);
+      expect(down.stdout).toBe("");
+    } finally {
+      status = 200;
+    }
+  });
 
   it("P4 @req:19b8d64c-74f1-4004-8591-e019138d4da7 a new state is cloned and built by the same step, and the artifact name equals the key the poll computed", async () => {
     const { base } = remotes("p4");
@@ -584,7 +646,12 @@ describe("the poll — a requirements edit yields a new artifact without a code 
     expect(wf).toMatch(/uses: actions\/checkout@v\d+\n\s+with:\n(?:\s+#[^\n]*\n)*\s+persist-credentials: false\n/);
   });
 
-  it("P7 @req:19b8d64c-74f1-4004-8591-e019138d4da7 ls-remote and clone carry no credential the surrounding git configuration holds — no persisted header, no credential helper", async () => {
+  /**
+   * Git against a stand that answers 401, under ONE config entry from the
+   * environment scope (which every git in this process tree inherits): first a
+   * plain git — the canary, it must leak — then our ls-remote and clone.
+   */
+  async function gitThroughStand(key: string, value: string): Promise<{ canary: Record<string, unknown>[]; ours: { url: string; headers: Record<string, unknown> }[] }> {
     const requests: { url: string; headers: Record<string, unknown> }[] = [];
     const stand = createServer((req, res) => {
       requests.push({ url: req.url ?? "", headers: { ...req.headers } });
@@ -595,34 +662,30 @@ describe("the poll — a requirements edit yields a new artifact without a code 
     const address = stand.address();
     if (address === null || typeof address === "string") throw new Error("no port");
     const base = `http://127.0.0.1:${address.port}/`;
-    // What actions/checkout persists (an AUTHORIZATION extra header) and what a
-    // credential helper hands out — from the environment config scope, which any
-    // git command in this process tree inherits.
-    Object.assign(process.env, {
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_CONFIG_COUNT: "2",
-      GIT_CONFIG_KEY_0: "http.extraHeader",
-      GIT_CONFIG_VALUE_0: "X-Probe: persisted-token",
-      GIT_CONFIG_KEY_1: "credential.helper",
-      GIT_CONFIG_VALUE_1: "!f() { echo username=probe; echo password=helper-secret; }; f",
-    });
+    Object.assign(process.env, { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: key, GIT_CONFIG_VALUE_0: value });
     try {
-      // canary: plain git under the same configuration DOES send both
       await run(["git", "ls-remote", `${base}canary.git`, "HEAD"], { cwd: tmpdir(), timeoutMs: 60_000 });
-      const canary = requests.splice(0);
-      expect(canary.some((r) => r.headers["x-probe"] === "persisted-token")).toBe(true);
-      expect(canary.some((r) => typeof r.headers.authorization === "string")).toBe(true);
-
+      const canary = requests.splice(0).map((r) => r.headers);
       await expect(remoteHeads([EXO], base)).rejects.toThrow(/gave no sha/);
       await expect(cloneCorpus(join(tmp("p7"), "reqs"), [EXO], base)).rejects.toThrow(/git clone/);
+      return { canary, ours: requests };
     } finally {
       await new Promise<void>((done) => stand.close(() => done()));
     }
-    expect(requests.map((r) => r.url.split("?")[0])).toEqual([`/${EXO}.git/info/refs`, `/${EXO}.git/info/refs`]);
-    for (const r of requests) {
-      expect(r.headers["x-probe"]).toBeUndefined();
-      expect(r.headers.authorization).toBeUndefined();
-    }
+  }
+
+  it("P7 @req:19b8d64c-74f1-4004-8591-e019138d4da7 ls-remote and clone send no extra header the git configuration persists (actions/checkout's AUTHORIZATION)", async () => {
+    const { canary, ours } = await gitThroughStand("http.extraHeader", "X-Probe: persisted-token");
+    expect(canary.some((h) => h["x-probe"] === "persisted-token")).toBe(true);
+    expect(ours.map((r) => r.url.split("?")[0])).toEqual([`/${EXO}.git/info/refs`, `/${EXO}.git/info/refs`]);
+    for (const r of ours) expect(r.headers["x-probe"]).toBeUndefined();
+  });
+
+  it("P7b @req:19b8d64c-74f1-4004-8591-e019138d4da7 ls-remote and clone ask no credential helper — a 401 stays a failure", async () => {
+    const { canary, ours } = await gitThroughStand("credential.helper", "!f() { echo username=probe; echo password=helper-secret; }; f");
+    expect(canary.some((h) => typeof h.authorization === "string")).toBe(true);
+    expect(ours.map((r) => r.url.split("?")[0])).toEqual([`/${EXO}.git/info/refs`, `/${EXO}.git/info/refs`]);
+    for (const r of ours) expect(r.headers.authorization).toBeUndefined();
   });
 
   it("P6 @req:19b8d64c-74f1-4004-8591-e019138d4da7 the poll's clones are anonymous: no credential prompt, a private or missing repository fails loudly", async () => {
