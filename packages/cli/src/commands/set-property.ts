@@ -6,16 +6,26 @@ import {
   serializeYamlScalar,
   STRING_SCALAR_PROPERTIES,
   emptyPropertyValueForm,
+  decodeYamlSequenceItem,
+  listItemIdentity,
+  blockScalarAsSequenceItem,
+  parseYamlFrontmatterTolerant,
+  isUnquotedWikilink,
+  quoteYamlString,
+  matchFrontmatterBlock,
 } from "@kitelev/exocortex-core";
 import { NodeFsAdapter } from "../adapters/NodeFsAdapter.js";
 import { WikilinkValidator } from "../services/WikilinkValidator.js";
 import { PropertyNameValidator } from "../services/PropertyNameValidator.js";
 import { ErrorHandler } from "../utils/ErrorHandler.js";
+import { ExitCodes } from "../utils/ExitCodes.js";
 import { guardStdioAgainstClosedReader } from "../utils/stdioClosedReader.js";
 import {
+  CLIError,
   VaultNotFoundError,
   InvalidArgumentsError,
 } from "../utils/errors/index.js";
+import { ErrorCode } from "../responses/index.js";
 import { resolveCoLocationFolder } from "../executors/folderRepairHelpers.js";
 import { assertIsDefinedByIsOntology } from "./isDefinedByRangeGuard.js";
 import {
@@ -104,11 +114,256 @@ function assertNonEmptyValue(property: string, value: unknown): void {
   );
 }
 
+/**
+ * The refusals of req 0aaee5d2-d0ab-4bb3-8cae-4a8189187352 carry an EXPLICIT
+ * exit code (1, GENERAL_ERROR — the code of the EMPTY-value refusal).
+ *
+ * ⛔ Not a plain `Error`: `ErrorHandler` would then pick the exit code by
+ * SUBSTRING of the message (`classifyMessage`), and the message embeds the
+ * PROPERTY NAME — a property whose name holds "transition", "modified" or
+ * "Invalid" would exit 6 / 7 / 2 for the very same refusal (gate-2 review).
+ */
+class SetPropertyListRefusal extends CLIError {
+  readonly exitCode = ExitCodes.GENERAL_ERROR;
+  readonly errorCode = ErrorCode.INTERNAL_UNKNOWN;
+  readonly guidance = "";
+}
+
+/**
+ * A SCALAR written over a NON-EMPTY list on disk is refused before any write
+ * (req 0aaee5d2-d0ab-4bb3-8cae-4a8189187352, RFC c9ba1882 step 1).
+ *
+ * The write itself is a whole-value replacement, so `--value <one link>` on a
+ * list of two links used to answer rc=0 / `"changed":true` and leave ONE link
+ * on disk — values lost behind a success code (RFC c9ba1882 §С1, CLI 17.22.33).
+ *
+ * ⛤ The ground is the FORM ON DISK (`parseObject` returns an array), not the
+ * TBox cardinality: the three properties of the RFC's signals
+ * (`exo__Asset_relates`, `aliases`, `exocmd__Grounding_propertyDefault`) do
+ * not declare `Multiple` (RFC §С6), so a cardinality rule would not see them.
+ *
+ * ⛔ An EMPTY list (`key: []`, a bare `key:`) is not refused: it holds no value
+ * to lose, and a scalar over it is the same write it was before.
+ *
+ * The message carries the property, the count on disk and BOTH ways out — the
+ * requirement locks that COMPOSITION (not the phrasing).
+ */
+function assertNotScalarOverList(
+  property: string,
+  value: unknown,
+  onDisk: unknown,
+): void {
+  if (Array.isArray(value)) return;
+  if (!Array.isArray(onDisk) || onDisk.length === 0) return;
+  const n = onDisk.length;
+  throw new SetPropertyListRefusal(
+    `Refusing to replace a list with a scalar: "${property}" has ${n} value${n === 1 ? "" : "s"} on disk. ` +
+      `Use --append to add one value, or --input with a JSON array to replace the whole list.`,
+  );
+}
+
+/**
+ * Fail-closed cross-check of the on-disk FORM (req 0aaee5d2, gate-2 review
+ * HIGH): `parseObject` is a line-based reader and does not see every valid YAML
+ * list as one — items indented three or four spaces, a comment on the key line,
+ * a flow list with a trailing comment, a blank line between the key and its
+ * items, an anchor, a nested mapping. For those it reports a scalar, an empty
+ * list or a different count, and both the scalar refusal and `--append` would
+ * then act on a value that is not what is on disk (`--append` rewrote the whole
+ * list from what it believed, erasing the rest).
+ *
+ * So, before any scalar write or `--append`, the value is read once more by the
+ * REAL YAML parser (`parseYamlFrontmatterTolerant`, the reader the graph uses):
+ * when YAML sees a list or a mapping under the key and `parseObject` does not
+ * see the same list (an array of the same length), the command refuses. An
+ * `--input` array is the way out on purpose — it replaces the value whole and
+ * does not depend on reading the old one. A `Date` is a scalar (YAML 1.1 types
+ * an ISO timestamp), not a mapping. An unparseable block gives no YAML reading
+ * and is left to the paths it took before.
+ *
+ * Measured on live data 2026-12-03: none found — the refusal guards the
+ * layout, it does not hit today's values.
+ *
+ * ⛔ One exception, an UNQUOTED wikilink scalar (`key: [[uid]]`): YAML reads it
+ * as a nested flow list, the line reader as the string it was meant to be.
+ * Before this check a scalar write over it went through and repaired the form
+ * (the value is written quoted), and requirement §6 keeps "a scalar over a
+ * scalar as before" — so that one shape is not cross-checked (gate-2 round 3).
+ */
+function assertYamlAgreesWithReader(
+  property: string,
+  original: string,
+  yamlKey: string,
+  onDisk: unknown,
+): void {
+  if (typeof onDisk === "string" && isUnquotedWikilink(onDisk)) return;
+  const block = matchFrontmatterBlock(original);
+  if (!block) return;
+  const yamlValue = parseYamlFrontmatterTolerant(block.body)?.[yamlKey];
+  const isList = Array.isArray(yamlValue);
+  const isMapping =
+    !isList &&
+    typeof yamlValue === "object" &&
+    yamlValue !== null &&
+    !(yamlValue instanceof Date);
+  if (!isList && !isMapping) return;
+  if (
+    isList &&
+    Array.isArray(onDisk) &&
+    onDisk.length === (yamlValue as unknown[]).length
+  ) {
+    return;
+  }
+  if (!isList) {
+    throw new SetPropertyListRefusal(
+      `Refusing to write "${property}": on disk it is a mapping, which this command does not edit. ` +
+        `Remove it first with: exocortex remove-property <path> --property ${property} --vault <v>`,
+    );
+  }
+  throw new SetPropertyListRefusal(
+    `Refusing to write "${property}": on disk it is a list of ${(yamlValue as unknown[]).length} in a layout this command does not edit item by item ` +
+      `(indentation, a comment, a blank line or an anchor). ` +
+      `Use --input with a JSON array to replace the whole value.`,
+  );
+}
+
+/**
+ * `--append` refuses when the key stands MORE THAN ONCE at the top of the
+ * frontmatter block (gate-2 round 3, MEDIUM): the line insertion cannot pick
+ * an occurrence, and the whole-list fallback (`updateProperty`) writes into
+ * the FIRST one while the graph (tolerant YAML parse, last wins) reads the
+ * LAST — `K: [a]` … `K: [b, c]` + `--append NEW` lost `a` and changed nothing
+ * the graph sees, at exit 0. A plain scalar write over a duplicated key keeps
+ * its previous behaviour (outside this requirement).
+ */
+function assertKeyNotDuplicated(
+  property: string,
+  original: string,
+  yamlKey: string,
+): void {
+  const block = matchFrontmatterBlock(original);
+  if (!block) return;
+  const count = block.body
+    .split(/\r\n|\r|\n/)
+    .filter((line) => line.startsWith(`${yamlKey}:`)).length;
+  if (count <= 1) return;
+  throw new SetPropertyListRefusal(
+    `Refusing to append to "${property}": the key "${yamlKey}" appears ${count} times in the frontmatter, so it is not clear which one to extend. ` +
+      `Remove the duplicate key first.`,
+  );
+}
+
+/**
+ * `--append` (req 0aaee5d2) — the item list after appending ONE value, with the
+ * semantics of the `property_append` grounding step:
+ * - property absent, or an empty list on disk → a list of one;
+ * - a scalar on disk → it becomes the first item (a block scalar re-indented
+ *   to stand as a list item, issue #4379), the new value the second;
+ * - the value already in the list (by the core list-item identity: a link with
+ *   an alias is the same item as the bare link) → `null`, i.e. a no-op.
+ *
+ * Existing items are returned RAW, exactly as they sit on disk. The new item
+ * is `serialized` — the form an array element of a plain `set-property` gets
+ * (per-property quoting rule and declared range). Whether the result is
+ * written whole or as ONE inserted line is decided by the caller
+ * ({@link insertBlockListItem}).
+ */
+function appendedList(onDisk: unknown, serialized: unknown): unknown[] | null {
+  const existing: string[] = Array.isArray(onDisk)
+    ? (onDisk as string[])
+    : onDisk !== undefined
+      ? [
+          // An unquoted `[[uid]]` scalar would stand as `- [[uid]]`, a nested
+          // flow list in YAML: it becomes a quoted item instead (gate-2 round 3).
+          isUnquotedWikilink(String(onDisk))
+            ? quoteYamlString(String(onDisk))
+            : blockScalarAsSequenceItem(String(onDisk)),
+        ]
+      : [];
+  const identityOf = (raw: string): string =>
+    listItemIdentity(decodeYamlSequenceItem(raw));
+  const added = identityOf(String(serialized));
+  if (existing.some((item) => identityOf(item) === added)) return null;
+  return [...existing, serialized];
+}
+
+/**
+ * `--append` onto a non-empty BLOCK list: insert ONE line `<indent>- <item>`
+ * after the last line the list owns, and leave every other byte of the file
+ * as it is (req 0aaee5d2, gate-2 review MEDIUM). A whole-list rewrite through
+ * `updateProperty` re-serialises the items and drops comment lines and blank
+ * lines inside the list — live data carries comment lines inside `aliases`
+ * lists.
+ *
+ * Ownership mirrors `parseObject`: after the `key:` line, an item line
+ * (`^ {0,2}- `), an indented line (continuation of a multi-line item or a
+ * comment) and a blank line followed by one of those belong to the list. The
+ * new item takes the dash indentation of the last item line and the line
+ * ending of the block. Returns `null` when the shape is not that (no block
+ * list under a single top-level `key:` line) — the caller then writes the
+ * list whole, which is exact for an absent key, an empty list, a scalar and a
+ * flow list (none of them can carry a comment inside, the YAML cross-check
+ * having refused the layouts that could).
+ */
+function insertBlockListItem(
+  original: string,
+  yamlKey: string,
+  item: string,
+): string | null {
+  const block = matchFrontmatterBlock(original);
+  if (!block || block.body === "") return null;
+  // The body starts right after the opening fence (`---` + its line ending).
+  const bodyOffset = original.indexOf(block.body, block.blockStart);
+  if (bodyOffset < 0 || bodyOffset > block.blockStart + 5) return null;
+
+  const lines: { text: string; eol: string; end: number }[] = [];
+  const re = /([^\r\n]*)(\r\n|\r|\n|$)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(block.body)) !== null) {
+    lines.push({ text: m[1], eol: m[2], end: re.lastIndex });
+    if (m[2] === "") break;
+  }
+
+  const keyLine = (t: string): boolean => t.startsWith(`${yamlKey}:`);
+  const keyIdx = lines.findIndex((l) => keyLine(l.text));
+  if (keyIdx < 0 || lines.filter((l) => keyLine(l.text)).length !== 1) {
+    return null;
+  }
+  if (lines[keyIdx].text.slice(yamlKey.length + 1).trim() !== "") return null;
+
+  let lastOwned = -1;
+  let dashIndent: string | null = null;
+  for (let j = keyIdx + 1; j < lines.length; j++) {
+    const t = lines[j].text;
+    const dash = /^( {0,2})- /.exec(t);
+    if (dash) {
+      lastOwned = j;
+      dashIndent = dash[1];
+      continue;
+    }
+    if (t.trim() === "") continue;
+    if (/^[ \t]/.test(t)) {
+      lastOwned = j;
+      continue;
+    }
+    break;
+  }
+  if (dashIndent === null || lastOwned < 0) return null;
+
+  const newLine = `${dashIndent}- ${item}`;
+  const after = lines[lastOwned];
+  const firstEol = lines.find((l) => l.eol !== "")?.eol ?? "\n";
+  const insertion = after.eol !== "" ? `${newLine}${after.eol}` : `${firstEol}${newLine}`;
+  const at = bodyOffset + after.end;
+  return original.slice(0, at) + insertion + original.slice(at);
+}
+
 interface SetPropertyOptions {
   vault: string;
   input?: string;
   property?: string;
   value?: string;
+  append?: boolean;
   skipWikilinkValidation?: boolean;
   timezone?: string;
   frozenClock?: string;
@@ -124,7 +379,9 @@ interface SetPropertyOptions {
 function resolvePropertyAndValue(options: SetPropertyOptions): {
   property: string;
   value: unknown;
+  append: boolean;
 } {
+  const flagAppend = options.append === true;
   const hasInput = options.input !== undefined;
   const hasProperty = options.property !== undefined;
 
@@ -160,7 +417,18 @@ function resolvePropertyAndValue(options: SetPropertyOptions): {
     if (!("value" in obj)) {
       throw new Error(`--input.value is required`);
     }
-    return { property: property.trim(), value: obj.value };
+    if ("append" in obj && typeof obj.append !== "boolean") {
+      throw new SetPropertyListRefusal(
+        `--input.append must be a boolean (true / false)`,
+      );
+    }
+    return {
+      property: property.trim(),
+      value: obj.value,
+      // The --append FLAG wins over `"append": false` in the JSON (req 0aaee5d2):
+      // a caller that typed the flag asked for an append.
+      append: flagAppend || obj.append === true,
+    };
   }
 
   if (hasProperty) {
@@ -172,6 +440,7 @@ function resolvePropertyAndValue(options: SetPropertyOptions): {
     return {
       property: (options.property as string).trim(),
       value: options.value,
+      append: flagAppend,
     };
   }
 
@@ -271,6 +540,10 @@ export function setPropertyCommand(): Command {
       "Property value as a string (pair with --property; use --input for typed/array values)",
     )
     .option(
+      "--append",
+      'Append ONE value to the list instead of replacing the whole value (also `"append": true` in --input). A value already in the list is a no-op. Without it, a scalar over a non-empty list on disk is refused.',
+    )
+    .option(
       "--skip-wikilink-validation",
       "Skip [[...]] wikilink existence validation",
     )
@@ -337,8 +610,11 @@ export function setPropertyCommand(): Command {
           );
         }
 
-        const { property: rawProperty, value } =
-          resolvePropertyAndValue(options);
+        const {
+          property: rawProperty,
+          value,
+          append,
+        } = resolvePropertyAndValue(options);
         // Normalise a full-IRI-shaped property to prefixed form so the guard
         // denylists (prefixed keys) still match (mirrors executePropertySet).
         const property = FrontmatterService.normalizeIRI(rawProperty);
@@ -396,6 +672,32 @@ export function setPropertyCommand(): Command {
         // by construction, since both branches of `resolvePropertyAndValue` land here.
         assertNonEmptyValue(rawProperty, value);
 
+        // req 0aaee5d2 — the LIST-vs-SCALAR checks. Placed with the other VALUE
+        // checks, after every NAME guard (a guarded / immutable / unknown name
+        // keeps its own message, `--append` included), and before any write, so
+        // both doors (`--input` and `--property/--value`) and `--dry-run` refuse
+        // alike. The on-disk form is read under the CANONICAL key (#3944), the
+        // key the write below goes to.
+        const fm = new FrontmatterService();
+        const yamlKey = canonicalYamlKey(property);
+        const onDisk = (fm.parseObject(original) ?? {})[yamlKey];
+        if (append) {
+          if (Array.isArray(value)) {
+            throw new SetPropertyListRefusal(
+              `--append adds ONE value; got an array for "${property}". To replace the whole list use --input with a JSON array (without --append).`,
+            );
+          }
+        }
+        if (append) {
+          assertKeyNotDuplicated(property, original, yamlKey);
+        }
+        if (append || !Array.isArray(value)) {
+          assertYamlAgreesWithReader(property, original, yamlKey, onDisk);
+        }
+        if (!append) {
+          assertNotScalarOverList(property, value, onDisk);
+        }
+
         // Wikilink existence validation — the CLI/Bash write path bypasses the
         // PreToolUse validate-wikilinks hook, so validate here like `create`.
         if (!options.skipWikilinkValidation) {
@@ -423,22 +725,39 @@ export function setPropertyCommand(): Command {
 
         // Apply the property, then bump exo__Asset_updatedAt — ONLY when the
         // property write actually changed the file (ticket 6ffac10e).
-        const fm = new FrontmatterService();
-
-        // Write under the CANONICAL YAML key (issue #3944): `exo__Asset_aliases`
-        // maps to the bare `aliases:` key so we update it in place rather than
-        // adding a duplicate literal `exo__Asset_aliases:` alongside it.
-        const yamlKey = canonicalYamlKey(property);
+        //
+        // Writes go under the CANONICAL YAML key (issue #3944, `yamlKey` above):
+        // `exo__Asset_aliases` maps to the bare `aliases:` key so we update it in
+        // place rather than adding a duplicate literal `exo__Asset_aliases:`.
+        //
         // Ticket 2227d660: the declared range is keyed by the property NAME
         // (`prefix__Name` label of the mounted def) — the canonical `aliases`
         // key has no TBox def and keeps its `STRING_SCALAR_PROPERTIES` rule.
         const declaredRange =
           await propertyNameValidator.declaredRange(property);
-        const afterSet = fm.updateProperty(
-          original,
-          yamlKey,
-          serializeForWrite(value, yamlKey, declaredRange),
-        );
+        const serialized = serializeForWrite(value, yamlKey, declaredRange);
+        let afterSet: string;
+        if (append) {
+          // A value already in the list is a no-op: the file is left as it is
+          // (not even re-serialised — a flow list `[a, b]` would otherwise be
+          // rewritten in block form by a write that changes nothing).
+          const merged = appendedList(onDisk, serialized);
+          if (merged === null) {
+            afterSet = original;
+          } else {
+            // A non-empty block list gets ONE inserted line, every other byte
+            // (comments and blank lines inside the list included) stays as it
+            // is. Everything else — absent key, empty list, scalar, flow list —
+            // is written whole from `merged`.
+            const inserted =
+              Array.isArray(onDisk) && onDisk.length > 0
+                ? insertBlockListItem(original, yamlKey, String(serialized))
+                : null;
+            afterSet = inserted ?? fm.updateProperty(original, yamlKey, merged);
+          }
+        } else {
+          afterSet = fm.updateProperty(original, yamlKey, serialized);
+        }
         // A no-op (the property already holds this value, serialised the same
         // way) is NOT a modification: the file stays byte-identical, nothing is
         // written and exo__Asset_updatedAt is left untouched — the same
@@ -503,6 +822,7 @@ export function setPropertyCommand(): Command {
           path: vaultRelative,
           property,
           value,
+          ...(append ? { append: true } : {}),
           changed,
           ...(updatedAt ? { updatedAt } : {}),
           ...(coLocationWarning ? { coLocationWarning: true } : {}),

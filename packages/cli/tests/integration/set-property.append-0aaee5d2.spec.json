@@ -1,0 +1,197 @@
+{
+  "_doc": "Revert-verify mutants for req 0aaee5d2-d0ab-4bb3-8cae-4a8189187352 (RFC c9ba1882 step 1): set-property refuses a scalar over a non-empty list on disk; --append adds one value. The harness drives the REAL setPropertyCommand() with command-line arguments against a temp vault and judges the bytes on disk. Expectations written BEFORE the run; red sets are pairwise distinct (integration-test-revert-verify §A110/§A147). cli-jest maps @kitelev/exocortex-core onto core/src, so no core rebuild is needed between mutants.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([RAY]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/set-property.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true NODE_OPTIONS=--experimental-vm-modules node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/set-property.append-0aaee5d2.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "M1_refusal_removed": {
+      "from": "  if (!Array.isArray(onDisk) || onDisk.length === 0) return;",
+      "to": "  if (property !== \"\\u0000\") return;",
+      "expect": ["R1", "R10", "R11", "R2", "R3", "R4", "R5"],
+      "_note": "The refusal is gone: every scalar over a list is written again — the measured defect of 17.22.33 (RFC §С1). Type-preserving (a constant-true condition, not a bare return). R10/R11 (gate-2 round) are refusals of lists too."
+    },
+    "M2_refusal_only_for_lists_longer_than_one": {
+      "from": "  if (!Array.isArray(onDisk) || onDisk.length === 0) return;",
+      "to": "  if (!Array.isArray(onDisk) || onDisk.length <= 1) return;",
+      "expect": ["R3"],
+      "_note": "A one-item list is treated as a scalar; R1/R2/R4/R5 (two items) still refuse."
+    },
+    "M11_empty_list_counted_as_list": {
+      "from": "  if (!Array.isArray(onDisk) || onDisk.length === 0) return;",
+      "to": "  if (!Array.isArray(onDisk) || onDisk.length < 0) return;",
+      "expect": ["R8", "R9"],
+      "_note": "The empty-list decision: `key: []` (R8) and a bare `key:` (R9, read as an empty list) hold no value, so a scalar over them must be written. Shares the anchor with M1/M2/M22 — the driver applies each mutant to the pristine source (§A94)."
+    },
+    "M3_flow_list_not_a_list": {
+      "from": "          assertNotScalarOverList(property, value, onDisk);",
+      "to": "          if (!new RegExp(`^${yamlKey}: \\\\[`, \"m\").test(original)) assertNotScalarOverList(property, value, onDisk);",
+      "expect": ["R11", "R4"],
+      "_note": "A flow list `[a, b]` on disk escapes the refusal; block lists still refuse. R11's `aliases: [Alpha, Beta]` is a flow list too."
+    },
+    "M4_input_scalar_bypasses_refusal": {
+      "from": "          assertNotScalarOverList(property, value, onDisk);",
+      "to": "          if (options.input === undefined) assertNotScalarOverList(property, value, onDisk);",
+      "expect": ["R2"],
+      "_note": "Only the --property/--value door refuses; --input with a scalar writes over the list."
+    },
+    "M5_dry_run_bypasses_refusal": {
+      "from": "          assertNotScalarOverList(property, value, onDisk);",
+      "to": "          if (!options.dryRun) assertNotScalarOverList(property, value, onDisk);",
+      "expect": ["R5"],
+      "_note": "--dry-run previews a write the real call would refuse — a decision surface that lies."
+    },
+    "M6_dedup_removed": {
+      "from": "  if (existing.some((item) => identityOf(item) === added)) return null;",
+      "to": "  if (existing.length < 0) return null;",
+      "expect": ["A2", "A3"],
+      "_note": "A repeated --append writes the value a second time (A2), and a bare link next to its aliased form is added (A3)."
+    },
+    "M7_prepend_instead_of_append": {
+      "from": "  return [...existing, serialized];",
+      "to": "  return [serialized, ...existing];",
+      "expect": ["A10", "A15", "A17", "A4"],
+      "_note": "The new value lands FIRST in the list written WHOLE from `merged`: the scalar half of A4, the block scalar of A10 and the flow list of A15. A non-empty BLOCK list (A1/A5/A11/A13/A14/A16) takes the one-line insertion path after the gate-2 round and does not read `merged`'s order — its position is locked by M26. Measured, not predicted (driver run 3). Run 5: A17 (--append onto an unquoted [[uid]] scalar) is a scalar-on-disk write, so it sees the order too."
+    },
+    "M8_append_with_array_allowed": {
+      "from": "          if (Array.isArray(value)) {",
+      "to": "          if (false && Array.isArray(value)) {",
+      "expect": ["A6"],
+      "_note": "The 10-space anchor is the --append branch only (the 2-space `if (Array.isArray(value))` of serializeForWrite does not contain it)."
+    },
+    "M9_append_skips_guarded_fence": {
+      "from": "        if (guardedRoute !== undefined) {",
+      "to": "        if (guardedRoute !== undefined && !options.append) {",
+      "expect": ["A7"],
+      "_note": "Under --append the state-machine guard is skipped and the status is written as a list item."
+    },
+    "M10_alias_link_not_equal_to_bare": {
+      "from": "    listItemIdentity(decodeYamlSequenceItem(raw));",
+      "to": "    decodeYamlSequenceItem(raw);",
+      "expect": ["A3"],
+      "_note": "Identity compares the decoded text: `[[uid|Alias]]` and `[[uid]]` become two items. A2 (byte-identical repeat) still dedups — the pair with M6 is distinct."
+    },
+    "M12_non_boolean_append_accepted": {
+      "from": "    if (\"append\" in obj && typeof obj.append !== \"boolean\") {",
+      "to": "    if (\"append\" in obj && typeof obj.append === \"symbol\") {",
+      "expect": ["A8"],
+      "_note": "A non-boolean \"append\" is silently read as false: the call goes down the replace path and meets the list refusal — exit 1, but not the message A8 asks for."
+    },
+    "M13_empty_list_read_as_scalar_under_append": {
+      "from": "  const existing: string[] = Array.isArray(onDisk)",
+      "to": "  const existing: string[] = Array.isArray(onDisk) && onDisk.length > 0",
+      "expect": ["A9"],
+      "_note": "An empty list on disk falls into the scalar branch and becomes an empty first item."
+    },
+    "M14_block_scalar_not_reindented": {
+      "from": "            : blockScalarAsSequenceItem(String(onDisk)),",
+      "to": "            : String(onDisk),",
+      "expect": ["A10"],
+      "_note": "The block body stays at the indentation of its own dash (issue #4379) — the item the file then carries is not the one A10 expects."
+    },
+    "M15_input_drops_the_append_flag": {
+      "from": "      append: flagAppend || obj.append === true,",
+      "to": "      append: obj.append === true,",
+      "expect": ["A11", "A13", "A6"],
+      "_note": "With --input only the JSON key counts: A11/A13's scalar meets the list refusal, A6's array replaces the list. Pair with M8 (A6 alone) and M25 (A13 alone) is distinct."
+    },
+    "M16_yaml_cross_check_removed": {
+      "from": "          assertYamlAgreesWithReader(property, original, yamlKey, onDisk);",
+      "to": "          void assertYamlAgreesWithReader;",
+      "expect": ["Y1", "Y2", "Y3", "Y4", "Y5", "Y6", "Y7"],
+      "_note": "The line reader's misreading goes unchecked: Y1–Y6 write the scalar over a list / mapping YAML sees, Y7 rewrites the four-space list from an empty reading."
+    },
+    "M17_timestamp_read_as_mapping": {
+      "from": "    !(yamlValue instanceof Date);",
+      "to": "    yamlValue !== undefined;",
+      "expect": ["R12"],
+      "_note": "An ISO timestamp (a Date under YAML 1.1) counts as a mapping and a plain scalar write over it is refused."
+    },
+    "M18_append_rewrites_list_whole": {
+      "from": "              Array.isArray(onDisk) && onDisk.length > 0",
+      "to": "              Array.isArray(onDisk) && onDisk.length < 0",
+      "expect": ["A14"],
+      "_note": "--append writes the block list whole through updateProperty: the comment lines and the blank line inside the list are lost (gate-2 MEDIUM). A1/A5/A11/A13 have no comment inside, so the whole-list write gives the same bytes there."
+    },
+    "M19_inserted_line_lf_only": {
+      "from": "  const insertion = after.eol !== \"\" ? `${newLine}${after.eol}` : `${firstEol}${newLine}`;",
+      "to": "  const insertion = after.eol !== \"\" ? `${newLine}\\n` : `${firstEol}${newLine}`;",
+      "expect": ["A16"],
+      "_note": "The inserted line ends with LF in a CRLF block — a mixed block on disk."
+    },
+    "M20_form_read_under_raw_property": {
+      "from": "        const onDisk = (fm.parseObject(original) ?? {})[yamlKey];",
+      "to": "        const onDisk = (fm.parseObject(original) ?? {})[property];",
+      "expect": ["A14", "A15", "R11"],
+      "_note": "The form is read under `exo__Asset_aliases`, where nothing is on disk; the write goes to `aliases`. R11 is then refused by the YAML cross-check with a different message (no \"2 values\"); A14 and A15 (both --append on `aliases` via exo__Asset_aliases) are refused instead of appending. A14 was missing from the first prediction (driver run 3, §A44)."
+    },
+    "M21_refusal_also_for_arrays": {
+      "from": "  if (Array.isArray(value)) return;",
+      "to": "  if (Array.isArray(value) && value.length < 0) return;",
+      "expect": ["R6"],
+      "_note": "An --input array over a list is refused as well — the deliberate replacement, the way around the refusal, is closed."
+    },
+    "M22_nonempty_scalar_counts_as_list": {
+      "from": "  if (!Array.isArray(onDisk) || onDisk.length === 0) return;",
+      "to": "  if (onDisk === undefined || (Array.isArray(onDisk) && onDisk.length === 0)) return;",
+      "expect": ["R12", "R13", "R7"],
+      "_note": "A scalar on disk is treated as a list: a scalar over a scalar (R7, and the timestamp of R12) is refused. Pair with M17 (R12 alone) is distinct. Run 5: R13 (a scalar over an unquoted [[uid]]) is a scalar over a scalar as well."
+    },
+    "M23_refusal_untyped_error": {
+      "from": "  throw new SetPropertyListRefusal(\n    `Refusing to replace a list with a scalar",
+      "to": "  throw new Error(\n    `Refusing to replace a list with a scalar",
+      "expect": ["R10"],
+      "_note": "A plain Error: the exit code is picked by substring of the message, which embeds the property name — `…transitionModified…` exits 6."
+    },
+    "M24_append_skips_empty_value_check": {
+      "from": "        assertNonEmptyValue(rawProperty, value);",
+      "to": "        if (!append) assertNonEmptyValue(rawProperty, value);",
+      "expect": ["A12"],
+      "_note": "--append \"\" appends an empty item instead of the EMPTY-value refusal."
+    },
+    "M25_json_false_overrides_flag": {
+      "from": "      append: flagAppend || obj.append === true,",
+      "to": "      append: obj.append === undefined ? flagAppend : obj.append === true,",
+      "expect": ["A13"],
+      "_note": "`\"append\": false` in the JSON beats the typed --append flag."
+    },
+    "M26_inserted_after_key_line": {
+      "from": "  const after = lines[lastOwned];",
+      "to": "  const after = lines[keyIdx];",
+      "expect": ["A1", "A11", "A13", "A14", "A16", "A5"],
+      "_note": "The one-line insertion lands right after the `key:` line, i.e. FIRST — every --append onto a non-empty block list sees the wrong order."
+    },
+    "M27_bare_link_exception_removed": {
+      "from": "  if (typeof onDisk === \"string\" && isUnquotedWikilink(onDisk)) return;",
+      "to": "  if (typeof onDisk === \"symbol\") return;",
+      "expect": ["A17", "R13"],
+      "_note": "An unquoted `[[uid]]` scalar is cross-checked like any value: YAML reads a nested list of 1, the line reader a string ⇒ both the plain write (R13, a regression against main) and --append (A17) are refused."
+    },
+    "M28_bare_link_first_item_unquoted": {
+      "from": "            ? quoteYamlString(String(onDisk))",
+      "to": "            ? String(onDisk)",
+      "expect": ["A17"],
+      "_note": "The bare link becomes `- [[uid]]` — a nested flow list inside the list."
+    },
+    "M29_duplicate_key_check_removed": {
+      "from": "          assertKeyNotDuplicated(property, original, yamlKey);",
+      "to": "          void assertKeyNotDuplicated;",
+      "expect": ["A18"],
+      "_note": "--append onto a duplicated key falls to updateProperty, which writes into the FIRST occurrence: exit 0, the first value lost, the graph (last wins) unchanged."
+    },
+    "M30_mapping_hint_is_array_advice": {
+      "from": "  if (!isList) {",
+      "to": "  if (isList && !isList) {",
+      "expect": ["Y6"],
+      "_note": "A nested mapping gets the list message (`--input with a JSON array`), which does not cure a mapping; the remove-property route is lost."
+    }
+  }
+}
