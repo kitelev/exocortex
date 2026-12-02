@@ -16,12 +16,14 @@
  *     --gate soft --output json
  */
 import { runAudit, type GateMode, type OutputFormat } from "./audit.js";
+import { runOpenSpec } from "./openspec.js";
 
 const USAGE = `requirements-audit — requirement↔test traceability checker (RFC 0003)
 
 Usage:
   requirements-audit --reqs <path> [--tests <path>] [--output text|json]
                      [--gate soft|hard] [--strict]
+  requirements-audit openspec --reqs <path> --out <dir> [--output text|json]
 
 Options:
   --reqs <path>     Directory tree containing req__Requirement assets (required)
@@ -36,9 +38,19 @@ Options:
   --strict          Also exit 1 on orphan requirements
   -h, --help        Show this help
 
-Exit code: 0 when there are no hard findings, 1 otherwise.`;
+openspec mode (RFC 5e1cd48e): compile the ACTIVE requirements into
+<dir>/openspec/specs/<section>/spec.md — one file per specification section.
+  --out <dir>       Output root; <dir>/openspec must not exist yet
+
+Exit code (audit): 0 when there are no hard findings, 1 otherwise.
+Exit code (openspec): 0 built; 1 refused — every requirement or section that
+would be lost or misplaced is named, nothing is written; 2 usage error.`;
 
 interface ParsedArgs {
+  /** `audit` (default) or `openspec` — the first argument `openspec` selects the build. */
+  mode: "audit" | "openspec";
+  /** openspec mode: output root. */
+  out?: string;
   reqs?: string;
   tests?: string;
   output?: string;
@@ -55,8 +67,13 @@ interface ParsedArgs {
  * `--output json` contract consumed by the PR-comment script.
  */
 export function parseArgs(argv: string[]): ParsedArgs {
-  const out: ParsedArgs = { strict: false, help: false };
-  for (let i = 0; i < argv.length; i++) {
+  const out: ParsedArgs = { mode: "audit", strict: false, help: false };
+  let start = 0;
+  if (argv[0] === "openspec") {
+    out.mode = "openspec";
+    start = 1;
+  }
+  for (let i = start; i < argv.length; i++) {
     const arg = argv[i];
     const takeValue = (name: string): string => {
       const value = argv[++i];
@@ -68,6 +85,9 @@ export function parseArgs(argv: string[]): ParsedArgs {
     switch (arg) {
       case "--reqs":
         out.reqs = takeValue(arg);
+        break;
+      case "--out":
+        out.out = takeValue(arg);
         break;
       case "--tests":
         out.tests = takeValue(arg);
@@ -95,6 +115,14 @@ export function parseArgs(argv: string[]): ParsedArgs {
         throw new Error(`Unknown option: ${arg}`);
     }
   }
+  if (out.mode === "openspec") {
+    for (const flag of ["tests", "gate", "expect"] as const) {
+      if (out[flag] !== undefined) throw new Error(`--${flag} does not apply to the openspec mode`);
+    }
+    if (out.strict) throw new Error("--strict does not apply to the openspec mode");
+  } else if (out.out !== undefined) {
+    throw new Error("--out applies only to the openspec mode (requirements-audit openspec …)");
+  }
   return out;
 }
 
@@ -120,6 +148,25 @@ export async function main(): Promise<void> {
   if (!parsed.reqs) {
     console.error(`❌ Missing required option: --reqs\n\n${USAGE}`);
     process.exitCode = 2;
+    return;
+  }
+
+  if (parsed.mode === "openspec") {
+    if (!parsed.out) {
+      console.error(`❌ Missing required option: --out\n\n${USAGE}`);
+      process.exitCode = 2;
+      return;
+    }
+    try {
+      process.exitCode = await runOpenSpec({
+        reqs: parsed.reqs,
+        out: parsed.out,
+        output: parsed.output === "json" ? "json" : "text",
+      });
+    } catch (error) {
+      console.error(`❌ ${(error as Error).message}`);
+      process.exitCode = 2;
+    }
     return;
   }
 

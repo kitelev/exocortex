@@ -15,6 +15,19 @@ import * as yaml from "js-yaml";
 export interface MarkdownAsset {
   path: string;
   metadata: Record<string, unknown>;
+  /**
+   * The document text after the frontmatter fence — present ONLY when the scan
+   * was asked for it (`{ withBody: true }`, the OpenSpec build reads scenario
+   * blocks from it). The audit never asks, so its assets keep the historical
+   * two-field shape.
+   */
+  body?: string;
+}
+
+/** Options of {@link scanMarkdownAssets}. */
+export interface ScanOptions {
+  /** Keep each asset's body (text after the frontmatter fence). Default false. */
+  withBody?: boolean;
 }
 
 /**
@@ -130,6 +143,7 @@ export function extractFrontmatter(
  */
 export async function scanMarkdownAssets(
   rootPath: string,
+  options: ScanOptions = {},
 ): Promise<MarkdownScan> {
   const files = await glob.glob(join(rootPath, "**/*.md"), { nodir: true });
   files.sort();
@@ -153,7 +167,11 @@ export async function scanMarkdownAssets(
     const match = FRONTMATTER_RE.exec(content);
     if (match === null) {
       // No fence — an ordinary markdown document, not a broken asset.
-      assets.push({ path: rel, metadata: {} });
+      assets.push(
+        options.withBody
+          ? { path: rel, metadata: {}, body: content }
+          : { path: rel, metadata: {} },
+      );
       continue;
     }
     const metadata = parseYamlFrontmatterTolerant(match[1], rel);
@@ -165,7 +183,11 @@ export async function scanMarkdownAssets(
       });
       continue;
     }
-    assets.push({ path: rel, metadata });
+    assets.push(
+      options.withBody
+        ? { path: rel, metadata, body: content.slice(match[0].length) }
+        : { path: rel, metadata },
+    );
   }
   return { assets, dropped };
 }

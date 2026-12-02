@@ -1,0 +1,476 @@
+import { describe, it, expect, afterEach, jest } from "@jest/globals";
+import { spawnSync } from "child_process";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { join, relative } from "path";
+import { runOpenSpec, type Refusal } from "../../src/openspec.js";
+import { parseArgs } from "../../src/bin.js";
+import { repoRoot } from "../helpers/blocking-gate.js";
+import {
+  BLOCK_CONTINUATIONS,
+  BLOCK_STEPS_ONLY,
+  BLOCK_WITH_BACKGROUND,
+  simpleBlock,
+  tempRoot,
+  writeReq,
+  writeSection,
+} from "../helpers/openspec-fixtures.js";
+
+/**
+ * The OpenSpec build of `requirements-audit` — RFC `5e1cd48e` §«Этап 1».
+ *
+ *  - req `b58b31fd-aef8-49b4-96cc-e39c4ee27995` — the build (axes O1…O11);
+ *  - req `6bee44a9-ee72-4fa1-a91c-4de425911913` — refusal instead of silent
+ *    loss (axes R1…R17).
+ *
+ * Every axis drives the REAL `runOpenSpec` over a corpus written to disk, and
+ * O11 runs the shipped `cli.ts` through tsx the way CI will.
+ */
+
+const SEC_CLI = "702bc34f-ebeb-4665-98c6-c673508afd99";
+const SEC_CORE = "5f0d1e2a-3b4c-4d5e-8f60-718293a4b5c6";
+const SEC_SYNC = "2d7b0e55-a7cc-459f-9e6b-66009594340d";
+const PURPOSE_CLI =
+  "Команды CLI: что команда принимает, что печатает и с каким кодом выходит; механизм под командой — в своих разделах.";
+const PURPOSE_CORE = "Ядро: модель графа, разбор ассетов и вычисления, на которых стоят все поверхности продукта.";
+const PURPOSE_SYNC = "Синхронизация хранилища с удалёнными репозиториями: сверка, слияние, карантин и доставка правок.";
+
+const U1 = "11111111-1111-4111-8111-111111111111";
+const U2 = "22222222-2222-4222-8222-222222222222";
+const U3 = "33333333-3333-4333-8333-333333333333";
+const U4 = "44444444-4444-4444-8444-444444444444";
+
+interface Summary {
+  written: boolean;
+  activeRequirements: number;
+  requirements: number;
+  scenarios: number;
+  sections: number;
+  specs: { path: string; requirements: number; scenarios: number }[];
+  refusals: Refusal[];
+  error: string | null;
+}
+
+const roots: string[] = [];
+afterEach(() => {
+  jest.restoreAllMocks();
+  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
+});
+
+function corpus(tag: string): { root: string; reqs: string; dir: string } {
+  const root = tempRoot(tag);
+  roots.push(root);
+  const reqs = join(root, "reqs");
+  return { root, reqs, dir: join(reqs, "exoas-exo-reqs", "exo-reqs") };
+}
+
+function standardSections(dir: string): void {
+  writeSection(dir, { uid: SEC_CLI, label: "Команды CLI", folder: "cli", purpose: PURPOSE_CLI });
+  writeSection(dir, { uid: SEC_CORE, label: "Ядро", folder: "core", purpose: PURPOSE_CORE });
+  writeSection(dir, { uid: SEC_SYNC, label: "Синхронизация", folder: "sync", purpose: PURPOSE_SYNC, parent: SEC_CORE });
+}
+
+async function build(reqs: string, out: string): Promise<{ code: number; summary: Summary }> {
+  const logs: string[] = [];
+  jest.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+    logs.push(args.map(String).join(" "));
+  });
+  jest.spyOn(console, "error").mockImplementation(() => undefined);
+  const code = await runOpenSpec({ reqs, out, output: "json" });
+  jest.restoreAllMocks();
+  return { code, summary: JSON.parse(logs.join("\n")) as Summary };
+}
+
+function listFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  const out: string[] = [];
+  const walk = (d: string): void => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else out.push(relative(dir, p));
+    }
+  };
+  walk(dir);
+  return out.sort();
+}
+
+function spec(out: string, folder: string): string {
+  return readFileSync(join(out, "openspec", "specs", ...folder.split("/"), "spec.md"), "utf-8");
+}
+
+/** A healthy one-requirement corpus — the base every refusal axis breaks in ONE way. */
+function healthy(tag: string): { root: string; reqs: string; dir: string; out: string } {
+  const c = corpus(tag);
+  standardSections(c.dir);
+  writeReq(c.dir, { uid: U1, label: "req(exo): a healthy requirement", section: SEC_CLI, shortName: "Healthy one", body: simpleBlock() });
+  return { ...c, out: join(c.root, "out") };
+}
+
+/** Expect a refusal of `kind` naming `subject`, exit 1 and nothing written. */
+async function expectRefused(reqs: string, out: string, kind: string, subject: string): Promise<Refusal[]> {
+  const { code, summary } = await build(reqs, out);
+  expect(code).toBe(1);
+  expect(summary.written).toBe(false);
+  expect(existsSync(join(out, "openspec"))).toBe(false);
+  const hits = summary.refusals.filter((r) => r.kind === kind);
+  expect(hits.map((r) => r.subject).join(" ")).toContain(subject);
+  return summary.refusals;
+}
+
+describe("OpenSpec build — req b58b31fd (the folder)", () => {
+  it("O1 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 only active requirements are built, the status read by the link target in both forms", async () => {
+    const c = corpus("o1");
+    standardSections(c.dir);
+    writeReq(c.dir, { uid: U1, label: "req(exo): alias-form active", status: "active-alias", section: SEC_CLI, shortName: "Alias form", body: simpleBlock() });
+    writeReq(c.dir, { uid: U2, label: "req(exo): bare-uid active", status: "active-bare", section: SEC_CLI, shortName: "Bare form", body: simpleBlock() });
+    writeReq(c.dir, { uid: U3, label: "req(exo): approved, not yet in force", status: "approved", section: SEC_CLI, shortName: "Approved one", body: simpleBlock() });
+    const out = join(c.root, "out");
+    const { code, summary } = await build(c.reqs, out);
+    expect(code).toBe(0);
+    const text = spec(out, "cli");
+    expect(text).toContain(`**ID**: ${U1}`);
+    expect(text).toContain(`**ID**: ${U2}`);
+    expect(text).not.toContain(U3);
+    expect(summary.activeRequirements).toBe(2);
+  });
+
+  it("O2 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 the folder is the requirement's section, nested through the parent, with the section purpose", async () => {
+    const c = corpus("o2");
+    standardSections(c.dir);
+    writeReq(c.dir, { uid: U1, label: "req(exo): a CLI behavior", section: SEC_CLI, shortName: "CLI one", body: simpleBlock() });
+    writeReq(c.dir, { uid: U2, label: "req(exo): a sync behavior", section: SEC_SYNC, shortName: "Sync one", body: simpleBlock() });
+    const out = join(c.root, "out");
+    const { code } = await build(c.reqs, out);
+    expect(code).toBe(0);
+    expect(listFiles(join(out, "openspec"))).toEqual(["specs/cli/spec.md", "specs/core/sync/spec.md"]);
+    const sync = spec(out, "core/sync");
+    expect(sync).toContain(`## Purpose\n\n${PURPOSE_SYNC}\n`);
+    expect(sync).toContain(`**ID**: ${U2}`);
+    expect(spec(out, "cli")).not.toContain(U2);
+  });
+
+  it("O3 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 the heading is the short name, then the ID line, then the label as the text", async () => {
+    const { reqs, out } = healthy("o3");
+    const { code } = await build(reqs, out);
+    expect(code).toBe(0);
+    expect(spec(out, "cli")).toContain(
+      `### Requirement: Healthy one\n**ID**: ${U1}\n\nreq(exo): a healthy requirement\n\n#### Scenario: the behavior holds\n`,
+    );
+  });
+
+  it("O4 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 scenario headers become scenarios; steps become bold keywords; wrapped lines join, comments drop", async () => {
+    const c = corpus("o4");
+    standardSections(c.dir);
+    writeReq(c.dir, { uid: U1, label: "req(exo): headed", section: SEC_CLI, shortName: "Headed", body: simpleBlock("one named scenario") });
+    writeReq(c.dir, { uid: U2, label: "req(exo): wrapped", section: SEC_CLI, shortName: "Wrapped", body: BLOCK_CONTINUATIONS });
+    const out = join(c.root, "out");
+    const { code } = await build(c.reqs, out);
+    expect(code).toBe(0);
+    const text = spec(out, "cli");
+    expect(text).toContain(
+      "#### Scenario: one named scenario\n- **GIVEN** a precondition\n- **WHEN** the action happens\n- **THEN** the outcome is observed\n",
+    );
+    expect(text).toContain(
+      "- **GIVEN** a page whose Layout carries a query-table block naming the query Q (by uid) and the index is stable\n",
+    );
+    expect(text).not.toContain("A complete index");
+    expect(text).not.toContain("# «indexing");
+  });
+
+  it("O5 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 a block without headers splits on a GIVEN after a THEN, and only there", async () => {
+    const c = corpus("o5");
+    standardSections(c.dir);
+    writeReq(c.dir, { uid: U1, label: "req(exo): two cycles", section: SEC_CLI, shortName: "Two cycles", body: BLOCK_CONTINUATIONS });
+    writeReq(c.dir, { uid: U2, label: "req(exo): when after then", section: SEC_CLI, shortName: "One scenario", body: BLOCK_STEPS_ONLY });
+    const out = join(c.root, "out");
+    const { code, summary } = await build(c.reqs, out);
+    expect(code).toBe(0);
+    const text = spec(out, "cli");
+    const [first, second] = text.split("### Requirement: ").filter((b) => b.includes("**ID**"));
+    expect(first.match(/^#### Scenario: /gm)).toHaveLength(2);
+    expect(first).toContain("#### Scenario: Scenario — 1\n");
+    expect(first).toContain("#### Scenario: Scenario — 2\n- **GIVEN** no complete index exists yet");
+    expect(second.match(/^#### Scenario: /gm)).toHaveLength(1);
+    expect(summary.scenarios).toBe(3);
+  });
+
+  it("O6 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 Background steps go first, and only into a scenario that has steps of its own", async () => {
+    const c = corpus("o6");
+    standardSections(c.dir);
+    writeReq(c.dir, { uid: U1, label: "req(exo): with background", section: SEC_CLI, shortName: "With background", body: BLOCK_WITH_BACKGROUND });
+    const out = join(c.root, "out");
+    const { code } = await build(c.reqs, out);
+    expect(code).toBe(0);
+    const text = spec(out, "cli");
+    expect(text).toContain(
+      "#### Scenario: an rdfs-prefixed label emits the canonical RDFS IRI\n" +
+        "- **GIVEN** the engine already holds canonical Namespace constants for rdf, rdfs, owl and xsd\n" +
+        "- **AND** RDFVocabularyMapper already emits predicates under those canonical IRIs\n" +
+        '- **GIVEN** a vault asset whose exo__Asset_label is "rdfs__subClassOf"\n',
+    );
+    expect(text.match(/canonical Namespace constants/g)).toHaveLength(3);
+  });
+
+  it("O7 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 a scenario outline expands into one scenario per Examples row, placeholders substituted", async () => {
+    const c = corpus("o7");
+    standardSections(c.dir);
+    writeReq(c.dir, { uid: U1, label: "req(exo): outline", section: SEC_CLI, shortName: "Outline", body: BLOCK_WITH_BACKGROUND });
+    const out = join(c.root, "out");
+    const { code, summary } = await build(c.reqs, out);
+    expect(code).toBe(0);
+    const text = spec(out, "cli");
+    expect(text).toContain(
+      "#### Scenario: every registered W3C prefix resolves canonically — example 1\n" +
+        "- **GIVEN** the engine already holds canonical Namespace constants for rdf, rdfs, owl and xsd\n" +
+        "- **AND** RDFVocabularyMapper already emits predicates under those canonical IRIs\n" +
+        '- **WHEN** Namespace.forPrefix is asked for "rdf"\n' +
+        '- **THEN** it returns the canonical namespace whose IRI is "http://www.w3.org/1999/02/22-rdf-syntax-ns#"\n',
+    );
+    expect(text).toContain('#### Scenario: every registered W3C prefix resolves canonically — example 2\n');
+    expect(text).toContain('- **THEN** it returns the canonical namespace whose IRI is "http://www.w3.org/ns/shacl#"\n');
+    expect(text).not.toContain("<prefix>");
+    expect(summary.scenarios).toBe(3);
+  });
+
+  it("O8 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 two builds of one state are byte-identical; requirements go by uid, files by section path", async () => {
+    const c = corpus("o8");
+    standardSections(c.dir);
+    // Written in an order different from the uid order on purpose.
+    writeReq(c.dir, { uid: U3, label: "req(exo): third", section: SEC_CLI, shortName: "Third", body: BLOCK_STEPS_ONLY });
+    writeReq(c.dir, { uid: U1, label: "req(exo): first", section: SEC_CLI, shortName: "First", body: BLOCK_WITH_BACKGROUND });
+    writeReq(c.dir, { uid: U2, label: "req(exo): second", section: SEC_SYNC, shortName: "Second", body: BLOCK_CONTINUATIONS });
+    const a = join(c.root, "a");
+    const b = join(c.root, "b");
+    expect((await build(c.reqs, a)).code).toBe(0);
+    expect((await build(c.reqs, b)).code).toBe(0);
+    const filesA = listFiles(a);
+    expect(filesA).toEqual(listFiles(b));
+    for (const f of filesA) expect(readFileSync(join(b, f))).toEqual(readFileSync(join(a, f)));
+    const cli = spec(a, "cli");
+    expect(cli.indexOf(`**ID**: ${U1}`)).toBeLessThan(cli.indexOf(`**ID**: ${U3}`));
+    expect(cli.endsWith("\n")).toBe(true);
+    expect(cli.endsWith("\n\n")).toBe(false);
+  });
+
+  it("O9 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 the build exits 0 and prints its numbers — built equals active, scenarios equal the headers written", async () => {
+    const c = corpus("o9");
+    standardSections(c.dir);
+    writeReq(c.dir, { uid: U1, label: "req(exo): a", section: SEC_CLI, shortName: "A", body: BLOCK_WITH_BACKGROUND });
+    writeReq(c.dir, { uid: U2, label: "req(exo): b", section: SEC_SYNC, shortName: "B", body: BLOCK_CONTINUATIONS });
+    writeReq(c.dir, { uid: U3, label: "req(exo): c", status: "approved", section: SEC_CLI, shortName: "C", body: simpleBlock() });
+    const out = join(c.root, "out");
+    const { code, summary } = await build(c.reqs, out);
+    expect(code).toBe(0);
+    expect(summary.written).toBe(true);
+    expect(summary.activeRequirements).toBe(2);
+    expect(summary.requirements).toBe(2);
+    const headers = listFiles(join(out, "openspec")).reduce(
+      (n, f) => n + (readFileSync(join(out, "openspec", f), "utf-8").match(/^#### Scenario: /gm) ?? []).length,
+      0,
+    );
+    expect(summary.scenarios).toBe(5);
+    expect(headers).toBe(summary.scenarios);
+    expect(summary.specs).toEqual([
+      { path: "specs/cli/spec.md", requirements: 1, scenarios: 3 },
+      { path: "specs/core/sync/spec.md", requirements: 1, scenarios: 2 },
+    ]);
+  });
+
+  it("O10 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 an existing openspec folder in --out is a usage error; nothing is written into it", async () => {
+    const { reqs, out } = healthy("o10");
+    mkdirSync(join(out, "openspec"), { recursive: true });
+    writeFileSync(join(out, "openspec", "stale.md"), "stale\n");
+    const { code, summary } = await build(reqs, out);
+    expect(code).toBe(2);
+    expect(summary.written).toBe(false);
+    expect(summary.error).toContain("already exists");
+    expect(listFiles(join(out, "openspec"))).toEqual(["stale.md"]);
+  });
+
+  it("O11 @req:b58b31fd-aef8-49b4-96cc-e39c4ee27995 the shipped cli.ts runs the build with `openspec`; --out outside that mode is refused", () => {
+    expect(parseArgs(["openspec", "--reqs", "r", "--out", "o"])).toMatchObject({ mode: "openspec", reqs: "r", out: "o" });
+    expect(parseArgs(["--reqs", "r"]).mode).toBe("audit");
+    expect(() => parseArgs(["--reqs", "r", "--out", "o"])).toThrow(/openspec mode/);
+    expect(() => parseArgs(["openspec", "--reqs", "r", "--out", "o", "--gate", "hard"])).toThrow(/does not apply/);
+    const { reqs, out } = healthy("o11");
+    const root = repoRoot();
+    const res = spawnSync(
+      join(root, "node_modules", ".bin", "tsx"),
+      [join(root, "packages", "req-audit", "src", "cli.ts"), "openspec", "--reqs", reqs, "--out", out],
+      { encoding: "utf-8" },
+    );
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain("1 active requirement(s) in the corpus, 1 compiled into 1 spec file(s), 1 scenario(s)");
+    expect(existsSync(join(out, "openspec", "specs", "cli", "spec.md"))).toBe(true);
+  });
+});
+
+describe("OpenSpec build refuses instead of losing — req 6bee44a9", () => {
+  it("R1 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 no gherkin block: exit 1, the requirement and its file named, nothing written", async () => {
+    const { reqs, out, dir } = healthy("r1");
+    writeReq(dir, { uid: U2, label: "req(exo): no block", section: SEC_CLI, shortName: "No block", body: "Just prose, no scenario block." });
+    const refusals = await expectRefused(reqs, out, "no-scenario-block", U2);
+    expect(refusals.find((r) => r.subject === U2)?.path).toBe(`exoas-exo-reqs/exo-reqs/${U2}.md`);
+  });
+
+  it("R2 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 blocks without a single scenario (Feature and Background only) are refused", async () => {
+    const { reqs, out, dir } = healthy("r2");
+    const body = ["```gherkin", "Feature: only a frame", "  Background:", "    Given a shared precondition", "```"].join("\n");
+    writeReq(dir, { uid: U2, label: "req(exo): no scenario", section: SEC_CLI, shortName: "No scenario", body });
+    await expectRefused(reqs, out, "no-scenario", U2);
+  });
+
+  it("R3 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a scenario header without steps is refused by name — OpenSpec would drop it silently", async () => {
+    const { reqs, out, dir } = healthy("r3");
+    const body = [
+      "```gherkin",
+      "Feature: f",
+      "  Scenario: a real one",
+      "    Given g",
+      "    When w",
+      "    Then t",
+      "  Scenario: the hollow one",
+      "```",
+    ].join("\n");
+    writeReq(dir, { uid: U2, label: "req(exo): hollow", section: SEC_CLI, shortName: "Hollow", body });
+    const refusals = await expectRefused(reqs, out, "empty-scenario", U2);
+    expect(refusals.find((r) => r.kind === "empty-scenario")?.message).toContain("the hollow one");
+  });
+
+  it("R4 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 an unclosed gherkin block is refused", async () => {
+    const { reqs, out, dir } = healthy("r4");
+    writeReq(dir, { uid: U2, label: "req(exo): unclosed", section: SEC_CLI, shortName: "Unclosed", body: "```gherkin\nFeature: f\n  Scenario: s\n    Given g\n    Then t\n" });
+    await expectRefused(reqs, out, "unclosed-block", U2);
+  });
+
+  it("R5 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a line that opens a code block inside the scenarios is refused", async () => {
+    const { reqs, out, dir } = healthy("r5");
+    const body = ["```gherkin", "Feature: f", "  Scenario: s", "    Given a payload", "    ```json", '    {"a": 1}', "    Then t", "```"].join("\n");
+    writeReq(dir, { uid: U2, label: "req(exo): fence inside", section: SEC_CLI, shortName: "Fence inside", body });
+    await expectRefused(reqs, out, "fence-in-block", U2);
+  });
+
+  it("R6 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 an outline with no Examples rows, or a row of another width, is refused", async () => {
+    const { reqs, out, dir } = healthy("r6");
+    const noRows = ["```gherkin", "Feature: f", "  Scenario Outline: o", '    When asked for "<x>"', "    Then <x> answers", "    Examples:", "      | x |", "```"].join("\n");
+    const ragged = ["```gherkin", "Feature: f", "  Scenario Outline: o", '    When asked for "<x>"', "    Then <y> answers", "    Examples:", "      | x | y |", "      | 1 |", "```"].join("\n");
+    writeReq(dir, { uid: U2, label: "req(exo): no rows", section: SEC_CLI, shortName: "No rows", body: noRows });
+    writeReq(dir, { uid: U3, label: "req(exo): ragged", section: SEC_CLI, shortName: "Ragged", body: ragged });
+    const refusals = await expectRefused(reqs, out, "outline-without-examples", U2);
+    expect(refusals.filter((r) => r.kind === "examples-malformed").map((r) => r.subject)).toContain(U3);
+  });
+
+  it("R7 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 no section, and a section reference that is not a section of the corpus, are refused", async () => {
+    const { reqs, out, dir } = healthy("r7");
+    writeReq(dir, { uid: U2, label: "req(exo): no section", section: null, shortName: "No section", body: simpleBlock() });
+    writeReq(dir, { uid: U3, label: "req(exo): stray section", section: U1, shortName: "Stray section", body: simpleBlock() });
+    const refusals = await expectRefused(reqs, out, "no-section", U2);
+    expect(refusals.filter((r) => r.kind === "unknown-section").map((r) => r.subject)).toEqual([U3]);
+  });
+
+  it("R8 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 no short name, and a name OpenSpec would trim, are refused", async () => {
+    const { reqs, out, dir } = healthy("r8");
+    writeReq(dir, { uid: U2, label: "req(exo): nameless", section: SEC_CLI, shortName: null, body: simpleBlock() });
+    writeReq(dir, { uid: U3, label: "req(exo): closing hashes", section: SEC_CLI, shortName: "Closed name ##", body: simpleBlock() });
+    const refusals = await expectRefused(reqs, out, "no-short-name", U2);
+    expect(refusals.filter((r) => r.kind === "no-short-name").map((r) => r.subject)).toEqual([U2, U3]);
+  });
+
+  it("R9 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 two requirements of one section with one name (case and spaces aside) are both named", async () => {
+    const { reqs, out, dir } = healthy("r9");
+    writeReq(dir, { uid: U2, label: "req(exo): twin", section: SEC_CLI, shortName: "healthy  ONE", body: simpleBlock() });
+    writeReq(dir, { uid: U3, label: "req(exo): same name, other section", section: SEC_SYNC, shortName: "Healthy one", body: simpleBlock() });
+    const refusals = await expectRefused(reqs, out, "name-collision", `${U1}, ${U2}`);
+    expect(refusals.filter((r) => r.kind === "name-collision")).toHaveLength(1);
+  });
+
+  it("R10 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a file whose frontmatter does not parse is refused by path", async () => {
+    const { reqs, out, dir } = healthy("r10");
+    writeFileSync(join(dir, `${U2}.md`), '---\nexo__Asset_uid: x\nexo__Asset_label: "unterminated\n---\n\nbody\n');
+    await expectRefused(reqs, out, "unparseable-file", `exoas-exo-reqs/exo-reqs/${U2}.md`);
+  });
+
+  it("R11 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a section with no folder, a bad folder, no purpose, an unknown parent, a cycle or a shared folder is refused by name", async () => {
+    const c = corpus("r11");
+    const out = join(c.root, "out");
+    const S = ["a1a1a1a1-0000-4000-8000-000000000001", "a1a1a1a1-0000-4000-8000-000000000002", "a1a1a1a1-0000-4000-8000-000000000003", "a1a1a1a1-0000-4000-8000-000000000004", "a1a1a1a1-0000-4000-8000-000000000005", "a1a1a1a1-0000-4000-8000-000000000006", "a1a1a1a1-0000-4000-8000-000000000007", "a1a1a1a1-0000-4000-8000-000000000008"];
+    writeSection(c.dir, { uid: S[0], label: "Без папки", folder: null, purpose: PURPOSE_CLI });
+    writeSection(c.dir, { uid: S[1], label: "Плохая папка", folder: "../escape", purpose: PURPOSE_CLI });
+    writeSection(c.dir, { uid: S[2], label: "Без назначения", folder: "nopurpose", purpose: null });
+    writeSection(c.dir, { uid: S[3], label: "Сирота", folder: "orphan", purpose: PURPOSE_CLI, parent: U4 });
+    writeSection(c.dir, { uid: S[4], label: "Цикл А", folder: "cycle-a", purpose: PURPOSE_CLI, parent: S[5] });
+    writeSection(c.dir, { uid: S[5], label: "Цикл Б", folder: "cycle-b", purpose: PURPOSE_CLI, parent: S[4] });
+    writeSection(c.dir, { uid: S[6], label: "Двойник 1", folder: "twin", purpose: PURPOSE_CLI });
+    writeSection(c.dir, { uid: S[7], label: "Двойник 2", folder: "twin", purpose: PURPOSE_CLI });
+    S.forEach((sec, k) =>
+      writeReq(c.dir, { uid: `b2b2b2b2-0000-4000-8000-00000000000${k + 1}`, label: `req(exo): r${k}`, section: sec, shortName: `Name ${k}`, body: simpleBlock() }),
+    );
+    const { code, summary } = await build(c.reqs, out);
+    expect(code).toBe(1);
+    expect(existsSync(join(out, "openspec"))).toBe(false);
+    const kinds = (k: string): string[] => summary.refusals.filter((r) => r.kind === k).map((r) => r.subject);
+    expect(kinds("section-no-folder")).toEqual([S[0]]);
+    expect(kinds("section-bad-folder")).toEqual([S[1]]);
+    expect(kinds("section-no-purpose")).toEqual([S[2]]);
+    expect(kinds("section-parent-unknown")).toEqual([S[3]]);
+    expect(kinds("section-cycle")).toHaveLength(1);
+    expect([S[4], S[5]]).toContain(kinds("section-cycle")[0]);
+    expect(kinds("section-folder-collision")).toEqual([`${S[6]}, ${S[7]}`]);
+  });
+
+  it("R12 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a label or a section purpose that OpenSpec would read as markup is refused", async () => {
+    const c = corpus("r12");
+    const out = join(c.root, "out");
+    standardSections(c.dir);
+    const SEC_FENCE = "c3c3c3c3-0000-4000-8000-000000000001";
+    writeSection(c.dir, { uid: SEC_FENCE, label: "Фенс", folder: "fence", purpose: "```json opens a block" });
+    writeReq(c.dir, { uid: U1, label: "## a heading, not a text", section: SEC_CLI, shortName: "Heading label", body: simpleBlock() });
+    writeReq(c.dir, { uid: U2, label: "**Note**: read as metadata", section: SEC_CLI, shortName: "Metadata label", body: simpleBlock() });
+    writeReq(c.dir, { uid: U3, label: "req(exo): fine label", section: SEC_FENCE, shortName: "Fine", body: simpleBlock() });
+    const refusals = await expectRefused(c.reqs, out, "markup-text", U1);
+    expect(refusals.filter((r) => r.kind === "markup-text").map((r) => r.subject)).toEqual([U1, U2, SEC_FENCE]);
+  });
+
+  it("R13 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 two active requirements with one uid are refused with both files", async () => {
+    const { reqs, out } = healthy("r13");
+    writeReq(join(reqs, "exoas-ems-reqs", "ems-reqs"), { uid: U1, label: "req(ems): same uid elsewhere", section: SEC_CLI, shortName: "Other", body: simpleBlock() });
+    const refusals = await expectRefused(reqs, out, "duplicate-uid", U1);
+    expect(refusals.find((r) => r.kind === "duplicate-uid")?.path).toBe(
+      `exoas-ems-reqs/ems-reqs/${U1}.md, exoas-exo-reqs/exo-reqs/${U1}.md`,
+    );
+  });
+
+  it("R14 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 every problem of the corpus is listed in one run, not only the first", async () => {
+    const { reqs, out, dir } = healthy("r14");
+    writeReq(dir, { uid: U2, label: "req(exo): two problems", section: null, shortName: null, body: "no block" });
+    writeReq(dir, { uid: U3, label: "req(exo): third problem", section: SEC_CLI, shortName: "Third", body: "```gherkin\nFeature: f\n  Scenario: s\n" });
+    const refusals = await expectRefused(reqs, out, "no-section", U2);
+    expect(refusals.map((r) => `${r.kind}:${r.subject}`).sort()).toEqual(
+      [`no-scenario-block:${U2}`, `no-section:${U2}`, `no-short-name:${U2}`, `unclosed-block:${U3}`].sort(),
+    );
+  });
+
+  it("R15 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a corpus with no active requirement is refused — an empty folder would pass the validator vacuously", async () => {
+    const c = corpus("r15");
+    standardSections(c.dir);
+    writeReq(c.dir, { uid: U1, label: "req(exo): approved only", status: "approved", section: SEC_CLI, shortName: "Approved", body: simpleBlock() });
+    await expectRefused(c.reqs, join(c.root, "out"), "empty-corpus", c.reqs);
+  });
+
+  it("R16 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a requirement that is not active is not judged — an approved draft without section, name or block does not stop the build", async () => {
+    const { reqs, out, dir } = healthy("r16");
+    writeReq(dir, { uid: U2, label: "req(exo): approved draft", status: "approved", section: null, shortName: null, body: "no block yet" });
+    const { code, summary } = await build(reqs, out);
+    expect(code).toBe(0);
+    expect(summary.refusals).toEqual([]);
+    expect(summary.requirements).toBe(1);
+  });
+
+  it("R17 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a broken section no active requirement uses is not judged — it reaches no file", async () => {
+    const { reqs, out, dir } = healthy("r17");
+    writeSection(dir, { uid: "d4d4d4d4-0000-4000-8000-000000000001", label: "Пустой", folder: null, purpose: null });
+    const { code, summary } = await build(reqs, out);
+    expect(code).toBe(0);
+    expect(summary.refusals).toEqual([]);
+  });
+});
