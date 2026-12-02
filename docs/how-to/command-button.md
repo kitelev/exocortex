@@ -158,10 +158,10 @@ example.
 
 ## In Obsidian
 
-Open the plant note in reading view. The plugin builds the button row from the
-same bindings, commands and preconditions, so the note shows a **Water** button
-while `garden__Plant_state` is unset. If you created the assets while the note
-was open and the button is missing, reopen the note.
+The example on this page was run through the CLI only. The plugin builds the
+button row from the same bindings, commands and preconditions. It indexes the
+whole vault when Obsidian starts, so if the **Water** button is not on the plant
+note right after you create the assets, reload Obsidian.
 
 The four assets are ordinary notes: you can create them in Obsidian without the
 CLI, with the same frontmatter. The command from step 3, for example:
@@ -180,11 +180,18 @@ On mobile, create the notes in Obsidian; the CLI steps above run on desktop.
 
 ## Pick a value YAML keeps as a string
 
-`create` writes `--property` values into YAML frontmatter as they are. A value
-like `yes`, `no`, `on` or `off` is read back as a boolean: with
-`exocmd__Grounding_targetValueLiteral=yes`, `apply` writes
-`garden__Plant_state: true` into the plant, not `yes`. The example uses
-`watered` for this reason.
+`create` writes `--property` values into YAML frontmatter as they are, without
+quotes, and some words are then read back as booleans. With
+`exocmd__Grounding_targetValueLiteral` set to these values, `apply` writes into
+the plant:
+
+| Value in the grounding | Written by `apply`             |
+| ---------------------- | ------------------------------ |
+| `yes`, `on`            | `garden__Plant_state: true`    |
+| `no`, `off`            | `garden__Plant_state: false`   |
+| `watered`              | `garden__Plant_state: watered` |
+
+The example uses `watered` for this reason.
 
 ## Further
 
