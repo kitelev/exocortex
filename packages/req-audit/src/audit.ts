@@ -444,10 +444,12 @@ const WIKILINK_TARGET_UID_RE =
   /\[\[\s*([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*[|\]]/;
 
 /**
- * An enum value as the local-name parsers expect it. An aliased wikilink
- * (`[[uid|req__RequirementStatusActive]]`) is returned unchanged, so its alias
- * is read first exactly as before; a known UID's local-name is appended, which
- * is what a strip-canon `[[uid]]` needs to be readable at all.
+ * An enum value as the local-name parsers expect it: the local-name of a known
+ * UID is APPENDED after the original text. The parsers take the first match, so
+ * an alias that already carries a local-name (`[[uid|req__RequirementStatusActive]]`)
+ * still decides the result exactly as before — even if it disagrees with the
+ * UID; only a value with no local-name (strip-canon `[[uid]]`, or a plain alias
+ * such as `[[uid|Active]]`) is resolved through the UID.
  */
 function withEnumLocalName(raw: string): string {
   const uid = WIKILINK_TARGET_UID_RE.exec(raw)?.[1]?.toLowerCase();
@@ -457,8 +459,9 @@ function withEnumLocalName(raw: string): string {
 
 /**
  * Parse the priority token (`P0`..`P3`) from a `req__Requirement_priority`
- * wikilink value, e.g. `"[[uid|req__RequirementPriorityP0]]"` → `"P0"`. Returns
- * null when no priority enum local-name is present (fail-open).
+ * wikilink value, e.g. `"[[uid|req__RequirementPriorityP0]]"` → `"P0"`, or a
+ * strip-canon `"[[<uid of P0>]]"` → `"P0"`. Returns null when neither the alias
+ * nor a known enum UID names a priority (fail-open).
  */
 export function parsePriority(value: unknown): string | null {
   const raw = asStringArray(value)[0];
