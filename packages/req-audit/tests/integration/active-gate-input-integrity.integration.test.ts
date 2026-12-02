@@ -37,6 +37,8 @@ interface ReqSpec {
   statusKey?: string;
   /** Overrides `exo__Instance_class` (the property the audit deliberately ignores). */
   instanceClassUid?: string;
+  /** Overrides the whole status value (e.g. a strip-canon `[[<uid>]]` wikilink). */
+  statusValue?: string;
 }
 
 function writeRequirement(dir: string, spec: ReqSpec): void {
@@ -49,7 +51,7 @@ function writeRequirement(dir: string, spec: ReqSpec): void {
     "exo__Instance_class:",
     `  - "[[${spec.instanceClassUid ?? REQ_CLASS_UID}|req__Requirement]]"`,
     `exo__Asset_label: "req(exo): behavior ${spec.uid}"`,
-    `${statusKey}: "[[s|req__RequirementStatus${spec.status ?? "Active"}]]"`,
+    `${statusKey}: "${spec.statusValue ?? `[[s|req__RequirementStatus${spec.status ?? "Active"}]]`}"`,
     `req__Requirement_priority: "[[p|req__RequirementPriorityP1]]"`,
     "req__Requirement_bindingClass:",
     `  - "[[b|req__RequirementBindingClassIntegration]]"`,
@@ -178,6 +180,28 @@ describe("active-gate input integrity — the corpus must actually arrive", () =
     expect(reason).toMatch(/loaded 2 requirement\(s\)/);
     expect(reason).toMatch(/INPUT is broken, not clean/);
     expect(runBlockingGate(report).code).toBe(1);
+  });
+
+  it("@req:99e06488-2da6-48fe-bd64-30c1e20bca0f a requirement whose status is a strip-canon [[uid]] wikilink is judged by the blocking gate", async () => {
+    // ems__Bug 9a883a6c: the status was read by its alias only, so an UNBOUND
+    // active requirement written `[[fccf8fa4-…]]` was invisible — the gate printed
+    // "Active-gate OK" next to it. A bound sibling keeps the population floor
+    // satisfied either way, so only the strip-canon reading decides the verdict.
+    writeRequirement(reqDir, { uid: UID_ACTIVE, status: "Active" });
+    writeRequirement(reqDir, {
+      uid: UID_SECOND,
+      statusValue: "[[fccf8fa4-8004-41ee-9102-595a588e9be7]]",
+    });
+    const report = auditTraceability(await loadRequirements(root), [
+      { uid: UID_ACTIVE, file: "a.test.ts", line: 1 },
+    ]);
+    expect(report.activeTotal).toBe(2);
+    expect(report.activeViolations.map((v) => v.uid)).toEqual([UID_SECOND]);
+
+    const gate = runBlockingGate(report);
+    expect(gate.code).toBe(1);
+    expect(gate.stderr).toContain("Active-requirement invariant violated");
+    expect(gate.stdout).not.toContain("Active-gate OK");
   });
 
   it("does not touch the pre-existing hard findings — an unbound active req still fails on ITS own reason", async () => {
