@@ -1,0 +1,162 @@
+{
+  "_doc": "Revert-verify mutants for #4601 — `GroundingExecutor` no longer rebuilds an asset from an empty read (`readTargetForMutation`: re-read ladder + refusal; rollback: no zero-length restore). Run from anywhere after replacing the path placeholders: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Axis names are E<N>[letter], matching the test titles; the E3/E4 letter names the read-modify-write branch.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/GroundingExecutor.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/unit/services/GroundingExecutor.empty-target-read-4601.test.ts --verbose 2>&1",
+  "red_re": "›\\s+(E\\d+[a-z]?)\\s",
+  "_note_control_axes": "E8 carries no mutant of its own BY DESIGN: its subject is that an undisturbed command pays nothing for the fix (no wait, one read per step), so it must stay GREEN under every mutant here — a mutant that made it red would be a mutant of the normal path, which this work item does not touch.",
+  "mutants": {
+    "M1_the_read_is_trusted_as_it_was_before_4601": {
+      "from": "    let content = await this.fileReader.readFile(filePath);\n    for (const delayMs of EMPTY_TARGET_REREAD_DELAYS_MS) {",
+      "to": "    let content = await this.fileReader.readFile(filePath);\n    if (content.length >= 0) return content;\n    for (const delayMs of EMPTY_TARGET_REREAD_DELAYS_MS) {",
+      "expect": [
+        "E1",
+        "E2",
+        "E3a",
+        "E3b",
+        "E3c",
+        "E3d",
+        "E3e",
+        "E3f",
+        "E3g",
+        "E3h",
+        "E3i",
+        "E3j",
+        "E4a",
+        "E4b",
+        "E4c",
+        "E4d",
+        "E4e",
+        "E4f",
+        "E4g",
+        "E4h",
+        "E4i",
+        "E4j",
+        "E6",
+        "E7",
+        "E9"
+      ],
+      "_note": "The pre-#4601 read, restored in place: whatever the first read returns is used. Type-preserving (the early return is conditional, the ladder below stays reachable for the compiler). Every axis that needs either the re-read or the refusal goes red; E5 stays green because the rollback guard is a separate line, and E8 because an undisturbed run never reaches the ladder."
+    },
+    "M2_an_empty_read_is_refused_at_once_without_a_reread": {
+      "from": "    for (const delayMs of EMPTY_TARGET_REREAD_DELAYS_MS) {",
+      "to": "    for (const delayMs of [] as number[]) {",
+      "expect": [
+        "E1",
+        "E2",
+        "E3a",
+        "E3b",
+        "E3c",
+        "E3d",
+        "E3e",
+        "E3f",
+        "E3g",
+        "E3h",
+        "E3i",
+        "E3j",
+        "E6",
+        "E7"
+      ],
+      "_note": "The re-read half alone: the ladder is empty, so a read that lands in another writer's gap fails the command instead of waiting the gap out. E4 and E9 stay green — the refusal still holds."
+    },
+    "M3_a_target_that_stays_empty_is_not_refused": {
+      "from": "    if (content.length > 0) return content;\n    throw new Error(",
+      "to": "    if (content.length >= 0) return content;\n    throw new Error(",
+      "expect": [
+        "E4a",
+        "E4b",
+        "E4c",
+        "E4d",
+        "E4e",
+        "E4f",
+        "E4g",
+        "E4h",
+        "E4i",
+        "E4j",
+        "E6",
+        "E9"
+      ],
+      "_note": "The refusal half alone: after the ladder the empty content is handed to the step, which rebuilds the asset from nothing. E1/E2/E3*/E7 stay green — there the content is back within the ladder."
+    },
+    "M4_the_rollback_writes_an_empty_snapshot_back": {
+      "from": "    if (originalContent !== undefined && originalContent.length > 0) {",
+      "to": "    if (originalContent !== undefined) {",
+      "expect": ["E5"],
+      "_note": "The rollback guard: a snapshot taken inside another writer's gap is zero-length, and restoring it empties the asset."
+    },
+    "M5_the_ladder_stops_after_its_first_wait": {
+      "from": "const EMPTY_TARGET_REREAD_DELAYS_MS: readonly number[] = [10, 40, 150];",
+      "to": "const EMPTY_TARGET_REREAD_DELAYS_MS: readonly number[] = [10];",
+      "expect": ["E6", "E7"],
+      "_note": "The ladder's reach: a gap that outlasts one 10 ms wait (an asynchronous writer on a busy event loop) is no longer waited out."
+    },
+    "M6a_property_set_reads_the_target_directly": {
+      "from": "    const content = await this.readTargetForMutation(effectiveFilePath);",
+      "to": "    const content = await this.fileReader.readFile(effectiveFilePath);",
+      "expect": ["E2", "E3a", "E3g", "E4a", "E6", "E7"],
+      "_note": "Wiring of one call site: this branch alone goes back to the plain read. Its own axis pair goes red, plus every composite axis that routes through the branch."
+    },
+    "M6b_property_delete_reads_the_target_directly": {
+      "from": "    const content = await this.readTargetForMutation(filePath);\n    const updated = this.stampUpdatedAt(\n      content,\n      this.frontmatterService.removeProperty(content, grounding.targetProperty),",
+      "to": "    const content = await this.fileReader.readFile(filePath);\n    const updated = this.stampUpdatedAt(\n      content,\n      this.frontmatterService.removeProperty(content, grounding.targetProperty),",
+      "expect": ["E2", "E3b", "E4b"],
+      "_note": "Wiring of one call site: this branch alone goes back to the plain read. Its own axis pair goes red, plus every composite axis that routes through the branch."
+    },
+    "M6c_property_append_reads_the_target_directly": {
+      "from": "    const content = await this.readTargetForMutation(filePath);\n    const targetFrontmatter =\n      this.frontmatterService.parseObject(content) ?? {};\n\n    const resolvedValue = this.substituteVariables(\n      grounding.appendExpression,",
+      "to": "    const content = await this.fileReader.readFile(filePath);\n    const targetFrontmatter =\n      this.frontmatterService.parseObject(content) ?? {};\n\n    const resolvedValue = this.substituteVariables(\n      grounding.appendExpression,",
+      "expect": ["E1", "E2", "E3c", "E4c", "E9"],
+      "_note": "Wiring of one call site: this branch alone goes back to the plain read. Its own axis pair goes red, plus every composite axis that routes through the branch."
+    },
+    "M6d_property_replace_reads_the_target_directly": {
+      "from": "    const content = await this.readTargetForMutation(filePath);\n    const targetFrontmatter =\n      this.frontmatterService.parseObject(content) ?? {};\n\n    const existingRaw = targetFrontmatter[grounding.targetProperty];\n    if (!Array.isArray(existingRaw)) {",
+      "to": "    const content = await this.fileReader.readFile(filePath);\n    const targetFrontmatter =\n      this.frontmatterService.parseObject(content) ?? {};\n\n    const existingRaw = targetFrontmatter[grounding.targetProperty];\n    if (!Array.isArray(existingRaw)) {",
+      "expect": ["E3d", "E4d"],
+      "_note": "Wiring of one call site: this branch alone goes back to the plain read. Its own axis pair goes red, plus every composite axis that routes through the branch."
+    },
+    "M6e_property_increment_reads_the_target_directly": {
+      "from": "    const content = await this.readTargetForMutation(filePath);\n    const fm = this.frontmatterService.parseObject(content) ?? {};\n    const raw = fm[grounding.targetProperty];\n\n    let current: number;",
+      "to": "    const content = await this.fileReader.readFile(filePath);\n    const fm = this.frontmatterService.parseObject(content) ?? {};\n    const raw = fm[grounding.targetProperty];\n\n    let current: number;",
+      "expect": ["E3e", "E4e"],
+      "_note": "Wiring of one call site: this branch alone goes back to the plain read. Its own axis pair goes red, plus every composite axis that routes through the branch."
+    },
+    "M6f_property_shift_reads_the_target_directly": {
+      "from": "    const content = await this.readTargetForMutation(filePath);\n    const fm = this.frontmatterService.parseObject(content) ?? {};\n    const raw = fm[grounding.targetProperty];\n\n    if (raw === undefined || raw === null || raw === \"\") {\n      return {\n        success: false,",
+      "to": "    const content = await this.fileReader.readFile(filePath);\n    const fm = this.frontmatterService.parseObject(content) ?? {};\n    const raw = fm[grounding.targetProperty];\n\n    if (raw === undefined || raw === null || raw === \"\") {\n      return {\n        success: false,",
+      "expect": ["E3f", "E4f"],
+      "_note": "Wiring of one call site: this branch alone goes back to the plain read. Its own axis pair goes red, plus every composite axis that routes through the branch."
+    },
+    "M6g_workflow_transition_reads_the_target_directly": {
+      "from": "    // 1. Read target frontmatter.\n    const content = await this.readTargetForMutation(filePath);",
+      "to": "    // 1. Read target frontmatter.\n    const content = await this.fileReader.readFile(filePath);",
+      "expect": ["E3g", "E4g"],
+      "_note": "Wiring of one call site: this branch alone goes back to the plain read. Its own axis pair goes red, plus every composite axis that routes through the branch."
+    },
+    "M6h_body_template_reads_the_target_directly": {
+      "from": "      content = await this.readTargetForMutation(targetFilePath);",
+      "to": "      content = await this.fileReader.readFile(targetFilePath);",
+      "expect": ["E3h", "E4h"],
+      "_note": "Wiring of one call site: this branch alone goes back to the plain read. Its own axis pair goes red, plus every composite axis that routes through the branch."
+    },
+    "M6i_convert_to_task_reads_the_target_directly": {
+      "from": "  private async executeConvertToTask(filePath: string): Promise<ExecutionResult> {\n    const content = await this.readTargetForMutation(filePath);",
+      "to": "  private async executeConvertToTask(filePath: string): Promise<ExecutionResult> {\n    const content = await this.fileReader.readFile(filePath);",
+      "expect": ["E3i", "E4i"],
+      "_note": "Wiring of one call site: this branch alone goes back to the plain read. Its own axis pair goes red, plus every composite axis that routes through the branch."
+    },
+    "M6j_convert_to_project_reads_the_target_directly": {
+      "from": "  private async executeConvertToProject(filePath: string): Promise<ExecutionResult> {\n    const content = await this.readTargetForMutation(filePath);",
+      "to": "  private async executeConvertToProject(filePath: string): Promise<ExecutionResult> {\n    const content = await this.fileReader.readFile(filePath);",
+      "expect": ["E3j", "E4j"],
+      "_note": "Wiring of one call site: this branch alone goes back to the plain read. Its own axis pair goes red, plus every composite axis that routes through the branch."
+    }
+  }
+}
