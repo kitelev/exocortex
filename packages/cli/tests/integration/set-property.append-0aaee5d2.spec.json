@@ -58,8 +58,8 @@
     "M7_prepend_instead_of_append": {
       "from": "  return [...existing, serialized];",
       "to": "  return [serialized, ...existing];",
-      "expect": ["A10", "A15", "A4"],
-      "_note": "The new value lands FIRST in the list written WHOLE from `merged`: the scalar half of A4, the block scalar of A10 and the flow list of A15. A non-empty BLOCK list (A1/A5/A11/A13/A14/A16) takes the one-line insertion path after the gate-2 round and does not read `merged`'s order — its position is locked by M26. Measured, not predicted (driver run 3)."
+      "expect": ["A10", "A15", "A17", "A4"],
+      "_note": "The new value lands FIRST in the list written WHOLE from `merged`: the scalar half of A4, the block scalar of A10 and the flow list of A15. A non-empty BLOCK list (A1/A5/A11/A13/A14/A16) takes the one-line insertion path after the gate-2 round and does not read `merged`'s order — its position is locked by M26. Measured, not predicted (driver run 3). Run 5: A17 (--append onto an unquoted [[uid]] scalar) is a scalar-on-disk write, so it sees the order too."
     },
     "M8_append_with_array_allowed": {
       "from": "          if (Array.isArray(value)) {",
@@ -142,8 +142,8 @@
     "M22_nonempty_scalar_counts_as_list": {
       "from": "  if (!Array.isArray(onDisk) || onDisk.length === 0) return;",
       "to": "  if (onDisk === undefined || (Array.isArray(onDisk) && onDisk.length === 0)) return;",
-      "expect": ["R12", "R7"],
-      "_note": "A scalar on disk is treated as a list: a scalar over a scalar (R7, and the timestamp of R12) is refused. Pair with M17 (R12 alone) is distinct."
+      "expect": ["R12", "R13", "R7"],
+      "_note": "A scalar on disk is treated as a list: a scalar over a scalar (R7, and the timestamp of R12) is refused. Pair with M17 (R12 alone) is distinct. Run 5: R13 (a scalar over an unquoted [[uid]]) is a scalar over a scalar as well."
     },
     "M23_refusal_untyped_error": {
       "from": "  throw new SetPropertyListRefusal(\n    `Refusing to replace a list with a scalar",
