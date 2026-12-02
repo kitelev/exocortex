@@ -946,38 +946,60 @@ export class GroundingExecutor {
   }
 
   /**
-   * Issue #4601 — the READ half of every read-modify-write step.
+   * Issue #4601 — a read that does not take an EMPTY file at its word.
    *
    * A zero-length read of a file that exists is not evidence of an empty
    * asset. A writer that rewrites a file in place (`open(O_TRUNC)`, then
    * `write`) leaves it EMPTY between the two calls, and a reader landing in
-   * that window gets "" for a file that is whole a moment later. Every step
-   * below builds its output FROM what it read: on "" `updateProperty` opens a
-   * fresh frontmatter block holding only the step's own key, and the write
-   * that follows replaces the whole asset with it. `apply set-label` running
-   * next to such a writer left exactly `aliases` + `exo__Asset_updatedAt`
-   * behind: its append step read "" and wrote a block holding those two keys
-   * (its own, and the executor's last-modified stamp).
+   * that window gets "" for a file that is whole a moment later.
    *
    * So an empty read is taken again after a short wait — long enough for the
-   * other writer to finish (see `EMPTY_TARGET_REREAD_DELAYS_MS`), after which
-   * the step proceeds on the real bytes — and a target that STAYS empty is
-   * refused instead of being rebuilt from nothing. The refusal costs no asset anything: an asset is never zero bytes
-   * (it carries at least its uid), and a step that mutates a property or a
-   * body has nothing to act on in an empty file.
+   * other writer to finish (see `EMPTY_TARGET_REREAD_DELAYS_MS`). What comes
+   * back after the last wait is returned as it is, empty or not: the callers
+   * differ in what an empty file means to them.
+   *
+   * Used by every read whose result DECIDES what gets written: the
+   * read-modify-write steps (through `readTargetForMutation`), the composite's
+   * rollback snapshot, the service_call snapshot, and the `$target` reads of
+   * `create_instance`.
    *
    * ⚠ Scope, stated so nobody reads more into it: this closes the EMPTY read.
    * A read that lands inside the other writer's `write` call returns a PREFIX
    * of the file (measured on files of 20 kB and up); that form still parses
    * and is not detected here.
    */
-  private async readTargetForMutation(filePath: string): Promise<string> {
+  private async readPastEmptyGap(filePath: string): Promise<string> {
     let content = await this.fileReader.readFile(filePath);
     for (const delayMs of EMPTY_TARGET_REREAD_DELAYS_MS) {
       if (content.length > 0) return content;
       await this.sleep(delayMs);
       content = await this.fileReader.readFile(filePath);
     }
+    return content;
+  }
+
+  /**
+   * Issue #4601 — the READ half of every read-modify-write step: the target
+   * read past the empty gap, and REFUSED if it is still empty.
+   *
+   * A step builds what it writes from what it read. On "" most of them
+   * rebuilt the asset from nothing: `updateProperty` opens a fresh frontmatter
+   * block holding only the step's own key (`property_set`, `property_append`,
+   * `property_increment`, both class flips), `property_delete` writes the
+   * emptiness back, `body_template` writes a body with no frontmatter. That is
+   * how `apply set-label` next to an in-place writer left exactly `aliases` +
+   * `exo__Asset_updatedAt` behind: its append step read "" and wrote a block
+   * holding those two keys (its own, and the executor's last-modified stamp).
+   * Three branches already refused such input without writing
+   * (`property_replace`, `property_shift`, `workflow_transition`); for them
+   * the change is the re-read and the wording of the refusal.
+   *
+   * The refusal costs no asset anything: an asset is never zero bytes (it
+   * carries at least its uid), and a step that mutates a property or a body
+   * has nothing to act on in an empty file.
+   */
+  private async readTargetForMutation(filePath: string): Promise<string> {
+    const content = await this.readPastEmptyGap(filePath);
     if (content.length > 0) return content;
     throw new Error(
       `Target file "${filePath}" reads back empty (0 bytes). An asset is never empty, ` +
@@ -1605,10 +1627,13 @@ export class GroundingExecutor {
       return { success: true };
     }
 
-    // Capture state before execution for rollback
+    // Capture state before execution for rollback. Read past the empty gap
+    // (issue #4601): a snapshot taken while another process is mid-rewrite of
+    // the file would be "", and a rollback has nothing to restore from that.
+    // A file that does not exist still throws on the first read, as before.
     let originalContent: string | undefined;
     try {
-      originalContent = await this.fileReader.readFile(filePath);
+      originalContent = await this.readPastEmptyGap(filePath);
     } catch {
       // File might not exist for service_call-only composites
     }
@@ -1934,7 +1959,10 @@ export class GroundingExecutor {
   ): Promise<ServiceCallSnapshot | undefined> {
     if (!filePath) return undefined;
     if (!(await this.fileReader.fileExists(filePath))) return undefined;
-    const bytes = await this.fileReader.readFile(filePath);
+    // Issue #4601 — past the empty gap: a snapshot read as "" would make an
+    // untouched target look changed afterwards (a spurious last-modified
+    // stamp) and would lose the rename-to-uid candidate below.
+    const bytes = await this.readPastEmptyGap(filePath);
     const uidRaw = this.frontmatterService.parseObject(bytes)?.exo__Asset_uid;
     const uid =
       typeof uidRaw === "string" ? uidRaw.trim().replace(/^"|"$/g, "") : "";
@@ -1998,6 +2026,9 @@ export class GroundingExecutor {
     const path = await this.locateServiceCallTarget(filePath, snapshot);
     if (path === undefined) return;
     const before = snapshot.bytes;
+    // A plain read on purpose (issue #4601): an `after` read as "" ends in no
+    // write at all — `stampUpdatedAt` returns frontmatter-less content
+    // unchanged, and the `stamped === after` check below then returns.
     const after = await this.fileReader.readFile(path);
     if (after === before) return;
     const ownProperty =
@@ -2284,7 +2315,11 @@ export class GroundingExecutor {
     if (needsTargetRead && targetIRI && targetFilePath) {
       let targetContent: string;
       try {
-        targetContent = await this.fileReader.readFile(targetFilePath);
+        // Issue #4601 — past the empty gap: on "" the target's frontmatter
+        // parses as absent, so what the new asset takes from the target (its
+        // inheritance rules, `$target.<prop>` values, the cloned body) comes
+        // out empty, and the asset is created all the same.
+        targetContent = await this.readPastEmptyGap(targetFilePath);
       } catch (error) {
         return {
           success: false,
@@ -3102,7 +3137,9 @@ export class GroundingExecutor {
       path = /\.md$/i.test(base) ? base : `${base}.md`;
     }
     try {
-      const content = await this.fileReader.readFile(path);
+      // Issue #4601 — past the empty gap: "" reads as «not a prototype» and
+      // the backlink is silently dropped.
+      const content = await this.readPastEmptyGap(path);
       return this.frontmatterService.parseObject(content) ?? null;
     } catch {
       return null;
@@ -3611,10 +3648,13 @@ export class GroundingExecutor {
     // Skipped when there was nothing on disk to begin with (e.g. service_call-
     // only composites where filePath never existed).
     //
-    // Issue #4601 — a ZERO-LENGTH snapshot is not restored. It is what a read
-    // returns while another process is mid-rewrite of the file, and writing it
-    // back would empty the asset; a file that really was empty has nothing to
-    // lose from being left as the failed steps left it.
+    // Issue #4601 — a ZERO-LENGTH snapshot is not restored. The snapshot is
+    // read past the empty gap, so a zero-length one means the file stayed
+    // empty through the whole re-read ladder: either it really was empty, or
+    // another writer held it empty that long. The two cannot be told apart,
+    // and writing "" back would empty an asset in the second case. The price
+    // is paid in the first: a failed composite on a file that really was
+    // empty leaves whatever its steps wrote instead of emptying it again.
     if (originalContent !== undefined && originalContent.length > 0) {
       try {
         await this.fileWriter.updateFile(filePath, originalContent);

@@ -10,10 +10,12 @@
  * `updateProperty` opens a fresh frontmatter block holding only the step's own
  * key, and the write that follows replaces the asset with it.
  *
- * Fix under test (`GroundingExecutor.readTargetForMutation` + the rollback
- * guard): an empty read is taken again after a short wait, a target that STAYS
- * empty is refused instead of rebuilt, and a zero-length pre-composite snapshot
- * is never written back by the rollback.
+ * Fix under test (`GroundingExecutor.readPastEmptyGap` /
+ * `readTargetForMutation` + the rollback guard): an empty read is taken again
+ * after a short wait; a read-modify-write step whose target STAYS empty is
+ * refused instead of rebuilding it; the snapshots and the `$target` reads of
+ * `create_instance` go through the same re-read; and a zero-length
+ * pre-composite snapshot is never written back by the rollback.
  *
  * Production-shape: the REAL `GroundingExecutor` over an in-memory fs that
  * honours read-after-write. The other writer is modelled where it acts — on
@@ -28,12 +30,24 @@
  *   E4a…E4j  every read-modify-write branch refuses a target that stays empty
  *            (one letter per branch, so each call site has an axis pair of
  *            its own and a mutant of its own)
- *   E5  the rollback does not write a zero-length snapshot back
+ *   E5  a rollback snapshot taken inside the gap is re-read: a later failure
+ *       restores the pre-composite bytes
  *   E6  the re-read ladder: 10 → 40 → 150 ms, then the refusal
  *   E7  content that appears only on the LAST re-read is still used
  *   E8  control — an undisturbed command never waits and never re-reads
  *   E9  a target that loses its content mid-composite: refusal + the
  *       pre-composite bytes restored
+ *   E10 no re-read happens while a wait is still in flight (the wait is
+ *       awaited, not merely started)
+ *   E11 a wait is started between any two reads (wait, THEN re-read)
+ *   E12 a snapshot that is still empty after the whole ladder is not written
+ *       back by the rollback
+ *   E13 create_instance that takes its label and body from `$target`: the gap
+ *       on the target read changes nothing about the created asset
+ *   E14 a service_call whose service changes nothing: the gap on the snapshot
+ *       read does not make the executor write to the target
+ *   E15 create_instance on the degraded backlink path: the gap on the target
+ *       read does not drop the `exo__Asset_prototype` backlink
  */
 
 import {
@@ -41,6 +55,8 @@ import {
   ServiceRegistry,
   type WorkflowResolverPort,
 } from "../../../src/services/GroundingExecutor";
+import { LoggingService } from "../../../src/services/LoggingService";
+import { seededUidGenerator } from "../../../src/services/IUidGenerator";
 import { GroundingType } from "../../../src/domain/constants/GroundingType";
 import { AssetClass } from "../../../src/domain/constants/AssetClass";
 import { EffortStatus } from "../../../src/domain/constants/EffortStatus";
@@ -113,12 +129,15 @@ function makeFs(seed: string) {
   let gapOpen = false;
   let targetReads = 0;
   let targetWrites = 0;
+  /** Reads of the target and — when `orderedSleep` is used — the waits, in order. */
+  const events: string[] = [];
 
   const reader = {
     readFile: jest.fn(async (path: string) => {
       if (!files.has(path)) throw new Error(`ENOENT: ${path}`);
       if (path === FILE_PATH) {
         targetReads += 1;
+        events.push("read");
         if (gapOpen) {
           gapOpen = false;
           return "";
@@ -153,6 +172,7 @@ function makeFs(seed: string) {
     files,
     reader,
     writer,
+    events,
     gapOnRead: (n: number) => gapReads.add(n),
     gapAfterWrite: (n: number) => {
       gapAfterWriteN = n;
@@ -205,19 +225,40 @@ function doingToDoneResolver(): WorkflowResolverPort {
 function makeExecutor(
   fs: Fs,
   sleep: jest.Mock = jest.fn(async () => undefined),
+  extra: {
+    registry?: ServiceRegistry;
+    options?: Record<string, unknown>;
+  } = {},
 ) {
   const exec = new GroundingExecutor(
     fs.reader,
     fs.writer,
-    new ServiceRegistry(),
+    extra.registry ?? new ServiceRegistry(),
     undefined,
     {
       clock: frozenClock(CLOCK_ISO),
       workflowResolver: doingToDoneResolver(),
+      // The same seed in every executor: a clean run and a disturbed run then
+      // create an asset under the same uid, so their files can be compared.
+      uidGenerator: seededUidGenerator("issue-4601"),
       sleep,
+      ...extra.options,
     },
   );
   return { exec, sleep };
+}
+
+/**
+ * A wait that takes time: it records its start, resolves on a LATER macrotask,
+ * and records its end. Lets an axis tell «waited, then re-read» from «started
+ * a wait and re-read straight away».
+ */
+function orderedSleep(events: string[]): jest.Mock {
+  return jest.fn(async (ms: number) => {
+    events.push(`wait:${ms}:start`);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    events.push(`wait:${ms}:end`);
+  });
 }
 
 /**
@@ -507,41 +548,62 @@ describe("#4601 GroundingExecutor never rebuilds an asset from an empty read", (
     },
   );
 
-  it("E5 a pre-composite snapshot that was read as empty is not written back when a later step fails", async () => {
+  /** `[relabel, a step that fails without writing]` — the shape E5 and E12 roll back. */
+  function relabelThenFail(): GroundingDefinition {
+    return gnd({
+      type: GroundingType.COMPOSITE,
+      steps: [
+        gnd({
+          id: "s-label",
+          type: GroundingType.PROPERTY_SET,
+          targetProperty: "exo__Asset_label",
+          targetValueLiteral: "Relabelled",
+        }),
+        // A service_call to an unregistered service: fails without writing.
+        gnd({
+          id: "s-fail",
+          type: GroundingType.SERVICE_CALL,
+          targetProperty: "definitely-not-a-registered-service-4601",
+        }),
+      ],
+    });
+  }
+
+  it("E5 a rollback snapshot taken inside the gap is re-read, so a later failure restores the pre-composite bytes", async () => {
     const fs = makeFs(SEED);
     // Read 1 is the composite's rollback snapshot.
     fs.gapOnRead(1);
     const { exec } = makeExecutor(fs);
 
-    const res = await exec.execute(
-      gnd({
-        type: GroundingType.COMPOSITE,
-        steps: [
-          gnd({
-            id: "s-label",
-            type: GroundingType.PROPERTY_SET,
-            targetProperty: "exo__Asset_label",
-            targetValueLiteral: "Relabelled",
-          }),
-          // A service_call to an unregistered service: fails without writing.
-          gnd({
-            id: "s-fail",
-            type: GroundingType.SERVICE_CALL,
-            targetProperty: "definitely-not-a-registered-service-4601",
-          }),
-        ],
-      }),
-      TARGET_IRI,
-      FILE_PATH,
-    );
+    const res = await exec.execute(relabelThenFail(), TARGET_IRI, FILE_PATH);
 
     expect(res.success).toBe(false);
+    // The relabel step DID write — otherwise there is nothing to roll back
+    // and the axis would hold for a rollback that does nothing.
+    expect(fs.targetWritesContent().some((c) => c.includes("Relabelled"))).toBe(
+      true,
+    );
+    expect(fs.files.get(FILE_PATH)).toBe(SEED);
+  });
+
+  it("E12 a snapshot that is still empty after the whole ladder is not written back when a later step fails", async () => {
+    const fs = makeFs(SEED);
+    // Reads 1–4 are the snapshot read and its three re-reads: the file stays
+    // empty for longer than the ladder waits.
+    for (const n of [1, 2, 3, 4]) fs.gapOnRead(n);
+    const { exec } = makeExecutor(fs);
+
+    const res = await exec.execute(relabelThenFail(), TARGET_IRI, FILE_PATH);
+
+    expect(res.success).toBe(false);
+    const writes = fs.targetWritesContent();
+    expect(writes.length).toBeGreaterThan(0);
+    for (const content of writes) {
+      expect(content.length).toBeGreaterThan(0);
+    }
     const after = fs.files.get(FILE_PATH) as string;
     expect(after).toContain(`exo__Asset_uid: ${ASSET_UID}`);
     expect(after).toContain("Body line that must survive.");
-    for (const content of fs.targetWritesContent()) {
-      expect(content.length).toBeGreaterThan(0);
-    }
   });
 
   it("E6 an empty target is re-read after 10, 40 and 150 ms before the refusal", async () => {
@@ -612,5 +674,184 @@ describe("#4601 GroundingExecutor never rebuilds an asset from an empty read", (
     expect(res.error).toContain("Composite step 2 failed");
     expect(res.error).toContain(EMPTY_READ_MESSAGE);
     expect(fs.files.get(FILE_PATH)).toBe(SEED);
+  });
+  it("E10 no re-read happens while a wait is still in flight", async () => {
+    const fs = makeFs("");
+    const { exec } = makeExecutor(fs, orderedSleep(fs.events));
+
+    await exec.execute(BRANCHES[0].grounding, TARGET_IRI, FILE_PATH);
+
+    // The input this axis judges: four reads, three waits that all finished.
+    expect(fs.events.filter((e) => e === "read")).toHaveLength(4);
+    expect(fs.events.filter((e) => e.endsWith(":end"))).toHaveLength(3);
+    let inFlight = 0;
+    const readsDuringAWait: number[] = [];
+    fs.events.forEach((event, index) => {
+      if (event.endsWith(":start")) inFlight += 1;
+      else if (event.endsWith(":end")) inFlight -= 1;
+      else if (inFlight > 0) readsDuringAWait.push(index);
+    });
+    expect({ events: fs.events, readsDuringAWait }).toEqual({
+      events: fs.events,
+      readsDuringAWait: [],
+    });
+  });
+
+  it("E11 a wait is started between any two reads of an empty target", async () => {
+    const fs = makeFs("");
+    const { exec } = makeExecutor(fs, orderedSleep(fs.events));
+
+    await exec.execute(BRANCHES[0].grounding, TARGET_IRI, FILE_PATH);
+
+    expect(fs.events.filter((e) => e === "read")).toHaveLength(4);
+    expect(fs.events.filter((e) => e.endsWith(":start"))).toHaveLength(3);
+    const backToBackReads: number[] = [];
+    fs.events.forEach((event, index) => {
+      if (index > 0 && event === "read" && fs.events[index - 1] === "read") {
+        backToBackReads.push(index);
+      }
+    });
+    expect({ events: fs.events, backToBackReads }).toEqual({
+      events: fs.events,
+      backToBackReads: [],
+    });
+  });
+
+  /** The single file a create_instance run wrote under `/vault/tasks`. */
+  function createdAsset(fs: Fs): string {
+    const created = [...fs.files.entries()].filter(([path]) =>
+      path.startsWith("/vault/tasks/"),
+    );
+    expect(created).toHaveLength(1);
+    return created[0][1];
+  }
+
+  it("E13 create_instance that takes its label and body from $target: the gap on the target read changes nothing about the created asset", async () => {
+    const grounding = gnd({
+      type: GroundingType.CREATE_INSTANCE,
+      targetClass: "ems__Task",
+      targetFolder: "/vault/tasks",
+      labelTemplate: "$target.exo__Asset_label",
+      cloneTargetBody: true,
+    });
+    const errorLog = jest.spyOn(LoggingService, "error").mockImplementation();
+    try {
+      const clean = makeFs(SEED);
+      const cleanRun = await makeExecutor(clean).exec.execute(
+        grounding,
+        TARGET_IRI,
+        FILE_PATH,
+      );
+      expect(cleanRun.success).toBe(true);
+      const expected = createdAsset(clean);
+      expect(expected).toContain("Mode = old");
+      expect(expected).toContain("Body line that must survive.");
+      const positions = clean.targetReads();
+      expect(positions).toBeGreaterThan(0);
+
+      for (let n = 1; n <= positions; n++) {
+        const fs = makeFs(SEED);
+        fs.gapOnRead(n);
+        const res = await makeExecutor(fs).exec.execute(
+          grounding,
+          TARGET_IRI,
+          FILE_PATH,
+        );
+        expect({ n, success: res.success }).toEqual({ n, success: true });
+        expect({ n, content: createdAsset(fs) }).toEqual({
+          n,
+          content: expected,
+        });
+      }
+    } finally {
+      errorLog.mockRestore();
+    }
+  });
+
+  it("E14 a service_call whose service changes nothing: the gap on the snapshot read does not make the executor write to the target", async () => {
+    const grounding = gnd({
+      type: GroundingType.SERVICE_CALL,
+      targetProperty: "noop-service-4601",
+    });
+    const registry = (): ServiceRegistry => {
+      const r = new ServiceRegistry();
+      r.register("noop-service-4601", { execute: async () => undefined });
+      return r;
+    };
+
+    const clean = makeFs(SEED);
+    const cleanRun = await makeExecutor(clean, undefined, {
+      registry: registry(),
+    }).exec.execute(grounding, TARGET_IRI, FILE_PATH);
+    expect(cleanRun.success).toBe(true);
+    expect(clean.targetWritesContent()).toHaveLength(0);
+    const positions = clean.targetReads();
+    // The snapshot before the call and the comparison read after it.
+    expect(positions).toBe(2);
+
+    const fs = makeFs(SEED);
+    fs.gapOnRead(1);
+    const res = await makeExecutor(fs, undefined, {
+      registry: registry(),
+    }).exec.execute(grounding, TARGET_IRI, FILE_PATH);
+
+    expect(res.success).toBe(true);
+    expect(fs.targetWritesContent()).toHaveLength(0);
+    expect(fs.files.get(FILE_PATH)).toBe(SEED);
+  });
+
+  it("E15 create_instance on the degraded backlink path: the gap on the target read does not drop the exo__Asset_prototype backlink", async () => {
+    // A prototype-instance target: its class reaches `exo__Prototype`, which
+    // the executor establishes through the `refToFrontmatter` port.
+    const PROTOTYPE_CLASS_UID = "df7e579d-02d4-4f3a-971f-3d1d785b689b";
+    const PROTOTYPE_SEED = SEED.replace(
+      `"[[${TASK_UID}|ems__Task]]"`,
+      () => `"[[${PROTOTYPE_CLASS_UID}]]"`,
+    );
+    expect(PROTOTYPE_SEED).not.toBe(SEED);
+    const refToFrontmatter = async (
+      ref: string,
+    ): Promise<Record<string, unknown> | null> =>
+      ref === PROTOTYPE_CLASS_UID
+        ? {
+            exo__Asset_label: "ems__TaskPrototype",
+            exo__Class_superClass: ['"[[exo__Prototype]]"'],
+          }
+        : null;
+    // No inheritance rule, no `$target` token, no body clone: the executor has
+    // no reason to pre-read the target, so the backlink gate reads it itself.
+    const grounding = gnd({
+      type: GroundingType.CREATE_INSTANCE,
+      targetClass: "ems__Task",
+      targetFolder: "/vault/tasks",
+    });
+    const input = { label: "Instance of the prototype" };
+    const errorLog = jest.spyOn(LoggingService, "error").mockImplementation();
+    try {
+      const clean = makeFs(PROTOTYPE_SEED);
+      const cleanRun = await makeExecutor(clean, undefined, {
+        options: { refToFrontmatter },
+      }).exec.execute(grounding, TARGET_IRI, FILE_PATH, input);
+      expect(cleanRun.success).toBe(true);
+      const expected = createdAsset(clean);
+      expect(expected).toContain(`exo__Asset_prototype: "[[${ASSET_UID}]]"`);
+      const positions = clean.targetReads();
+      expect(positions).toBeGreaterThan(0);
+
+      for (let n = 1; n <= positions; n++) {
+        const fs = makeFs(PROTOTYPE_SEED);
+        fs.gapOnRead(n);
+        const res = await makeExecutor(fs, undefined, {
+          options: { refToFrontmatter },
+        }).exec.execute(grounding, TARGET_IRI, FILE_PATH, input);
+        expect({ n, success: res.success }).toEqual({ n, success: true });
+        expect({ n, content: createdAsset(fs) }).toEqual({
+          n,
+          content: expected,
+        });
+      }
+    } finally {
+      errorLog.mockRestore();
+    }
   });
 });
