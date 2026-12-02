@@ -30,7 +30,8 @@
         "R12",
         "R16",
         "R17",
-        "R18"
+        "R18",
+        "R19a"
       ]
     },
     "M2_mentioning_the_uid_counts_as_declaring_it": {
@@ -107,9 +108,15 @@
     },
     "M14_a_block_longer_than_the_head_is_given_up_on": {
       "_note": "The whole-file read is never reached: a frontmatter block that does not end inside the head is treated as no block.",
-      "from": "  if (wholeFileIsInHead || !/^\\uFEFF?---/.test(headText)) return null;",
-      "to": "  if (wholeFileIsInHead || headText.length > 0) return null;",
-      "expect": ["R17"]
+      "from": "    if (wholeFileIsInHead || !/^\\uFEFF?---/.test(headText)) return null;",
+      "to": "    if (wholeFileIsInHead || headText.length > 0) return null;",
+      "expect": ["R17", "R19a"]
+    },
+    "M17_the_head_read_moves_the_handle": {
+      "_note": "Head and whole file are read through one open handle (CodeQL js/file-system-race on the first version, which read the path twice). The whole-file read starts where the handle stands, so it depends on the head having been read BY POSITION: read from the current position instead, the handle stands after the head: the long block loses its opening fence (R17), and where the closing fence starts right after the head it is taken for an OPENING one — the declared uid is lost (R19a) and a line of the body passes for a declaration (R19b). R19b is what tells this mutant from M14. Written down before the run.",
+      "from": "    const { bytesRead } = await file.read(head, 0, head.length, 0);",
+      "to": "    const { bytesRead } = await file.read(head, 0, head.length, null);",
+      "expect": ["R17", "R19a", "R19b"]
     },
     "M15_both_steps_are_always_searched": {
       "_note": "The rejected alternative: search the files named after another uuid on every miss. It returns the second declarer too — and, which is why it was rejected, it makes every lookup of a date- or title-named note pay for a read of every file in the vault.",

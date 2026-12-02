@@ -25,7 +25,10 @@
  * the head of a file is read, so a frontmatter block longer than the head must
  * still be read right (R17); and the files named by date or title are searched
  * before the files named after another uuid, whose turn comes only when the
- * first found nothing (R18).
+ * first found nothing (R18). R19a and R19b lock that head and whole file are
+ * one read of one open file: a block whose closing fence starts right after the
+ * head is read from its START (R19a), not from where the head ended — where a
+ * line of the body would pass for a declaration (R19b).
  */
 import {
   jest,
@@ -63,6 +66,10 @@ const LONG_FRONTMATTER = "46300000-0000-4000-8000-0000000000d1";
 /** Declared twice: by a title-named note and by a file named after another uuid. */
 const DECLARED_TWICE = "46300000-0000-4000-8000-0000000000d3";
 const NAME_OF_THE_SECOND_DECLARER = "46300000-0000-4000-8000-0000000000d4";
+/** Declared by a block whose closing fence starts on the byte the head ends at. */
+const FENCE_AT_THE_CUT = "46300000-0000-4000-8000-0000000000e1";
+/** Written in the BODY of that note, between two rules — never declared. */
+const ONLY_BEHIND_THE_FENCE = "46300000-0000-4000-8000-0000000000e2";
 
 const asset = (uidLine: string, extra: string[] = [], body = "Body"): string =>
   [
@@ -137,6 +144,21 @@ function buildVault(): string {
       "Body",
       "",
     ].join("\n"),
+  );
+
+  // The closing fence starts on the very byte the head ends at, so the head
+  // holds an opened block with no end. Behind the fence the BODY carries a
+  // uid-looking line and a rule: the "block" a read that started after the
+  // head would see.
+  const opening = `---\nexo__Asset_uid: ${FENCE_AT_THE_CUT}\npadding: "`;
+  const closingQuote = `"\n`;
+  const fill =
+    RESOLVE_FRONTMATTER_HEAD_BYTES -
+    Buffer.byteLength(opening) -
+    Buffer.byteLength(closingQuote);
+  write(
+    "notes/Fence right after the head.md",
+    `${opening}${"a".repeat(fill)}${closingQuote}---\nexo__Asset_uid: ${ONLY_BEHIND_THE_FENCE}\n---\n\nBody\n`,
   );
 
   write("notes/Declares it too.md", asset(`exo__Asset_uid: ${DECLARED_TWICE}`));
@@ -335,6 +357,18 @@ describe("Issue #4630 — resolve finds the asset that DECLARES the uid", () => 
   it("R17 a uid declared beyond the head of the file is found — the block is read whole", async () => {
     await run(LONG_FRONTMATTER);
     expect(found()).toEqual([path.join("notes", "Long frontmatter.md")]);
+  });
+
+  it("R19a a block whose closing fence starts right after the head is read whole, from its start", async () => {
+    await run(FENCE_AT_THE_CUT);
+    expect(found()).toEqual([
+      path.join("notes", "Fence right after the head.md"),
+    ]);
+  });
+
+  it("R19b a uid-looking line behind that fence, in the body, is not a declaration", async () => {
+    await run(ONLY_BEHIND_THE_FENCE);
+    expectNotFound(ONLY_BEHIND_THE_FENCE);
   });
 
   it("R18 a declaration in a file named by title is returned alone — files named after another uuid are searched only when it is not there", async () => {

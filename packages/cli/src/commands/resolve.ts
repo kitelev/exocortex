@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import { existsSync, readdirSync } from "fs";
-import { open, readFile } from "fs/promises";
+import { open } from "fs/promises";
 import { resolve, join, basename, relative } from "path";
 import {
   matchFrontmatterBlock,
@@ -325,31 +325,32 @@ async function findFilesDeclaringUuid(
  * full text has — the closing fence is a line start of three dashes, which
  * the rest of the file cannot undo.
  *
+ * Head and whole file are read through ONE open handle: reading the path a
+ * second time could meet another file than the one whose head was judged.
+ *
  * @param head scratch buffer of one reader, reused across its files
  */
 async function readFrontmatterBody(
   absolutePath: string,
   head: Buffer,
 ): Promise<string | null> {
-  let headText: string;
-  let wholeFileIsInHead: boolean;
   const file = await open(absolutePath, "r");
   try {
     const { bytesRead } = await file.read(head, 0, head.length, 0);
-    headText = head.toString("utf-8", 0, bytesRead);
-    wholeFileIsInHead = bytesRead < head.length;
+    const headText = head.toString("utf-8", 0, bytesRead);
+    const wholeFileIsInHead = bytesRead < head.length;
+
+    const inHead = matchFrontmatterBlock(headText);
+    if (inHead !== null) return inHead.body;
+    // No block in the head: the whole file was the head, or it does not even
+    // open with a fence — either way there is none to look for.
+    if (wholeFileIsInHead || !/^\uFEFF?---/.test(headText)) return null;
+    // The head was read BY POSITION, which leaves the handle at the start of
+    // the file — so this reads the whole of it (axis R17).
+    return matchFrontmatterBlock(await file.readFile("utf-8"))?.body ?? null;
   } finally {
     await file.close();
   }
-
-  const inHead = matchFrontmatterBlock(headText);
-  if (inHead !== null) return inHead.body;
-  // No block in the head: the whole file was the head, or it does not even
-  // open with a fence — either way there is none to look for.
-  if (wholeFileIsInHead || !/^\uFEFF?---/.test(headText)) return null;
-  return (
-    matchFrontmatterBlock(await readFile(absolutePath, "utf-8"))?.body ?? null
-  );
 }
 
 /** The `exo__Asset_uid` a frontmatter body declares, or `null` when it declares none. */
