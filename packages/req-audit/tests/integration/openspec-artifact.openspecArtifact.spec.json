@@ -13,22 +13,23 @@
    "from": "  if (verdict === \"refused\") return gate === \"hard\" ? 1 : 0;",
    "to": "  if (verdict === \"refused\") return gate === \"hard\" ? 0 : 0;",
    "expect": [
-    "A4",
-    "A12"
+    "A12",
+    "A4"
    ]
   },
   "M2_invalid_green": {
    "from": "  if (verdict === \"invalid\") return 1;",
    "to": "  if (verdict === \"invalid\") return 0;",
    "expect": [
+    "A11e",
+    "A11f",
     "A5",
     "A5b",
     "A5c",
     "A6",
     "A7",
     "A8",
-    "A8b",
-    "A11"
+    "A8b"
    ]
   },
   "M3_input_floor_dropped": {
@@ -42,35 +43,35 @@
    "from": "  if ((built.code !== 0 && built.code !== 1) || !isBuildSummary(parsed)) {",
    "to": "  if (!isBuildSummary(parsed)) {",
    "expect": [
-    "A11"
+    "A11b"
    ]
   },
   "M5_refused_without_refusal": {
    "from": "    if (parsed.refusals.length === 0) return broken(\"the build exited 1 without naming a refusal\");",
    "to": "    if (parsed.refusals.length < 0) return broken(\"the build exited 1 without naming a refusal\");",
    "expect": [
-    "A11"
+    "A11c"
    ]
   },
   "M6_nothing_compiled_passes": {
    "from": "  if (parsed.requirements === 0) return broken(\"the build compiled no requirement\");",
    "to": "  if (parsed.requirements < 0) return broken(\"the build compiled no requirement\");",
    "expect": [
-    "A11"
+    "A11d"
    ]
   },
   "M7_build_vs_audit_count_dropped": {
    "from": "  if (parsed.activeRequirements !== audit.activeTotal) {",
    "to": "  if (parsed.activeRequirements < 0) {",
    "expect": [
-    "A11"
+    "A11e"
    ]
   },
   "M8_partial_build_passes": {
    "from": "  if (parsed.requirements !== parsed.activeRequirements) {",
    "to": "  if (parsed.requirements < 0) {",
    "expect": [
-    "A11"
+    "A11f"
    ]
   },
   "M9_error_issue_ignored": {
@@ -98,21 +99,21 @@
    "from": "  if (vRoot === null || !samePath(vRoot, out)) return broken(`the validator judged ${vRoot ?? \"no folder\"}, not ${out}`);",
    "to": "  if (vRoot === null) return broken(`the validator judged ${vRoot ?? \"no folder\"}, not ${out}`);",
    "expect": [
-    "A9"
+    "A9c"
    ]
   },
   "M13_list_root_unchecked": {
    "from": "  if (listRoot === null || !samePath(listRoot, out)) return broken(`\\`list --specs\\` read ${listRoot ?? \"no folder\"}, not ${out}`);",
    "to": "  if (listRoot === null) return broken(`\\`list --specs\\` read ${listRoot ?? \"no folder\"}, not ${out}`);",
    "expect": [
-    "A9"
+    "A9d"
    ]
   },
   "M14_exit1_without_failure_passes": {
    "from": "  if (validate.code !== 0 && totals.failed === 0 && errors.length === 0) {",
    "to": "  if (validate.code === -99 && totals.failed === 0 && errors.length === 0) {",
    "expect": [
-    "A9"
+    "A9e"
    ]
   },
   "M15_spec_ids_unchecked": {
@@ -140,26 +141,27 @@
    "from": "  if (summary.openspec.scenarios !== parsed.scenarios) {",
    "to": "  if (summary.openspec.scenarios < 0) {",
    "expect": [
+    "A15",
     "A7"
    ]
   },
   "M19_artifact_name_ignored": {
-   "from": "    (a) => a.name === name && a.expired === false && a.workflow_run?.head_branch === \"main\",",
-   "to": "    (a) => a.expired === false && a.workflow_run?.head_branch === \"main\",",
+   "from": "      a.name === name &&",
+   "to": "      true &&",
    "expect": [
     "P2"
    ]
   },
   "M20_expired_artifact_counts": {
-   "from": "    (a) => a.name === name && a.expired === false && a.workflow_run?.head_branch === \"main\",",
-   "to": "    (a) => a.name === name && a.workflow_run?.head_branch === \"main\",",
+   "from": "      a.expired === false &&",
+   "to": "      true &&",
    "expect": [
     "P2"
    ]
   },
   "M21_other_branch_counts": {
-   "from": "    (a) => a.name === name && a.expired === false && a.workflow_run?.head_branch === \"main\",",
-   "to": "    (a) => a.name === name && a.expired === false,",
+   "from": "      a.workflow_run?.head_branch === \"main\" &&",
+   "to": "      true &&",
    "expect": [
     "P2"
    ]
@@ -195,11 +197,12 @@
    ]
   },
   "M26_name_not_published": {
-   "from": "  if (process.env.GITHUB_OUTPUT && s.name !== null) appendFileSync(process.env.GITHUB_OUTPUT, `name=${s.name}\\n`);",
-   "to": "  if (process.env.GITHUB_OUTPUT === \"\\u0000\" && s.name !== null) appendFileSync(process.env.GITHUB_OUTPUT, `name=${s.name}\\n`);",
+   "from": "  if (process.env.GITHUB_OUTPUT && upload !== null) appendFileSync(process.env.GITHUB_OUTPUT, `name=${upload}\\n`);",
+   "to": "  if (process.env.GITHUB_OUTPUT === \"\\u0000\" && upload !== null) appendFileSync(process.env.GITHUB_OUTPUT, `name=${upload}\\n`);",
    "expect": [
     "A1",
-    "A12"
+    "A12",
+    "A15"
    ]
   },
   "M27_gate_not_in_summary": {
@@ -215,6 +218,70 @@
    "to": "    const sha = res.stdout.split(\"\\t\")[0].trim();\n    if (res.code !== 0) {",
    "expect": [
     "P1"
+   ]
+  },
+  "M29_persisted_header_sent": {
+   "from": "  return [[\"git\", \"-c\", \"http.extraHeader=\", \"-c\", \"credential.helper=\", ...args], { cwd: tmpdir(), env: gitEnv() }];",
+   "to": "  return [[\"git\", \"-c\", \"credential.helper=\", ...args], { cwd: tmpdir(), env: gitEnv() }];",
+   "expect": [
+    "P7"
+   ]
+  },
+  "M30_credential_helper_used": {
+   "from": "  return [[\"git\", \"-c\", \"http.extraHeader=\", \"-c\", \"credential.helper=\", ...args], { cwd: tmpdir(), env: gitEnv() }];",
+   "to": "  return [[\"git\", \"-c\", \"http.extraHeader=\", ...args], { cwd: tmpdir(), env: gitEnv() }];",
+   "expect": [
+    "P7"
+   ]
+  },
+  "M31_fork_main_counts": {
+   "from": "      a.workflow_run.head_repository_id === a.workflow_run.repository_id,",
+   "to": "      true,",
+   "expect": [
+    "P2"
+   ]
+  },
+  "M32_runs_without_repository_ids_count": {
+   "from": "      typeof a.workflow_run.repository_id === \"number\" &&",
+   "to": "      true &&",
+   "expect": [
+    "P2"
+   ]
+  },
+  "M33_broken_uploads_under_state_name": {
+   "from": "  if (s.verdict !== \"broken\") return s.name;",
+   "to": "  if (s.verdict !== \"\\u0000\") return s.name;",
+   "expect": [
+    "A15"
+   ]
+  },
+  "M34_empty_list_accepted": {
+   "from": "  if (names.length === 0) throw new Error(\"no declared reqs assetspace — an empty corpus list is a broken input\");",
+   "to": "  if (names.length < 0) throw new Error(\"no declared reqs assetspace — an empty corpus list is a broken input\");",
+   "expect": [
+    "A10",
+    "P1"
+   ]
+  },
+  "M35_empty_state_named": {
+   "from": "  if (heads.length === 0) throw new Error(\"no declared reqs assetspace — an empty corpus list is a broken input\");",
+   "to": "  if (heads.length < 0) throw new Error(\"no declared reqs assetspace — an empty corpus list is a broken input\");",
+   "expect": [
+    "P1"
+   ]
+  },
+  "M36_list_exit_code_ignored": {
+   "from": "  if (list.code !== 0) return broken(`\\`list --specs\\` exited ${list.code ?? list.error}`);",
+   "to": "  if (list.code === -99) return broken(`\\`list --specs\\` exited ${list.code ?? list.error}`);",
+   "expect": [
+    "A9f"
+   ]
+  },
+  "M37_show_exit_code_ignored": {
+   "from": "    if (show.code !== 0) return broken(`\\`show ${id}\\` exited ${show.code ?? show.error}`);",
+   "to": "    if (show.code === -99) return broken(`\\`show ${id}\\` exited ${show.code ?? show.error}`);",
+   "expect": [
+    "A9g"
    ]
   }
  }

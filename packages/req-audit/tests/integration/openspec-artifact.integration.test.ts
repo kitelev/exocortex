@@ -264,14 +264,24 @@ describe("the OpenSpec artifact step of requirements-trace — req ad69513f", ()
     expect(o.problems).toEqual(["OpenSpec lists 2 requirement(s) in cli, shows 1"]);
   });
 
-  it("A9 @req:ad69513f-4822-4ebe-9b32-fccf31536a61 a validator that crashes, prints no JSON, judges another folder or exits 1 with nothing failed is a broken tool under the soft gate", async () => {
-    for (const mode of ["crash", "garbage", "foreign-root-validate", "foreign-root-list", "exit-1-clean"]) {
-      const { reqs, out } = corpus(`a9-${mode}`);
+  const brokenValidator: [string, string, string][] = [
+    ["A9", "crash", "the validator gave no JSON (exit 127)"],
+    ["A9b", "garbage", "the validator gave no JSON (exit 0)"],
+    ["A9c", "foreign-root-validate", "the validator judged /nonexistent/openspec-root"],
+    ["A9d", "foreign-root-list", "`list --specs` read /nonexistent/openspec-root"],
+    ["A9e", "exit-1-clean", "the validator exited 1 with no failed spec"],
+    ["A9f", "list-exit-1", "`list --specs` exited 1"],
+    ["A9g", "show-exit-1", "`show cli` exited 1"],
+  ];
+  for (const [axis, mode, problem] of brokenValidator) {
+    it(`${axis} @req:ad69513f-4822-4ebe-9b32-fccf31536a61 a validator that answers «${mode}» is a broken tool under the soft gate, named`, async () => {
+      const { reqs, out } = corpus(`${axis}-${mode}`);
       useStub(mode);
       const s = await step(reqs, out, "soft");
-      expect([mode, s.verdict, s.exitCode]).toEqual([mode, "broken", 2]);
-    }
-  });
+      expect([s.verdict, s.exitCode]).toEqual(["broken", 2]);
+      expect(s.problems).toEqual([expect.stringContaining(problem)]);
+    });
+  }
 
   it("A10 @req:ad69513f-4822-4ebe-9b32-fccf31536a61 a declared reqs assetspace that gave no requirement, or was not cloned, is a broken input under the soft gate", async () => {
     const empty = corpus("a10", { emptyEms: true });
@@ -287,29 +297,34 @@ describe("the OpenSpec artifact step of requirements-trace — req ad69513f", ()
     const m = await step(missing.reqs, missing.out, "soft");
     expect([m.verdict, m.exitCode, m.name]).toEqual(["broken", 2, null]);
     expect(m.problems.join("\n")).toContain("exoas-ems-reqs is not under");
+
+    const none = corpus("a10c");
+    const n = await buildArtifact({ reqs: none.reqs, out: none.out, gate: "soft", expect: [] });
+    expect([n.verdict, n.exitCode, n.name]).toEqual(["broken", 2, null]);
+    expect(n.problems).toEqual(["no declared reqs assetspace — an empty corpus list is a broken input"]);
   });
 
-  it("A11 @req:ad69513f-4822-4ebe-9b32-fccf31536a61 a build that gives no verdict, or a verdict that cannot be true, is a broken tool; a count it disagrees with is red — under the soft gate", async () => {
-    const fake = (summary: unknown, code: number): string =>
-      JSON.stringify([process.execPath, "-e", `process.stdout.write(${JSON.stringify(JSON.stringify(summary ?? ""))}); process.exit(${code})`, "--"]);
-    const base = { written: true, activeRequirements: 3, requirements: 3, scenarios: 3, sections: 0, specs: [], refusals: [], error: null };
-    const cases: [string, string, string, number, string][] = [
-      ["no output", fake(undefined, 2), "broken", 2, "the build gave no verdict (exit 2)"],
-      ["summary, exit 3", fake(base, 3), "broken", 2, "the build gave no verdict (exit 3)"],
-      ["exit 1, no refusal", fake({ ...base, written: false }, 1), "broken", 2, "the build exited 1 without naming a refusal"],
-      ["nothing compiled", fake({ ...base, activeRequirements: 0, requirements: 0, scenarios: 0 }, 0), "broken", 2, "the build compiled no requirement"],
-      ["other active count", fake({ ...base, activeRequirements: 2, requirements: 2 }, 0), "invalid", 1, "the build saw 2 active requirement(s), the audit of the same corpus 3"],
-      ["partial", fake({ ...base, requirements: 2 }, 0), "invalid", 1, "the build compiled 2 of 3 active requirement(s)"],
-    ];
-    for (const [label, cmd, verdict, exitCode, problem] of cases) {
-      const { reqs, out } = corpus(`a11-${cases.findIndex((c) => c[0] === label)}`);
+  const fake = (summary: unknown, code: number): string =>
+    JSON.stringify([process.execPath, "-e", `process.stdout.write(${JSON.stringify(JSON.stringify(summary ?? ""))}); process.exit(${code})`, "--"]);
+  const fakeBase = { written: true, activeRequirements: 3, requirements: 3, scenarios: 3, sections: 0, specs: [], refusals: [], error: null };
+  const brokenBuild: [string, string, string, string, number, string][] = [
+    ["A11", "a build with no output", fake(undefined, 2), "broken", 2, "the build gave no verdict (exit 2)"],
+    ["A11b", "a summary with exit 3", fake(fakeBase, 3), "broken", 2, "the build gave no verdict (exit 3)"],
+    ["A11c", "exit 1 without a refusal", fake({ ...fakeBase, written: false }, 1), "broken", 2, "the build exited 1 without naming a refusal"],
+    ["A11d", "nothing compiled", fake({ ...fakeBase, activeRequirements: 0, requirements: 0, scenarios: 0 }, 0), "broken", 2, "the build compiled no requirement"],
+    ["A11e", "another active count than the audit", fake({ ...fakeBase, activeRequirements: 2, requirements: 2 }, 0), "invalid", 1, "the build saw 2 active requirement(s), the audit of the same corpus 3"],
+    ["A11f", "a partial build", fake({ ...fakeBase, requirements: 2 }, 0), "invalid", 1, "the build compiled 2 of 3 active requirement(s)"],
+  ];
+  for (const [axis, label, cmd, verdict, exitCode, problem] of brokenBuild) {
+    it(`${axis} @req:ad69513f-4822-4ebe-9b32-fccf31536a61 ${label} is ${verdict} under the soft gate, named`, async () => {
+      const { reqs, out } = corpus(axis);
       useStub();
       process.env.REQ_AUDIT_OPENSPEC_BUILD_CMD = cmd;
       const s = await step(reqs, out, "soft");
-      expect([label, s.verdict, s.exitCode]).toEqual([label, verdict, exitCode]);
-      expect([label, s.problems.some((p) => p.includes(problem))]).toEqual([label, true]);
-    }
-  });
+      expect([s.verdict, s.exitCode]).toEqual([verdict, exitCode]);
+      expect(s.problems.some((p) => p.includes(problem))).toBe(true);
+    });
+  }
 
   it("A12 @req:ad69513f-4822-4ebe-9b32-fccf31536a61 the shipped entry maps verdicts to exit codes and writes the artifact name for the upload", async () => {
     const ok = corpus("a12");
@@ -336,6 +351,9 @@ describe("the OpenSpec artifact step of requirements-trace — req ad69513f", ()
     const usage = await entry("build", "--reqs", ok.reqs, "--out", join(ok.root, "o2"), "--gate", "medium");
     expect(usage.code).toBe(2);
     expect(usage.stderr).toContain("--gate must be soft or hard");
+    const typo = await entry("build", "--reqs", ok.reqs, "--out", join(ok.root, "o3"), "--gate", "soft", "--gtae", "x");
+    expect(typo.code).toBe(2);
+    expect(typo.stderr).toContain("Unknown option: --gtae");
     const reused = await entry("build", "--reqs", ok.reqs, "--out", ok.out, "--gate", "soft");
     expect(reused.code).toBe(2);
     expect(reused.stderr).toContain("is not empty");
@@ -351,6 +369,8 @@ describe("the OpenSpec artifact step of requirements-trace — req ad69513f", ()
     const clone = scope.slice(scope.indexOf("- name: Clone reqs assetspaces"), scope.indexOf("- name: Run traceability audit"));
     expect(clone).toContain('"https://github.com/kitelev/$name.git"');
     expect(clone).not.toMatch(/secrets\.|token|@github\.com/i);
+    // …and no token is persisted into the checkout's git config for it to pick up
+    expect(scope).toMatch(/- name: Checkout\n\s+uses: actions\/checkout@v\d+\n\s+with:\n(?:\s+#[^\n]*\n)*\s+persist-credentials: false\n/);
     // the step runs the shared action over those clones, after the clone, even when the gate step is red
     const use = /- name: OpenSpec artifact[^\n]*\n(?:\s+#[^\n]*\n)*\s+if: (.+)\n\s+uses: \.\/\.github\/actions\/openspec-artifact\n\s+with:\n\s+reqs: \$\{\{ runner\.temp \}\}\/reqs\n/.exec(scope);
     expect(use).not.toBeNull();
@@ -384,7 +404,7 @@ describe("the OpenSpec artifact step of requirements-trace — req ad69513f", ()
     const probe = tmp("a14");
     execFileSync("git", ["init", "-q", probe]);
     writeFileSync(join(probe, ".gitignore"), readFileSync(join(root, ".gitignore")));
-    const res = spawnSync("git", ["-C", probe, "check-ignore", "openspec/specs/cli/spec.md", "openspec/README.md", "docs/openspec.md"], {
+    const res = spawnSync("git", ["-C", probe, "check-ignore", "openspec/specs/cli/spec.md", "openspec/README.md", "docs/openspec/specs/cli/spec.md", "docs/openspec.md"], {
       encoding: "utf-8",
     });
     expect(res.status).toBe(0);
@@ -395,6 +415,28 @@ describe("the OpenSpec artifact step of requirements-trace — req ad69513f", ()
     } else {
       expect(existsSync(join(root, "openspec"))).toBe(false);
     }
+  });
+
+  it("A15 @req:ad69513f-4822-4ebe-9b32-fccf31536a61 a broken run uploads under «-broken-<run>-<attempt>», so it never stands for a built state; ok, refused and invalid keep the state name", async () => {
+    process.env.GITHUB_RUN_ID = "777";
+    process.env.GITHUB_RUN_ATTEMPT = "2";
+    const names: string[] = [];
+    for (const [tag, mode, refuse] of [["a15b", "crash", false], ["a15o", "faithful", false], ["a15r", "faithful", true], ["a15i", "drop-scenario", false]] as const) {
+      const { reqs, out } = corpus(tag, { refuse });
+      useStub(mode);
+      const s = await step(reqs, out, "soft");
+      const output = join(tmp(`${tag}-gh`), "output");
+      process.env.GITHUB_OUTPUT = output;
+      publish(s, out);
+      names.push(`${s.verdict} ${readFileSync(output, "utf-8").trim()} ${s.name}`);
+      const written = JSON.parse(readFileSync(join(out, "openspec-artifact.json"), "utf-8")) as { artifact: string };
+      expect(readFileSync(output, "utf-8")).toBe(`name=${written.artifact}\n`);
+      expect(readFileSync(join(out, "README.md"), "utf-8")).toContain(`**Artifact:** \`${written.artifact}\``);
+    }
+    const [broken, ok, refused, invalid] = names.map((n) => n.split(" "));
+    expect(broken[1]).toBe(`name=${broken[2]}-broken-777-2`);
+    for (const v of [ok, refused, invalid]) expect(v[1]).toBe(`name=${v[2]}`);
+    expect([broken[0], ok[0], refused[0], invalid[0]]).toEqual(["broken", "ok", "refused", "invalid"]);
   });
 });
 
@@ -440,6 +482,8 @@ describe("the poll — a requirements edit yields a new artifact without a code 
       DECLARED_REQS_ASSETSPACES.map((assetspace) => ({ assetspace, sha: git(join(reqs, assetspace), "rev-parse", "HEAD").trim() })),
     );
     await expect(remoteHeads([...DECLARED_REQS_ASSETSPACES, "exoas-missing-reqs"], base)).rejects.toThrow(/exoas-missing-reqs/);
+    await expect(remoteHeads([], base)).rejects.toThrow(/empty corpus list/);
+    expect(() => artifactName([])).toThrow(/empty corpus list/);
     // an EMPTY repository answers ls-remote with exit 0 and no line: no sha is no key
     execFileSync("git", ["init", "-q", "--bare", join(base.replace("file://", ""), "exoas-empty-reqs.git")]);
     await expect(remoteHeads(["exoas-empty-reqs"], base)).rejects.toThrow(/exoas-empty-reqs\.git HEAD gave no sha/);
@@ -453,14 +497,20 @@ describe("the poll — a requirements edit yields a new artifact without a code 
     process.env.GITHUB_API_URL = api;
     process.env.GITHUB_REPOSITORY = "kitelev/exocortex";
     const name = "openspec_exoas-exo-reqs-aaaaaaaaaaaa_exoas-ems-reqs-bbbbbbbbbbbb";
-    const on = (over: Record<string, unknown>): unknown => ({ name, expired: false, workflow_run: { head_branch: "main" }, ...over });
+    const run = { head_branch: "main", repository_id: 42, head_repository_id: 42 };
+    const on = (over: Record<string, unknown>): unknown => ({ name, expired: false, workflow_run: run, ...over });
     status = 200;
     artifacts = [on({})];
     expect(await artifactOnMain(name)).toBe(true);
     expect(calls.at(-1)).toBe(`/repos/kitelev/exocortex/actions/artifacts?name=${encodeURIComponent(name)}&per_page=100`);
     artifacts = [on({ expired: true })];
     expect(await artifactOnMain(name)).toBe(false);
-    artifacts = [on({ workflow_run: { head_branch: "feat/x" } })];
+    artifacts = [on({ workflow_run: { ...run, head_branch: "feat/x" } })];
+    expect(await artifactOnMain(name)).toBe(false);
+    // a fork's main is not this repository's main
+    artifacts = [on({ workflow_run: { ...run, head_repository_id: 7 } })];
+    expect(await artifactOnMain(name)).toBe(false);
+    artifacts = [on({ workflow_run: { head_branch: "main" } })];
     expect(await artifactOnMain(name)).toBe(false);
     artifacts = [on({ name: `${name}x` })];
     expect(await artifactOnMain(name)).toBe(false);
@@ -478,7 +528,7 @@ describe("the poll — a requirements edit yields a new artifact without a code 
       run([TSX, ENTRY, "poll", ...args], { env, timeoutMs: 120_000 });
 
     status = 200;
-    artifacts = [{ name, expired: false, workflow_run: { head_branch: "main" } }];
+    artifacts = [{ name, expired: false, workflow_run: { head_branch: "main", repository_id: 1, head_repository_id: 1 } }];
     const seen = await poll();
     expect(seen.code).toBe(0);
     expect(seen.stdout).toBe(`name=${name}\nrepos=${DECLARED_REQS_ASSETSPACES.join(",")}\nbuild=false\n`);
@@ -487,6 +537,11 @@ describe("the poll — a requirements edit yields a new artifact without a code 
     const forced = await poll("--force");
     expect(forced.stdout).toBe(`name=${name}\nrepos=${DECLARED_REQS_ASSETSPACES.join(",")}\nbuild=true\n`);
     expect(calls.length).toBe(before);
+
+    const typo = await poll("--forse");
+    expect(typo.code).toBe(2);
+    expect(typo.stdout).toBe("");
+    expect(typo.stderr).toContain("Unknown option: --forse");
 
     artifacts = [];
     const fresh = await poll();
@@ -526,6 +581,48 @@ describe("the poll — a requirements edit yields a new artifact without a code 
       "uses: ./.github/actions/openspec-artifact",
     ]);
     expect(wf).toContain("reqs: ${{ runner.temp }}/reqs");
+    expect(wf).toMatch(/uses: actions\/checkout@v\d+\n\s+with:\n(?:\s+#[^\n]*\n)*\s+persist-credentials: false\n/);
+  });
+
+  it("P7 @req:19b8d64c-74f1-4004-8591-e019138d4da7 ls-remote and clone carry no credential the surrounding git configuration holds — no persisted header, no credential helper", async () => {
+    const requests: { url: string; headers: Record<string, unknown> }[] = [];
+    const stand = createServer((req, res) => {
+      requests.push({ url: req.url ?? "", headers: { ...req.headers } });
+      res.writeHead(401, { "WWW-Authenticate": 'Basic realm="probe"' });
+      res.end();
+    });
+    await new Promise<void>((done) => stand.listen(0, "127.0.0.1", done));
+    const address = stand.address();
+    if (address === null || typeof address === "string") throw new Error("no port");
+    const base = `http://127.0.0.1:${address.port}/`;
+    // What actions/checkout persists (an AUTHORIZATION extra header) and what a
+    // credential helper hands out — from the environment config scope, which any
+    // git command in this process tree inherits.
+    Object.assign(process.env, {
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "http.extraHeader",
+      GIT_CONFIG_VALUE_0: "X-Probe: persisted-token",
+      GIT_CONFIG_KEY_1: "credential.helper",
+      GIT_CONFIG_VALUE_1: "!f() { echo username=probe; echo password=helper-secret; }; f",
+    });
+    try {
+      // canary: plain git under the same configuration DOES send both
+      await run(["git", "ls-remote", `${base}canary.git`, "HEAD"], { cwd: tmpdir(), timeoutMs: 60_000 });
+      const canary = requests.splice(0);
+      expect(canary.some((r) => r.headers["x-probe"] === "persisted-token")).toBe(true);
+      expect(canary.some((r) => typeof r.headers.authorization === "string")).toBe(true);
+
+      await expect(remoteHeads([EXO], base)).rejects.toThrow(/gave no sha/);
+      await expect(cloneCorpus(join(tmp("p7"), "reqs"), [EXO], base)).rejects.toThrow(/git clone/);
+    } finally {
+      await new Promise<void>((done) => stand.close(() => done()));
+    }
+    expect(requests.map((r) => r.url.split("?")[0])).toEqual([`/${EXO}.git/info/refs`, `/${EXO}.git/info/refs`]);
+    for (const r of requests) {
+      expect(r.headers["x-probe"]).toBeUndefined();
+      expect(r.headers.authorization).toBeUndefined();
+    }
   });
 
   it("P6 @req:19b8d64c-74f1-4004-8591-e019138d4da7 the poll's clones are anonymous: no credential prompt, a private or missing repository fails loudly", async () => {

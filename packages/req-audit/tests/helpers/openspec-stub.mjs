@@ -21,6 +21,7 @@
  *   garbage         — prints no JSON
  *   crash           — exits 127 with nothing on stdout
  *   exit-1-clean    — validate: nothing failed, yet exit 1
+ *   list-exit-1 / show-exit-1 — that call prints its usual JSON, yet exits 1
  */
 import { existsSync, readdirSync, readFileSync, realpathSync } from "fs";
 import { join, relative } from "path";
@@ -106,7 +107,7 @@ if (command === "list") {
   const listed = all.map((s) => ({ id: s.id, requirementCount: s.requirements.length }));
   if (mode === "list-count-off" && listed.length > 0) listed[0].requirementCount += 1;
   print({ specs: listed, root: root("list") });
-  process.exit(0);
+  process.exit(mode === "list-exit-1" ? 1 : 0);
 }
 if (command === "show") {
   const s = all.find((x) => x.id === args[0]);
@@ -115,7 +116,7 @@ if (command === "show") {
     process.exit(1);
   }
   print({ id: s.id, title: s.id, overview: "", requirementCount: s.requirements.length, requirements: s.requirements, metadata: {}, root: root("show") });
-  process.exit(0);
+  process.exit(mode === "show-exit-1" ? 1 : 0);
 }
 process.stderr.write(`stub openspec: unknown command ${command}\n`);
 process.exit(2);

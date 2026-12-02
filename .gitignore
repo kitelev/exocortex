@@ -82,4 +82,4 @@ packages/*/dist/
 # OpenSpec folder built from the requirements graph (RFC 5e1cd48e §«Этап 1»,
 # req ad69513f): an OUTPUT of `requirements-audit openspec`, published as a CI
 # artifact — never committed, never edited by hand. The graph is the source.
-openspec/
+/openspec/

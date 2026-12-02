@@ -47,6 +47,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # The poll talks to the reqs repositories anonymously (req 19b8d64c):
+          # no token is persisted into the checkout's git config.
+          persist-credentials: false
 
       - name: Setup Node & install deps
         uses: ./.github/actions/setup-node-pnpm

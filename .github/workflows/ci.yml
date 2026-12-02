@@ -523,6 +523,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # The reqs clones below are anonymous (req ad69513f — only public
+          # content reaches the OpenSpec artifact): no token is persisted into
+          # the checkout's git config. No step of this job pushes.
+          persist-credentials: false
 
       - name: Setup Node & install deps
         uses: ./.github/actions/setup-node-pnpm

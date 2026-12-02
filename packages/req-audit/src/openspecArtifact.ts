@@ -28,6 +28,7 @@
  */
 import { spawn } from "child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 import { auditTraceability, DECLARED_REQS_ASSETSPACES, loadCorpus } from "./audit.js";
 
@@ -189,8 +190,23 @@ function validatorEnv(): NodeJS.ProcessEnv {
 }
 
 function gitEnv(): NodeJS.ProcessEnv {
-  // Anonymous by construction: never prompt for credentials.
   return { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+}
+
+/**
+ * A git command that talks to a remote ANONYMOUSLY, whatever the configuration
+ * around it: an empty `http.extraHeader` resets every extra header inherited
+ * from any config scope (actions/checkout persists `AUTHORIZATION: basic …`
+ * there), an empty `credential.helper` resets every helper, the prompt is off,
+ * and the command runs outside any repository (no local config is read).
+ */
+function anonymousGit(args: string[]): [string[], { cwd: string; env: NodeJS.ProcessEnv }] {
+  return [["git", "-c", "http.extraHeader=", "-c", "credential.helper=", ...args], { cwd: tmpdir(), env: gitEnv() }];
+}
+
+/** An empty list of reqs repositories is a broken input, never the state «openspec». */
+function requireNames(names: readonly string[]): void {
+  if (names.length === 0) throw new Error("no declared reqs assetspace — an empty corpus list is a broken input");
 }
 
 /* ------------------------------------------------------------------ */
@@ -201,11 +217,13 @@ const SHA_RE = /^[0-9a-f]{40}$/;
 
 /** The artifact name of a corpus state — one `_<assetspace>-<sha12>` per declared repository, in declared order. */
 export function artifactName(heads: readonly Head[]): string {
+  if (heads.length === 0) throw new Error("no declared reqs assetspace — an empty corpus list is a broken input");
   return `openspec${heads.map((h) => `_${h.assetspace}-${h.sha.slice(0, 12)}`).join("")}`;
 }
 
 /** HEAD of each declared assetspace as cloned under `reqs`. */
 export async function localHeads(reqs: string, names: readonly string[]): Promise<Head[]> {
+  requireNames(names);
   const heads: Head[] = [];
   for (const assetspace of names) {
     const dir = join(reqs, assetspace);
@@ -222,10 +240,12 @@ export async function localHeads(reqs: string, names: readonly string[]): Promis
 
 /** HEAD of each declared assetspace on the remote — `git ls-remote`, anonymous. */
 export async function remoteHeads(names: readonly string[], base = remoteBase()): Promise<Head[]> {
+  requireNames(names);
   const heads: Head[] = [];
   for (const assetspace of names) {
     const url = `${base}${assetspace}.git`;
-    const res = await run(["git", "ls-remote", url, "HEAD"], { env: gitEnv(), timeoutMs: 60_000 });
+    const [argv, where] = anonymousGit(["ls-remote", url, "HEAD"]);
+    const res = await run(argv, { ...where, timeoutMs: 60_000 });
     const sha = res.stdout.split("\t")[0].trim();
     if (res.code !== 0 || !SHA_RE.test(sha)) {
       throw new Error(`git ls-remote ${url} HEAD gave no sha (${res.error ?? res.stderr.trim()})`);
@@ -237,13 +257,12 @@ export async function remoteHeads(names: readonly string[], base = remoteBase())
 
 /** Shallow anonymous clones of the declared assetspaces into `to/<assetspace>`. */
 export async function cloneCorpus(to: string, names: readonly string[], base = remoteBase()): Promise<void> {
+  requireNames(names);
   mkdirSync(to, { recursive: true });
   for (const assetspace of names) {
     const url = `${base}${assetspace}.git`;
-    const res = await run(["git", "clone", "--quiet", "--depth", "1", url, join(to, assetspace)], {
-      env: gitEnv(),
-      timeoutMs: 180_000,
-    });
+    const [argv, where] = anonymousGit(["clone", "--quiet", "--depth", "1", url, join(resolve(to), assetspace)]);
+    const res = await run(argv, { ...where, timeoutMs: 180_000 });
     if (res.code !== 0) throw new Error(`git clone ${url} failed: ${res.error ?? res.stderr.trim()}`);
   }
 }
@@ -255,7 +274,10 @@ function remoteBase(): string {
 /**
  * True when main already has an unexpired artifact of this exact name — the
  * state of the corpus was built (by the poll or by `requirements-trace` on a
- * push to main). Reads the Actions API of `GITHUB_REPOSITORY`.
+ * push to main). Reads the Actions API of `GITHUB_REPOSITORY`. «Main» is the
+ * branch of THIS repository: a fork's `main` (`head_repository_id` ≠
+ * `repository_id`) does not count. A broken run never uploads under the state
+ * name (see {@link uploadName}), so it never counts either.
  */
 export async function artifactOnMain(name: string): Promise<boolean> {
   const repo = process.env.GITHUB_REPOSITORY;
@@ -267,11 +289,20 @@ export async function artifactOnMain(name: string): Promise<boolean> {
   const response = await fetch(url, { headers });
   if (!response.ok) throw new Error(`GET ${url} → HTTP ${response.status}`);
   const body = (await response.json()) as {
-    artifacts?: { name?: string; expired?: boolean; workflow_run?: { head_branch?: string | null } }[];
+    artifacts?: {
+      name?: string;
+      expired?: boolean;
+      workflow_run?: { head_branch?: string | null; repository_id?: number; head_repository_id?: number };
+    }[];
   };
   if (!Array.isArray(body.artifacts)) throw new Error(`GET ${url} → no artifacts array`);
   return body.artifacts.some(
-    (a) => a.name === name && a.expired === false && a.workflow_run?.head_branch === "main",
+    (a) =>
+      a.name === name &&
+      a.expired === false &&
+      a.workflow_run?.head_branch === "main" &&
+      typeof a.workflow_run.repository_id === "number" &&
+      a.workflow_run.head_repository_id === a.workflow_run.repository_id,
   );
 }
 
@@ -468,7 +499,8 @@ async function evaluateArtifact(options: BuildOptions): Promise<ArtifactSummary>
   const listRoot = rootPath(l);
   if (listRoot === null || !samePath(listRoot, out)) return broken(`\`list --specs\` read ${listRoot ?? "no folder"}, not ${out}`);
   const listed = (l as { specs?: { id?: unknown; requirementCount?: unknown }[] }).specs;
-  if (list.code !== 0 || !Array.isArray(listed)) return broken("`list --specs` gave no specs array");
+  if (list.code !== 0) return broken(`\`list --specs\` exited ${list.code ?? list.error}`);
+  if (!Array.isArray(listed)) return broken("`list --specs` gave no specs array");
   const expectedIds = parsed.specs.map((s) => specId(s.path)).sort();
   const listedIds = listed.map((s) => String(s.id)).sort();
   if (JSON.stringify(expectedIds) !== JSON.stringify(listedIds)) {
@@ -484,7 +516,8 @@ async function evaluateArtifact(options: BuildOptions): Promise<ArtifactSummary>
       return broken(`\`show ${id}\` gave no JSON (exit ${show.code ?? show.error})`);
     }
     const reqs = (sh as { requirements?: { scenarios?: unknown[] }[] }).requirements;
-    if (show.code !== 0 || !Array.isArray(reqs)) return broken(`\`show ${id}\` gave no requirements array`);
+    if (show.code !== 0) return broken(`\`show ${id}\` exited ${show.code ?? show.error}`);
+    if (!Array.isArray(reqs)) return broken(`\`show ${id}\` gave no requirements array`);
     const scenarios = reqs.reduce((n, r) => n + (Array.isArray(r.scenarios) ? r.scenarios.length : 0), 0);
     summary.openspec.specs.push({ id, requirements: reqs.length, scenarios });
     summary.openspec.requirements += reqs.length;
@@ -525,7 +558,7 @@ export function renderReport(s: ArtifactSummary): string {
   const lines = [
     `## ${icon} OpenSpec artifact — ${s.verdict} (gate: \`${s.gate}\`)`,
     "",
-    `- **Artifact:** \`${s.name ?? "—"}\``,
+    `- **Artifact:** \`${uploadName(s) ?? "—"}\``,
     `- **Validator:** \`${s.validator}\`, normal mode`,
     `- **Corpus:** ${s.corpus.length > 0 ? s.corpus.map((h) => `\`${h.assetspace}@${h.sha}\``).join(", ") : "—"}`,
   ];
@@ -571,12 +604,26 @@ export function renderReport(s: ArtifactSummary): string {
 }
 
 /** Write the summary and the README into the artifact directory; publish name and report to Actions. */
+/**
+ * The name the artifact is uploaded under: the state name, except for a BROKEN
+ * run — that one carries `-broken-<run>-<attempt>`, so the poll does not read a
+ * transient tool failure (npm down, a validator that did not start) as «this
+ * state is built» and keeps retrying it. `refused` and `invalid` are verdicts
+ * about the state itself and keep the state name.
+ */
+export function uploadName(s: ArtifactSummary): string | null {
+  if (s.name === null) return null;
+  if (s.verdict !== "broken") return s.name;
+  return `${s.name}-broken-${process.env.GITHUB_RUN_ID || "local"}-${process.env.GITHUB_RUN_ATTEMPT || "1"}`;
+}
+
 export function publish(s: ArtifactSummary, out: string): void {
   const report = renderReport(s);
   if (existsSync(out) && s.name !== null) {
-    writeFileSync(join(out, SUMMARY_FILE), `${JSON.stringify(s, null, 2)}\n`, "utf-8");
+    writeFileSync(join(out, SUMMARY_FILE), `${JSON.stringify({ ...s, artifact: uploadName(s) }, null, 2)}\n`, "utf-8");
     writeFileSync(join(out, README_FILE), report, "utf-8");
   }
-  if (process.env.GITHUB_OUTPUT && s.name !== null) appendFileSync(process.env.GITHUB_OUTPUT, `name=${s.name}\n`);
+  const upload = uploadName(s);
+  if (process.env.GITHUB_OUTPUT && upload !== null) appendFileSync(process.env.GITHUB_OUTPUT, `name=${upload}\n`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
 }
