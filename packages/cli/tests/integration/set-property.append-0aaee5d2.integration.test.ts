@@ -22,7 +22,8 @@
  *   A1–A16 --append: order, no-op repeat, link identity, absent / scalar / empty
  *          list, --input append, array refused, guarded fence, bad append, empty
  *          list, block scalar, the flag with --input, empty value, flag beats
- *          "append": false, comments kept (one inserted line), aliases, CRLF
+ *          "append": false, comments kept (one inserted line), aliases, CRLF,
+ *          bare wikilink (A17), duplicated key (A18); R13 scalar over a bare link
  */
 import { jest, describe, it, expect, beforeEach, afterEach } from "@jest/globals";
 import * as fs from "fs";
@@ -425,8 +426,13 @@ describe(`req 0aaee5d2: set-property refuses a scalar over a list and --append a
       const out = await run(["--property", prop, "--value", "gamma"]);
       expectRefusedUntouched(out, before);
       expect(out.message).toContain(`Refusing to write "${prop}"`);
-      expect(out.message).toContain("--input");
-      expect(out.message).toContain("array");
+      if (title.startsWith("Y6")) {
+        // A mapping is not a list: the way out is to remove it, not an array.
+        expect(out.message).toContain("remove-property");
+      } else {
+        expect(out.message).toContain("--input");
+        expect(out.message).toContain("array");
+      }
     });
   }
 
@@ -540,5 +546,43 @@ describe(`req 0aaee5d2: set-property refuses a scalar over a list and --append a
       `exo__Asset_relates:\r\n  - "[[${L1}]]"\r\n  - "[[${L2}]]"\r\n  - "[[${L3}]]"\r\n`,
     );
     expect(out.content.replace(/\r\n/g, "")).not.toContain("\n");
+  });
+
+  // ── gate-2 review round 3 ────────────────────────────────────────────────
+
+  it(`R13 a scalar over an UNQUOTED wikilink scalar is written as on main (the form is repaired) ${REQ}`, async () => {
+    seed([`exo__Asset_relates: [[${L1}]]`]);
+    const out = await run(["--property", "exo__Asset_relates", "--value", `[[${L2}]]`]);
+    expectNaturalExit(out.exit);
+    expect(out.content).toContain(`exo__Asset_relates: "[[${L2}]]"`);
+  });
+
+  it(`A17 --append onto an UNQUOTED wikilink scalar makes it a QUOTED first item ${REQ}`, async () => {
+    seed([`exo__Asset_relates: [[${L1}]]`]);
+    const out = await run([
+      "--property",
+      "exo__Asset_relates",
+      "--value",
+      `[[${L2}]]`,
+      "--append",
+    ]);
+    expectNaturalExit(out.exit);
+    expect(out.content).toContain(
+      `exo__Asset_relates:\n  - "[[${L1}]]"\n  - "[[${L2}]]"\n`,
+    );
+  });
+
+  it(`A18 --append onto a key that stands TWICE in the frontmatter is refused, file untouched ${REQ}`, async () => {
+    const before = seed([
+      "ems__Effort_tags:",
+      "  - a",
+      "youtube__Video_channel: x",
+      "ems__Effort_tags:",
+      "  - b",
+      "  - c",
+    ]);
+    const out = await run(["--property", "ems__Effort_tags", "--value", "new", "--append"]);
+    expectRefusedUntouched(out, before);
+    expect(out.message).toContain("appears 2 times");
   });
 });

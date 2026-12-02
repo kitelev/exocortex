@@ -10,6 +10,8 @@ import {
   listItemIdentity,
   blockScalarAsSequenceItem,
   parseYamlFrontmatterTolerant,
+  isUnquotedWikilink,
+  quoteYamlString,
   matchFrontmatterBlock,
 } from "@kitelev/exocortex-core";
 import { NodeFsAdapter } from "../adapters/NodeFsAdapter.js";
@@ -179,9 +181,14 @@ function assertNotScalarOverList(
  * an ISO timestamp), not a mapping. An unparseable block gives no YAML reading
  * and is left to the paths it took before.
  *
- * Measured 2026-12-03 by the orchestrator on the frontmatter of eight vaults
- * (149 896 files): 0 such forms in live data — the refusal guards the layout,
- * it does not hit today's values.
+ * Measured on live data 2026-12-03: none found — the refusal guards the
+ * layout, it does not hit today's values.
+ *
+ * ⛔ One exception, an UNQUOTED wikilink scalar (`key: [[uid]]`): YAML reads it
+ * as a nested flow list, the line reader as the string it was meant to be.
+ * Before this check a scalar write over it went through and repaired the form
+ * (the value is written quoted), and requirement §6 keeps "a scalar over a
+ * scalar as before" — so that one shape is not cross-checked (gate-2 round 3).
  */
 function assertYamlAgreesWithReader(
   property: string,
@@ -189,6 +196,7 @@ function assertYamlAgreesWithReader(
   yamlKey: string,
   onDisk: unknown,
 ): void {
+  if (typeof onDisk === "string" && isUnquotedWikilink(onDisk)) return;
   const block = matchFrontmatterBlock(original);
   if (!block) return;
   const yamlValue = parseYamlFrontmatterTolerant(block.body)?.[yamlKey];
@@ -206,13 +214,42 @@ function assertYamlAgreesWithReader(
   ) {
     return;
   }
-  const form = isList
-    ? `a list of ${(yamlValue as unknown[]).length}`
-    : "a mapping";
+  if (!isList) {
+    throw new SetPropertyListRefusal(
+      `Refusing to write "${property}": on disk it is a mapping, which this command does not edit. ` +
+        `Remove it first with: exocortex remove-property <path> --property ${property} --vault <v>`,
+    );
+  }
   throw new SetPropertyListRefusal(
-    `Refusing to write "${property}": on disk it is ${form} in a layout this command does not edit item by item ` +
-      `(indentation, a comment, a blank line, an anchor or a nested mapping). ` +
+    `Refusing to write "${property}": on disk it is a list of ${(yamlValue as unknown[]).length} in a layout this command does not edit item by item ` +
+      `(indentation, a comment, a blank line or an anchor). ` +
       `Use --input with a JSON array to replace the whole value.`,
+  );
+}
+
+/**
+ * `--append` refuses when the key stands MORE THAN ONCE at the top of the
+ * frontmatter block (gate-2 round 3, MEDIUM): the line insertion cannot pick
+ * an occurrence, and the whole-list fallback (`updateProperty`) writes into
+ * the FIRST one while the graph (tolerant YAML parse, last wins) reads the
+ * LAST — `K: [a]` … `K: [b, c]` + `--append NEW` lost `a` and changed nothing
+ * the graph sees, at exit 0. A plain scalar write over a duplicated key keeps
+ * its previous behaviour (outside this requirement).
+ */
+function assertKeyNotDuplicated(
+  property: string,
+  original: string,
+  yamlKey: string,
+): void {
+  const block = matchFrontmatterBlock(original);
+  if (!block) return;
+  const count = block.body
+    .split(/\r\n|\r|\n/)
+    .filter((line) => line.startsWith(`${yamlKey}:`)).length;
+  if (count <= 1) return;
+  throw new SetPropertyListRefusal(
+    `Refusing to append to "${property}": the key "${yamlKey}" appears ${count} times in the frontmatter, so it is not clear which one to extend. ` +
+      `Remove the duplicate key first.`,
   );
 }
 
@@ -235,7 +272,13 @@ function appendedList(onDisk: unknown, serialized: unknown): unknown[] | null {
   const existing: string[] = Array.isArray(onDisk)
     ? (onDisk as string[])
     : onDisk !== undefined
-      ? [blockScalarAsSequenceItem(String(onDisk))]
+      ? [
+          // An unquoted `[[uid]]` scalar would stand as `- [[uid]]`, a nested
+          // flow list in YAML: it becomes a quoted item instead (gate-2 round 3).
+          isUnquotedWikilink(String(onDisk))
+            ? quoteYamlString(String(onDisk))
+            : blockScalarAsSequenceItem(String(onDisk)),
+        ]
       : [];
   const identityOf = (raw: string): string =>
     listItemIdentity(decodeYamlSequenceItem(raw));
@@ -249,8 +292,8 @@ function appendedList(onDisk: unknown, serialized: unknown): unknown[] | null {
  * after the last line the list owns, and leave every other byte of the file
  * as it is (req 0aaee5d2, gate-2 review MEDIUM). A whole-list rewrite through
  * `updateProperty` re-serialises the items and drops comment lines and blank
- * lines inside the list — 60 live files carry comments inside `aliases`
- * (orchestrator's measurement, 2026-12-03).
+ * lines inside the list — live data carries comment lines inside `aliases`
+ * lists.
  *
  * Ownership mirrors `parseObject`: after the `key:` line, an item line
  * (`^ {0,2}- `), an indented line (continuation of a multi-line item or a
@@ -644,6 +687,9 @@ export function setPropertyCommand(): Command {
               `--append adds ONE value; got an array for "${property}". To replace the whole list use --input with a JSON array (without --append).`,
             );
           }
+        }
+        if (append) {
+          assertKeyNotDuplicated(property, original, yamlKey);
         }
         if (append || !Array.isArray(value)) {
           assertYamlAgreesWithReader(property, original, yamlKey, onDisk);

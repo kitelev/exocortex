@@ -92,8 +92,8 @@
       "_note": "An empty list on disk falls into the scalar branch and becomes an empty first item."
     },
     "M14_block_scalar_not_reindented": {
-      "from": "      ? [blockScalarAsSequenceItem(String(onDisk))]",
-      "to": "      ? [String(onDisk)]",
+      "from": "            : blockScalarAsSequenceItem(String(onDisk)),",
+      "to": "            : String(onDisk),",
       "expect": ["A10"],
       "_note": "The block body stays at the indentation of its own dash (issue #4379) — the item the file then carries is not the one A10 expects."
     },
@@ -168,6 +168,30 @@
       "to": "  const after = lines[keyIdx];",
       "expect": ["A1", "A11", "A13", "A14", "A16", "A5"],
       "_note": "The one-line insertion lands right after the `key:` line, i.e. FIRST — every --append onto a non-empty block list sees the wrong order."
+    },
+    "M27_bare_link_exception_removed": {
+      "from": "  if (typeof onDisk === \"string\" && isUnquotedWikilink(onDisk)) return;",
+      "to": "  if (typeof onDisk === \"symbol\") return;",
+      "expect": ["A17", "R13"],
+      "_note": "An unquoted `[[uid]]` scalar is cross-checked like any value: YAML reads a nested list of 1, the line reader a string ⇒ both the plain write (R13, a regression against main) and --append (A17) are refused."
+    },
+    "M28_bare_link_first_item_unquoted": {
+      "from": "            ? quoteYamlString(String(onDisk))",
+      "to": "            ? String(onDisk)",
+      "expect": ["A17"],
+      "_note": "The bare link becomes `- [[uid]]` — a nested flow list inside the list."
+    },
+    "M29_duplicate_key_check_removed": {
+      "from": "          assertKeyNotDuplicated(property, original, yamlKey);",
+      "to": "          void assertKeyNotDuplicated;",
+      "expect": ["A18"],
+      "_note": "--append onto a duplicated key falls to updateProperty, which writes into the FIRST occurrence: exit 0, the first value lost, the graph (last wins) unchanged."
+    },
+    "M30_mapping_hint_is_array_advice": {
+      "from": "  if (!isList) {",
+      "to": "  if (isList && !isList) {",
+      "expect": ["Y6"],
+      "_note": "A nested mapping gets the list message (`--input with a JSON array`), which does not cure a mapping; the remove-property route is lost."
     }
   }
 }
