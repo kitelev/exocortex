@@ -58,6 +58,7 @@ export type RefusalKind =
   | "examples-malformed"
   | "background-after-scenario"
   | "gherkin-outside-block"
+  | "empty-code-block"
   | "status-mismatch"
   | "section-no-folder"
   | "section-bad-folder"
@@ -286,6 +287,15 @@ function gherkinBlocks(body: string): { blocks: string[][]; problems: GherkinPro
       block.push(lines[j]);
     }
     const kind = isGherkin ? "gherkin block" : `${open.info.length > 0 ? JSON.stringify(open.info) : "plain"} code block`;
+    if (closed && block.every((l) => l.trim().length === 0)) {
+      // An EMPTY block is what is left when a gherkin block was cut by a bare
+      // fence and its DocString text landed in prose between the stray fences
+      // (the live corpus has none: 0 of 344 blocks).
+      problems.push({
+        kind: "empty-code-block",
+        message: `the ${isGherkin ? "gherkin" : "code"} block opened on line ${i + 1} of the body is empty — the trace of a block cut short by a bare fence`,
+      });
+    }
     if (!closed) {
       // Any unclosed fence hides the rest of the body — a later gherkin block too.
       problems.push({

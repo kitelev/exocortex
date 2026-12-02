@@ -525,11 +525,13 @@ describe("OpenSpec build refuses instead of losing — req 6bee44a9", () => {
     const body = ["```gherkin", "Feature: f", "  Scenario: s", "    Given a payload", "    ```json", '    {"a": 1}', "    Then t", "```"].join("\n");
     writeReq(dir, { uid: U2, label: "req(exo): fence inside", section: SEC_CLI, shortName: "Fence inside", body });
     // A ~~~ line does not close a ``` block (another fence char) — it opens one.
-    // Indented 2, so only the fence CHAR keeps it from closing the block.
-    const tilde = ["```gherkin", "Feature: f", "  Scenario: s", "    Given a payload", "  ~~~", "    Then t", "```"].join("\n");
+    // At the opener's own column, so only the fence CHAR keeps it from closing the block.
+    const tilde = ["```gherkin", "Feature: f", "  Scenario: s", "    Given a payload", "~~~", "    Then t", "```"].join("\n");
     writeReq(dir, { uid: U3, label: "req(exo): tilde inside", section: SEC_CLI, shortName: "Tilde inside", body: tilde });
     const refusals = await expectRefused(reqs, out, "fence-in-block", U2);
     expect(refusals.filter((r) => r.kind === "fence-in-block").map((r) => r.subject)).toEqual([U2, U3]);
+    // The tilde line is refused as a fence INSIDE the block — the block is not cut there.
+    expect(refusals.filter((r) => r.subject === U3).map((r) => r.kind)).toEqual(["fence-in-block"]);
   });
 
   it("R6 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 an outline with no Examples rows, or a row of another width, is refused", async () => {
@@ -854,5 +856,11 @@ describe("OpenSpec build refuses instead of losing — req 6bee44a9", () => {
     const plain = readFileSync(writeReq(dir, { uid: U2, label: "req(exo): bom and crlf", section: SEC_CLI, shortName: "Bom crlf", body: simpleBlock() }), "utf-8");
     writeFileSync(join(dir, `${U2}.md`), `\uFEFF${plain.replace(/\n/g, "\r\n")}`);
     await expectRefused(reqs, out, "unparseable-file", `exoas-exo-reqs/exo-reqs/${U2}.md`);
+  });
+  it("R39 @req:6bee44a9-ee72-4fa1-a91c-4de425911913 a DocString as the LAST element of a scenario, at the opener's column, is refused — its text would land in prose and the step lose it", async () => {
+    const { reqs, out, dir } = healthy("r39");
+    const body = ["```gherkin", "Given x", "When y", "Then the output is", "```", "line1 of the doc", "```", "```"].join("\n");
+    writeReq(dir, { uid: U2, label: "req(exo): doc string last", section: SEC_CLI, shortName: "Doc string last", body });
+    await expectRefused(reqs, out, "empty-code-block", U2);
   });
 });
