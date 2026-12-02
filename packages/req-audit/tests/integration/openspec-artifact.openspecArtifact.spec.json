@@ -1,0 +1,223 @@
+{
+ "_doc": "Revert-verify mutants for the CI OpenSpec artifact — reqs ad69513f (axes A<N>) and 19b8d64c (axes P<N>), RFC 5e1cd48e §Этап 1 (CI), T7 of ee13a9c5. Replace the path placeholder, then from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file>.",
+ "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+ "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/req-audit/src/openspecArtifact.ts",
+ "symlink_node_modules": [
+  "node_modules",
+  "packages/req-audit/node_modules"
+ ],
+ "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/req-audit/jest.config.js packages/req-audit/tests/integration/openspec-artifact.integration.test.ts --verbose 2>&1",
+ "red_re": "›\\s+([AP]\\d+[a-z]?)\\s",
+ "mutants": {
+  "M1_refused_hard_green": {
+   "from": "  if (verdict === \"refused\") return gate === \"hard\" ? 1 : 0;",
+   "to": "  if (verdict === \"refused\") return gate === \"hard\" ? 0 : 0;",
+   "expect": [
+    "A4",
+    "A12"
+   ]
+  },
+  "M2_invalid_green": {
+   "from": "  if (verdict === \"invalid\") return 1;",
+   "to": "  if (verdict === \"invalid\") return 0;",
+   "expect": [
+    "A5",
+    "A5b",
+    "A5c",
+    "A6",
+    "A7",
+    "A8",
+    "A8b",
+    "A11"
+   ]
+  },
+  "M3_input_floor_dropped": {
+   "from": "  if (audit.inputIntegrityViolation) return broken(`input integrity: ${audit.inputIntegrityViolation}`);",
+   "to": "  if (audit.inputIntegrityViolation === \"\\u0000\") return broken(`input integrity: ${audit.inputIntegrityViolation}`);",
+   "expect": [
+    "A10"
+   ]
+  },
+  "M4_build_exit_code_unchecked": {
+   "from": "  if ((built.code !== 0 && built.code !== 1) || !isBuildSummary(parsed)) {",
+   "to": "  if (!isBuildSummary(parsed)) {",
+   "expect": [
+    "A11"
+   ]
+  },
+  "M5_refused_without_refusal": {
+   "from": "    if (parsed.refusals.length === 0) return broken(\"the build exited 1 without naming a refusal\");",
+   "to": "    if (parsed.refusals.length < 0) return broken(\"the build exited 1 without naming a refusal\");",
+   "expect": [
+    "A11"
+   ]
+  },
+  "M6_nothing_compiled_passes": {
+   "from": "  if (parsed.requirements === 0) return broken(\"the build compiled no requirement\");",
+   "to": "  if (parsed.requirements < 0) return broken(\"the build compiled no requirement\");",
+   "expect": [
+    "A11"
+   ]
+  },
+  "M7_build_vs_audit_count_dropped": {
+   "from": "  if (parsed.activeRequirements !== audit.activeTotal) {",
+   "to": "  if (parsed.activeRequirements === audit.activeTotal) {",
+   "expect": [
+    "A11"
+   ],
+   "_note": "=== turns the check into its negation; the healthy fixtures (active 3 = audit 3) then report a false problem too, so every axis that builds a healthy corpus goes red with it."
+  },
+  "M8_partial_build_passes": {
+   "from": "  if (parsed.requirements !== parsed.activeRequirements) {",
+   "to": "  if (parsed.requirements < 0) {",
+   "expect": [
+    "A11"
+   ]
+  },
+  "M9_error_issue_ignored": {
+   "from": "  if (totals.failed > 0 || errors.length > 0) {",
+   "to": "  if (totals.failed > 0) {",
+   "expect": [
+    "A5c"
+   ]
+  },
+  "M10_failed_spec_ignored": {
+   "from": "  if (totals.failed > 0 || errors.length > 0) {",
+   "to": "  if (errors.length > 0) {",
+   "expect": [
+    "A5b"
+   ]
+  },
+  "M11_spec_file_count_dropped": {
+   "from": "  if (totals.items !== parsed.sections) {",
+   "to": "  if (totals.items < 0) {",
+   "expect": [
+    "A8"
+   ]
+  },
+  "M12_validate_root_unchecked": {
+   "from": "  if (vRoot === null || !samePath(vRoot, out)) return broken(`the validator judged ${vRoot ?? \"no folder\"}, not ${out}`);",
+   "to": "  if (vRoot === null) return broken(`the validator judged ${vRoot ?? \"no folder\"}, not ${out}`);",
+   "expect": [
+    "A9"
+   ]
+  },
+  "M13_list_root_unchecked": {
+   "from": "  if (listRoot === null || !samePath(listRoot, out)) return broken(`\\`list --specs\\` read ${listRoot ?? \"no folder\"}, not ${out}`);",
+   "to": "  if (listRoot === null) return broken(`\\`list --specs\\` read ${listRoot ?? \"no folder\"}, not ${out}`);",
+   "expect": [
+    "A9"
+   ]
+  },
+  "M14_exit1_without_failure_passes": {
+   "from": "  if (validate.code !== 0 && totals.failed === 0 && errors.length === 0) {",
+   "to": "  if (validate.code === -99 && totals.failed === 0 && errors.length === 0) {",
+   "expect": [
+    "A9"
+   ]
+  },
+  "M15_spec_ids_unchecked": {
+   "from": "  if (JSON.stringify(expectedIds) !== JSON.stringify(listedIds)) {",
+   "to": "  if (JSON.stringify(expectedIds) === JSON.stringify(listedIds)) {",
+   "expect": [
+    "A8b"
+   ],
+   "_note": "=== negates the id check: every healthy build then reports its ids as a problem, so the healthy-corpus axes go red with A8b."
+  },
+  "M16_list_vs_show_unchecked": {
+   "from": "    if (typeof s.requirementCount === \"number\" && s.requirementCount !== reqs.length) {",
+   "to": "    if (typeof s.requirementCount === \"number\" && s.requirementCount < 0) {",
+   "expect": [
+    "A8b"
+   ]
+  },
+  "M17_requirement_total_unchecked": {
+   "from": "  if (summary.openspec.requirements !== parsed.requirements) {",
+   "to": "  if (summary.openspec.requirements < 0) {",
+   "expect": [
+    "A6"
+   ]
+  },
+  "M18_scenario_total_unchecked": {
+   "from": "  if (summary.openspec.scenarios !== parsed.scenarios) {",
+   "to": "  if (summary.openspec.scenarios < 0) {",
+   "expect": [
+    "A7"
+   ]
+  },
+  "M19_artifact_name_ignored": {
+   "from": "    (a) => a.name === name && a.expired === false && a.workflow_run?.head_branch === \"main\",",
+   "to": "    (a) => a.expired === false && a.workflow_run?.head_branch === \"main\",",
+   "expect": [
+    "P2"
+   ]
+  },
+  "M20_expired_artifact_counts": {
+   "from": "    (a) => a.name === name && a.expired === false && a.workflow_run?.head_branch === \"main\",",
+   "to": "    (a) => a.name === name && a.workflow_run?.head_branch === \"main\",",
+   "expect": [
+    "P2"
+   ]
+  },
+  "M21_other_branch_counts": {
+   "from": "    (a) => a.name === name && a.expired === false && a.workflow_run?.head_branch === \"main\",",
+   "to": "    (a) => a.name === name && a.expired === false,",
+   "expect": [
+    "P2"
+   ]
+  },
+  "M22_api_failure_reads_as_unseen": {
+   "from": "  if (!response.ok) throw new Error(`GET ${url} → HTTP ${response.status}`);",
+   "to": "  if (response.status === 999) throw new Error(`GET ${url} → HTTP ${response.status}`);",
+   "expect": [
+    "P2",
+    "P3"
+   ]
+  },
+  "M23_short_sha_in_name": {
+   "from": "  return `openspec${heads.map((h) => `_${h.assetspace}-${h.sha.slice(0, 12)}`).join(\"\")}`;",
+   "to": "  return `openspec${heads.map((h) => `_${h.assetspace}-${h.sha.slice(0, 7)}`).join(\"\")}`;",
+   "expect": [
+    "A1",
+    "A12"
+   ]
+  },
+  "M24_missing_clone_not_named": {
+   "from": "    if (!existsSync(dir)) throw new Error(`declared reqs assetspace ${assetspace} is not under ${reqs}`);",
+   "to": "    if (dir === \"\\u0000\") throw new Error(`declared reqs assetspace ${assetspace} is not under ${reqs}`);",
+   "expect": [
+    "A10"
+   ]
+  },
+  "M25_artifact_dir_reused": {
+   "from": "  if (readdirSync(out).length > 0) return broken(`${out} is not empty — the artifact never mixes with an earlier one`);",
+   "to": "  if (readdirSync(out).length < 0) return broken(`${out} is not empty — the artifact never mixes with an earlier one`);",
+   "expect": [
+    "A12"
+   ]
+  },
+  "M26_name_not_published": {
+   "from": "  if (process.env.GITHUB_OUTPUT && s.name !== null) appendFileSync(process.env.GITHUB_OUTPUT, `name=${s.name}\\n`);",
+   "to": "  if (process.env.GITHUB_OUTPUT === \"\\u0000\" && s.name !== null) appendFileSync(process.env.GITHUB_OUTPUT, `name=${s.name}\\n`);",
+   "expect": [
+    "A1",
+    "A12"
+   ]
+  },
+  "M27_gate_not_in_summary": {
+   "from": "    `## ${icon} OpenSpec artifact — ${s.verdict} (gate: \\`${s.gate}\\`)`,",
+   "to": "    `## ${icon} OpenSpec artifact — ${s.verdict} `,",
+   "expect": [
+    "A1",
+    "A3"
+   ]
+  },
+  "M28_empty_remote_gives_a_key": {
+   "from": "    const sha = res.stdout.split(\"\\t\")[0].trim();\n    if (res.code !== 0 || !SHA_RE.test(sha)) {",
+   "to": "    const sha = res.stdout.split(\"\\t\")[0].trim();\n    if (res.code !== 0) {",
+   "expect": [
+    "P1"
+   ]
+  }
+ }
+}

@@ -198,6 +198,15 @@ describe("the OpenSpec artifact step of requirements-trace — req ad69513f", ()
     expect(s.problems.join("\n")).toContain("the validator failed 1 spec file(s), 1 error(s)");
   });
 
+  it("A5c @req:ad69513f-4822-4ebe-9b32-fccf31536a61 an ERROR issue is red even on a spec the validator still marks valid", async () => {
+    const { reqs, out } = corpus("a5e");
+    useStub("error-only");
+    const s = await step(reqs, out, "soft");
+    expect(s.verdict).toBe("invalid");
+    expect(s.exitCode).toBe(1);
+    expect(s.problems).toEqual(["the validator failed 0 spec file(s), 1 error(s)"]);
+  });
+
   it("A5b @req:ad69513f-4822-4ebe-9b32-fccf31536a61 a spec the validator does not accept is red even without an ERROR issue; warnings alone pass", async () => {
     const failed = corpus("a5b");
     useStub("failed-only");
@@ -238,8 +247,21 @@ describe("the OpenSpec artifact step of requirements-trace — req ad69513f", ()
     expect(s.problems).toEqual(["the validator saw 2 spec file(s), the build wrote 3"]);
   });
 
+  it("A8b @req:ad69513f-4822-4ebe-9b32-fccf31536a61 OpenSpec naming other spec files than the build wrote, or listing a count its own show does not give, is red in any gate", async () => {
+    const renamed = corpus("a8b");
+    useStub("rename-spec");
+    const r = await step(renamed.reqs, renamed.out, "soft");
+    expect([r.verdict, r.exitCode]).toEqual(["invalid", 1]);
+    expect(r.problems).toEqual(["OpenSpec lists spec(s) [cli-renamed, core, core/sync], the build wrote [cli, core, core/sync]"]);
+    const off = corpus("a8c");
+    useStub("list-count-off");
+    const o = await step(off.reqs, off.out, "soft");
+    expect([o.verdict, o.exitCode]).toEqual(["invalid", 1]);
+    expect(o.problems).toEqual(["OpenSpec lists 2 requirement(s) in cli, shows 1"]);
+  });
+
   it("A9 @req:ad69513f-4822-4ebe-9b32-fccf31536a61 a validator that crashes, prints no JSON, judges another folder or exits 1 with nothing failed is a broken tool under the soft gate", async () => {
-    for (const mode of ["crash", "garbage", "foreign-root", "exit-1-clean"]) {
+    for (const mode of ["crash", "garbage", "foreign-root-validate", "foreign-root-list", "exit-1-clean"]) {
       const { reqs, out } = corpus(`a9-${mode}`);
       useStub(mode);
       const s = await step(reqs, out, "soft");
@@ -263,13 +285,26 @@ describe("the OpenSpec artifact step of requirements-trace — req ad69513f", ()
     expect(m.problems.join("\n")).toContain("exoas-ems-reqs is not under");
   });
 
-  it("A11 @req:ad69513f-4822-4ebe-9b32-fccf31536a61 a build that gives no verdict is a broken tool under the soft gate", async () => {
-    const { reqs, out } = corpus("a11");
-    useStub();
-    process.env.REQ_AUDIT_OPENSPEC_BUILD_CMD = JSON.stringify([process.execPath, "-e", "console.error('boom'); process.exit(2)", "--"]);
-    const s = await step(reqs, out, "soft");
-    expect([s.verdict, s.exitCode, s.build]).toEqual(["broken", 2, null]);
-    expect(s.problems[0]).toContain("the build gave no verdict (exit 2)");
+  it("A11 @req:ad69513f-4822-4ebe-9b32-fccf31536a61 a build that gives no verdict, or a verdict that cannot be true, is a broken tool; a count it disagrees with is red — under the soft gate", async () => {
+    const fake = (summary: unknown, code: number): string =>
+      JSON.stringify([process.execPath, "-e", `process.stdout.write(${JSON.stringify(JSON.stringify(summary ?? ""))}); process.exit(${code})`, "--"]);
+    const base = { written: true, activeRequirements: 3, requirements: 3, scenarios: 3, sections: 0, specs: [], refusals: [], error: null };
+    const cases: [string, string, string, number, string][] = [
+      ["no output", fake(undefined, 2), "broken", 2, "the build gave no verdict (exit 2)"],
+      ["summary, exit 3", fake(base, 3), "broken", 2, "the build gave no verdict (exit 3)"],
+      ["exit 1, no refusal", fake({ ...base, written: false }, 1), "broken", 2, "the build exited 1 without naming a refusal"],
+      ["nothing compiled", fake({ ...base, activeRequirements: 0, requirements: 0, scenarios: 0 }, 0), "broken", 2, "the build compiled no requirement"],
+      ["other active count", fake({ ...base, activeRequirements: 2, requirements: 2 }, 0), "invalid", 1, "the build saw 2 active requirement(s), the audit of the same corpus 3"],
+      ["partial", fake({ ...base, requirements: 2 }, 0), "invalid", 1, "the build compiled 2 of 3 active requirement(s)"],
+    ];
+    for (const [label, cmd, verdict, exitCode, problem] of cases) {
+      const { reqs, out } = corpus(`a11-${cases.findIndex((c) => c[0] === label)}`);
+      useStub();
+      process.env.REQ_AUDIT_OPENSPEC_BUILD_CMD = cmd;
+      const s = await step(reqs, out, "soft");
+      expect([label, s.verdict, s.exitCode]).toEqual([label, verdict, exitCode]);
+      expect([label, s.problems.some((p) => p.includes(problem))]).toEqual([label, true]);
+    }
   });
 
   it("A12 @req:ad69513f-4822-4ebe-9b32-fccf31536a61 the shipped entry maps verdicts to exit codes and writes the artifact name for the upload", async () => {
@@ -388,6 +423,9 @@ describe("the poll — a requirements edit yields a new artifact without a code 
       DECLARED_REQS_ASSETSPACES.map((assetspace) => ({ assetspace, sha: git(join(reqs, assetspace), "rev-parse", "HEAD").trim() })),
     );
     await expect(remoteHeads([...DECLARED_REQS_ASSETSPACES, "exoas-missing-reqs"], base)).rejects.toThrow(/exoas-missing-reqs/);
+    // an EMPTY repository answers ls-remote with exit 0 and no line: no sha is no key
+    execFileSync("git", ["init", "-q", "--bare", join(base.replace("file://", ""), "exoas-empty-reqs.git")]);
+    await expect(remoteHeads(["exoas-empty-reqs"], base)).rejects.toThrow(/exoas-empty-reqs\.git HEAD gave no sha/);
 
     const wf = readFileSync(join(repoRoot(), ".github", "workflows", "requirements-openspec.yml"), "utf-8");
     expect(wf.match(/exoas-[\w-]*reqs/g)).toBeNull();

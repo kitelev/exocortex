@@ -9,12 +9,15 @@
  * printed. Other modes play one way the validator can disagree or break:
  *
  *   error           — validate: one ERROR on the first spec, exit 1
+ *   error-only      — validate: one ERROR on the first spec that stays `valid`, exit 0
  *   failed-only     — validate: the first spec `valid: false`, no ERROR issue, exit 1
  *   warn            — validate: WARNINGs only (normal mode passes), exit 0
  *   drop-spec       — validate: the last spec file missing from items
  *   drop-requirement— list and show: the first spec lost its last requirement
  *   drop-scenario   — show: the first requirement lost its last scenario
- *   foreign-root    — every call reports another root folder
+ *   foreign-root-validate / foreign-root-list — that call reports another root folder
+ *   rename-spec     — list and show call the first spec by another id
+ *   list-count-off  — list: the first spec claims one requirement more than show gives
  *   garbage         — prints no JSON
  *   crash           — exits 127 with nothing on stdout
  *   exit-1-clean    — validate: nothing failed, yet exit 1
@@ -25,7 +28,8 @@ import { join, relative } from "path";
 const mode = process.env.OPENSPEC_STUB_MODE || "faithful";
 const [command, ...args] = process.argv.slice(2);
 const cwd = realpathSync(process.cwd());
-const root = { path: mode === "foreign-root" ? "/nonexistent/openspec-root" : cwd, source: "nearest" };
+const foreign = (call) => mode === `foreign-root-${call}`;
+const root = (call) => ({ path: foreign(call) ? "/nonexistent/openspec-root" : cwd, source: "nearest" });
 
 if (mode === "crash") {
   process.stderr.write("stub openspec: crashed\n");
@@ -70,6 +74,7 @@ function print(value) {
 const all = specs();
 if (mode === "drop-requirement" && all.length > 0) all[0].requirements.pop();
 if (mode === "drop-scenario" && all.length > 0 && all[0].requirements.length > 0) all[0].requirements[0].scenarios.pop();
+if (mode === "rename-spec" && all.length > 0) all[0].id = `${all[0].id}-renamed`;
 
 if (command === "validate") {
   let shown = all;
@@ -78,6 +83,9 @@ if (command === "validate") {
   if (mode === "error" && items.length > 0) {
     items[0].valid = false;
     items[0].issues.push({ level: "ERROR", path: "requirements.0.scenarios", message: "Requirement must have at least one scenario" });
+  }
+  if (mode === "error-only" && items.length > 0) {
+    items[0].issues.push({ level: "ERROR", path: "requirements.0", message: "Requirement text is empty" });
   }
   if (mode === "failed-only" && items.length > 0) items[0].valid = false;
   if (mode === "warn") {
@@ -90,12 +98,14 @@ if (command === "validate") {
     items,
     summary: { totals: { items: items.length, passed: items.length - failed, failed }, byType: { spec: { items: items.length, passed: items.length - failed, failed } } },
     version: "1.0",
-    root,
+    root: root("validate"),
   });
   process.exit(failed > 0 || mode === "exit-1-clean" ? 1 : 0);
 }
 if (command === "list") {
-  print({ specs: all.map((s) => ({ id: s.id, requirementCount: s.requirements.length })), root });
+  const listed = all.map((s) => ({ id: s.id, requirementCount: s.requirements.length }));
+  if (mode === "list-count-off" && listed.length > 0) listed[0].requirementCount += 1;
+  print({ specs: listed, root: root("list") });
   process.exit(0);
 }
 if (command === "show") {
@@ -104,7 +114,7 @@ if (command === "show") {
     process.stderr.write(`stub openspec: no spec ${args[0]}\n`);
     process.exit(1);
   }
-  print({ id: s.id, title: s.id, overview: "", requirementCount: s.requirements.length, requirements: s.requirements, metadata: {}, root });
+  print({ id: s.id, title: s.id, overview: "", requirementCount: s.requirements.length, requirements: s.requirements, metadata: {}, root: root("show") });
   process.exit(0);
 }
 process.stderr.write(`stub openspec: unknown command ${command}\n`);
