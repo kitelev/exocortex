@@ -21,12 +21,19 @@ export const CHECK_ID_UID_UNIQUENESS = "ac10db25-231c-4677-8cac-647d3cf15c64";
 /** `setting__ValidationCheckDagOntologyImports` — cross-ontology link covered by imports closure. */
 export const CHECK_ID_DAG_ONTOLOGY_IMPORTS = "a57f4a6b-a462-4c8d-b958-0dbee4674727";
 
-/** All known validation-check ids (the M1 MVP set of 4). */
+/**
+ * `setting__ValidationCheckFilenameUid` — a UUID-named file whose exo__Asset_uid
+ * is a different uid (RFC dc99ef69, step 1).
+ */
+export const CHECK_ID_FILENAME_UID = "0f0a0f51-429f-4f96-a4db-bace52c1e62b";
+
+/** All known validation-check ids (the M1 MVP set of 4 + filename-uid, RFC dc99ef69). */
 export const KNOWN_CHECK_IDS: ReadonlySet<string> = new Set([
   CHECK_ID_SHACL,
   CHECK_ID_CO_LOCATION,
   CHECK_ID_UID_UNIQUENESS,
   CHECK_ID_DAG_ONTOLOGY_IMPORTS,
+  CHECK_ID_FILENAME_UID,
 ]);
 
 /**

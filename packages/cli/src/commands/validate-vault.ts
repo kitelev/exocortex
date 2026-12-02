@@ -16,7 +16,7 @@ import { VaultNotFoundError } from "../utils/errors/index.js";
 
 /**
  * CLI vault-check reader (RFC f402002b, M1.5): a single fs-walk yields the warm
- * asset array, which powers the portable uid-uniqueness + co-location checks.
+ * asset array, which powers the portable uid-uniqueness, co-location and filename-uid checks.
  *
  * The SHACL and DAG runners are intentionally absent here: SHACL needs the
  * triple-build (`exocortex validate schema`) and DAG the imports graph

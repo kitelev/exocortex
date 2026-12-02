@@ -7,7 +7,7 @@
  *
  * SHACL/DAG runner thunks are deferred to M2 (the same unification the CLI
  * defers — `CliFsCheckReader` provides neither), so the portable checks
- * (uid-uniqueness, co-location) run on mobile from the warm asset array, and
+ * (uid-uniqueness, co-location, filename-uid) run on mobile from the warm asset array, and
  * enabling SHACL/DAG is reported FAIL-LOUD (never a silent skip). The optional
  * `shaclRunner` constructor seam is where M2 wires the warm-store SHACL runner.
  *
@@ -75,7 +75,7 @@ export interface OntologyChoice {
  * List candidate ontologies for `Scaffold validation settings`: assets that
  * anchor a co-location group — i.e. are the `exo__Asset_isDefinedBy` target of
  * at least one asset present in the vault. Each resolves to its own
- * `{uid, label, folder}` so the scaffold writes the 4 check-Settings co-located
+ * `{uid, label, folder}` so the scaffold writes the check-Settings co-located
  * in that ontology's folder (the co-location invariant). Pure over the warm
  * asset array.
  */
