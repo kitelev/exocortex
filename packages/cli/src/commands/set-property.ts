@@ -9,16 +9,21 @@ import {
   decodeYamlSequenceItem,
   listItemIdentity,
   blockScalarAsSequenceItem,
+  parseYamlFrontmatterTolerant,
+  matchFrontmatterBlock,
 } from "@kitelev/exocortex-core";
 import { NodeFsAdapter } from "../adapters/NodeFsAdapter.js";
 import { WikilinkValidator } from "../services/WikilinkValidator.js";
 import { PropertyNameValidator } from "../services/PropertyNameValidator.js";
 import { ErrorHandler } from "../utils/ErrorHandler.js";
+import { ExitCodes } from "../utils/ExitCodes.js";
 import { guardStdioAgainstClosedReader } from "../utils/stdioClosedReader.js";
 import {
+  CLIError,
   VaultNotFoundError,
   InvalidArgumentsError,
 } from "../utils/errors/index.js";
+import { ErrorCode } from "../responses/index.js";
 import { resolveCoLocationFolder } from "../executors/folderRepairHelpers.js";
 import { assertIsDefinedByIsOntology } from "./isDefinedByRangeGuard.js";
 import {
@@ -108,6 +113,21 @@ function assertNonEmptyValue(property: string, value: unknown): void {
 }
 
 /**
+ * The refusals of req 0aaee5d2-d0ab-4bb3-8cae-4a8189187352 carry an EXPLICIT
+ * exit code (1, GENERAL_ERROR — the code of the EMPTY-value refusal).
+ *
+ * ⛔ Not a plain `Error`: `ErrorHandler` would then pick the exit code by
+ * SUBSTRING of the message (`classifyMessage`), and the message embeds the
+ * PROPERTY NAME — a property whose name holds "transition", "modified" or
+ * "Invalid" would exit 6 / 7 / 2 for the very same refusal (gate-2 review).
+ */
+class SetPropertyListRefusal extends CLIError {
+  readonly exitCode = ExitCodes.GENERAL_ERROR;
+  readonly errorCode = ErrorCode.INTERNAL_UNKNOWN;
+  readonly guidance = "";
+}
+
+/**
  * A SCALAR written over a NON-EMPTY list on disk is refused before any write
  * (req 0aaee5d2-d0ab-4bb3-8cae-4a8189187352, RFC c9ba1882 step 1).
  *
@@ -124,9 +144,7 @@ function assertNonEmptyValue(property: string, value: unknown): void {
  * to lose, and a scalar over it is the same write it was before.
  *
  * The message carries the property, the count on disk and BOTH ways out — the
- * requirement locks that COMPOSITION (not the phrasing). Its wording avoids the
- * substrings `classifyMessage` routes on ("modified", "Invalid", "not found",
- * "Not a"), so it exits 1 (GENERAL_ERROR), like the EMPTY-value refusal.
+ * requirement locks that COMPOSITION (not the phrasing).
  */
 function assertNotScalarOverList(
   property: string,
@@ -136,25 +154,82 @@ function assertNotScalarOverList(
   if (Array.isArray(value)) return;
   if (!Array.isArray(onDisk) || onDisk.length === 0) return;
   const n = onDisk.length;
-  throw new Error(
+  throw new SetPropertyListRefusal(
     `Refusing to replace a list with a scalar: "${property}" has ${n} value${n === 1 ? "" : "s"} on disk. ` +
       `Use --append to add one value, or --input with a JSON array to replace the whole list.`,
   );
 }
 
 /**
- * `--append` (req 0aaee5d2) — the list that results from appending ONE value,
- * with the semantics of the `property_append` grounding step:
+ * Fail-closed cross-check of the on-disk FORM (req 0aaee5d2, gate-2 review
+ * HIGH): `parseObject` is a line-based reader and does not see every valid YAML
+ * list as one — items indented three or four spaces, a comment on the key line,
+ * a flow list with a trailing comment, a blank line between the key and its
+ * items, an anchor, a nested mapping. For those it reports a scalar, an empty
+ * list or a different count, and both the scalar refusal and `--append` would
+ * then act on a value that is not what is on disk (`--append` rewrote the whole
+ * list from what it believed, erasing the rest).
+ *
+ * So, before any scalar write or `--append`, the value is read once more by the
+ * REAL YAML parser (`parseYamlFrontmatterTolerant`, the reader the graph uses):
+ * when YAML sees a list or a mapping under the key and `parseObject` does not
+ * see the same list (an array of the same length), the command refuses. An
+ * `--input` array is the way out on purpose — it replaces the value whole and
+ * does not depend on reading the old one. A `Date` is a scalar (YAML 1.1 types
+ * an ISO timestamp), not a mapping. An unparseable block gives no YAML reading
+ * and is left to the paths it took before.
+ *
+ * Measured 2026-12-03 by the orchestrator on the frontmatter of eight vaults
+ * (149 896 files): 0 such forms in live data — the refusal guards the layout,
+ * it does not hit today's values.
+ */
+function assertYamlAgreesWithReader(
+  property: string,
+  original: string,
+  yamlKey: string,
+  onDisk: unknown,
+): void {
+  const block = matchFrontmatterBlock(original);
+  if (!block) return;
+  const yamlValue = parseYamlFrontmatterTolerant(block.body)?.[yamlKey];
+  const isList = Array.isArray(yamlValue);
+  const isMapping =
+    !isList &&
+    typeof yamlValue === "object" &&
+    yamlValue !== null &&
+    !(yamlValue instanceof Date);
+  if (!isList && !isMapping) return;
+  if (
+    isList &&
+    Array.isArray(onDisk) &&
+    onDisk.length === (yamlValue as unknown[]).length
+  ) {
+    return;
+  }
+  const form = isList
+    ? `a list of ${(yamlValue as unknown[]).length}`
+    : "a mapping";
+  throw new SetPropertyListRefusal(
+    `Refusing to write "${property}": on disk it is ${form} in a layout this command does not edit item by item ` +
+      `(indentation, a comment, a blank line, an anchor or a nested mapping). ` +
+      `Use --input with a JSON array to replace the whole value.`,
+  );
+}
+
+/**
+ * `--append` (req 0aaee5d2) — the item list after appending ONE value, with the
+ * semantics of the `property_append` grounding step:
  * - property absent, or an empty list on disk → a list of one;
  * - a scalar on disk → it becomes the first item (a block scalar re-indented
  *   to stand as a list item, issue #4379), the new value the second;
  * - the value already in the list (by the core list-item identity: a link with
  *   an alias is the same item as the bare link) → `null`, i.e. a no-op.
  *
- * Existing items are returned RAW, exactly as they sit on disk, so a write
- * changes only the line it adds. The new item is `serialized` — the same form an
- * array element of a plain `set-property` gets (per-property quoting rule and
- * declared range).
+ * Existing items are returned RAW, exactly as they sit on disk. The new item
+ * is `serialized` — the form an array element of a plain `set-property` gets
+ * (per-property quoting rule and declared range). Whether the result is
+ * written whole or as ONE inserted line is decided by the caller
+ * ({@link insertBlockListItem}).
  */
 function appendedList(onDisk: unknown, serialized: unknown): unknown[] | null {
   const existing: string[] = Array.isArray(onDisk)
@@ -167,6 +242,77 @@ function appendedList(onDisk: unknown, serialized: unknown): unknown[] | null {
   const added = identityOf(String(serialized));
   if (existing.some((item) => identityOf(item) === added)) return null;
   return [...existing, serialized];
+}
+
+/**
+ * `--append` onto a non-empty BLOCK list: insert ONE line `<indent>- <item>`
+ * after the last line the list owns, and leave every other byte of the file
+ * as it is (req 0aaee5d2, gate-2 review MEDIUM). A whole-list rewrite through
+ * `updateProperty` re-serialises the items and drops comment lines and blank
+ * lines inside the list — 60 live files carry comments inside `aliases`
+ * (orchestrator's measurement, 2026-12-03).
+ *
+ * Ownership mirrors `parseObject`: after the `key:` line, an item line
+ * (`^ {0,2}- `), an indented line (continuation of a multi-line item or a
+ * comment) and a blank line followed by one of those belong to the list. The
+ * new item takes the dash indentation of the last item line and the line
+ * ending of the block. Returns `null` when the shape is not that (no block
+ * list under a single top-level `key:` line) — the caller then writes the
+ * list whole, which is exact for an absent key, an empty list, a scalar and a
+ * flow list (none of them can carry a comment inside, the YAML cross-check
+ * having refused the layouts that could).
+ */
+function insertBlockListItem(
+  original: string,
+  yamlKey: string,
+  item: string,
+): string | null {
+  const block = matchFrontmatterBlock(original);
+  if (!block || block.body === "") return null;
+  // The body starts right after the opening fence (`---` + its line ending).
+  const bodyOffset = original.indexOf(block.body, block.blockStart);
+  if (bodyOffset < 0 || bodyOffset > block.blockStart + 5) return null;
+
+  const lines: { text: string; eol: string; end: number }[] = [];
+  const re = /([^\r\n]*)(\r\n|\r|\n|$)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(block.body)) !== null) {
+    lines.push({ text: m[1], eol: m[2], end: re.lastIndex });
+    if (m[2] === "") break;
+  }
+
+  const keyLine = (t: string): boolean => t.startsWith(`${yamlKey}:`);
+  const keyIdx = lines.findIndex((l) => keyLine(l.text));
+  if (keyIdx < 0 || lines.filter((l) => keyLine(l.text)).length !== 1) {
+    return null;
+  }
+  if (lines[keyIdx].text.slice(yamlKey.length + 1).trim() !== "") return null;
+
+  let lastOwned = -1;
+  let dashIndent: string | null = null;
+  for (let j = keyIdx + 1; j < lines.length; j++) {
+    const t = lines[j].text;
+    const dash = /^( {0,2})- /.exec(t);
+    if (dash) {
+      lastOwned = j;
+      dashIndent = dash[1];
+      continue;
+    }
+    if (t.trim() === "") continue;
+    if (/^[ \t]/.test(t)) {
+      lastOwned = j;
+      continue;
+    }
+    break;
+  }
+  if (dashIndent === null || lastOwned < 0) return null;
+
+  const newLine = `${dashIndent}- ${item}`;
+  const after = lines[lastOwned];
+  const firstEol = lines.find((l) => l.eol !== "")?.eol ?? "\n";
+  const insertion = after.eol !== "" ? `${newLine}${after.eol}` : `${firstEol}${newLine}`;
+  const at = bodyOffset + after.end;
+  return original.slice(0, at) + insertion + original.slice(at);
 }
 
 interface SetPropertyOptions {
@@ -229,11 +375,15 @@ function resolvePropertyAndValue(options: SetPropertyOptions): {
       throw new Error(`--input.value is required`);
     }
     if ("append" in obj && typeof obj.append !== "boolean") {
-      throw new Error(`--input.append must be a boolean (true / false)`);
+      throw new SetPropertyListRefusal(
+        `--input.append must be a boolean (true / false)`,
+      );
     }
     return {
       property: property.trim(),
       value: obj.value,
+      // The --append FLAG wins over `"append": false` in the JSON (req 0aaee5d2):
+      // a caller that typed the flag asked for an append.
       append: flagAppend || obj.append === true,
     };
   }
@@ -490,11 +640,15 @@ export function setPropertyCommand(): Command {
         const onDisk = (fm.parseObject(original) ?? {})[yamlKey];
         if (append) {
           if (Array.isArray(value)) {
-            throw new Error(
+            throw new SetPropertyListRefusal(
               `--append adds ONE value; got an array for "${property}". To replace the whole list use --input with a JSON array (without --append).`,
             );
           }
-        } else {
+        }
+        if (append || !Array.isArray(value)) {
+          assertYamlAgreesWithReader(property, original, yamlKey, onDisk);
+        }
+        if (!append) {
           assertNotScalarOverList(property, value, onDisk);
         }
 
@@ -542,10 +696,19 @@ export function setPropertyCommand(): Command {
           // (not even re-serialised — a flow list `[a, b]` would otherwise be
           // rewritten in block form by a write that changes nothing).
           const merged = appendedList(onDisk, serialized);
-          afterSet =
-            merged === null
-              ? original
-              : fm.updateProperty(original, yamlKey, merged);
+          if (merged === null) {
+            afterSet = original;
+          } else {
+            // A non-empty block list gets ONE inserted line, every other byte
+            // (comments and blank lines inside the list included) stays as it
+            // is. Everything else — absent key, empty list, scalar, flow list —
+            // is written whole from `merged`.
+            const inserted =
+              Array.isArray(onDisk) && onDisk.length > 0
+                ? insertBlockListItem(original, yamlKey, String(serialized))
+                : null;
+            afterSet = inserted ?? fm.updateProperty(original, yamlKey, merged);
+          }
         } else {
           afterSet = fm.updateProperty(original, yamlKey, serialized);
         }

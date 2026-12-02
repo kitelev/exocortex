@@ -15,10 +15,14 @@
  * (`red_re`), the first token of each title (integration-test-revert-verify §A104).
  *
  *   R1–R5  the refusal (two doors, one-item list, flow list, --dry-run)
- *   R6–R8  controls: array replaces, scalar over scalar, scalar over an EMPTY list
- *   A1–A11 --append: order, no-op repeat, link identity, absent / scalar / empty
+ *   R6–R12 controls and gate-2 axes: array replaces, scalar over scalar, empty
+ *          list, bare key, exit code on a trigger-word name, canonical key
+ *          (aliases), ISO timestamp is a scalar
+ *   Y1–Y7  layouts the line reader misreads — refused (YAML cross-check)
+ *   A1–A16 --append: order, no-op repeat, link identity, absent / scalar / empty
  *          list, --input append, array refused, guarded fence, bad append, empty
- *          list, block scalar, the flag with --input
+ *          list, block scalar, the flag with --input, empty value, flag beats
+ *          "append": false, comments kept (one inserted line), aliases, CRLF
  */
 import { jest, describe, it, expect, beforeEach, afterEach } from "@jest/globals";
 import * as fs from "fs";
@@ -217,6 +221,7 @@ describe(`req 0aaee5d2: set-property refuses a scalar over a list and --append a
     ]);
     expectRefusedUntouched(out, before);
     expect(out.message).not.toContain("DRY RUN PREVIEW");
+    expect(out.message).toContain("Refusing to replace a list with a scalar");
   });
 
   // ── controls: what does NOT change ───────────────────────────────────────
@@ -401,5 +406,139 @@ describe(`req 0aaee5d2: set-property refuses a scalar over a list and --append a
     expect(out.content).toContain(
       `exo__Asset_relates:\n  - "[[${L1}]]"\n  - "[[${L2}]]"\n  - "[[${L3}]]"\n`,
     );
+  });
+
+  // ── gate-2 review round: layouts the line reader misreads, exit code, keys ──
+
+  /** The YAML forms whose list (or mapping) the line-based reader does not see. */
+  const MISREAD_FORMS: [string, string, string[]][] = [
+    ["Y1 items indented four spaces", "exo__Asset_relates", ["exo__Asset_relates:", `    - "[[${L1}]]"`, `    - "[[${L2}]]"`]],
+    ["Y2 a comment on the key line", "exo__Asset_relates", ["exo__Asset_relates: # links", `  - "[[${L1}]]"`, `  - "[[${L2}]]"`]],
+    ["Y3 a flow list with a trailing comment", "ems__Effort_tags", ["ems__Effort_tags: [alpha, beta] # two"]],
+    ["Y4 a blank line between the key and its items", "exo__Asset_relates", ["exo__Asset_relates:", "", `  - "[[${L1}]]"`, `  - "[[${L2}]]"`]],
+    ["Y5 an anchor on the list", "ems__Effort_tags", ["ems__Effort_tags: &t", "  - alpha", "  - beta"]],
+    ["Y6 a nested mapping under the key", "ems__Effort_meta", ["ems__Effort_meta:", "  a: one", "  b: two"]],
+  ];
+  for (const [title, prop, lines] of MISREAD_FORMS) {
+    it(`${title} — a scalar over it is refused (exit 1, file untouched) ${REQ}`, async () => {
+      const before = seed(lines);
+      const out = await run(["--property", prop, "--value", "gamma"]);
+      expectRefusedUntouched(out, before);
+      expect(out.message).toContain(`Refusing to write "${prop}"`);
+      expect(out.message).toContain("--input");
+      expect(out.message).toContain("array");
+    });
+  }
+
+  it(`Y7 --append onto a four-space-indented list is refused too (it would rewrite the list) ${REQ}`, async () => {
+    const before = seed(["exo__Asset_relates:", `    - "[[${L1}]]"`, `    - "[[${L2}]]"`]);
+    const out = await run([
+      "--property",
+      "exo__Asset_relates",
+      "--value",
+      `[[${L3}]]`,
+      "--append",
+    ]);
+    expectRefusedUntouched(out, before);
+    expect(out.message).toContain(`Refusing to write "exo__Asset_relates"`);
+  });
+
+  it(`R9 a scalar over a BARE key (key: with no items) is written — nothing to lose ${REQ}`, async () => {
+    seed(["ems__Effort_tags:"]);
+    const out = await run(["--property", "ems__Effort_tags", "--value", "gamma"]);
+    expectNaturalExit(out.exit);
+    expect(out.content).toContain("ems__Effort_tags: gamma");
+  });
+
+  it(`R10 the exit code is 1 even when the PROPERTY NAME holds a word the message classifier routes on ${REQ}`, async () => {
+    const before = seed(["ems__Effort_transitionModifiedNotes:", "  - one", "  - two"]);
+    const out = await run([
+      "--property",
+      "ems__Effort_transitionModifiedNotes",
+      "--value",
+      "three",
+    ]);
+    // The FIRST exit is the one a real process ends on: jest mocks process.exit,
+    // so a handler that falls through after it would record a second code.
+    expect(out.exit[0]).toBe(1);
+    expect(out.bytes.equals(before)).toBe(true);
+  });
+
+  it(`R11 the form is read under the CANONICAL key — exo__Asset_aliases over aliases: [Alpha, Beta] is refused ${REQ}`, async () => {
+    const before = seed(["aliases: [Alpha, Beta]"]);
+    const out = await run(["--property", "exo__Asset_aliases", "--value", "Gamma"]);
+    expectRefusedUntouched(out, before);
+    expect(out.message).toContain("2 values");
+  });
+
+  it(`R12 an ISO timestamp on disk is a scalar, not a mapping — a new scalar over it is written ${REQ}`, async () => {
+    seed(["ems__Reminder_at: 2026-12-01T10:00:00"]);
+    const out = await run(["--property", "ems__Reminder_at", "--value", "2026-12-02T11:00:00"]);
+    expectNaturalExit(out.exit);
+    expect(out.content).toContain("ems__Reminder_at: 2026-12-02T11:00:00");
+  });
+
+  it(`A12 --append with an EMPTY value is refused by the empty-value guard ${REQ}`, async () => {
+    const before = seed(LIST_OF_TWO);
+    const out = await run(["--property", "exo__Asset_relates", "--value", "", "--append"]);
+    expectRefused(out.exit);
+    expect(out.bytes.equals(before)).toBe(true);
+    expect(out.message).toContain("EMPTY value");
+  });
+
+  it(`A13 the --append FLAG wins over "append": false in --input ${REQ}`, async () => {
+    seed(LIST_OF_TWO);
+    const out = await run([
+      "--input",
+      JSON.stringify({ property: "exo__Asset_relates", value: `[[${L3}]]`, append: false }),
+      "--append",
+    ]);
+    expectNaturalExit(out.exit);
+    expect(out.content).toContain(
+      `exo__Asset_relates:\n  - "[[${L1}]]"\n  - "[[${L2}]]"\n  - "[[${L3}]]"\n`,
+    );
+  });
+
+  it(`A14 --append keeps comment lines and blank lines inside the list — the file gains exactly ONE line ${REQ}`, async () => {
+    const listLines = [
+      "aliases:",
+      "  # Русские",
+      '  - "Alpha"',
+      "  # second group",
+      "",
+      '  - "Beta"',
+    ];
+    const before = seed(listLines).toString("utf-8");
+    const out = await run(["--property", "exo__Asset_aliases", "--value", "Gamma", "--append"]);
+    expectNaturalExit(out.exit);
+    const expected = before
+      .replace('  - "Beta"\n', '  - "Beta"\n  - Gamma\n')
+      .replace(`exo__Asset_updatedAt: ${STALE}`, `exo__Asset_updatedAt: ${STAMP}`);
+    expect(out.content).toBe(expected);
+  });
+
+  it(`A15 --append via exo__Asset_aliases onto aliases: [Alpha, Beta] appends under the canonical key ${REQ}`, async () => {
+    seed(["aliases: [Alpha, Beta]"]);
+    const out = await run(["--property", "exo__Asset_aliases", "--value", "Gamma", "--append"]);
+    expectNaturalExit(out.exit);
+    expect(out.content).toContain("aliases:\n  - Alpha\n  - Beta\n  - Gamma\n");
+    expect(out.content).not.toContain("exo__Asset_aliases:");
+  });
+
+  it(`A16 the inserted line takes the block's line ending (CRLF stays CRLF) ${REQ}`, async () => {
+    const crlf = assetText(LIST_OF_TWO).replace(/\n/g, "\r\n");
+    fs.writeFileSync(abs(), crlf);
+    const out = await run([
+      "--property",
+      "exo__Asset_relates",
+      "--value",
+      `[[${L3}]]`,
+      "--append",
+    ]);
+    expectNaturalExit(out.exit);
+    expect(out.content).toContain(
+      `exo__Asset_relates:\r\n  - "[[${L1}]]"\r\n  - "[[${L2}]]"\r\n  - "[[${L3}]]"\r\n`,
+    );
+    expect(out.content.replace(/\r\n/g, "")).not.toContain("\n");
   });
 });
