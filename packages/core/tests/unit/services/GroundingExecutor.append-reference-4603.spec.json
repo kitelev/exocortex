@@ -14,7 +14,7 @@
   "red_re": "›\\s+(C\\d+[a-z]?)\\s",
   "mutants": {
     "M1_a_bare_uid_is_never_wrapped": {
-      "_note": "The fix switched off in its one place: the value is returned as passed whatever the range says. Append writes the bare uid again (C3, C32) and no longer recognises the stored link (C5); replace writes `to` bare (C11, C30), cannot address the stored link by a bare `from` (C12, C31a, C31b), refuses the repair as a no-op (C13) and gives another refusal for the already-stored link (C15).",
+      "_note": "The fix switched off in its one place: the value is returned as passed whatever the range says. Append writes the bare uid again (C3, C32) and no longer recognises the stored link (C5); replace writes `to` bare (C11, C30), cannot address the stored link by a bare `from` (C12, C31a, C31b, C35), refuses the repair as a no-op (C13) and gives another refusal for the already-stored link (C15).",
       "from": "      return (await takesReferences) ? `[[${plain.toLowerCase()}]]` : plain;",
       "to": "      return (await takesReferences) ? plain : plain;",
       "expect": [
@@ -27,7 +27,8 @@
         "C30",
         "C31a",
         "C31b",
-        "C32"
+        "C32",
+        "C35"
       ]
     },
     "M2_wrapped_whatever_the_range_says": {
@@ -49,22 +50,22 @@
       "expect": ["C3", "C5", "C32"]
     },
     "M5_replace_writes_to_as_passed": {
-      "_note": "Only `to` reverts: it is written bare (C11, C12, C30), the repair is refused because `from` and `to` are the same bytes again (C13), and the already-stored link gets the by-link-target refusal instead of 'already equals' (C15). C31a stays green: its pair is refused either way, by the byte comparison this time, in the wording C31a reads.",
+      "_note": "Only `to` reverts: it is written bare (C11, C12, C30), the repair is refused because `from` and `to` are the same bytes again (C13), and the already-stored link gets the by-link-target refusal instead of 'already equals' (C15). The bare pair of C31a and C35 is still refused, but by the byte comparison and in ITS wording ('only by link target'), which those two axes tell apart since the second review round; C31b, whose `to` is a link as passed, is untouched. (Predicted for the third commit before its run.)",
       "from": "    const toPlain = await asListItem(plainOf(grounding.replaceToExpression));",
       "to": "    const toPlain = await Promise.resolve(\n      plainOf(grounding.replaceToExpression),\n    );",
-      "expect": ["C11", "C12", "C13", "C15", "C30"]
+      "expect": ["C11", "C12", "C13", "C15", "C30", "C31a", "C35"]
     },
     "M6_replace_from_key_as_passed": {
-      "_note": "Only the reading of `from` reverts: a bare `from` no longer finds the stored link (C12), so C15, C31a and C31b are refused as 'is not a value of' rather than for what they are.",
+      "_note": "Only the reading of `from` reverts: a bare `from` no longer finds the stored link (C12), so C15, C31a, C31b and C35 are refused as 'is not a value of' rather than for what they are.",
       "from": "    const fromItem = await asListItem(fromPlain);",
       "to": "    const fromItem = await Promise.resolve(fromPlain);",
-      "expect": ["C12", "C15", "C31a", "C31b"]
+      "expect": ["C12", "C15", "C31a", "C31b", "C35"]
     },
     "M7_replace_rewrites_from_itself_not_only_its_key": {
-      "_note": "The rejected alternative: normalise `from` itself instead of only its identity key. A stored bare uid can then no longer be addressed at all — the repair is refused (C13), with both forms stored the LINK is replaced instead of the bare item (C14), C15 collapses into the byte-identical no-op refusal, and C33, whose stored item is a bare uid, is refused too (missing from the set as first written down for the reworked C33; the run showed it).",
+      "_note": "The rejected alternative: normalise `from` itself instead of only its identity key. A stored bare uid can then no longer be addressed at all — the repair is refused (C13), with both forms stored the LINK is replaced instead of the bare item (C14), C15 collapses into the byte-identical no-op refusal, and C33, whose stored item is a bare uid, is refused too (missing from the set as first written down for the reworked C33; the run showed it). The degenerate pair then reaches the byte comparison instead of the guard this PR adds, so C31a and C31b get its wording, and C35, where the plain link is stored too, the 'can only leave unchanged' one (predicted for the third commit before its run).",
       "from": "    const fromPlain = plainOf(grounding.replaceFromExpression);",
       "to": "    const fromPlain = await asListItem(\n      plainOf(grounding.replaceFromExpression),\n    );",
-      "expect": ["C13", "C14", "C15", "C33"]
+      "expect": ["C13", "C14", "C15", "C31a", "C31b", "C33", "C35"]
     },
     "M8_append_does_not_ask_whether_its_input_came": {
       "_note": "ems__Bug 3abb3977 restored for append: an expression whose input was not supplied is substituted as before and its own text is written.",
@@ -121,16 +122,22 @@
       "expect": ["C29"]
     },
     "M17_an_xsd_datatype_iri_is_taken_for_a_class": {
-      "_note": "The XSD exclusion dropped. Only the full-IRI spelling is affected — the CURIE `xsd:string` is in none of the class forms — which is why the executor axes on `xsd:string` (C7, C17) stay green and C2a carries both spellings.",
-      "from": "      xsdDatatypeLocalName(range) === null &&",
-      "to": "      range.length > 0 &&",
-      "expect": ["C2a"]
+      "_note": "The XSD exclusion dropped. Only the full-IRI spelling is affected — the CURIE `xsd:string` is in none of the class forms — which is why the executor axes on `xsd:string` (C7, C17) stay green and C2a carries both spellings — and the label spelling `xsd__string`, which is checked as its CURIE (C2f).",
+      "from": "      xsdDatatypeLocalName(name) === null &&",
+      "to": "      name.length > 0 &&",
+      "expect": ["C2a", "C2f"]
     },
     "M18_a_literal_datatype_outside_xsd_is_taken_for_a_class": {
-      "_note": "`rdfs:Literal`, the `rdf:` literal datatypes and `owl:real` / `owl:rational`, given as IRIs, pass for classes of assets.",
-      "from": "      !NON_XSD_LITERAL_RANGES.has(range)",
+      "_note": "`rdfs:Literal`, the `rdf:` literal datatypes and `owl:real` / `owl:rational`, given as IRIs (C2b) or as labels (C2g), pass for classes of assets.",
+      "from": "      !NON_XSD_LITERAL_RANGES.has(name)",
       "to": "      !NON_XSD_LITERAL_RANGES.has(\"\")",
-      "expect": ["C2b"]
+      "expect": ["C2b", "C2g"]
+    },
+    "M33_a_datatype_spelled_as_a_label_is_taken_for_a_class": {
+      "_note": "Second review round of PR #4653 (NIT): the label spelling is no longer read as its CURIE, so `xsd__string` and `rdfs__Literal` have the form of a class label and nothing tells them apart. Written down before the run.",
+      "from": "    const name = labelAsCurie(range);",
+      "to": "    const name = range;",
+      "expect": ["C2f", "C2g"]
     },
     "M19_any_word_is_a_class": {
       "_note": "The positive form requirement dropped: the plain word a live definition declares (`URL`) and a blank value count as classes.",
@@ -166,7 +173,8 @@
         "C30",
         "C31a",
         "C31b",
-        "C32"
+        "C32",
+        "C35"
       ]
     },
     "M23_a_class_given_as_a_wikilink_is_not_recognised": {
@@ -201,14 +209,14 @@
     },
     "M28_degenerate_pair_through_a_bare_from_is_let_through": {
       "_note": "Review of PR #4653 (MEDIUM): the refusal can no longer fire (its conjuncts contradict), so a bare `from` and a `to` naming one link silently rewrite the stored aliased form.",
-      "from": "      fromItem === toPlain &&\n      fromStored !== fromPlain\n    ) {",
-      "to": "      fromItem === toPlain &&\n      fromStored !== fromPlain &&\n      fromItem === fromPlain\n    ) {",
-      "expect": ["C31a", "C31b"]
+      "from": "    if (fromItem === toPlain && fromStored !== fromPlain) {",
+      "to": "    if (\n      fromItem === toPlain &&\n      fromStored !== fromPlain &&\n      fromItem === fromPlain\n    ) {",
+      "expect": ["C31a", "C31b", "C35"]
     },
     "M29_the_stored_bare_uid_is_refused_with_the_degenerate_pair": {
       "_note": "The exact-match exception dropped: the repair of a stored bare uid is refused together with the degenerate pair.",
-      "from": "      fromItem === toPlain &&\n      fromStored !== fromPlain\n    ) {",
-      "to": "      fromItem === toPlain\n    ) {",
+      "from": "    if (fromItem === toPlain && fromStored !== fromPlain) {",
+      "to": "    if (fromItem === toPlain) {",
       "expect": ["C13"]
     },
     "M30_the_link_keeps_the_case_of_the_uid_as_passed": {

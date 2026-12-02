@@ -521,9 +521,10 @@ const UUID_CANON_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Literal datatypes a range may name outside the `xsd:` namespace, in both
- * spellings. An IRI of this list has the FORM of a class IRI, so it has to be
- * told apart by name.
+ * Literal datatypes a range may name outside the `xsd:` namespace, as a CURIE
+ * and as an IRI. An IRI of this list has the FORM of a class IRI, so it has to
+ * be told apart by name; the CURIE entries serve the label spelling
+ * (`rdfs__Literal`), which is checked as its CURIE (`labelAsCurie`).
  */
 const NON_XSD_LITERAL_RANGES = new Set<string>([
   "rdfs:Literal",
@@ -553,12 +554,22 @@ const CLASS_RANGE_FORMS: readonly RegExp[] = [
 ];
 
 /**
+ * `<prefix>__<Name>` as `<prefix>:<Name>`; any other spelling as it is. A
+ * datatype written as a label (`xsd__string`, `rdfs__Literal`) has the form of
+ * a class label, so it is told apart by the name it spells.
+ */
+function labelAsCurie(range: string): string {
+  const label = /^([A-Za-z][\w-]*)__(\w+)$/.exec(range);
+  return label === null ? range : `${label[1]}:${label[2]}`;
+}
+
+/**
  * Issue #4603 — does a property's declared `exo__Property_range` say that its
  * values are REFERENCES to other assets?
  *
  * True only when a range is declared and EVERY value of it names a class (see
- * `CLASS_RANGE_FORMS`) that is not a literal datatype — an XSD datatype in
- * either spelling, or one of `NON_XSD_LITERAL_RANGES`. `exo__Instance_class`
+ * `CLASS_RANGE_FORMS`) that is not a literal datatype — an XSD datatype or one
+ * of `NON_XSD_LITERAL_RANGES`, as an IRI, a CURIE or a label. `exo__Instance_class`
  * (range `exo__Class`) is the case this exists for. An absent range, an empty
  * one, a mixed one, or a value in no recognised form (one live definition
  * declares the plain word `URL`) yields `false`: the caller then writes the
@@ -573,10 +584,11 @@ export function rangeDeclaresReferences(
   if (declaredRange === undefined || declaredRange.length === 0) return false;
   return declaredRange.every((value) => {
     const range = value.trim();
+    const name = labelAsCurie(range);
     return (
       CLASS_RANGE_FORMS.some((form) => form.test(range)) &&
-      xsdDatatypeLocalName(range) === null &&
-      !NON_XSD_LITERAL_RANGES.has(range)
+      xsdDatatypeLocalName(name) === null &&
+      !NON_XSD_LITERAL_RANGES.has(name)
     );
   });
 }
@@ -3990,8 +4002,12 @@ export class GroundingExecutor {
    * The contract is already in the vault: the property DEFINITION declares its
    * range. When that range is a class (see `rangeDeclaresReferences`), a bare
    * canonical uid can only mean a reference to that asset, so it is read as
-   * `[[<uid>]]` — in lower case, the form asset files are named in, so that an
-   * upper-case uid does not pass the dedup as a second, different link.
+   * `[[<uid>]]` — in lower case, the form asset files are named in and links
+   * to them are written in (438,714 uid links in the frontmatter of three live
+   * vaults, none with an upper-case letter, 2026-12-02), so that an upper-case
+   * uid does not pass the dedup as a second link to the same asset. The
+   * comparison itself stays case-sensitive: a link STORED in upper case is
+   * therefore not met by the lower-case link this writes.
    *
    * Deliberately narrow:
    *   - only a BARE CANONICAL UID is rewritten. A wikilink is already one;
@@ -4459,18 +4475,22 @@ export class GroundingExecutor {
     // not see this pair — `from` is still the bare uid there. An exact match
     // (`fromStored === fromPlain`) is the stored bare uid being repaired, and
     // is let through.
-    if (
-      fromItem !== fromPlain &&
-      fromItem === toPlain &&
-      fromStored !== fromPlain
-    ) {
+    //
+    // `fromItem === toPlain` can only hold for a bare `from` that was read as a
+    // link: for any other `from` it means `fromPlain === toPlain`, refused
+    // above. The wording does not say "only by link target", unlike the
+    // refusal above: a bare `from` is looked up as itself and then by link
+    // target, so with BOTH forms of the link stored (`[[U|alias]]` before
+    // `[[U]]`) it is the first of them that is met here, although the plain
+    // link is stored too.
+    if (fromItem === toPlain && fromStored !== fromPlain) {
       return {
         success: false,
         error:
           `property_replace: replaceFromExpression "${fromPlain}" and ` +
-          `replaceToExpression both name "${toPlain}", which matches the stored ` +
-          `"${fromStored}" of <${grounding.targetProperty}> only by link target — ` +
-          `to rewrite the stored form, pass it as replaceFromExpression`,
+          `replaceToExpression both name "${toPlain}", and the stored ` +
+          `"${fromStored}" of <${grounding.targetProperty}> is another form of ` +
+          `that link — to rewrite a stored form, pass it as replaceFromExpression`,
       };
     }
 

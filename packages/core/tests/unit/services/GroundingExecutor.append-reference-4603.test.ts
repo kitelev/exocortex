@@ -15,7 +15,7 @@
  *   - C3 – C10, C32 — `property_append`: a bare canonical uid for a
  *     class-ranged property is written as the link it stands for, and compared
  *     as that link.
- *   - C11 – C17, C30, C31a/b, C33 — `property_replace`: the same for `to`; a bare
+ *   - C11 – C17, C30, C31a/b, C33, C35 — `property_replace`: the same for `to`; a bare
  *     `from` also names the stored link, but a stored BARE uid is still found
  *     first, so the damage this issue describes can be repaired.
  *   - C18 – C24 — an expression naming an input that was not supplied is
@@ -28,6 +28,11 @@
  * bare `to` (C30), the ems__Bug 530f895d refusal reached through a bare `from`
  * (C31a, C31b), an upper-case uid (C32), one range lookup per step (C33), and one
  * missing key named by both paths for a mixed-form replace (C34).
+ *
+ * C2f, C2g and C35 come from its second round: a literal datatype spelled as a
+ * `<prefix>__<Name>` label is not a class (C2f, C2g), and the refusal of C31a
+ * does not claim "only by link target" where the plain link is stored as well
+ * (C35).
  *
  * ⛔ Boundaries kept on purpose (GREEN before and after):
  *   - C4: a value that already is a link is written exactly as passed;
@@ -170,6 +175,9 @@ describe("rangeDeclaresReferences — does a declared range mean 'values are ref
 
   it("C1c a range given as a `<prefix>__<Name>` label names a class", () => {
     expect(rangeDeclaresReferences(["exo__Class"])).toBe(true);
+    // A class of a W3C namespace too — only its literal datatypes are not (C2g).
+    expect(rangeDeclaresReferences(["rdfs__Class"])).toBe(true);
+    expect(rangeDeclaresReferences(["owl__Thing"])).toBe(true);
   });
 
   it("C2a an XSD datatype is not a class, in either spelling", () => {
@@ -191,6 +199,22 @@ describe("rangeDeclaresReferences — does a declared range mean 'values are ref
       "http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral",
       "http://www.w3.org/2002/07/owl#real",
       "http://www.w3.org/2002/07/owl#rational",
+    ]) {
+      expect(rangeDeclaresReferences([literalClass])).toBe(false);
+    }
+  });
+
+  it("C2f an XSD datatype spelled as a label is not a class", () => {
+    expect(rangeDeclaresReferences(["xsd__string"])).toBe(false);
+    expect(rangeDeclaresReferences(["xsd__dateTime"])).toBe(false);
+  });
+
+  it("C2g a literal datatype outside the XSD namespace spelled as a label is not a class of assets", () => {
+    for (const literalClass of [
+      "rdfs__Literal",
+      "rdf__langString",
+      "rdf__HTML",
+      "owl__real",
     ]) {
       expect(rangeDeclaresReferences([literalClass])).toBe(false);
     }
@@ -474,7 +498,7 @@ describe("property_replace — the same reading of a bare uid, for `to` and for 
     });
 
     expect(r.success).toBe(false);
-    expect(r.error).toContain("only by link target");
+    expect(r.error).toContain("is another form of that link");
     expect(r.error).toContain("pass it as replaceFromExpression");
     expect(writer.updateFile).not.toHaveBeenCalled();
   });
@@ -489,8 +513,24 @@ describe("property_replace — the same reading of a bare uid, for `to` and for 
     });
 
     expect(r.success).toBe(false);
-    expect(r.error).toContain("only by link target");
+    expect(r.error).toContain("is another form of that link");
     expect(r.error).toContain("pass it as replaceFromExpression");
+    expect(writer.updateFile).not.toHaveBeenCalled();
+  });
+
+  it("C35 the same with BOTH forms of the link stored — refused, and the wording does not claim the plain link is absent", async () => {
+    const input = asset(IC, [`[[${TASK}|ems__Task]]`, `[[${TASK}]]`]);
+    const { executor, writer } = makeExecutor(input, RANGES);
+
+    const r = await executor.execute(replace(), IRI, PATH, {
+      from: TASK,
+      to: TASK,
+    });
+
+    expect(r.success).toBe(false);
+    expect(r.error).toContain(`"[[${TASK}|ems__Task]]"`);
+    expect(r.error).toContain("is another form of that link");
+    expect(r.error).not.toContain("only by link target");
     expect(writer.updateFile).not.toHaveBeenCalled();
   });
 
