@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach } from "@jest/globals";
-import { execFileSync } from "child_process";
+import { execFileSync, spawnSync } from "child_process";
 import { createServer, type Server } from "http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -375,9 +375,22 @@ describe("the OpenSpec artifact step of requirements-trace — req ad69513f", ()
 
   it("A14 @req:ad69513f-4822-4ebe-9b32-fccf31536a61 a local build's openspec/ at the repository root is ignored by git and absent from the tree", () => {
     const root = repoRoot();
-    const ignored = execFileSync("git", ["-C", root, "check-ignore", "openspec/specs/cli/spec.md", "openspec/README.md"], { encoding: "utf-8" });
-    expect(ignored.trim().split("\n")).toEqual(["openspec/specs/cli/spec.md", "openspec/README.md"]);
-    expect(execFileSync("git", ["-C", root, "ls-files", "--", "openspec"], { encoding: "utf-8" })).toBe("");
+    // The shipped .gitignore, judged by git itself in a scratch repository — the
+    // check holds in a clone and in a copy without .git (the mutant driver's tree).
+    const probe = tmp("a14");
+    execFileSync("git", ["init", "-q", probe]);
+    writeFileSync(join(probe, ".gitignore"), readFileSync(join(root, ".gitignore")));
+    const res = spawnSync("git", ["-C", probe, "check-ignore", "openspec/specs/cli/spec.md", "openspec/README.md", "docs/openspec.md"], {
+      encoding: "utf-8",
+    });
+    expect(res.status).toBe(0);
+    expect(res.stdout.trim().split("\n")).toEqual(["openspec/specs/cli/spec.md", "openspec/README.md"]);
+    // Absent from the tree: the committed tree in a clone, the disk in a copy.
+    if (existsSync(join(root, ".git"))) {
+      expect(execFileSync("git", ["-C", root, "ls-files", "--", "openspec"], { encoding: "utf-8" })).toBe("");
+    } else {
+      expect(existsSync(join(root, "openspec"))).toBe(false);
+    }
   });
 });
 
