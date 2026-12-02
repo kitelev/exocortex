@@ -98,6 +98,11 @@ SELECT ?asset ?label WHERE {
 npx @kitelev/exocortex-cli apply <cmd> "tasks/my-task.md" --vault ~/vault --dry-run
 ```
 
+A command is vault data too: a button on an asset is built from four assets —
+a binding, a command, a grounding and a precondition — with no code. See
+[Build your own command button](docs/how-to/command-button.md) for a worked
+example you can run.
+
 ### Option 3: Core Library
 
 Best for: Building custom applications.
