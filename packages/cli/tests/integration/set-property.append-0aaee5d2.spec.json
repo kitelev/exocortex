@@ -58,8 +58,8 @@
     "M7_prepend_instead_of_append": {
       "from": "  return [...existing, serialized];",
       "to": "  return [serialized, ...existing];",
-      "expect": ["A1", "A4", "A5"],
-      "_note": "The new value lands FIRST: A1/A5 (list of two) and the scalar half of A4 see the wrong order; A9 (empty list → one item) cannot tell."
+      "expect": ["A1", "A10", "A11", "A4", "A5"],
+      "_note": "The new value lands FIRST: every axis that pins the item ORDER reddens — A1/A5/A11 (list of two), the scalar half of A4 and A10 (block scalar must stay first). A10/A11 were added after the first run and their order assertion was missed in the first prediction (driver flagged them as extra, §A44); A9 (empty list → one item) cannot tell."
     },
     "M8_append_with_array_allowed": {
       "from": "          if (Array.isArray(value)) {",
@@ -78,6 +78,30 @@
       "to": "    decodeYamlSequenceItem(raw);",
       "expect": ["A3"],
       "_note": "Identity compares the decoded text: `[[uid|Alias]]` and `[[uid]]` become two items. A2 (byte-identical repeat) still dedups — the pair with M6 is distinct."
+    },
+    "M12_non_boolean_append_accepted": {
+      "from": "    if (\"append\" in obj && typeof obj.append !== \"boolean\") {",
+      "to": "    if (\"append\" in obj && typeof obj.append === \"symbol\") {",
+      "expect": ["A8"],
+      "_note": "A non-boolean \"append\" is silently read as false: the call goes down the replace path and meets the list refusal — exit 1, but not the message A8 asks for."
+    },
+    "M13_empty_list_read_as_scalar_under_append": {
+      "from": "  const existing: string[] = Array.isArray(onDisk)",
+      "to": "  const existing: string[] = Array.isArray(onDisk) && onDisk.length > 0",
+      "expect": ["A9"],
+      "_note": "An empty list on disk falls into the scalar branch and becomes an empty first item."
+    },
+    "M14_block_scalar_not_reindented": {
+      "from": "      ? [blockScalarAsSequenceItem(String(onDisk))]",
+      "to": "      ? [String(onDisk)]",
+      "expect": ["A10"],
+      "_note": "The block body stays at the indentation of its own dash (issue #4379) — the item the file then carries is not the one A10 expects."
+    },
+    "M15_input_drops_the_append_flag": {
+      "from": "      append: flagAppend || obj.append === true,",
+      "to": "      append: obj.append === true,",
+      "expect": ["A6", "A11"],
+      "_note": "With --input only the JSON key counts: A11's scalar meets the list refusal, A6's array replaces the list. Pair with M8 (A6 alone) is distinct."
     }
   }
 }

@@ -16,8 +16,9 @@
  *
  *   R1–R5  the refusal (two doors, one-item list, flow list, --dry-run)
  *   R6–R8  controls: array replaces, scalar over scalar, scalar over an EMPTY list
- *   A1–A9  --append: order, no-op repeat, link identity, absent / scalar / empty
+ *   A1–A11 --append: order, no-op repeat, link identity, absent / scalar / empty
  *          list, --input append, array refused, guarded fence, bad append, empty
+ *          list, block scalar, the flag with --input
  */
 import { jest, describe, it, expect, beforeEach, afterEach } from "@jest/globals";
 import * as fs from "fs";
@@ -378,5 +379,27 @@ describe(`req 0aaee5d2: set-property refuses a scalar over a list and --append a
     const out = await run(["--property", "ems__Effort_tags", "--value", "gamma", "--append"]);
     expectNaturalExit(out.exit);
     expect(out.content).toContain("ems__Effort_tags:\n  - gamma\n");
+  });
+
+  it(`A10 --append on a BLOCK scalar makes it the first item, body re-indented under its dash ${REQ}`, async () => {
+    seed(["ztlk__Note_text: |-", "  first line", "  second line"]);
+    const out = await run(["--property", "ztlk__Note_text", "--value", "added", "--append"]);
+    expectNaturalExit(out.exit);
+    expect(out.content).toContain(
+      "ztlk__Note_text:\n  - |-\n    first line\n    second line\n  - added\n",
+    );
+  });
+
+  it(`A11 the --append FLAG works with --input too (scalar value) ${REQ}`, async () => {
+    seed(LIST_OF_TWO);
+    const out = await run([
+      "--input",
+      JSON.stringify({ property: "exo__Asset_relates", value: `[[${L3}]]` }),
+      "--append",
+    ]);
+    expectNaturalExit(out.exit);
+    expect(out.content).toContain(
+      `exo__Asset_relates:\n  - "[[${L1}]]"\n  - "[[${L2}]]"\n  - "[[${L3}]]"\n`,
+    );
   });
 });
