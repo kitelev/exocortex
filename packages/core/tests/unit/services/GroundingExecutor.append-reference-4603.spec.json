@@ -14,46 +14,57 @@
   "red_re": "›\\s+(C\\d+[a-z]?)\\s",
   "mutants": {
     "M1_a_bare_uid_is_never_wrapped": {
-      "_note": "The fix switched off in its one place: the value is returned as passed whatever the range says. Append writes the bare uid again (C3) and no longer recognises the stored link (C5); replace writes `to` bare (C11), cannot address the stored link by a bare `from` (C12), refuses the repair as a no-op (C13) and gives another refusal for the already-stored link (C15).",
-      "from": "    return rangeDeclaresReferences(declaredRange) ? `[[${plain}]]` : plain;",
-      "to": "    return rangeDeclaresReferences(declaredRange) ? plain : plain;",
-      "expect": ["C3", "C5", "C11", "C12", "C13", "C15"]
+      "_note": "The fix switched off in its one place: the value is returned as passed whatever the range says. Append writes the bare uid again (C3, C32) and no longer recognises the stored link (C5); replace writes `to` bare (C11, C30), cannot address the stored link by a bare `from` (C12, C31a, C31b), refuses the repair as a no-op (C13) and gives another refusal for the already-stored link (C15).",
+      "from": "      return (await takesReferences) ? `[[${plain.toLowerCase()}]]` : plain;",
+      "to": "      return (await takesReferences) ? plain : plain;",
+      "expect": [
+        "C3",
+        "C5",
+        "C11",
+        "C12",
+        "C13",
+        "C15",
+        "C30",
+        "C31a",
+        "C31b",
+        "C32"
+      ]
     },
     "M2_wrapped_whatever_the_range_says": {
       "_note": "The declared range stops deciding: any bare uid becomes a link. A datatype-ranged property (C7 append, C17 replace) and a property with no declared range (C8) get a link they must not get.",
-      "from": "    return rangeDeclaresReferences(declaredRange) ? `[[${plain}]]` : plain;",
-      "to": "    return rangeDeclaresReferences(declaredRange) || plain.length > 0\n      ? `[[${plain}]]`\n      : plain;",
+      "from": "      return (await takesReferences) ? `[[${plain.toLowerCase()}]]` : plain;",
+      "to": "      return (await takesReferences) || plain.length > 0\n        ? `[[${plain.toLowerCase()}]]`\n        : plain;",
       "expect": ["C7", "C8", "C17"]
     },
     "M3_any_value_is_wrapped_not_only_a_uid": {
-      "_note": "The canonical-uid gate removed: a value that already is a link is wrapped a second time (C4, and `to` in C14), a label becomes a link (C6), and the range is looked up for every append (C10).",
-      "from": "    if (!UUID_CANON_RE.test(plain) || this.declaredRanges === undefined) {",
-      "to": "    if (this.declaredRanges === undefined) {",
-      "expect": ["C4", "C6", "C10", "C14"]
+      "_note": "The canonical-uid gate removed: a value that already is a link is wrapped a second time (C4, and `to` in C14 and C31b — where the doubly wrapped `to` no longer equals `from`, so the refusal does not fire), a label becomes a link (C6), and the range is looked up for every append (C10). C31b was missing from the set as first written down; the first run showed it.",
+      "from": "      if (!UUID_CANON_RE.test(plain) || declaredRanges === undefined) {",
+      "to": "      if (declaredRanges === undefined) {",
+      "expect": ["C4", "C6", "C10", "C14", "C31b"]
     },
     "M4_append_keeps_the_value_as_passed": {
-      "_note": "Only the append call site reverts: the two append axes that need the link form go red, the replace axes stay green.",
-      "from": "    const plain = await this.asDeclaredListItem(\n      grounding.targetProperty,\n      isCompleteDoubleQuotedScalar(resolvedValue)",
-      "to": "    const plain = await Promise.resolve(\n      isCompleteDoubleQuotedScalar(resolvedValue)",
-      "expect": ["C3", "C5"]
+      "_note": "Only the append call site reverts: the append axes that need the link form go red, the replace axes stay green.",
+      "from": "    const asListItem = this.declaredListItemReader(grounding.targetProperty);\n    const plain = await asListItem(",
+      "to": "    const asListItem = async (value: string): Promise<string> => value;\n    const plain = await asListItem(",
+      "expect": ["C3", "C5", "C32"]
     },
     "M5_replace_writes_to_as_passed": {
-      "_note": "Only `to` reverts: it is written bare (C11, C12), the repair is refused because `from` and `to` are the same bytes again (C13), and the already-stored link gets the by-link-target refusal instead of 'already equals' (C15).",
-      "from": "    const toPlain = await this.asDeclaredListItem(\n      grounding.targetProperty,\n      plainOf(grounding.replaceToExpression),\n    );",
+      "_note": "Only `to` reverts: it is written bare (C11, C12, C30), the repair is refused because `from` and `to` are the same bytes again (C13), and the already-stored link gets the by-link-target refusal instead of 'already equals' (C15). C31a stays green: its pair is refused either way, by the byte comparison this time, in the wording C31a reads.",
+      "from": "    const toPlain = await asListItem(plainOf(grounding.replaceToExpression));",
       "to": "    const toPlain = await Promise.resolve(\n      plainOf(grounding.replaceToExpression),\n    );",
-      "expect": ["C11", "C12", "C13", "C15"]
+      "expect": ["C11", "C12", "C13", "C15", "C30"]
     },
     "M6_replace_from_key_as_passed": {
-      "_note": "Only the `from` identity key reverts: a bare `from` no longer finds the stored link (C12), so C15 is refused as 'is not a value of' rather than as nothing to replace.",
-      "from": "    const fromKey = listItemIdentity(\n      await this.asDeclaredListItem(grounding.targetProperty, fromPlain),\n    );",
-      "to": "    const fromKey = listItemIdentity(\n      await Promise.resolve(fromPlain),\n    );",
-      "expect": ["C12", "C15"]
+      "_note": "Only the reading of `from` reverts: a bare `from` no longer finds the stored link (C12), so C15, C31a and C31b are refused as 'is not a value of' rather than for what they are.",
+      "from": "    const fromItem = await asListItem(fromPlain);",
+      "to": "    const fromItem = await Promise.resolve(fromPlain);",
+      "expect": ["C12", "C15", "C31a", "C31b"]
     },
     "M7_replace_rewrites_from_itself_not_only_its_key": {
-      "_note": "The rejected alternative: normalise `from` itself instead of only its identity key. A stored bare uid can then no longer be addressed at all — the repair is refused (C13), with both forms stored the LINK is replaced instead of the bare item (C14), and C15 collapses into the byte-identical no-op refusal.",
+      "_note": "The rejected alternative: normalise `from` itself instead of only its identity key. A stored bare uid can then no longer be addressed at all — the repair is refused (C13), with both forms stored the LINK is replaced instead of the bare item (C14), C15 collapses into the byte-identical no-op refusal, and C33, whose stored item is a bare uid, is refused too (missing from the set as first written down for the reworked C33; the run showed it).",
       "from": "    const fromPlain = plainOf(grounding.replaceFromExpression);",
-      "to": "    const fromPlain = await this.asDeclaredListItem(\n      grounding.targetProperty,\n      plainOf(grounding.replaceFromExpression),\n    );",
-      "expect": ["C13", "C14", "C15"]
+      "to": "    const fromPlain = await asListItem(\n      plainOf(grounding.replaceFromExpression),\n    );",
+      "expect": ["C13", "C14", "C15", "C33"]
     },
     "M8_append_does_not_ask_whether_its_input_came": {
       "_note": "ems__Bug 3abb3977 restored for append: an expression whose input was not supplied is substituted as before and its own text is written.",
@@ -67,23 +78,23 @@
       "to": "        error: missingInputError(missingAppendInput),",
       "expect": ["C19"]
     },
-    "M10_replace_does_not_ask_about_from": {
-      "_note": "A missing `from` is no longer refused up front: the file is read and the step ends in 'is not a value of', which names no key.",
-      "from": "      missingInputHint(grounding.replaceFromExpression, userInput) ??",
-      "to": "      missingInputHint(\"\", userInput) ??",
-      "expect": ["C21"]
+    "M10_replace_template_leaves_out_from": {
+      "_note": "The shared template no longer carries `from`: the step does not refuse a missing `from` up front (C21 — the file is read and the step ends in 'is not a value of', which names no key) and the pre-flight does not report it (C26).",
+      "from": "  const expressions = [g.replaceFromExpression, g.replaceToExpression].filter(",
+      "to": "  const expressions = [g.replaceToExpression].filter(",
+      "expect": ["C21", "C26"]
     },
-    "M11_replace_does_not_ask_about_to": {
-      "_note": "A missing `to` is no longer refused: the text `$input.to` would be written as the class.",
-      "from": "      missingInputHint(grounding.replaceToExpression, userInput);",
-      "to": "      missingInputHint(\"\", userInput);",
-      "expect": ["C22", "C23"]
+    "M11_replace_template_leaves_out_to": {
+      "_note": "The shared template no longer carries `to`: the step would write the text `$input.to` as the class (C22, C23) and the pre-flight is silent about it (C26, C27).",
+      "from": "  const expressions = [g.replaceFromExpression, g.replaceToExpression].filter(",
+      "to": "  const expressions = [g.replaceFromExpression].filter(",
+      "expect": ["C22", "C23", "C26", "C27"]
     },
     "M12_replace_refusal_worded_as_property_set": {
-      "_note": "The refusal still fires but names the wrong step type.",
+      "_note": "The refusal still fires but names the wrong step type (C23) — and so no longer equals the pre-flight's verdict (C34, missing from the set as first written down; the first run showed it).",
       "from": "        error: missingInputError(missingReplaceInput, grounding.type),",
       "to": "        error: missingInputError(missingReplaceInput),",
-      "expect": ["C23"]
+      "expect": ["C23", "C34"]
     },
     "M13_preflight_skips_append": {
       "_note": "The pre-flight says nothing about an append grounding again, alone (C25, C27) or as a step of a composite (C28) — the false-green `--dry-run` of issue #4298, for this step type.",
@@ -92,16 +103,16 @@
       "expect": ["C25", "C27", "C28"]
     },
     "M14_preflight_skips_replace": {
-      "_note": "The same for a replace grounding.",
-      "from": "      return expressions.length > 0 ? expressions.join(\"\\n\") : undefined;",
-      "to": "      return undefined;",
-      "expect": ["C26", "C27"]
+      "_note": "The same for a replace grounding; C34 goes red with it because the pre-flight no longer has a verdict to compare with the step's.",
+      "from": "    if (g.type === GroundingType.PROPERTY_REPLACE)\n      return replaceInputTemplate(g);",
+      "to": "    if (g.type === GroundingType.PROPERTY_REPLACE) return undefined;",
+      "expect": ["C26", "C27", "C34"]
     },
     "M15_preflight_verdict_worded_as_property_set": {
-      "_note": "The worded verdict loses the step type, so `--dry-run` and the real run would print different refusals.",
+      "_note": "The worded verdict loses the step type, so `--dry-run` and the real run print different refusals.",
       "from": "    : missingInputError(missing.hint, missing.groundingType);",
       "to": "    : missingInputError(missing.hint);",
-      "expect": ["C27"]
+      "expect": ["C27", "C34"]
     },
     "M16_preflight_reads_an_expression_another_type_merely_carries": {
       "_note": "The type gate widened to 'whoever carries the field': a service_call with a stray appendExpression is refused although its executing branch never substitutes it.",
@@ -115,8 +126,8 @@
       "to": "      range.length > 0 &&",
       "expect": ["C2a"]
     },
-    "M18_a_literal_class_is_taken_for_a_class": {
-      "_note": "`rdfs:Literal` / `rdf:langString` given as IRIs pass for classes of assets.",
+    "M18_a_literal_datatype_outside_xsd_is_taken_for_a_class": {
+      "_note": "`rdfs:Literal`, the `rdf:` literal datatypes and `owl:real` / `owl:rational`, given as IRIs, pass for classes of assets.",
       "from": "      !NON_XSD_LITERAL_RANGES.has(range)",
       "to": "      !NON_XSD_LITERAL_RANGES.has(\"\")",
       "expect": ["C2b"]
@@ -143,7 +154,20 @@
       "_note": "The IRI form removed — the form the store-backed resolver actually hands back, so every executor axis that relies on a class range goes red together with C1a and the two-classes half of C2d.",
       "from": "  /^(?:https?|obsidian):\\/\\/\\S+$/,\n",
       "to": "",
-      "expect": ["C1a", "C2d", "C3", "C5", "C11", "C12", "C13", "C15"]
+      "expect": [
+        "C1a",
+        "C2d",
+        "C3",
+        "C5",
+        "C11",
+        "C12",
+        "C13",
+        "C15",
+        "C30",
+        "C31a",
+        "C31b",
+        "C32"
+      ]
     },
     "M23_a_class_given_as_a_wikilink_is_not_recognised": {
       "_note": "The wikilink form removed.",
@@ -159,8 +183,8 @@
     },
     "M25_without_the_port_a_bare_uid_is_wrapped_anyway": {
       "_note": "An executor built without the declared-range port stops being byte-identical to what it was: it writes a link (C9, first half of C16) and finds a stored link by a bare `from` (second half of C16).",
-      "from": "    if (!UUID_CANON_RE.test(plain) || this.declaredRanges === undefined) {\n      return plain;\n    }",
-      "to": "    if (!UUID_CANON_RE.test(plain)) {\n      return plain;\n    }\n    if (this.declaredRanges === undefined) {\n      return `[[${plain}]]`;\n    }",
+      "from": "      if (!UUID_CANON_RE.test(plain) || declaredRanges === undefined) {\n        return plain;\n      }",
+      "to": "      if (!UUID_CANON_RE.test(plain)) {\n        return plain;\n      }\n      if (declaredRanges === undefined) {\n        return `[[${plain.toLowerCase()}]]`;\n      }",
       "expect": ["C9", "C16"]
     },
     "M26_append_gate_reads_a_fixed_template_not_the_expression": {
@@ -168,6 +192,42 @@
       "from": "    const missingAppendInput = missingInputHint(\n      grounding.appendExpression,\n      userInput,\n    );",
       "to": "    const missingAppendInput = missingInputHint(\n      \"$input.class\",\n      userInput,\n    );",
       "expect": ["C20", "C24"]
+    },
+    "M27_idempotence_key_taken_from_to_as_passed": {
+      "_note": "Review of PR #4653 (MEDIUM): the 'is `to` already present' check compares the bare uid again, misses the stored link and writes the class a second time.",
+      "from": "    const toKey = listItemIdentity(toPlain);",
+      "to": "    const toKey = listItemIdentity(plainOf(grounding.replaceToExpression));",
+      "expect": ["C30"]
+    },
+    "M28_degenerate_pair_through_a_bare_from_is_let_through": {
+      "_note": "Review of PR #4653 (MEDIUM): the refusal can no longer fire (its conjuncts contradict), so a bare `from` and a `to` naming one link silently rewrite the stored aliased form.",
+      "from": "      fromItem === toPlain &&\n      fromStored !== fromPlain\n    ) {",
+      "to": "      fromItem === toPlain &&\n      fromStored !== fromPlain &&\n      fromItem === fromPlain\n    ) {",
+      "expect": ["C31a", "C31b"]
+    },
+    "M29_the_stored_bare_uid_is_refused_with_the_degenerate_pair": {
+      "_note": "The exact-match exception dropped: the repair of a stored bare uid is refused together with the degenerate pair.",
+      "from": "      fromItem === toPlain &&\n      fromStored !== fromPlain\n    ) {",
+      "to": "      fromItem === toPlain\n    ) {",
+      "expect": ["C13"]
+    },
+    "M30_the_link_keeps_the_case_of_the_uid_as_passed": {
+      "_note": "An upper-case uid becomes an upper-case link, which the dedup takes for another class.",
+      "from": "      return (await takesReferences) ? `[[${plain.toLowerCase()}]]` : plain;",
+      "to": "      return (await takesReferences) ? `[[${plain}]]` : plain;",
+      "expect": ["C32"]
+    },
+    "M31_the_range_is_looked_up_for_every_value": {
+      "_note": "The per-step memo dropped: a replace with a bare `from` and a bare `to` asks the resolver twice.",
+      "from": "      takesReferences ??= declaredRanges([targetProperty]).then((ranges) =>",
+      "to": "      takesReferences = declaredRanges([targetProperty]).then((ranges) =>",
+      "expect": ["C33"]
+    },
+    "M32_the_step_asks_about_from_and_to_separately": {
+      "_note": "Review of PR #4653 (LOW): the step checks its two expressions one after the other while the pre-flight reads them as one template — for `from: $value` + `to: $input.to` they name different missing keys.",
+      "from": "    const missingReplaceInput = missingInputHint(\n      replaceInputTemplate(grounding) ?? \"\",\n      userInput,\n    );",
+      "to": "    const missingReplaceInput =\n      missingInputHint(grounding.replaceFromExpression, userInput) ??\n      missingInputHint(grounding.replaceToExpression, userInput);",
+      "expect": ["C34"]
     }
   }
 }

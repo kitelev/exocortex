@@ -17,7 +17,7 @@
       "_note": "`apply` stops handing the executor the vault's declared ranges on the real run: the class is written bare again although the engine is intact. Type-preserving (the option is optional).",
       "from": "      declaredRanges: createTripleStoreDeclaredRanges(tripleStore),",
       "to": "      declaredRanges: options.dryRun\n        ? createTripleStoreDeclaredRanges(tripleStore)\n        : undefined,",
-      "expect": ["W1"]
+      "expect": ["W1", "W6"]
     },
     "M2_dry_run_asks_the_preflight_only_with_yes": {
       "_note": "The pre-flight is skipped on a plain `--dry-run`: the wrong key previews as 'would apply' while the real run refuses it.",

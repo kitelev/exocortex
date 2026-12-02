@@ -215,6 +215,22 @@ export function missingInputError(
 }
 
 /**
+ * The text the missing-input check reads for a `property_replace`: both of its
+ * expressions, `from` first. ONE function for the executing step and for the
+ * pre-flight, so the two cannot name different missing keys for one call
+ * (review of PR #4653: checked separately, `from: $value` + `to: $input.to`
+ * made the step report `value` and the pre-flight `to`).
+ */
+function replaceInputTemplate(
+  g: Pick<GroundingDefinition, "replaceFromExpression" | "replaceToExpression">,
+): string | undefined {
+  const expressions = [g.replaceFromExpression, g.replaceToExpression].filter(
+    (e): e is string => e !== undefined,
+  );
+  return expressions.length > 0 ? expressions.join("\n") : undefined;
+}
+
+/**
  * Issue #4298 — pre-flight a grounding WITHOUT executing it: walk its value
  * templates (and, for a composite, those of every step) and return the first
  * missing-input hint. The templates are those the executing path itself
@@ -270,13 +286,8 @@ function locateMissingInput(
     // the executor would have run happily is worse than the false-green this
     // whole change removes.
     if (g.type === GroundingType.PROPERTY_APPEND) return g.appendExpression;
-    if (g.type === GroundingType.PROPERTY_REPLACE) {
-      const expressions = [
-        g.replaceFromExpression,
-        g.replaceToExpression,
-      ].filter((e): e is string => e !== undefined);
-      return expressions.length > 0 ? expressions.join("\n") : undefined;
-    }
+    if (g.type === GroundingType.PROPERTY_REPLACE)
+      return replaceInputTemplate(g);
     if (g.type !== GroundingType.PROPERTY_SET) return undefined;
     if (g.targetValueRef !== undefined) return `"[[${g.targetValueRef}]]"`;
     if (g.targetValueLiteral !== undefined) return g.targetValueLiteral;
@@ -509,12 +520,24 @@ interface ServiceCallSnapshot {
 const UUID_CANON_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** RDF / RDFS literal classes a range may name without the `xsd:` prefix. */
+/**
+ * Literal datatypes a range may name outside the `xsd:` namespace, in both
+ * spellings. An IRI of this list has the FORM of a class IRI, so it has to be
+ * told apart by name.
+ */
 const NON_XSD_LITERAL_RANGES = new Set<string>([
   "rdfs:Literal",
-  "rdf:langString",
   "http://www.w3.org/2000/01/rdf-schema#Literal",
-  "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString",
+  ...["langString", "HTML", "XMLLiteral", "JSON", "PlainLiteral"].flatMap(
+    (name) => [
+      `rdf:${name}`,
+      `http://www.w3.org/1999/02/22-rdf-syntax-ns#${name}`,
+    ],
+  ),
+  ...["real", "rational"].flatMap((name) => [
+    `owl:${name}`,
+    `http://www.w3.org/2002/07/owl#${name}`,
+  ]),
 ]);
 
 /**
@@ -535,7 +558,7 @@ const CLASS_RANGE_FORMS: readonly RegExp[] = [
  *
  * True only when a range is declared and EVERY value of it names a class (see
  * `CLASS_RANGE_FORMS`) that is not a literal datatype — an XSD datatype in
- * either spelling, `rdfs:Literal`, `rdf:langString`. `exo__Instance_class`
+ * either spelling, or one of `NON_XSD_LITERAL_RANGES`. `exo__Instance_class`
  * (range `exo__Class`) is the case this exists for. An absent range, an empty
  * one, a mixed one, or a value in no recognised form (one live definition
  * declares the plain word `URL`) yields `false`: the caller then writes the
@@ -3953,6 +3976,54 @@ export class GroundingExecutor {
   }
 
   /**
+   * Issue #4603 — reads list items in the form the target property's declared
+   * range calls for.
+   *
+   * `append-instance-class --input '{"class":"<uid>"}'` wrote `- "<uid>"`: a
+   * string, not a link. The file reads fine and the command reports success,
+   * but nothing that follows wikilinks sees the class. `property_set` never had
+   * this problem for references — its `targetValueRef` is a reference by
+   * contract and the executor wraps it — while `property_append` /
+   * `property_replace` have one untyped expression and wrote whatever it
+   * resolved to.
+   *
+   * The contract is already in the vault: the property DEFINITION declares its
+   * range. When that range is a class (see `rangeDeclaresReferences`), a bare
+   * canonical uid can only mean a reference to that asset, so it is read as
+   * `[[<uid>]]` — in lower case, the form asset files are named in, so that an
+   * upper-case uid does not pass the dedup as a second, different link.
+   *
+   * Deliberately narrow:
+   *   - only a BARE CANONICAL UID is rewritten. A wikilink is already one;
+   *     anything else (a label, prose) is left exactly as it arrived — this is
+   *     a normalisation of one unambiguous form, not a validator;
+   *   - with no `declaredRanges` port (tests, headless callers without a TBox)
+   *     or no class range for the property, the value is returned untouched, so
+   *     those paths stay byte-identical to what they wrote before;
+   *   - the range is looked up only for a value that IS a bare uid, and once
+   *     per step however many values ask (a replace asks for `from` and `to`),
+   *     so an ordinary append costs no lookup at all.
+   *
+   * `targetProperty` is the frontmatter key: both callers index the parsed
+   * frontmatter by it, and the resolver keys its map the same way.
+   */
+  private declaredListItemReader(
+    targetProperty: string,
+  ): (plain: string) => Promise<string> {
+    let takesReferences: Promise<boolean> | undefined;
+    return async (plain: string): Promise<string> => {
+      const declaredRanges = this.declaredRanges;
+      if (!UUID_CANON_RE.test(plain) || declaredRanges === undefined) {
+        return plain;
+      }
+      takesReferences ??= declaredRanges([targetProperty]).then((ranges) =>
+        rangeDeclaresReferences(ranges.get(targetProperty)),
+      );
+      return (await takesReferences) ? `[[${plain.toLowerCase()}]]` : plain;
+    };
+  }
+
+  /**
    * Append a resolved value to a frontmatter array property with Set-based
    * dedup. Issue #3132 — declarative replacement for `service_call` /
    * `copyLabelToAliases` (Homoiconicity Invariant Q1).
@@ -3967,10 +4038,16 @@ export class GroundingExecutor {
    * - Empty / missing array → write `[resolvedValue]`.
    * - Existing array without value → append.
    * - Existing array containing value → no-op (idempotent — Set-based dedup).
+   * - A bare canonical uid for a property whose declared range is a class is
+   *   read, compared and written as `[[<uid>]]` (issue #4603,
+   *   `declaredListItemReader`).
    *
    * Errors (plain Error with structured message — `GroundingError` class is
    * not yet introduced in the codebase; existing executors also use Error):
    * - Missing `targetProperty` / `appendExpression` on the grounding definition.
+   * - `appendExpression` names an `$input.<key>` / `$input` / `$value` the caller
+   *   did not supply (ems__Bug 3abb3977) — refused before the file is read, in
+   *   the wording `property_set` uses; it used to be written as its own text.
    * - `$target.<prop>` resolved to undefined / null / array.
    * - `appendExpression` RESOLVES to an empty string (#4429). The guard above
    *   rejects an ABSENT expression and says nothing about one that resolves to
@@ -3983,49 +4060,6 @@ export class GroundingExecutor {
    *   `packages/exoas-exocmd`, 2026-10-02), and `property_delete` covers
    *   intentional removal, so refusing loudly is the safer trade.
    */
-  /**
-   * Issue #4603 — a list item, in the form the target property's declared range
-   * calls for.
-   *
-   * `append-instance-class --input '{"class":"<uid>"}'` wrote `- "<uid>"`: a
-   * string, not a link. The file reads fine and the command reports success,
-   * but nothing that follows wikilinks sees the class. `property_set` never had
-   * this problem for references — its `targetValueRef` is a reference by
-   * contract and the executor wraps it — while `property_append` /
-   * `property_replace` have one untyped expression and wrote whatever it
-   * resolved to.
-   *
-   * The contract is already in the vault: the property DEFINITION declares its
-   * range. When that range is a class (see `rangeDeclaresReferences`), a bare
-   * canonical uid can only mean a reference to that asset, so it is written as
-   * `[[<uid>]]`.
-   *
-   * Deliberately narrow:
-   *   - only a BARE CANONICAL UID is rewritten. A wikilink is already one;
-   *     anything else (a label, prose) is left exactly as it arrived — this is
-   *     a normalisation of one unambiguous form, not a validator;
-   *   - with no `declaredRanges` port (tests, headless callers without a TBox)
-   *     or no class range for the property, the value is returned untouched, so
-   *     those paths stay byte-identical to what they wrote before;
-   *   - the range is looked up only for a value that IS a bare uid, so an
-   *     ordinary append costs no lookup at all.
-   */
-  private async asDeclaredListItem(
-    targetProperty: string,
-    plain: string,
-  ): Promise<string> {
-    if (!UUID_CANON_RE.test(plain) || this.declaredRanges === undefined) {
-      return plain;
-    }
-    // `targetProperty` is the frontmatter key here: both callers index the
-    // parsed frontmatter by it before they reach this point, and the resolver
-    // keys its map the same way.
-    const declaredRange = (await this.declaredRanges([targetProperty])).get(
-      targetProperty,
-    );
-    return rangeDeclaresReferences(declaredRange) ? `[[${plain}]]` : plain;
-  }
-
   private async executePropertyAppend(
     grounding: GroundingDefinition,
     targetIRI: string,
@@ -4096,12 +4130,12 @@ export class GroundingExecutor {
     // `Say "hi"`.
     //
     // Issue #4603 — and a bare uid for a property whose declared range is a
-    // class becomes the link it stands for (`asDeclaredListItem`). Done where
+    // class becomes the link it stands for (`declaredListItemReader`). Done where
     // the value is produced, so the empty-value guard, the dedup and the write
     // below all see ONE form: the dedup then recognises the link already on
     // disk instead of writing the same class twice.
-    const plain = await this.asDeclaredListItem(
-      grounding.targetProperty,
+    const asListItem = this.declaredListItemReader(grounding.targetProperty);
+    const plain = await asListItem(
       isCompleteDoubleQuotedScalar(resolvedValue)
         ? decodeYamlQuotedScalar(resolvedValue)
         : resolvedValue,
@@ -4213,6 +4247,19 @@ export class GroundingExecutor {
    * identity whose stored item already equals `to` is refused as the same
    * no-op. When `to` is written, it is written exactly as passed; when it is
    * already present, the stored form is kept.
+   *
+   * Issue #4603 — one exception to "as passed": for a property whose declared
+   * range is a class, a bare canonical uid is read as the link it stands for
+   * (`declaredListItemReader`). `to` is compared and written in that form; a
+   * bare `from` also names the stored link, but only through its identity key —
+   * the exact lookup still compares `from` as passed, so a stored BARE uid is
+   * found first and `from` = `to` = that uid repairs it into the link. A bare
+   * `from` and a `to` that name ONE link whose stored form is another (an
+   * aliased link) are refused like the byte-identical pair is: the stored form
+   * has to be passed as `from` to be rewritten.
+   *
+   * ems__Bug 3abb3977 — an expression naming an `$input.<key>` / `$input` /
+   * `$value` the caller did not supply is refused before the file is read.
    */
   private async executePropertyReplace(
     grounding: GroundingDefinition,
@@ -4240,10 +4287,13 @@ export class GroundingExecutor {
     }
     // ems__Bug 3abb3977 — the same refusal `property_append` gives: an
     // expression naming an input that was not supplied would otherwise be
-    // matched, or written, as its own text (`$input.to`).
-    const missingReplaceInput =
-      missingInputHint(grounding.replaceFromExpression, userInput) ??
-      missingInputHint(grounding.replaceToExpression, userInput);
+    // matched, or written, as its own text (`$input.to`). Asked through
+    // `replaceInputTemplate`, the text the `--dry-run` pre-flight reads, so the
+    // two name the same missing key.
+    const missingReplaceInput = missingInputHint(
+      replaceInputTemplate(grounding) ?? "",
+      userInput,
+    );
     if (missingReplaceInput !== null) {
       return {
         success: false,
@@ -4278,16 +4328,14 @@ export class GroundingExecutor {
         : resolved;
     };
 
+    const asListItem = this.declaredListItemReader(grounding.targetProperty);
     const fromPlain = plainOf(grounding.replaceFromExpression);
     // Issue #4603 — the value WRITTEN follows the property's declared range: a
     // bare uid for a class-ranged property becomes the link it stands for
-    // (`asDeclaredListItem`). Every comparison below sees that final form, so
-    // `from` = `to` = one bare uid repairs a stored bare uid into a link rather
-    // than being refused as a no-op.
-    const toPlain = await this.asDeclaredListItem(
-      grounding.targetProperty,
-      plainOf(grounding.replaceToExpression),
-    );
+    // (`declaredListItemReader`). Every comparison below sees that final form,
+    // so `from` = `to` = one bare uid repairs a stored bare uid into a link
+    // rather than being refused as a no-op.
+    const toPlain = await asListItem(plainOf(grounding.replaceToExpression));
 
     // #4314 secondary item — the three guards above reject an ABSENT expression
     // but not one that RESOLVES to nothing. An empty `from` then matches any
@@ -4309,9 +4357,8 @@ export class GroundingExecutor {
     // the exact lookup below still compares `fromPlain` itself, so a stored
     // bare uid (the damage this issue describes) is found first and can be
     // repaired. For any other value the key is what it always was.
-    const fromKey = listItemIdentity(
-      await this.asDeclaredListItem(grounding.targetProperty, fromPlain),
-    );
+    const fromItem = await asListItem(fromPlain);
+    const fromKey = listItemIdentity(fromItem);
     const toKey = listItemIdentity(toPlain);
     // The item NAMED by `from` wins over another form of the same link target:
     // with `[[<uid>|ems__Task]]` and `[[<uid>]]` both on disk, `from` =
@@ -4400,6 +4447,30 @@ export class GroundingExecutor {
           `of <${grounding.targetProperty}> by link target, and that stored value ` +
           `already equals replaceToExpression — there is nothing to replace; to ` +
           `rewrite another form of that link target, pass it as replaceFromExpression`,
+      };
+    }
+
+    // Issue #4603 (review of PR #4653) — the ems__Bug 530f895d refusal, reached
+    // through a BARE `from`. Reading a bare uid as its link makes `from` = U
+    // and `to` = U (or `[[U]]`) the pair `[[U]]` / `[[U]]`, which that fix
+    // refuses when the stored item is another form of the link: rewriting an
+    // aliased link re-types the asset (the converter reads the alias first), so
+    // the stored form has to be NAMED as `from`. The byte comparison above does
+    // not see this pair — `from` is still the bare uid there. An exact match
+    // (`fromStored === fromPlain`) is the stored bare uid being repaired, and
+    // is let through.
+    if (
+      fromItem !== fromPlain &&
+      fromItem === toPlain &&
+      fromStored !== fromPlain
+    ) {
+      return {
+        success: false,
+        error:
+          `property_replace: replaceFromExpression "${fromPlain}" and ` +
+          `replaceToExpression both name "${toPlain}", which matches the stored ` +
+          `"${fromStored}" of <${grounding.targetProperty}> only by link target — ` +
+          `to rewrite the stored form, pass it as replaceFromExpression`,
       };
     }
 

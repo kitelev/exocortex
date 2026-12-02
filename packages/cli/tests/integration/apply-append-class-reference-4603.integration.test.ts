@@ -13,7 +13,9 @@
  *       the definition at work, not something keyed on the property name;
  *   W3  the real run refuses the wrong input key and leaves the file alone;
  *   W4  `--dry-run` refuses it too, with the same wording;
- *   W5  `--dry-run` with the right key still previews.
+ *   W5  `--dry-run` with the right key still previews;
+ *   W6  `replace-instance-class` with a bare `to` writes the link too (the
+ *       same engine reading, through its second step type).
  */
 import {
   jest,
@@ -40,6 +42,39 @@ const EXO_CLASS_UID = "8619c4fc-64f1-4869-b17e-e34186cacca9";
 
 /** property_append grounding-type UID (GroundingTypeUIDs.ts) */
 const PROPERTY_APPEND_TYPE = "572f7e69-a8a1-42f6-8113-5aa65cc4b552";
+/** property_replace grounding-type UID (GroundingTypeUIDs.ts) */
+const PROPERTY_REPLACE_TYPE = "c8582746-6476-47f7-b0cc-e582c2754d84";
+
+const REPLACE_COMMAND_UID = "46030000-0000-4000-8000-0000000000b1";
+const REPLACE_GROUNDING_UID = "46030000-0000-4000-8000-0000000000b2";
+
+const REPLACE_COMMAND_MD = [
+  "---",
+  `exo__Asset_uid: ${REPLACE_COMMAND_UID}`,
+  `exo__Asset_label: "Replace instance class (#4603 test)"`,
+  `exo__Asset_isDefinedBy: "[[!kitelev]]"`,
+  `exo__Instance_class:`,
+  `  - "[[exocmd__Command]]"`,
+  `exocmd__Command_grounding: "[[${REPLACE_GROUNDING_UID}|grounding]]"`,
+  "---",
+  "",
+].join("\n");
+
+/** Mirrors the shipped grounding `60db3634`. */
+const REPLACE_GROUNDING_MD = [
+  "---",
+  `exo__Asset_uid: ${REPLACE_GROUNDING_UID}`,
+  `exo__Asset_label: "Replace one value of exo__Instance_class"`,
+  `exo__Asset_isDefinedBy: "[[!kitelev]]"`,
+  `exo__Instance_class:`,
+  `  - "[[exocmd__Grounding]]"`,
+  `exocmd__Grounding_type: "[[${PROPERTY_REPLACE_TYPE}]]"`,
+  `exocmd__Grounding_targetProperty: exo__Instance_class`,
+  `exocmd__Grounding_replaceFromExpression: $input.from`,
+  `exocmd__Grounding_replaceToExpression: $input.to`,
+  "---",
+  "",
+].join("\n");
 
 const COMMAND_MD = [
   "---",
@@ -128,6 +163,8 @@ function buildVault(withPropertyDefinition: boolean): {
     fs.writeFileSync(path.join(root, `${uid}.md`), md, "utf-8");
   write(COMMAND_UID, COMMAND_MD);
   write(GROUNDING_UID, GROUNDING_MD);
+  write(REPLACE_COMMAND_UID, REPLACE_COMMAND_MD);
+  write(REPLACE_GROUNDING_UID, REPLACE_GROUNDING_MD);
   write(EXO_CLASS_UID, EXO_CLASS_MD);
   write(ADDED_CLASS_UID, ADDED_CLASS_MD);
   write(TARGET_UID, TARGET_MD);
@@ -167,13 +204,14 @@ describe("Issue #4603 — apply append-instance-class writes a class REFERENCE",
     vaultRoot: string,
     targetRel: string,
     extra: string[],
+    commandUid: string = COMMAND_UID,
   ): Promise<void> {
     const cmd = applyCommand();
     try {
       await cmd.parseAsync([
         "node",
         "apply",
-        COMMAND_UID,
+        commandUid,
         targetRel,
         "--vault",
         vaultRoot,
@@ -273,5 +311,26 @@ describe("Issue #4603 — apply append-instance-class writes a class REFERENCE",
     expect(stdout()).toContain("would apply");
     expect(stderr()).not.toContain("was not provided");
     expect(target(vault)).toBe(before);
+  });
+
+  it("W6 replace-instance-class with a bare `to` writes the link", async () => {
+    const vault = buildVault(true);
+    root = vault.root;
+
+    await run(
+      root,
+      vault.targetRel,
+      [
+        "--input",
+        JSON.stringify({ from: "[[ems__Task]]", to: ADDED_CLASS_UID }),
+        "--yes",
+      ],
+      REPLACE_COMMAND_UID,
+    );
+
+    const written = target(vault);
+    expect(written).toContain(`  - "[[${ADDED_CLASS_UID}]]"\n`);
+    expect(written).not.toContain(`  - "${ADDED_CLASS_UID}"`);
+    expect(written).not.toContain("[[ems__Task]]");
   });
 });

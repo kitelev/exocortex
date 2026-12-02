@@ -12,15 +12,22 @@
  *   - C1 / C2 — `rangeDeclaresReferences`: a declared range that names a class
  *     means "values are references"; a datatype, a literal class, an
  *     unrecognised word, a mix or no range at all does not.
- *   - C3 – C10 — `property_append`: a bare canonical uid for a class-ranged
- *     property is written as the link it stands for, and compared as that link.
- *   - C11 – C17 — `property_replace`: the same for `to`; a bare `from` also
- *     names the stored link, but a stored BARE uid is still found first, so the
- *     damage this issue describes can be repaired.
+ *   - C3 – C10, C32 — `property_append`: a bare canonical uid for a
+ *     class-ranged property is written as the link it stands for, and compared
+ *     as that link.
+ *   - C11 – C17, C30, C31a/b, C33 — `property_replace`: the same for `to`; a bare
+ *     `from` also names the stored link, but a stored BARE uid is still found
+ *     first, so the damage this issue describes can be repaired.
  *   - C18 – C24 — an expression naming an input that was not supplied is
  *     refused before the file is read, in the wording `property_set` uses.
- *   - C25 – C29 — the pre-flight (`findMissingInput` / `findMissingInputError`)
- *     reaches the same verdict, so `apply --dry-run` agrees with the real run.
+ *   - C25 – C29, C34 — the pre-flight (`findMissingInput` /
+ *     `findMissingInputError`) reaches the same verdict, so `apply --dry-run`
+ *     agrees with the real run.
+ *
+ * C30 – C34 come from the review of PR #4653: the idempotence branch with a
+ * bare `to` (C30), the ems__Bug 530f895d refusal reached through a bare `from`
+ * (C31a, C31b), an upper-case uid (C32), one range lookup per step (C33), and one
+ * missing key named by both paths for a mixed-form replace (C34).
  *
  * ⛔ Boundaries kept on purpose (GREEN before and after):
  *   - C4: a value that already is a link is written exactly as passed;
@@ -172,12 +179,18 @@ describe("rangeDeclaresReferences — does a declared range mean 'values are ref
     ).toBe(false);
   });
 
-  it("C2b `rdfs:Literal` and `rdf:langString` are not classes of assets, in either spelling", () => {
+  it("C2b literal datatypes outside the XSD namespace are not classes of assets, in either spelling", () => {
     for (const literalClass of [
       "rdfs:Literal",
       "http://www.w3.org/2000/01/rdf-schema#Literal",
       "rdf:langString",
       "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString",
+      "http://www.w3.org/1999/02/22-rdf-syntax-ns#HTML",
+      "http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral",
+      "http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON",
+      "http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral",
+      "http://www.w3.org/2002/07/owl#real",
+      "http://www.w3.org/2002/07/owl#rational",
     ]) {
       expect(rangeDeclaresReferences([literalClass])).toBe(false);
     }
@@ -298,6 +311,30 @@ describe("property_append — a bare uid for a class-ranged property is the link
 
     expect(declaredRanges).not.toHaveBeenCalled();
   });
+
+  it("C32 an upper-case uid is the same asset — written as the lower-case link, and not twice", async () => {
+    const fresh = asset(IC, [`[[${TASK}]]`]);
+    const first = makeExecutor(fresh, RANGES);
+    const written = await first.executor.execute(append(), IRI, PATH, {
+      class: OTHER.toUpperCase(),
+    });
+    expect(written).toEqual({ success: true });
+    expect(listOnDisk(first.writer, fresh, IC)).toEqual([
+      `[[${TASK}]]`,
+      `[[${OTHER}]]`,
+    ]);
+
+    const stored = asset(IC, [`[[${TASK}]]`, `[[${OTHER}]]`]);
+    const second = makeExecutor(stored, RANGES);
+    const again = await second.executor.execute(append(), IRI, PATH, {
+      class: OTHER.toUpperCase(),
+    });
+    expect(again).toEqual({ success: true });
+    expect(listOnDisk(second.writer, stored, IC)).toEqual([
+      `[[${TASK}]]`,
+      `[[${OTHER}]]`,
+    ]);
+  });
 });
 
 describe("property_replace — the same reading of a bare uid, for `to` and for `from` (issue #4603)", () => {
@@ -412,6 +449,65 @@ describe("property_replace — the same reading of a bare uid, for `to` and for 
 
     expect(r).toEqual({ success: true });
     expect(listOnDisk(writer, input, "aliases")).toEqual([OTHER, "Second"]);
+  });
+
+  it("C30 a bare `to` whose link already stands in another item drops `from` instead of writing a duplicate", async () => {
+    const input = asset(IC, [`[[${TASK}]]`, `[[${OTHER}]]`]);
+    const { executor, writer } = makeExecutor(input, RANGES);
+
+    const r = await executor.execute(replace(), IRI, PATH, {
+      from: `[[${TASK}]]`,
+      to: OTHER,
+    });
+
+    expect(r).toEqual({ success: true });
+    expect(listOnDisk(writer, input, IC)).toEqual([`[[${OTHER}]]`]);
+  });
+
+  it("C31a a bare `from` and the same bare `to`, the link stored in another form — refused, the stored form has to be named", async () => {
+    const input = asset(IC, [`[[${TASK}|ems__Task]]`, `[[${OTHER}]]`]);
+    const { executor, writer } = makeExecutor(input, RANGES);
+
+    const r = await executor.execute(replace(), IRI, PATH, {
+      from: TASK,
+      to: TASK,
+    });
+
+    expect(r.success).toBe(false);
+    expect(r.error).toContain("only by link target");
+    expect(r.error).toContain("pass it as replaceFromExpression");
+    expect(writer.updateFile).not.toHaveBeenCalled();
+  });
+
+  it("C31b the same with `to` given as the plain link", async () => {
+    const input = asset(IC, [`[[${TASK}|ems__Task]]`, `[[${OTHER}]]`]);
+    const { executor, writer } = makeExecutor(input, RANGES);
+
+    const r = await executor.execute(replace(), IRI, PATH, {
+      from: TASK,
+      to: `[[${TASK}]]`,
+    });
+
+    expect(r.success).toBe(false);
+    expect(r.error).toContain("only by link target");
+    expect(r.error).toContain("pass it as replaceFromExpression");
+    expect(writer.updateFile).not.toHaveBeenCalled();
+  });
+
+  it("C33 the declared range is looked up once per step, though `from` and `to` both ask", async () => {
+    // The stored item is the BARE uid, found by the exact lookup: the step
+    // succeeds whether or not a bare uid is read as a link, so this axis turns
+    // on the number of lookups alone.
+    const input = asset(IC, [TASK, `[[${OTHER}]]`]);
+    const { executor, declaredRanges } = makeExecutor(input, RANGES);
+
+    const r = await executor.execute(replace(), IRI, PATH, {
+      from: TASK,
+      to: PROJECT,
+    });
+
+    expect(r).toEqual({ success: true });
+    expect(declaredRanges).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -565,5 +661,24 @@ describe("findMissingInput / findMissingInputError — the pre-flight reaches th
     } as unknown as GroundingDefinition;
 
     expect(findMissingInput(serviceCall, {})).toBeNull();
+  });
+
+  it("C34 a replace mixing the anonymous and a named input is refused for the SAME key by the pre-flight and by the step", async () => {
+    const mixed = {
+      id: "gnd-replace-mixed",
+      label: "Replace",
+      type: GroundingType.PROPERTY_REPLACE,
+      targetProperty: IC,
+      replaceFromExpression: "$value",
+      replaceToExpression: "$input.to",
+    } as unknown as GroundingDefinition;
+    const { executor } = makeExecutor(asset(IC, [`[[${TASK}]]`]), RANGES);
+
+    const stepRefusal = await executor.execute(mixed, IRI, PATH, {});
+    const preflightRefusal = findMissingInputError(mixed, {});
+
+    expect(stepRefusal.success).toBe(false);
+    expect(preflightRefusal).not.toBeNull();
+    expect(preflightRefusal).toBe(stepRefusal.error);
   });
 });

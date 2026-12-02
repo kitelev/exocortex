@@ -14,15 +14,21 @@
   "red_re": "›\\s+(W\\d+)\\s",
   "mutants": {
     "M1_a_bare_uid_is_never_wrapped": {
-      "_note": "The engine writes the class as passed: the issue's symptom, end to end.",
-      "from": "    return rangeDeclaresReferences(declaredRange) ? `[[${plain}]]` : plain;",
-      "to": "    return rangeDeclaresReferences(declaredRange) ? plain : plain;",
-      "expect": ["W1"]
+      "_note": "The engine writes the class as passed: the issue's symptom, end to end, for append and for replace.",
+      "from": "      return (await takesReferences) ? `[[${plain.toLowerCase()}]]` : plain;",
+      "to": "      return (await takesReferences) ? plain : plain;",
+      "expect": ["W1", "W6"]
+    },
+    "M5_replace_writes_to_as_passed": {
+      "_note": "Only the replace call site reverts: `replace-instance-class` writes a bare `to` again.",
+      "from": "    const toPlain = await asListItem(plainOf(grounding.replaceToExpression));",
+      "to": "    const toPlain = await Promise.resolve(\n      plainOf(grounding.replaceToExpression),\n    );",
+      "expect": ["W6"]
     },
     "M2_wrapped_whatever_the_range_says": {
       "_note": "The engine wraps without consulting the range: a vault with no definition of the property gets a link too.",
-      "from": "    return rangeDeclaresReferences(declaredRange) ? `[[${plain}]]` : plain;",
-      "to": "    return rangeDeclaresReferences(declaredRange) || plain.length > 0\n      ? `[[${plain}]]`\n      : plain;",
+      "from": "      return (await takesReferences) ? `[[${plain.toLowerCase()}]]` : plain;",
+      "to": "      return (await takesReferences) || plain.length > 0\n        ? `[[${plain.toLowerCase()}]]`\n        : plain;",
       "expect": ["W2"]
     },
     "M3_append_does_not_ask_whether_its_input_came": {
