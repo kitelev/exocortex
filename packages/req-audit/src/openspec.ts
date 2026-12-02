@@ -206,9 +206,20 @@ const OUTLINE_RE = /^Scenario (?:Outline|Template)\s*:(.*)$/;
 const SCENARIO_RE = /^(?:Scenario|Example)\s*:(.*)$/;
 const EXAMPLES_RE = /^(?:Examples|Scenarios)\s*:/;
 const RULE_RE = /^Rule\s*:/;
-/** A line that is gherkin structure or a scenario step (case-sensitive keywords). */
+/** A line that is gherkin structure or a scenario step, `And`/`But`/`*` included (case-sensitive keywords). */
 const GHERKIN_LINE_RE =
-  /^(?:(?:Feature|Background|Rule|Scenario|Scenario Outline|Scenario Template|Example|Examples)\s*:|(?:Given|When|Then)\s)/;
+  /^(?:(?:Feature|Background|Rule|Scenario|Scenario Outline|Scenario Template|Example|Examples)\s*:|(?:Given|When|Then|And|But)\s|\*\s)/;
+
+/** Leading indentation in COLUMNS (CommonMark: a tab advances to the next multiple of 4). */
+function indentCols(line: string): number {
+  let c = 0;
+  for (const ch of line) {
+    if (ch === " ") c += 1;
+    else if (ch === "\t") c += 4 - (c % 4);
+    else break;
+  }
+  return c;
+}
 
 interface FenceOpen {
   indent: number;
@@ -222,7 +233,7 @@ function fenceOpener(line: string): FenceOpen | null {
   const m = FENCE_OPEN_RE.exec(line);
   if (!m) return null;
   if (m[2][0] === "`" && m[3].includes("`")) return null;
-  return { indent: m[1].length, char: m[2][0], length: m[2].length, info: m[3].trim() };
+  return { indent: indentCols(line), char: m[2][0], length: m[2].length, info: m[3].trim() };
 }
 
 /**
@@ -233,7 +244,7 @@ function fenceOpener(line: string): FenceOpen | null {
  */
 function closesFence(line: string, open: FenceOpen): boolean {
   const m = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/.exec(line);
-  return m !== null && m[1].length <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;
+  return m !== null && indentCols(line) <= open.indent + 3 && m[2][0] === open.char && m[2].length >= open.length;
 }
 
 /**
@@ -256,6 +267,14 @@ function gherkinBlocks(body: string): { blocks: string[][]; problems: GherkinPro
     for (; j < lines.length; j++) {
       if (closesFence(lines[j], open)) {
         closed = true;
+        // A gherkin block written at one indent and «closed» deeper was cut
+        // short by a bare nested fence (a payload); its tail lies after it.
+        if (isGherkin && indentCols(lines[j]) > open.indent) {
+          problems.push({
+            kind: "fence-in-block",
+            message: `the gherkin block opened on line ${i + 1} of the body is closed by an indented fence on line ${j + 1} — a nested block cut it short`,
+          });
+        }
         break;
       }
       if (isGherkin && fenceOpener(lines[j])) {
@@ -276,10 +295,17 @@ function gherkinBlocks(body: string): { blocks: string[][]; problems: GherkinPro
     } else if (isGherkin) {
       blocks.push(block);
     } else {
-      // A gherkin block cut short by a bare fence inside it (a nested JSON
-      // payload) leaves its tail in the NEXT fenced block; so does a gherkin
-      // block swallowed by an unlabelled one. Either way its steps are here.
-      const stray = block.findIndex((l) => GHERKIN_LINE_RE.test(l.trim()));
+      // A gherkin block swallowed by another block shows as its opener line;
+      // the tail of a gherkin block cut short by a bare nested fence lands in
+      // the NEXT block, which then has no language — so in an unlabelled block
+      // any gherkin line counts. A LABELLED block (```text, ```markdown) may
+      // quote prose that starts with «When …»; only a swallowed opener counts.
+      const unlabelled = open.info.length === 0;
+      const stray = block.findIndex((l) => {
+        const inner = fenceOpener(l);
+        if (inner !== null && (inner.info.split(/\s+/)[0] ?? "").toLowerCase() === "gherkin") return true;
+        return unlabelled && GHERKIN_LINE_RE.test(l.trim());
+      });
       if (stray !== -1) {
         problems.push({
           kind: "gherkin-outside-block",
