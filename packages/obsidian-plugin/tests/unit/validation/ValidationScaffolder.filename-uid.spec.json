@@ -1,0 +1,30 @@
+{
+  "_doc": "Revert-verify mutants for req f1d250e9: the plugin scaffold defaults (ValidationScaffolder.ts) against axes P2/P3. Replace the path placeholders and run with mutant-driver.py.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/ValidationScaffolder.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/validation/ValidationScaffolder.test.ts tests/unit/validation/PluginVaultCheckReader.test.ts --verbose 2>&1",
+  "mutants": {
+    "PM1_fifth_setting_disabled": {
+      "_note": "Gate 1 mutant (plugin half): the fifth setting is created disabled.",
+      "from": "  { checkId: CHECK_ID_FILENAME_UID, label: \"filename-uid\", value: true },",
+      "to": "  { checkId: CHECK_ID_FILENAME_UID, label: \"filename-uid\", value: false },",
+      "expect": ["P3"]
+    },
+    "PM2_fifth_setting_absent": {
+      "_note": "The plugin scaffold still creates four settings.",
+      "from": "  { checkId: CHECK_ID_FILENAME_UID, label: \"filename-uid\", value: true },\n",
+      "to": "",
+      "expect": ["P2", "P3"]
+    }
+  }
+}

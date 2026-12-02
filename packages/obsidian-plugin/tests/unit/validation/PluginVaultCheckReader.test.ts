@@ -9,7 +9,12 @@ import {
   listOntologyCandidates,
   type WarmVaultSource,
 } from "../../../src/infrastructure/adapters/PluginVaultCheckReader";
-import type { VaultAssetRecord } from "@kitelev/exocortex-core";
+import {
+  VaultCheckRunner,
+  createDefaultCheckRegistry,
+  CHECK_ID_FILENAME_UID,
+  type VaultAssetRecord,
+} from "@kitelev/exocortex-core";
 
 function source(
   fm: Record<string, Record<string, unknown> | undefined>,
@@ -42,6 +47,31 @@ describe("PluginVaultCheckReader", () => {
     const reader = new PluginVaultCheckReader(source({}), runShacl);
     const ctx = await reader.read();
     expect(ctx.runShacl).toBe(runShacl);
+  });
+});
+
+describe("filename-uid through the warm plugin reader (RFC dc99ef69 parity)", () => {
+  it("P1 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e through the default registry, the metadataCache-built context flags exactly the UUID-named file with another uid (the CLI V1/V2 cases; the case-only member sits at another path)", async () => {
+    const NAME_UID = "2222abcd-3333-4444-8555-66666666cccc";
+    const OTHER_UID = "7777dcba-6666-4555-8444-3333333ddddd";
+    // The cases of the CLI axes V1 + V2, as the metadataCache would surface them.
+    const reader = new PluginVaultCheckReader(
+      source({
+        [`notes/${NAME_UID}.md`]: { exo__Asset_uid: OTHER_UID },
+        "pn/2026-12-02.md": { exo__Asset_uid: OTHER_UID },
+        "period/2026-W49.md": { exo__Asset_uid: NAME_UID },
+        "legacy/idx-rules.md": { exo__Asset_uid: OTHER_UID },
+        [`other/${OTHER_UID}.md`]: { exo__Asset_uid: OTHER_UID.toUpperCase() },
+      }),
+    );
+    const ctx = await reader.read();
+    const report = await new VaultCheckRunner(createDefaultCheckRegistry()).runWithContext(ctx, [
+      CHECK_ID_FILENAME_UID,
+    ]);
+    expect(report.results).toHaveLength(1);
+    expect(report.results[0].label).toBe("filename-uid");
+    expect(report.results[0].status).toBe("fail");
+    expect(report.results[0].findings.map((f) => f.path)).toEqual([`notes/${NAME_UID}.md`]);
   });
 });
 

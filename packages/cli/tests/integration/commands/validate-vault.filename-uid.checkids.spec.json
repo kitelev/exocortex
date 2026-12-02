@@ -1,0 +1,24 @@
+{
+  "_doc": "Revert-verify mutant for req f1d250e9 (gate 2): KNOWN_CHECK_IDS (checkIds.ts) against the CLI integration axes — the CLI enabled-set reader and `--all` both key on it. cli jest maps @kitelev/exocortex-core to core/src, so no rebuild is needed. Replace the path placeholders and run with mutant-driver.py.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/checkIds.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../../packages/cli\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/commands/validate-vault.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "KM2_not_a_known_check_id_cli": {
+      "_note": "The id is missing from KNOWN_CHECK_IDS: an enabled filename-uid setting is ignored and --all skips the check.",
+      "from": "  CHECK_ID_DAG_ONTOLOGY_IMPORTS,\n  CHECK_ID_FILENAME_UID,\n]);",
+      "to": "  CHECK_ID_DAG_ONTOLOGY_IMPORTS,\n]);",
+      "expect": ["V1", "V2", "V4"]
+    }
+  }
+}

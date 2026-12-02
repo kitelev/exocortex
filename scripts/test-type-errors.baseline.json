@@ -26,11 +26,6 @@
       "count": 3
     },
     {
-      "file": "packages/cli/tests/integration/commands/validate-vault.integration.test.ts",
-      "code": "TS2322",
-      "count": 5
-    },
-    {
       "file": "packages/cli/tests/integration/validate-schema-shapes-iri-false-positives.integration.test.ts",
       "code": "TS2339",
       "count": 1

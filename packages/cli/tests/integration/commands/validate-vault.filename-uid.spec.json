@@ -1,0 +1,30 @@
+{
+  "_doc": "Revert-verify mutants for req f1d250e9: the CLI scaffold defaults (scaffold-validation.ts) against the validate-vault integration axes V1–V5. Replace the path placeholders and run with mutant-driver.py.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/scaffold-validation.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/commands/validate-vault.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "SM1_fifth_setting_disabled": {
+      "_note": "Gate 1 mutant: the fifth setting is created disabled.",
+      "from": "  { checkId: CHECK_ID_FILENAME_UID, label: \"filename-uid\", value: true },",
+      "to": "  { checkId: CHECK_ID_FILENAME_UID, label: \"filename-uid\", value: false },",
+      "expect": ["V5"]
+    },
+    "SM2_fifth_setting_absent": {
+      "_note": "The scaffold still creates four settings.",
+      "from": "  { checkId: CHECK_ID_FILENAME_UID, label: \"filename-uid\", value: true },\n",
+      "to": "",
+      "expect": ["V3", "V5"]
+    }
+  }
+}
