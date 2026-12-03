@@ -10,9 +10,10 @@
  * - body: every `[[…]]` / `![[…]]` OUTSIDE a fenced code block (``` / ~~~,
  *   also inside a quote; it closes only on a bare fence of the same character
  *   and at least the same length, as in CommonMark), an inline code span, an
- *   HTML comment `<!-- -->` and an Obsidian comment `%% %%`. Comment markers
- *   inside an inline code span are text, not comment markers; a link after
- *   `-->` / `%%` on the closing line counts.
+ *   HTML comment `<!-- -->` and an Obsidian comment `%% %%`. An inline code
+ *   span is found as in CommonMark — a run of n backticks closed by the next
+ *   run of exactly n — and only outside a comment; comment markers inside it
+ *   are text. A link after `-->` / `%%` on the closing line counts.
  * - frontmatter: a value that is a wikilink AS A WHOLE — a top-level string
  *   `"[[x]]"`, a list item `"[[x]]"`, or the unquoted YAML form `[[x]]` (which
  *   YAML parses as a one-element list inside a one-element list). A wikilink
@@ -25,7 +26,6 @@ import { matchFrontmatterBlock } from "../../utilities/frontmatterBlock";
 const LINK_AT = /!?\[\[([^[\]\n]+?)\]\]/y;
 const FENCE_OPEN_RE = /^(`{3,}|~{3,})/;
 const FENCE_CLOSE_RE = /^(`{3,}|~{3,})[ \t]*$/;
-const INLINE_CODE_RE = /(`+)(.+?)\1/g;
 const WHOLE_LINK_RE = /^\[\[([^\]]+)\]\]$/;
 
 /** Strip any of the characters `chars` from the start of `s` (Python `lstrip`). */
@@ -35,14 +35,28 @@ function lstripChars(s: string, chars: string): string {
   return s.slice(i);
 }
 
-/** Start → end offsets of the inline code spans of a line. */
-function codeSpans(line: string): Map<number, number> {
-  const spans = new Map<number, number>();
-  INLINE_CODE_RE.lastIndex = 0;
-  for (let m = INLINE_CODE_RE.exec(line); m !== null; m = INLINE_CODE_RE.exec(line)) {
-    spans.set(m.index, m.index + m[0].length);
+/** Length of the backtick run starting at `i`. */
+function backtickRun(line: string, i: number): number {
+  let j = i;
+  while (line[j] === "`") j += 1;
+  return j - i;
+}
+
+/**
+ * End of an inline code span opened by the backtick run of length `n` at `i`
+ * (CommonMark: it closes on the next run of EXACTLY `n` backticks), or -1 when
+ * no such run follows — then the run is literal text.
+ */
+function codeSpanEnd(line: string, i: number, n: number): number {
+  let j = i + n;
+  while (j < line.length) {
+    if (line[j] === "`") {
+      const m = backtickRun(line, j);
+      if (m === n) return j + m;
+      j += m;
+    } else j += 1;
   }
-  return spans;
+  return -1;
 }
 
 /**
@@ -71,7 +85,6 @@ export function bodyWikilinks(body: string): string[] {
         continue;
       }
     }
-    const spans = codeSpans(line);
     let i = 0;
     while (i < line.length) {
       if (inHtml) {
@@ -88,9 +101,11 @@ export function bodyWikilinks(body: string): string[] {
         } else i += 1;
         continue;
       }
-      const spanEnd = spans.get(i);
-      if (spanEnd !== undefined) {
-        i = spanEnd; // inline code: neither links nor comment markers
+      if (line[i] === "`") {
+        // Inline code: neither links nor comment markers inside it.
+        const n = backtickRun(line, i);
+        const end = codeSpanEnd(line, i, n);
+        i = end === -1 ? i + n : end;
         continue;
       }
       if (line.startsWith("<!--", i)) {

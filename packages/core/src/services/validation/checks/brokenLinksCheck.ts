@@ -127,15 +127,30 @@ interface ParsedNote {
   readonly labels: readonly string[];
 }
 
+/**
+ * A copy of `s` that does not share memory with the note text. V8 keeps a
+ * regexp capture or a parsed YAML string as a slice of its parent string, so a
+ * kept link would keep the whole note text alive (review of PR #4672: ~248 MB
+ * on a 75-thousand-note vault). Plain JS, no `Buffer` — it runs on mobile.
+ */
+function own(s: string): string {
+  return JSON.parse(JSON.stringify(s)) as string;
+}
+
 /** Parse one note text: frontmatter links first, then body links. */
 function parseNote(text: string): ParsedNote {
   const { frontmatter, body } = splitNote(text);
   const links: Array<{ raw: string; where: string }> = [];
   for (const { key, link } of frontmatterWikilinks(frontmatter)) {
-    links.push({ raw: link, where: `frontmatter ${key}` });
+    links.push({ raw: own(link), where: own(`frontmatter ${key}`) });
   }
-  for (const link of bodyWikilinks(body)) links.push({ raw: link, where: "body" });
-  return { links, uid: readUid(frontmatter), labels: labelsOf(frontmatter) };
+  for (const link of bodyWikilinks(body)) links.push({ raw: own(link), where: "body" });
+  const uid = readUid(frontmatter);
+  return {
+    links,
+    uid: uid === null ? null : own(uid),
+    labels: labelsOf(frontmatter).map(own),
+  };
 }
 
 /**

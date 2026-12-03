@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link extraction of wikilinks.ts against axes B1–B37 (brokenLinksCheck.test.ts). Replace the path placeholders and run with mutant-driver.py.",
+  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link extraction of wikilinks.ts against axes B1–B43 (brokenLinksCheck.test.ts). Replace the path placeholders and run with mutant-driver.py.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/wikilinks.ts",
   "symlink_node_modules": [
@@ -27,10 +27,10 @@
       "expect": ["B16"]
     },
     "WM3_inline_code_not_code": {
-      "_note": "An inline code span is not skipped: neither its links nor its comment markers are text. Expect measured by mutant-driver 03.12.2026.",
-      "from": "      if (spanEnd !== undefined) {",
-      "to": "      if (spanEnd !== undefined && spanEnd < 0) {",
-      "expect": ["B17", "B34"]
+      "_note": "An inline code span is not skipped: neither its links nor its comment markers are text. Expect measured by mutant-driver 04.12.2026.",
+      "from": "      if (line[i] === \"`\") {",
+      "to": "      if (line[i] === \"`\" && i < 0) {",
+      "expect": ["B17", "B34", "B38"]
     },
     "WM4_html_comment_not_comment": {
       "_note": "An HTML comment is not treated as a comment. Expect measured by mutant-driver 03.12.2026.",
@@ -42,13 +42,13 @@
       "_note": "An Obsidian %% comment is not treated as a comment. Expect measured by mutant-driver 03.12.2026.",
       "from": "      if (line.startsWith(\"%%\", i)) {\n        inPct = true;",
       "to": "      if (line.startsWith(\"%%\", i) && i < 0) {\n        inPct = true;",
-      "expect": ["B19", "B35", "B36"]
+      "expect": ["B19", "B35", "B36", "B40", "B41"]
     },
     "WM6_frontmatter_not_stripped": {
       "_note": "The frontmatter block is read as body too. Expect measured by mutant-driver 03.12.2026.",
       "from": "    body: text.slice(block.blockEnd),",
       "to": "    body: text,",
-      "expect": ["B11", "B14", "B37", "B6"]
+      "expect": ["B11", "B14", "B37", "B43", "B6"]
     },
     "WM7_unquoted_form_ignored": {
       "_note": "The unquoted [[x]] frontmatter form (YAML [[\"x\"]]) is not a link. Expect measured by mutant-driver 03.12.2026.",
@@ -90,7 +90,7 @@
       "_note": "Two backticks open a fence. Expect measured by mutant-driver 03.12.2026.",
       "from": "const FENCE_OPEN_RE = /^(`{3,}|~{3,})/;",
       "to": "const FENCE_OPEN_RE = /^(`{2,}|~{3,})/;",
-      "expect": ["B30"]
+      "expect": ["B30", "B39"]
     },
     "WM14_info_string_closes": {
       "_note": "A fence with an info string closes an open block. Expect measured by mutant-driver 03.12.2026.",
@@ -103,6 +103,42 @@
       "from": "          inHtml = false;\n          i += 3;",
       "to": "          inHtml = false;\n          i = line.length;",
       "expect": ["B15", "B35", "B36"]
+    },
+    "WM16_code_span_closes_on_longer_run": {
+      "_note": "A code span closes on a run at least as long, not exactly as long. Expect measured by mutant-driver 04.12.2026.",
+      "from": "      if (m === n) return j + m;",
+      "to": "      if (m >= n) return j + m;",
+      "expect": ["B38"]
+    },
+    "WM17_unclosed_run_swallows_line": {
+      "_note": "An unclosed backtick run swallows the rest of the line. Expect measured by mutant-driver 04.12.2026.",
+      "from": "        i = end === -1 ? i + n : end;",
+      "to": "        i = end === -1 ? line.length : end;",
+      "expect": ["B39"]
+    },
+    "WM18_fence_inside_comment": {
+      "_note": "A fence is recognised inside an open comment. Expect measured by mutant-driver 04.12.2026.",
+      "from": "    if (!inHtml && !inPct) {\n      const bare",
+      "to": "    if ((!inHtml && !inPct) || line.length >= 0) {\n      const bare",
+      "expect": ["B40"]
+    },
+    "WM19_single_percent_closes": {
+      "_note": "A single % closes a %% comment. Expect measured by mutant-driver 04.12.2026.",
+      "from": "        if (line.startsWith(\"%%\", i)) {\n          inPct = false;",
+      "to": "        if (line.startsWith(\"%\", i)) {\n          inPct = false;",
+      "expect": ["B41"]
+    },
+    "WM20_closing_percent_step_one": {
+      "_note": "After a closing %% only one character is consumed, so %%% reopens the comment. Expect measured by mutant-driver 04.12.2026.",
+      "from": "          inPct = false;\n          i += 2;",
+      "to": "          inPct = false;\n          i += 1;",
+      "expect": ["B42"]
+    },
+    "WM21_no_json_fallback": {
+      "_note": "Frontmatter with a duplicated key is not re-read in JSON-compat mode: it becomes {} and its links are lost. Expect measured by mutant-driver 04.12.2026.",
+      "from": "      parsed = yaml.load(block, { json: true, schema: yaml.YAML11_SCHEMA });",
+      "to": "      parsed = undefined;",
+      "expect": ["B43"]
     }
   }
 }

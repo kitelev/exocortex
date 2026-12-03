@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the guards of brokenLinksCheck.ts against axes B1–B37 (brokenLinksCheck.test.ts). Replace the path placeholders and run: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Axis names are B<N>. Axis B12 (the listing is the vault) has no mutant: it is the control that a note outside the listing resolves nothing; BM2 already removes resolution as a whole.",
+  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the guards of brokenLinksCheck.ts against axes B1–B43 (brokenLinksCheck.test.ts). Replace the path placeholders and run: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Axis names are B<N>. Axis B12 (the listing is the vault) has no mutant: it is the control that a note outside the listing resolves nothing; BM2 already removes resolution as a whole.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/checks/brokenLinksCheck.ts",
   "symlink_node_modules": [
@@ -60,7 +60,7 @@
       "_note": "Frontmatter links are not checked. Expect measured by mutant-driver 03.12.2026.",
       "from": "  for (const { key, link } of frontmatterWikilinks(frontmatter)) {",
       "to": "  for (const { key, link } of frontmatterWikilinks({})) {",
-      "expect": ["B11", "B14", "B37", "B6"]
+      "expect": ["B11", "B14", "B37", "B43", "B6"]
     },
     "BM9_no_source_passes": {
       "_note": "Without a link source the check passes silently instead of erroring. Expect measured by mutant-driver 03.12.2026.",

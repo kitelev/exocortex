@@ -396,4 +396,54 @@ describe("broken-links check (RFC dc99ef69 step 2)", () => {
     };
     expect(await linksOf(ctx)).toEqual([["a/bom.md", "gone-fm", "text"]]);
   });
+
+  it(`B38 ${REQ} inline code is found as in CommonMark — a run of n backticks closes only on a run of exactly n`, async () => {
+    const body = [
+      "`exo__Instance_class:`8619c4fc`` (note) + `rdfs__subClassOf:[[6bca6f8d|exo__LayoutBlock]]`",
+      "`a``[[in-span]]` then [[gone-after]]",
+    ].join("\n");
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-after", "text"],
+    ]);
+  });
+
+  it(`B39 ${REQ} a backtick run with no closing run is literal text — the links after it count`, async () => {
+    const body = "``[[gone-a]]` z [[gone-b]]";
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-a", "text"],
+      ["a/src.md", "gone-b", "text"],
+    ]);
+  });
+
+  it(`B40 ${REQ} a fence inside an open %% comment is not a fence`, async () => {
+    const body = ["%%", "```", "%%", "[[gone-after]]"].join("\n");
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-after", "text"],
+    ]);
+  });
+
+  it(`B41 ${REQ} a single % does not close a %% comment`, async () => {
+    const body = "%% a % [[in-c]] %% [[gone-after]]";
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-after", "text"],
+    ]);
+  });
+
+  it(`B42 ${REQ} %%% closes a %% comment with its first two characters; the third % is text`, async () => {
+    const body = "%% a %%% [[gone-after]]";
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-after", "text"],
+    ]);
+  });
+
+  it(`B43 ${REQ} frontmatter with a duplicated key is still read (last wins) — its links are checked`, async () => {
+    const ctx: CheckContext = {
+      assets: [],
+      links: {
+        listFiles: () => ["a/dup.md"],
+        readMarkdown: async () => `---\na: 1\na: 2\nexo__Asset_relates: "[[gone-dup]]"\n---\nbody`,
+      },
+    };
+    expect(await linksOf(ctx)).toEqual([["a/dup.md", "gone-dup", "text"]]);
+  });
 });
