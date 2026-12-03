@@ -51,7 +51,7 @@ interface ActiveLayout {
   /** Event reference for metadata change listener */
   eventRef?: EventRef;
   /** Debounce timeout for refresh scheduling */
-  refreshTimeout?: ReturnType<typeof window.setTimeout>;
+  refreshTimeout?: number;
   /** Timestamp when the layout was rendered (for TTL tracking) */
   startTime: number;
 }
@@ -121,7 +121,7 @@ export class LayoutCodeBlockProcessor {
   private readonly LAYOUT_MAX_AGE_MS = 5 * 60 * 1000;
   /** Interval for stale layout cleanup (1 minute in milliseconds) */
   private readonly CLEANUP_INTERVAL_MS = 60 * 1000;
-  private cleanupIntervalId: ReturnType<typeof window.setInterval> | null = null;
+  private cleanupIntervalId: number | null = null;
   private readonly logger = LoggerFactory.create("LayoutCodeBlockProcessor");
 
   /**
