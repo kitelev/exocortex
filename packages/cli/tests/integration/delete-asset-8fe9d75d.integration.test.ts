@@ -29,13 +29,20 @@
  *   D15 --json result carries deleted:true and the trash path
  *   D18 wikilink by FILE NAME of a non-uid-named asset → refused
  *   D19 wikilink by an all-lower-case label → refused (separates M10 from M12)
+ *   D20–D26 more reference forms: upper-case uid, partial path, second alias,
+ *       `.md` in the link, markdown link (and an external URL that must NOT
+ *       count), table-escaped pipe
+ *   D27 cross-filesystem copy fallback never overwrites the trash
+ *   D28 failed removal of the source rolls the trash entry back
  */
 import { jest, describe, it, expect, beforeEach, afterEach } from "@jest/globals";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 
-const { deleteAssetCommand } = await import("../../src/commands/delete-asset.js");
+const { deleteAssetCommand, moveToTrash, REAL_FS_OPS } = await import(
+  "../../src/commands/delete-asset.js"
+);
 const { createProgram } = await import("../../src/program.js");
 
 const DIR = "assetspaces/kitelev/exoas-my/notes";
@@ -283,6 +290,92 @@ describe("req 8fe9d75d: `cli delete-asset` moves an unreferenced asset to the va
     await run(target);
     expect(exitCodes).toEqual([5]);
     expect(fs.readFileSync(path.join(vault, target), "utf-8")).toBe(text);
+  });
+
+  const DAILY = "assetspaces/kitelev/exoas-my/daily/2026-12-03.md";
+  const DAILY_TEXT = `---\nexo__Asset_uid: a1b2c3d4-0000-4000-8000-00000000da11\nexo__Asset_label: "Day"\n---\n`;
+  const REFERRER = "a1b2c3d4-0000-4000-8000-00000000d020";
+  async function dailyRefusedBy(body: string): Promise<void> {
+    write(DAILY, DAILY_TEXT);
+    write(`${DIR}/${REFERRER}.md`, asset(REFERRER, "", body));
+    await run(DAILY);
+  }
+  const expectDailyRefused = () => {
+    expect(exitCodes).toEqual([5]);
+    expect(fs.readFileSync(path.join(vault, DAILY), "utf-8")).toBe(DAILY_TEXT);
+  };
+
+  it("D20 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 bare uid in UPPER case → refused (uid search ignores case)", async () => {
+    write(`${DIR}/${REF_UID}.md`, asset(REF_UID, `exo__Asset_relates: ${UID.toUpperCase()}\n`, "x\n"));
+    await run(TARGET);
+    expect(exitCodes).toEqual([5]);
+    expectUntouched();
+  });
+
+  it("D21 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 wikilink by a partial path → refused", async () => {
+    await dailyRefusedBy("see [[daily/2026-12-03]]\n");
+    expectDailyRefused();
+  });
+
+  it("D22 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 wikilink by the SECOND alias → refused", async () => {
+    const target = `${DIR}/a1b2c3d4-0000-4000-8000-00000000d022.md`;
+    const text = `---\nexo__Asset_uid: a1b2c3d4-0000-4000-8000-00000000d022\nexo__Asset_label: "Главная"\naliases:\n  - "Первый"\n  - "Второй алиас"\n---\n`;
+    write(target, text);
+    write(`${DIR}/${REF_UID}.md`, asset(REF_UID, "", "see [[Второй алиас]]\n"));
+    await run(target);
+    expect(exitCodes).toEqual([5]);
+    expect(fs.readFileSync(path.join(vault, target), "utf-8")).toBe(text);
+  });
+
+  it("D23 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 wikilink written with the .md extension → refused", async () => {
+    await dailyRefusedBy("see [[2026-12-03.md]]\n");
+    expectDailyRefused();
+  });
+
+  it("D24 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 markdown link, relative path → refused", async () => {
+    await dailyRefusedBy("see [день](../daily/2026-12-03.md)\n");
+    expectDailyRefused();
+  });
+
+  it("D25 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 an external URL ending in the same file name does not block", async () => {
+    write(DAILY, DAILY_TEXT);
+    write(`${DIR}/${REFERRER}.md`, asset(REFERRER, "", "see [x](https://example.org/daily/2026-12-03.md)\n"));
+    await run(DAILY);
+    expect(exitCodes).toEqual([]);
+    expect(fs.existsSync(trashOf(DAILY))).toBe(true);
+  });
+
+  it("D26 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 wikilink with a table-escaped pipe → refused", async () => {
+    await dailyRefusedBy("| день | [[2026-12-03\\|день]] |\n");
+    expectDailyRefused();
+  });
+
+  it("D27 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 cross-filesystem fallback never overwrites a taken trash name", () => {
+    write(`.trash/${TARGET}`, "PREVIOUSLY DELETED\n");
+    const exdev = Object.assign(new Error("EXDEV"), { code: "EXDEV" });
+    const rel = moveToTrash(vault, TARGET, path.join(vault, TARGET), new Date(2026, 11, 3, 12, 0, 0), {
+      ...REAL_FS_OPS,
+      link: () => { throw exdev; },
+    });
+    expect(fs.readFileSync(trashOf(TARGET), "utf-8")).toBe("PREVIOUSLY DELETED\n");
+    expect(rel).toBe(`.trash/${DIR}/${UID}.20261203-120000.md`);
+    expect(fs.readFileSync(path.join(vault, rel), "utf-8")).toBe(TARGET_BODY);
+    expect(fs.existsSync(path.join(vault, TARGET))).toBe(false);
+  });
+
+  it("D28 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 a failed removal of the source rolls the trash entry back and reports it", () => {
+    const source = path.join(vault, TARGET);
+    expect(() =>
+      moveToTrash(vault, TARGET, source, new Date(), {
+        ...REAL_FS_OPS,
+        unlink: (p) => {
+          if (p === source) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+          fs.unlinkSync(p);
+        },
+      }),
+    ).toThrow(/Could not remove .* \(EACCES\); the copy placed in .* was removed again\. Nothing was deleted\./);
+    expect(fs.readFileSync(source, "utf-8")).toBe(TARGET_BODY);
+    expect(fs.existsSync(trashOf(TARGET))).toBe(false);
   });
 
   it("D14 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 WIRING — delete-asset is registered in the CLI program", () => {

@@ -111,7 +111,7 @@ describe("req 8fe9d75d: a delete-asset deletion reaches the remote and other dev
     );
     const parityText = parity.join("\n");
     expect(parityText).toContain(FILE);
-    expect(parityText).toMatch(/delete/i);
+    expect(parityText).toContain(`deferred-local-delete: ${FILE}`);
 
     expect(gh.headFiles().has(FILE)).toBe(true);
     expect(await sync(deviceA, "push")).toBe(0);

@@ -7,6 +7,7 @@ import {
   join,
   basename,
   sep as pathSep,
+  posix,
 } from "path";
 import {
   existsSync,
@@ -76,7 +77,7 @@ export class DeleteAssetRefusedError extends CLIError {
 export interface AssetReference {
   /** Vault-relative path of the referencing file. */
   path: string;
-  /** How it refers: the full uid in its text, or a wikilink by name. */
+  /** How it refers: the full uid in its text, or a link (wikilink or markdown) by name. */
   kind: "uid" | "wikilink";
 }
 
@@ -106,12 +107,43 @@ const WIKILINK_RE = /\[\[([^[\]\n]+?)\]\]/g;
 
 /** The target part of a wikilink body, normalised for comparison. */
 function linkTarget(body: string): string {
-  let t = body.split("|")[0];
+  // `\|` — the pipe escaped inside a markdown table cell: the backslash is
+  // not part of the target.
+  let t = body.split("|")[0].replace(/\\$/, "");
   const hash = t.indexOf("#");
   if (hash >= 0) t = t.slice(0, hash);
   const caret = t.indexOf("^");
   if (caret >= 0) t = t.slice(0, caret);
   return t.trim().replace(/\.md$/i, "").toLowerCase();
+}
+
+/** `[text](path.md)`, `[text](<path with spaces.md>)`, `![img](path)`. */
+const MDLINK_RE = /\]\(\s*(?:<([^>\n]+)>|([^)\s]+))/g;
+
+/**
+ * Does a markdown link in `fromRel` point at the asset (`noExt` = its
+ * vault-relative path without `.md`, lower-cased)? Relative to the linking
+ * file, vault-absolute (`/…`), or a bare file name — the three forms Obsidian
+ * resolves. External URLs never match (they carry a scheme).
+ */
+function mdLinkHitsAsset(raw: string, fromRel: string, noExt: string): boolean {
+  let t = raw;
+  try {
+    t = decodeURI(t);
+  } catch {
+    // A malformed escape is compared as written.
+  }
+  const hash = t.indexOf("#");
+  if (hash >= 0) t = t.slice(0, hash);
+  // ⛤ Defensive: a URL never equals a vault path after the joins below, so
+  // the scheme test changes no verdict on today's inputs; it keeps a future
+  // path rule from matching `scheme:name.md` (mutant declared with expect []).
+  if (t.length === 0 || /^[a-z][a-z0-9+.-]*:/i.test(t)) return false;
+  t = t.replace(/\.md$/i, "").toLowerCase();
+  if (t.startsWith("/")) return t.slice(1) === noExt;
+  const relDir = posix.dirname(fromRel.toLowerCase());
+  if (posix.normalize(posix.join(relDir, t)) === noExt) return true;
+  return !t.includes("/") && posix.basename(noExt) === t;
 }
 
 /** Does a wikilink target resolve to one of the asset's names? */
@@ -161,13 +193,24 @@ export function findIncomingReferences(
       refs.push({ path: rel, kind: "uid" });
       continue;
     }
-    if (!text.includes("[[")) continue;
-    for (const m of text.matchAll(WIKILINK_RE)) {
-      if (linkHitsAsset(linkTarget(m[1]), names, noExt)) {
-        refs.push({ path: rel, kind: "wikilink" });
-        break;
+    let hit = false;
+    if (text.includes("[[")) {
+      for (const m of text.matchAll(WIKILINK_RE)) {
+        if (linkHitsAsset(linkTarget(m[1]), names, noExt)) {
+          hit = true;
+          break;
+        }
       }
     }
+    if (!hit && text.includes("](")) {
+      for (const m of text.matchAll(MDLINK_RE)) {
+        if (mdLinkHitsAsset(m[1] ?? m[2], rel, noExt)) {
+          hit = true;
+          break;
+        }
+      }
+    }
+    if (hit) refs.push({ path: rel, kind: "wikilink" });
   }
   return refs;
 }
@@ -196,17 +239,37 @@ function stamp(now: Date): string {
   );
 }
 
+/** The filesystem calls `moveToTrash` makes — injectable so tests can force the fallback paths. */
+export interface TrashFsOps {
+  link: (src: string, dest: string) => void;
+  copyExclusive: (src: string, dest: string) => void;
+  unlink: (p: string) => void;
+}
+
+export const REAL_FS_OPS: TrashFsOps = {
+  link: (src, dest) => linkSync(src, dest),
+  copyExclusive: (src, dest) =>
+    copyFileSync(src, dest, fsConstants.COPYFILE_EXCL),
+  unlink: (p) => unlinkSync(p),
+};
+
 /**
  * Move `source` to `<vault>/.trash/<vaultRelative>` WITHOUT ever overwriting:
- * the destination is claimed atomically (`link` / `copy` with COPYFILE_EXCL
- * both fail on an existing name), and a taken name gets the `.<stamp>` suffix,
- * then `-2`, `-3`, … Returns the vault-relative trash path.
+ * the destination is claimed atomically (`link`, or — across filesystems —
+ * `copyFile` with COPYFILE_EXCL; both fail on an existing name), and a taken
+ * name gets the `.<stamp>` suffix, then `-2`, `-3`, … Returns the
+ * vault-relative trash path.
+ *
+ * ⛔ If removing the source fails after the trash entry was created, the trash
+ * entry is removed again and the error names that: the file is never left in
+ * both places under a "deleted" report.
  */
-function moveToTrash(
+export function moveToTrash(
   vaultPath: string,
   vaultRelative: string,
   source: string,
   now: Date,
+  ops: TrashFsOps = REAL_FS_OPS,
 ): string {
   const relDir = dirname(vaultRelative);
   const file = basename(vaultRelative);
@@ -223,20 +286,36 @@ function moveToTrash(
     const dest = join(targetDir, name);
     try {
       try {
-        linkSync(source, dest);
+        ops.link(source, dest);
       } catch (linkErr) {
         const code = (linkErr as NodeJS.ErrnoException).code;
         if (code === "EEXIST") throw linkErr;
         // Another filesystem (a mount reached through a symlink) or a
         // filesystem without hard links: copy, still refusing to overwrite.
-        copyFileSync(source, dest, fsConstants.COPYFILE_EXCL);
+        ops.copyExclusive(source, dest);
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "EEXIST") continue;
       throw err;
     }
-    unlinkSync(source);
-    return relative(vaultPath, dest).split(pathSep).join("/");
+    const destRel = relative(vaultPath, dest).split(pathSep).join("/");
+    try {
+      ops.unlink(source);
+    } catch (unlinkErr) {
+      const code = (unlinkErr as NodeJS.ErrnoException).code ?? "error";
+      let rolledBack = true;
+      try {
+        ops.unlink(dest);
+      } catch {
+        rolledBack = false;
+      }
+      throw new Error(
+        rolledBack
+          ? `Could not remove ${vaultRelative} (${code}); the copy placed in ${destRel} was removed again. Nothing was deleted.`
+          : `Could not remove ${vaultRelative} (${code}), and the copy placed in ${destRel} could not be removed either — the file now exists in both places; delete ${destRel} by hand.`,
+      );
+    }
+    return destRel;
   }
   throw new Error(
     `No free name for ${vaultRelative} in ${TRASH_DIR}/ after 1000 attempts`,

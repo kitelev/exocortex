@@ -15,26 +15,40 @@
     "M1_uid_search_removed": {
       "from": "    if (text.toLowerCase().includes(uidLower)) {",
       "to": "    if (false && text.toLowerCase().includes(uidLower)) {",
-      "expect": ["D2", "D3"],
-      "_note": "Without the uid search a [[uid]] link is still caught as a wikilink by FILE NAME (the basename is the uid), so D2 still refuses but names the kind wrongly; the bare uid in a property value (D3) is not a wikilink at all and slips through."
+      "expect": ["D2", "D3", "D20"],
+      "_note": "Without the uid search a [[uid]] link is still caught as a wikilink by FILE NAME (the basename is the uid), so D2 still refuses but names the kind wrongly; the bare uid in a property value (D3) is not a wikilink at all and slips through. D20 (measured): the bare UPPER-case uid is caught only by the uid search."
     },
     "M2_wikilink_scan_removed": {
-      "from": "    if (!text.includes(\"[[\")) continue;",
-      "to": "    continue;",
-      "expect": ["D4", "D5", "D18", "D19"],
-      "_note": "Only links by label/alias depend on the wikilink scan; uid links are caught by the uid search first. D18/D19: every by-name link is lost."
+      "from": "    if (text.includes(\"[[\")) {",
+      "to": "    if (false && text.includes(\"[[\")) {",
+      "expect": ["D4", "D5", "D18", "D19", "D21", "D22", "D23", "D26"],
+      "_note": "Only links by label/alias depend on the wikilink scan; uid links are caught by the uid search first. D18/D19: every by-name link is lost. Re-anchored after the scan was restructured for markdown links."
     },
     "M3_reference_refusal_removed": {
       "from": "        if (refs.length > 0) {",
       "to": "        if (false && refs.length > 0) {",
-      "expect": ["D2", "D3", "D4", "D5", "D8", "D18", "D19"],
+      "expect": [
+        "D18",
+        "D19",
+        "D2",
+        "D20",
+        "D21",
+        "D22",
+        "D23",
+        "D24",
+        "D26",
+        "D3",
+        "D4",
+        "D5",
+        "D8"
+      ],
       "_note": "Every reference axis plus the dry-run-with-refs half of D8."
     },
     "M4_self_not_excluded": {
       "from": "    if (rel === self) continue;\n",
       "to": "",
-      "expect": ["D1", "D2", "D6", "D8", "D9", "D11", "D13", "D15"],
-      "_note": "The fixture asset links to itself, so every deletion is refused once its own file counts. D2 reddens too (measured, not predicted): the self-reference becomes the 8th referencing file, and D2 asserts the exact count '7 file(s)'."
+      "expect": ["D1", "D2", "D6", "D8", "D9", "D11", "D13", "D15", "D25"],
+      "_note": "The fixture asset links to itself, so every deletion is refused once its own file counts. D2 reddens too (measured, not predicted): the self-reference becomes the 8th referencing file, and D2 asserts the exact count '7 file(s)'. D25 (measured): the daily note's own frontmatter carries its uid."
     },
     "M5_confirmation_removed": {
       "from": "        if (!options.yes && !options.dryRun) {",
@@ -49,10 +63,10 @@
       "_note": "Dry run falls through to the move."
     },
     "M7_trash_overwrite": {
-      "from": "        linkSync(source, dest);",
-      "to": "        copyFileSync(source, dest);",
+      "from": "  link: (src, dest) => linkSync(src, dest),",
+      "to": "  link: (src, dest) => copyFileSync(src, dest),",
       "expect": ["D9"],
-      "_note": "A plain copy overwrites the previously deleted file of the same name."
+      "_note": "A plain copy overwrites the previously deleted file of the same name. Re-anchored onto REAL_FS_OPS.link after the fs calls became injectable."
     },
     "M8_tbox_guard_removed": {
       "from": "        if (label !== null && TBOX_LABEL_RE.test(label)) {",
@@ -69,7 +83,7 @@
     "M10_label_alias_names_dropped": {
       "from": "  for (const n of [label, ...aliases]) {",
       "to": "  for (const n of [] as (string | null)[]) {",
-      "expect": ["D4", "D5", "D19"],
+      "expect": ["D4", "D5", "D19", "D22"],
       "_note": "Links by label and alias stop resolving to the asset. D18 stays green: the file-name name survives."
     },
     "M11_hidden_dir_guard_removed": {
@@ -81,8 +95,63 @@
     "M12_case_sensitive_links": {
       "from": "  return t.trim().replace(/\\.md$/i, \"\").toLowerCase();",
       "to": "  return t.trim().replace(/\\.md$/i, \"\");",
-      "expect": ["D4", "D5"],
-      "_note": "D4 links by the UPPER-cased label, D5 by the alias in its original mixed case while names are lower-cased. D19 stays green: its label is all lower-case, so the un-lowered target still matches the lower-cased names."
+      "expect": ["D4", "D5", "D22"],
+      "_note": "D4 links by the UPPER-cased label, D5 by the alias in its original mixed case while names are lower-cased. D19 stays green: its label is all lower-case, so the un-lowered target still matches the lower-cased names. D22 (measured): the second alias starts with a capital letter."
+    },
+    "M13_uid_search_case_sensitive": {
+      "from": "    if (text.toLowerCase().includes(uidLower)) {",
+      "to": "    if (text.includes(uidLower)) {",
+      "expect": ["D20"],
+      "_note": "Only the bare UPPER-case uid in D20 depends on it: an upper-case [[UID]] link would still be caught by the case-insensitive file-name match."
+    },
+    "M14_partial_path_dropped": {
+      "from": "  return target.includes(\"/\") && noExt.endsWith(`/${target}`);",
+      "to": "  return false;",
+      "expect": ["D21"],
+      "_note": "A [[folder/name]] link stops resolving."
+    },
+    "M15_first_alias_only": {
+      "from": "  for (const n of [label, ...aliases]) {",
+      "to": "  for (const n of [label, ...aliases.slice(0, 1)]) {",
+      "expect": ["D22"],
+      "_note": "A link by the second alias is lost."
+    },
+    "M16_md_extension_kept": {
+      "from": "  return t.trim().replace(/\\.md$/i, \"\").toLowerCase();",
+      "to": "  return t.trim().toLowerCase();",
+      "expect": ["D23"],
+      "_note": "[[name.md]] no longer equals the name."
+    },
+    "M17_markdown_links_ignored": {
+      "from": "    if (!hit && text.includes(\"](\")) {",
+      "to": "    if (false && !hit && text.includes(\"](\")) {",
+      "expect": ["D24"],
+      "_note": "Markdown links are not scanned."
+    },
+    "M18_escaped_pipe_kept": {
+      "from": "  let t = body.split(\"|\")[0].replace(/\\\\$/, \"\");",
+      "to": "  let t = body.split(\"|\")[0];",
+      "expect": ["D26"],
+      "_note": "The table-escaped [[name\\|alias]] keeps a trailing backslash in its target."
+    },
+    "M19_copy_fallback_overwrites": {
+      "from": "    copyFileSync(src, dest, fsConstants.COPYFILE_EXCL),",
+      "to": "    copyFileSync(src, dest),",
+      "expect": ["D27"],
+      "_note": "The cross-filesystem fallback overwrites the previously deleted file."
+    },
+    "M20_no_rollback_on_unlink_failure": {
+      "from": "        ops.unlink(dest);\n",
+      "to": "",
+      "expect": ["D28"],
+      "_note": "The trash copy stays while the source is still in place."
+    },
+    "M21_url_scheme_guard_removed": {
+      "from": "  if (t.length === 0 || /^[a-z][a-z0-9+.-]*:/i.test(t)) return false;",
+      "to": "  if (t.length === 0) return false;",
+      "expect": [],
+      "_note": "Declared zero: a URL never equals a vault path after the joins, so no input today distinguishes the guard (D25 stays green either way). Kept as a defensive guard, see the comment at the line.",
+      "_canary": "M17_markdown_links_ignored"
     }
   }
 }
