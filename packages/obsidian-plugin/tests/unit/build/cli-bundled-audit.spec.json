@@ -33,14 +33,14 @@
     },
     "A4_omit_dev_reintroduced": {
       "_why": "The bundled nodes are dev-marked after stage 1: auditing with --omit=dev is exactly the blind spot this script closes.",
-      "from": "  raw = execFileSync(\"npm\", [\"audit\", \"--json\"], {",
+      "from": "  raw = execFileSync(\"npm\", [\"audit\", \"--json\", \"--include=dev\"], {",
       "to": "  raw = execFileSync(\"npm\", [\"audit\", \"--json\", \"--omit=dev\"], {",
       "expect": ["B1", "B3", "B4", "B5", "B6", "B8"],
       "_note": "B3 and B6 were not predicted and are recorded from the run (integration-test-revert-verify A44): every fixture package is dev, so with --omit=dev npm audits nothing — B3 then counts 0 vulnerable names instead of 1, and B6's dead endpoint is never contacted, so the run is green instead of NOT JUDGED. Both are the same blind spot the mutant models."
     },
     "A5_empty_list_passes": {
       "_why": "An empty bundled list makes every advisory 'not bundled' — a broken input must not read as clean.",
-      "from": "if (byLockPath.size === 0) {",
+      "from": "if (entries.length === 0) {",
       "to": "if (false) {",
       "expect": ["B11"]
     },
@@ -62,11 +62,35 @@
       "to": "  if (false) {",
       "expect": ["B6"]
     },
-    "A9_error_report_read_as_empty": {
-      "_why": "npm reports a missing lockfile (ENOLOCK) as a JSON error object with no vulnerabilities; that must be a broken input named as such. The vulnerabilities guard below would still exit 3, so B10 also asserts the message only this branch prints.",
-      "from": "if (report?.error) {",
-      "to": "if (false) {",
+    "A9_unreadable_lock_passes": {
+      "_why": "Without the root lock the bundled list cannot be checked against it; that is a broken input (rc 3).",
+      "from": "  stop(3, [`⛔ ${TAG}: NOT JUDGED — cannot read ${join(ROOT, \"package-lock.json\")}: ${err.message}`]);",
+      "to": "  stop(0, [`⛔ ${TAG}: NOT JUDGED — cannot read ${join(ROOT, \"package-lock.json\")}: ${err.message}`]);",
       "expect": ["B10"]
+    },
+    "A10_inherited_omit_dev_applies": {
+      "_why": "Without an explicit --include=dev an inherited omit=dev (NODE_ENV=production, npm_config_omit, .npmrc) drops the dev-marked bundled nodes.",
+      "from": "  raw = execFileSync(\"npm\", [\"audit\", \"--json\", \"--include=dev\"], {",
+      "to": "  raw = execFileSync(\"npm\", [\"audit\", \"--json\"], {",
+      "expect": ["B12"]
+    },
+    "A11_unknown_lock_path_ignored": {
+      "_why": "A lockPath that is not a node of the root lock matches no advisory and would read as clean.",
+      "from": "const unknown = entries.filter((p) => typeof p?.lockPath !== \"string\" || !(p.lockPath in lockPackages));",
+      "to": "const unknown = entries.filter((p) => typeof p?.lockPath !== \"string\");",
+      "expect": ["B13"]
+    },
+    "A12_missing_lock_path_dropped": {
+      "_why": "An entry without a lockPath must be named, not dropped.",
+      "from": "const unknown = entries.filter((p) => typeof p?.lockPath !== \"string\" || !(p.lockPath in lockPackages));",
+      "to": "const unknown = entries.filter((p) => typeof p?.lockPath === \"string\" && !(p.lockPath in lockPackages));",
+      "expect": ["B14"]
+    },
+    "A13_range_not_checked": {
+      "_why": "npm groups every copy of a name under one entry; without the range test a high advisory on an old nested copy is pinned on the bundled one — a false red that skips a release.",
+      "from": "  return semver.satisfies(version, range, { includePrerelease: true });",
+      "to": "  return true;",
+      "expect": ["B15"]
     }
   }
 }

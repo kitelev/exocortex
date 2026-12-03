@@ -11,6 +11,11 @@
  *   · scripts/assert-cli-self-contained.mjs   — axis 3 (engines of every bundled package)
  *   · scripts/check-bundled-audit.mjs         — the release gate's audit of bundled lockfile nodes
  *
+ * ⚠ "Bundled package" means a package esbuild resolved as a separate module. A package whose own
+ * dist file already inlines its dependencies (glob 14's `dist/esm/index.min.js` carries minimatch,
+ * brace-expansion, path-scurry and minipass) appears once, by itself: the inlined copies are not
+ * modules esbuild saw, nor lockfile nodes of this repository.
+ *
  * ⛔ The OUTPUT inputs (`bytesInOutput > 0`) are read, not the metafile's top-level `inputs`: the
  * latter lists every file esbuild LOADED, including modules tree-shaken out of the bundle entirely.
  * A package that contributes zero bytes is not shipped and must not be reported as bundled.

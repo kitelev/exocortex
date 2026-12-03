@@ -20,8 +20,17 @@
  *   · `npm audit --json` run in the repository ROOT, i.e. over `package-lock.json` — the lock
  *     `npm ci` installs from, which is the tree esbuild bundles. (A per-package lock would be a
  *     phantom: nothing installs from it.) No `--omit=dev`: the bundled nodes are dev now.
- * A vulnerability matches when one of its lockfile `nodes` is a bundled `lockPath` and one of its
- * OWN advisories (a `via` object, not a carrier name) is high or critical.
+ * A finding blocks when one of the vulnerability's lockfile `nodes` is a bundled `lockPath` AND one
+ * of its OWN advisories (a `via` object, not a carrier name) is high or critical AND that
+ * advisory's vulnerable range contains the BUNDLED copy's version. npm groups every copy of a
+ * name under one entry, so without the range test a high advisory on an old nested copy would be
+ * pinned on the bundled one (a false red that skips a release). A range npm gives us but semver
+ * cannot read blocks — the uncertain case fails closed.
+ *
+ * ⚠ What "bundled" covers: the packages esbuild resolved as separate modules (the metafile). A
+ * package that ships its own dependencies pre-bundled inside its dist file (glob 14's
+ * `index.min.js` inlines minimatch, brace-expansion, path-scurry and minipass) is judged under
+ * that package's own entry only — the copies it inlined are not lockfile nodes of ours.
  *
  * Usage:  node scripts/check-bundled-audit.mjs [--root <dir>] [--bundled <file>]
  * Exit:   0 no high/critical advisory on a bundled node
@@ -33,6 +42,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import semver from "semver";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = (name) => {
@@ -64,20 +74,38 @@ try {
   ]);
 }
 const entries = Array.isArray(bundled?.packages) ? bundled.packages : [];
-const byLockPath = new Map(
-  entries.filter((p) => typeof p?.lockPath === "string").map((p) => [p.lockPath, p]),
-);
-if (byLockPath.size === 0) {
+if (entries.length === 0) {
   stop(3, [
     `⛔ ${TAG}: NOT JUDGED — ${BUNDLED} lists no bundled package.`,
     "   An empty list would make every advisory 'not bundled'; that is a broken input, not a clean result.",
   ]);
 }
 
+// ⛔ Every entry must name a node of the lock being audited. A path that is not a lock key (a
+// list built from a symlinked node_modules resolves to `../../…` paths outside the repo) would
+// match no advisory and read as clean — the gate would pass without judging anything.
+let lockPackages;
+try {
+  lockPackages = JSON.parse(readFileSync(join(ROOT, "package-lock.json"), "utf8")).packages ?? {};
+} catch (err) {
+  stop(3, [`⛔ ${TAG}: NOT JUDGED — cannot read ${join(ROOT, "package-lock.json")}: ${err.message}`]);
+}
+const unknown = entries.filter((p) => typeof p?.lockPath !== "string" || !(p.lockPath in lockPackages));
+if (unknown.length > 0) {
+  stop(3, [
+    `⛔ ${TAG}: NOT JUDGED — ${unknown.length} bundled entr(y/ies) name no node of the root lock:`,
+    ...unknown.slice(0, 10).map((p) => `   ⛔ ${p?.name ?? "?"} → ${p?.lockPath ?? "(no lockPath)"}`),
+    "   Rebuild the CLI from a tree installed with `npm ci` (not a symlinked node_modules).",
+  ]);
+}
+const byLockPath = new Map(entries.map((p) => [p.lockPath, p]));
+
 // ── the audit of the root lock ────────────────────────────────────────────────
 let raw = "";
 try {
-  raw = execFileSync("npm", ["audit", "--json"], {
+  // `--include=dev` is explicit: an inherited `omit=dev` (NODE_ENV=production, npm_config_omit,
+  // an .npmrc) would otherwise drop exactly the nodes this script exists to judge.
+  raw = execFileSync("npm", ["audit", "--json", "--include=dev"], {
     cwd: ROOT,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
@@ -102,15 +130,20 @@ try {
 } catch {
   stop(3, [`⛔ ${TAG}: NOT JUDGED — npm audit output is not JSON: ${raw.slice(0, 300)}`]);
 }
-if (report?.error) {
-  stop(3, [`⛔ ${TAG}: NOT JUDGED — npm audit reported an error: ${JSON.stringify(report.error).slice(0, 300)}`]);
-}
+// npm reports its own failures as JSON with `error` and no `vulnerabilities` — never read as empty.
 const vulns = report?.vulnerabilities;
 if (!vulns || typeof vulns !== "object") {
-  stop(3, [`⛔ ${TAG}: NOT JUDGED — npm audit JSON carries no "vulnerabilities" object.`]);
+  const why = report?.error ? `: ${String(report.message ?? JSON.stringify(report.error)).slice(0, 300)}` : "";
+  stop(3, [`⛔ ${TAG}: NOT JUDGED — npm audit JSON carries no "vulnerabilities" object${why}`]);
 }
 
 // ── match ─────────────────────────────────────────────────────────────────────
+/** Does the advisory's vulnerable range contain this version? Unreadable range or version ⇒ true. */
+function rangeHits(range, version) {
+  if (typeof range !== "string" || !semver.valid(version) || !semver.validRange(range)) return true;
+  return semver.satisfies(version, range, { includePrerelease: true });
+}
+
 const blocking = [];
 const belowBar = [];
 let vulnerableNames = 0;
@@ -122,9 +155,12 @@ for (const [name, info] of Object.entries(vulns)) {
   const hits = (info?.nodes ?? []).filter((n) => byLockPath.has(n));
   if (hits.length === 0) continue;
   for (const adv of own) {
+    const affected = hits.filter((h) => rangeHits(adv.range, byLockPath.get(h).version));
+    if (affected.length === 0) continue; // the advisory hits another copy of this name, not the bundled one
     const line =
       `${name} — ${adv.severity ?? "?"} · ${String(adv.title ?? "").slice(0, 80)} · ` +
-      `${adv.url ?? "no url"} · bundled at ${hits.map((h) => `${h}@${byLockPath.get(h).version}`).join(", ")}`;
+      `${adv.url ?? "no url"} · range ${adv.range ?? "?"} · bundled at ` +
+      affected.map((h) => `${h}@${byLockPath.get(h).version}`).join(", ");
     (BLOCKING.has(String(adv.severity)) ? blocking : belowBar).push(line);
   }
 }

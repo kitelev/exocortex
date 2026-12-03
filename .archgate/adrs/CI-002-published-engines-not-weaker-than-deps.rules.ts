@@ -21,9 +21,11 @@
 //
 // ⛤ packages/cli is no longer judged here (RFC f4218cfc): it declares no runtime
 // dependencies — esbuild bundles them — so `manifest.dependencies` is empty and this rule
-// has nothing to read. The same comparison, over EVERY bundled package (transitive ones
-// included, since their code runs inside the CLI), moved to scripts/assert-cli-self-contained.mjs
-// (axis 3), which the CLI's own build runs on the esbuild metafile.
+// has nothing to read. The same comparison, over every package esbuild resolved as a module of
+// the bundle (transitive ones included, since their code runs inside the CLI), moved to
+// scripts/assert-cli-self-contained.mjs (axis 3), which the CLI's own build runs on the esbuild
+// metafile. A package that ships its own dependencies pre-bundled (glob 14 inlines minimatch)
+// is compared by its own engines only.
 //
 // ── Relationship to CI-001 ───────────────────────────────────────────────────
 // CI-001 compares a manifest against the CI ENVIRONMENT (container tag,

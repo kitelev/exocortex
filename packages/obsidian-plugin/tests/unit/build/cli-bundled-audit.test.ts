@@ -31,7 +31,7 @@ type Advisory = { severity: string; range: string };
 describe("check-bundled-audit.mjs — bundled CLI packages stay under the release gate's high bar (RFC f4218cfc)", () => {
   let server: Server;
   let port = 0;
-  let advisories: Record<string, Advisory> = {};
+  let advisories: Record<string, Advisory | Advisory[]> = {};
   let killConnections = false;
 
   beforeAll(async () => {
@@ -42,18 +42,20 @@ describe("check-bundled-audit.mjs — bundled CLI packages stay under the releas
           return;
         }
         const body: Record<string, unknown[]> = {};
-        for (const [name, adv] of Object.entries(advisories)) {
-          body[name] = [
-            {
-              id: 1,
-              url: "https://github.com/advisories/GHSA-q2hr-2g5m-vwhr",
+        let id = 0;
+        for (const [name, advs] of Object.entries(advisories)) {
+          body[name] = (Array.isArray(advs) ? advs : [advs]).map((adv) => {
+            id += 1;
+            return {
+              id,
+              url: `https://github.com/advisories/GHSA-q2hr-2g5m-vw${String(id).padStart(2, "0")}`,
               title: `stub ${adv.severity} advisory for ${name}`,
               severity: adv.severity,
               vulnerable_versions: adv.range,
               cwe: ["CWE-400"],
               cvss: { score: 7.5, vectorString: null },
-            },
-          ];
+            };
+          });
         }
         const payload = JSON.stringify(body);
         res.writeHead(200, {
@@ -87,9 +89,14 @@ describe("check-bundled-audit.mjs — bundled CLI packages stay under the releas
    * A root package with `ora` (bundled — dev, as after stage 1) and `left-pad` (not bundled,
    * also dev). `bundled` is the content of dist/bundled-packages.json; null writes no file.
    */
-  function makeTree(oraVersion: string, bundled: unknown = undefined): { dir: string; bundledPath: string } {
+  function makeTree(
+    oraVersion: string,
+    bundled: unknown = undefined,
+    nestedOra: string | null = null,
+  ): { dir: string; bundledPath: string } {
     const dir = mkdtempSync(path.join(tmpdir(), "bundled-audit-fx-"));
-    const deps = { ora: oraVersion, "left-pad": "1.3.0" };
+    const deps: Record<string, string> = { ora: oraVersion, "left-pad": "1.3.0" };
+    if (nestedOra) deps["old-spinner"] = "1.0.0";
     writeFileSync(
       path.join(dir, "package.json"),
       JSON.stringify({ name: "fx-root", version: "1.0.0", private: true, devDependencies: deps }, null, 2) + "\n",
@@ -101,6 +108,16 @@ describe("check-bundled-audit.mjs — bundled CLI packages stay under the releas
       packages[`node_modules/${name}`] = {
         version,
         resolved: `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`,
+        dev: true,
+        license: "MIT",
+      };
+    }
+    if (nestedOra) {
+      // A second, NOT bundled copy of the same name, required by another package.
+      (packages["node_modules/old-spinner"] as Record<string, unknown>).dependencies = { ora: nestedOra };
+      packages["node_modules/old-spinner/node_modules/ora"] = {
+        version: nestedOra,
+        resolved: `https://registry.npmjs.org/ora/-/ora-${nestedOra}.tgz`,
         dev: true,
         license: "MIT",
       };
@@ -230,13 +247,61 @@ describe("check-bundled-audit.mjs — bundled CLI packages stay under the releas
     rmSync(t.dir, { recursive: true, force: true });
   });
 
-  it("B10 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a root without a lockfile is NOT JUDGED (rc=3) — npm's error report is not read as an empty one", async () => {
+  it("B10 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a root without a lockfile is NOT JUDGED (rc=3) — the bundled list cannot be checked against it", async () => {
     const t = makeTree("9.3.0");
     rmSync(path.join(t.dir, "package-lock.json"));
     const { rc, out } = await audit(t);
-    expect(out).toContain("npm audit reported an error");
-    expect(out).toContain("ENOLOCK");
+    expect(out).toContain("NOT JUDGED — cannot read");
+    expect(out).toContain("package-lock.json");
     expect(rc).toBe(3);
+    rmSync(t.dir, { recursive: true, force: true });
+  });
+
+  it("B12 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 an inherited omit=dev (NODE_ENV=production, npm_config_omit) does not blind the audit", async () => {
+    advisories = { ora: { severity: "high", range: "<9.4.0" } };
+    const t = makeTree("9.3.0");
+    const { rc, out } = await run([process.execPath, script, "--root", t.dir, "--bundled", t.bundledPath], t.dir, {
+      NODE_ENV: "production",
+      npm_config_omit: "dev",
+    });
+    expect(out).toContain("bundled advisories high+ 1");
+    expect(rc).toBe(1);
+    rmSync(t.dir, { recursive: true, force: true });
+  });
+
+  it("B13 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a bundled entry whose lockPath is not a node of the root lock is NOT JUDGED (rc=3), not clean", async () => {
+    advisories = { ora: { severity: "high", range: "*" } };
+    const t = makeTree("9.3.0", {
+      packages: [{ name: "ora", version: "9.3.0", lockPath: "../../../elsewhere/node_modules/ora" }],
+    });
+    const { rc, out } = await audit(t);
+    expect(out).toContain("name no node of the root lock");
+    expect(out).toContain("../../../elsewhere/node_modules/ora");
+    expect(rc).toBe(3);
+    rmSync(t.dir, { recursive: true, force: true });
+  });
+
+  it("B14 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a bundled entry without a lockPath is NOT JUDGED (rc=3), not silently dropped", async () => {
+    advisories = { ora: { severity: "critical", range: "*" } };
+    const t = makeTree("9.3.0", { packages: [{ name: "ora", version: "9.3.0" }] });
+    const { rc, out } = await audit(t);
+    expect(out).toContain("ora → (no lockPath)");
+    expect(rc).toBe(3);
+    rmSync(t.dir, { recursive: true, force: true });
+  });
+
+  it("B15 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a high advisory that hits only another, not bundled copy of the same name does not block the bundled copy", async () => {
+    advisories = {
+      ora: [
+        { severity: "high", range: "<9.0.0" },
+        { severity: "moderate", range: "*" },
+      ],
+    };
+    const t = makeTree("9.4.1", undefined, "8.0.0");
+    const { rc, out } = await audit(t);
+    expect(out).toContain("bundled advisories high+ 0");
+    expect(out).toContain("below the bar (not blocking): ora — moderate");
+    expect(rc).toBe(0);
     rmSync(t.dir, { recursive: true, force: true });
   });
 
@@ -263,7 +328,7 @@ describe("check-bundled-audit.mjs — bundled CLI packages stay under the releas
       DEPENDABOT_RATCHET_BASELINE: baseline,
     });
     expect(out).toContain("NEW vulnerable package");
-    expect(out).toContain("<root>::ora::GHSA-q2hr-2g5m-vwhr");
+    expect(out).toContain("<root>::ora::GHSA-q2hr-2g5m-vw01");
     expect(rc).toBe(1);
     rmSync(t.dir, { recursive: true, force: true });
   });

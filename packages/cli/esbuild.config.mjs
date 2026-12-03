@@ -88,7 +88,8 @@ writeFileSync(
     {
       $comment:
         "Packages bundled into dist/index.js, derived from the esbuild metafile at build time. " +
-        "The CLI declares no runtime dependencies: these are the versions it runs.",
+        "The CLI declares no runtime dependencies: these are the versions it runs. A package that " +
+        "ships its own dependencies pre-bundled (glob inlines minimatch) appears once, by itself.",
       cli: { name: packageJson.name, version: packageJson.version },
       packages: bundled,
     },
