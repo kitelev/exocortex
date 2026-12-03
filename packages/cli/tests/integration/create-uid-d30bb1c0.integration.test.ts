@@ -687,12 +687,37 @@ describe("req d30bb1c0: cli create takes a caller-chosen uid and is idempotent o
       .spyOn(NodeFsAdapter.prototype, "getMarkdownFiles")
       .mockImplementation(async function (this: InstanceType<typeof NodeFsAdapter>, root?: string) {
         const listed = await REAL_GET_MARKDOWN_FILES.call(this, root);
-        return listed.includes(extra) ? listed : [...listed, extra].sort();
+        // Only the whole-vault listing gets the path; a sub-root listing is left as is.
+        if (root !== undefined || listed.includes(extra)) return listed;
+        return [...listed, extra].sort();
       });
     await run(["--uid", U]);
     expect(errChunks.join(" || ")).toBe("");
     expect(exitSpy).not.toHaveBeenCalled();
     expect(json()).toEqual({ uuid: U, path: extra, label: "UPPER_EXT", existed: true });
+    expect(fs.readdirSync(path.join(vault, "01 Inbox"))).toEqual([]);
+  });
+
+  it(`U28 ${REQ} a <uid>.md inside a hidden folder is not the existing asset`, async () => {
+    // A trashed copy must not swallow the caller's write (review round 5, S2).
+    seedNameOnly(`.trash/${U}.md`, "TRASHED");
+    await run(["--uid", U]);
+    expect(errChunks.join(" || ")).toBe("");
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(json()).toEqual({ uuid: U, path: `01 Inbox/${U}.md`, label: "L", existed: false });
+    expect(fs.readFileSync(path.join(vault, ".trash", `${U}.md`), "utf-8")).toBe(
+      "---\nexo__Asset_label: TRASHED\n---\n",
+    );
+  });
+
+  it(`U29 ${REQ} a file named with the uid in upper case is the existing asset`, async () => {
+    // The whole name is compared without case, the uid part too (review round 5, S7).
+    const upper = `notes/${U.toUpperCase()}.md`;
+    seedNameOnly(upper, "UPPER_UID");
+    await run(["--uid", U]);
+    expect(errChunks.join(" || ")).toBe("");
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(json()).toEqual({ uuid: U, path: upper, label: "UPPER_UID", existed: true });
     expect(fs.readdirSync(path.join(vault, "01 Inbox"))).toEqual([]);
   });
 });
