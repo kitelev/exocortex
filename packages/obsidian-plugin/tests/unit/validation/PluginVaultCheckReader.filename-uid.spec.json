@@ -15,9 +15,9 @@
   "harness": "cd \"$(dirname {subject})/../../../../../packages/obsidian-plugin\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/validation/PluginVaultCheckReader.test.ts tests/unit/validation/ValidationScaffolder.test.ts --verbose 2>&1",
   "mutants": {
     "RM2_not_registered_plugin": {
-      "_note": "The check is not registered under its check-id: the plugin's Validate vault reports the enabled id as unregistered.",
-      "from": "    .register({\n      id: CHECK_ID_FILENAME_UID,\n      label: \"filename-uid\",\n      run: filenameUidCheck,\n    });",
-      "to": "    .register({\n      id: `unregistered-${CHECK_ID_FILENAME_UID}`,\n      label: \"filename-uid\",\n      run: filenameUidCheck,\n    });",
+      "_note": "The check is not registered under its check-id: the plugin's Validate vault reports the enabled id as unregistered. Re-anchored 03.12.2026 (broken-links, req 58d05ded): the set and the registry chain gained a sixth entry.",
+      "from": "    .register({\n      id: CHECK_ID_FILENAME_UID,\n      label: \"filename-uid\",\n      run: filenameUidCheck,\n    })",
+      "to": "    .register({\n      id: `unregistered-${CHECK_ID_FILENAME_UID}`,\n      label: \"filename-uid\",\n      run: filenameUidCheck,\n    })",
       "expect": ["P1"]
     }
   }

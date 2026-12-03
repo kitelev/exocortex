@@ -5,12 +5,14 @@ import {
   CHECK_ID_UID_UNIQUENESS,
   CHECK_ID_DAG_ONTOLOGY_IMPORTS,
   CHECK_ID_FILENAME_UID,
+  CHECK_ID_BROKEN_LINKS,
 } from "./checkIds";
 import { uidUniquenessCheck } from "./checks/uidUniquenessCheck";
 import { coLocationCheck } from "./checks/coLocationCheck";
 import { shaclCheck } from "./checks/shaclCheck";
 import { dagOntologyImportsCheck } from "./checks/dagOntologyImportsCheck";
 import { filenameUidCheck } from "./checks/filenameUidCheck";
+import { brokenLinksCheck } from "./checks/brokenLinksCheck";
 
 /**
  * The check-id → runner registry. Keying is by the validation-check
@@ -41,7 +43,7 @@ export class CheckRegistry {
 
 /**
  * The default registry — the M1 MVP checks (SHACL / co-location / uid-uniqueness /
- * DAG ontology-imports) plus filename-uid (RFC dc99ef69), each bound to its
+ * DAG ontology-imports) plus filename-uid and broken-links (RFC dc99ef69), each bound to its
  * `setting__SettingKey` check-id.
  */
 export function createDefaultCheckRegistry(): CheckRegistry {
@@ -66,5 +68,10 @@ export function createDefaultCheckRegistry(): CheckRegistry {
       id: CHECK_ID_FILENAME_UID,
       label: "filename-uid",
       run: filenameUidCheck,
+    })
+    .register({
+      id: CHECK_ID_BROKEN_LINKS,
+      label: "broken-links",
+      run: brokenLinksCheck,
     });
 }

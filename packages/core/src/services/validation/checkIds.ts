@@ -27,13 +27,20 @@ export const CHECK_ID_DAG_ONTOLOGY_IMPORTS = "a57f4a6b-a462-4c8d-b958-0dbee46747
  */
 export const CHECK_ID_FILENAME_UID = "0f0a0f51-429f-4f96-a4db-bace52c1e62b";
 
-/** All known validation-check ids (the M1 MVP set of 4 + filename-uid, RFC dc99ef69). */
+/**
+ * `setting__ValidationCheckBrokenLinks` — a wikilink that opens no file of this
+ * vault (RFC dc99ef69, step 2).
+ */
+export const CHECK_ID_BROKEN_LINKS = "1be5789d-a8aa-4a09-afa5-2c1abb7c6790";
+
+/** All known validation-check ids (the M1 MVP set of 4 + filename-uid and broken-links, RFC dc99ef69). */
 export const KNOWN_CHECK_IDS: ReadonlySet<string> = new Set([
   CHECK_ID_SHACL,
   CHECK_ID_CO_LOCATION,
   CHECK_ID_UID_UNIQUENESS,
   CHECK_ID_DAG_ONTOLOGY_IMPORTS,
   CHECK_ID_FILENAME_UID,
+  CHECK_ID_BROKEN_LINKS,
 ]);
 
 /**

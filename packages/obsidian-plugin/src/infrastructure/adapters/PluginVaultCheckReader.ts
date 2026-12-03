@@ -22,6 +22,7 @@ import {
   type IVaultCheckReader,
   type ShaclViolationLike,
   type VaultAssetRecord,
+  type VaultLinkSource,
 } from "@kitelev/exocortex-core";
 
 /**
@@ -32,6 +33,14 @@ import {
 export interface WarmVaultSource {
   listMarkdownPaths(): readonly string[];
   frontmatterOf(path: string): Readonly<Record<string, unknown>> | undefined;
+  /**
+   * Every file of the vault, notes and attachments (`vault.getFiles()`), for
+   * the broken-links check (RFC dc99ef69 step 2). Absent → that check is
+   * reported fail-loud.
+   */
+  listAllPaths?: () => readonly string[];
+  /** Raw note text (`vault.cachedRead`) — read only when broken-links runs. */
+  readMarkdown?: (path: string) => Promise<string>;
 }
 
 /**
@@ -60,7 +69,15 @@ export class PluginVaultCheckReader implements IVaultCheckReader {
       if (frontmatter === undefined) continue; // no cache entry yet → skip (warm-only)
       assets.push({ path, frontmatter });
     }
-    return { assets, runShacl: this.shaclRunner };
+    const { listAllPaths, readMarkdown } = this.source;
+    const links: VaultLinkSource | undefined =
+      listAllPaths !== undefined && readMarkdown !== undefined
+        ? {
+            listFiles: () => listAllPaths(),
+            readMarkdown: (path) => readMarkdown(path),
+          }
+        : undefined;
+    return { assets, runShacl: this.shaclRunner, links };
   }
 }
 
