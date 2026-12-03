@@ -1,0 +1,88 @@
+{
+  "_doc": "Revert-verify mutants for req 8fe9d75d — delete-asset predicate half. Wiring lives in delete-asset-8fe9d75d.wiring.spec.json (program.ts is a different subject). Expectations written before the run.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "red_re": "› (?:@req:[0-9a-f-]+ )?([A-Z]\\d+[a-z]?)[: ]",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/delete-asset.ts",
+  "harness": "cd \"$(dirname {subject})/../../\" && CI=true NODE_OPTIONS=--experimental-vm-modules node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/delete-asset-8fe9d75d.integration.test.ts 2>&1",
+  "mutants": {
+    "M1_uid_search_removed": {
+      "from": "    if (text.toLowerCase().includes(uidLower)) {",
+      "to": "    if (false && text.toLowerCase().includes(uidLower)) {",
+      "expect": ["D2", "D3"],
+      "_note": "Without the uid search a [[uid]] link is still caught as a wikilink by FILE NAME (the basename is the uid), so D2 still refuses but names the kind wrongly; the bare uid in a property value (D3) is not a wikilink at all and slips through."
+    },
+    "M2_wikilink_scan_removed": {
+      "from": "    if (!text.includes(\"[[\")) continue;",
+      "to": "    continue;",
+      "expect": ["D4", "D5"],
+      "_note": "Only links by label/alias depend on the wikilink scan; uid links are caught by the uid search first."
+    },
+    "M3_reference_refusal_removed": {
+      "from": "        if (refs.length > 0) {",
+      "to": "        if (false && refs.length > 0) {",
+      "expect": ["D2", "D3", "D4", "D5", "D8"],
+      "_note": "Every reference axis plus the dry-run-with-refs half of D8."
+    },
+    "M4_self_not_excluded": {
+      "from": "    if (rel === self) continue;\n",
+      "to": "",
+      "expect": ["D1", "D6", "D8", "D9", "D11", "D13", "D15"],
+      "_note": "The fixture asset links to itself, so every deletion is refused once its own file counts."
+    },
+    "M5_confirmation_removed": {
+      "from": "        if (!options.yes && !options.dryRun) {",
+      "to": "        if (false) {",
+      "expect": ["D7"],
+      "_note": "Without the gate a bare call moves the file."
+    },
+    "M6_dry_run_moves": {
+      "from": "        if (options.dryRun) {",
+      "to": "        if (false) {",
+      "expect": ["D8"],
+      "_note": "Dry run falls through to the move."
+    },
+    "M7_trash_overwrite": {
+      "from": "        linkSync(source, dest);",
+      "to": "        copyFileSync(source, dest);",
+      "expect": ["D9"],
+      "_note": "A plain copy overwrites the previously deleted file of the same name."
+    },
+    "M8_tbox_guard_removed": {
+      "from": "        if (label !== null && TBOX_LABEL_RE.test(label)) {",
+      "to": "        if (false && label !== null && TBOX_LABEL_RE.test(label)) {",
+      "expect": ["D10"],
+      "_note": "The definition has no references in the fixture, so only this guard stops it."
+    },
+    "M9_pull_only_guard_removed": {
+      "from": "        if (repo !== null) {",
+      "to": "        if (false && repo !== null) {",
+      "expect": ["D11"],
+      "_note": "The asset has no references, so only this guard stops it."
+    },
+    "M10_label_alias_names_dropped": {
+      "from": "  for (const n of [label, ...aliases]) {",
+      "to": "  for (const n of [] as (string | null)[]) {",
+      "expect": ["D4", "D5"],
+      "_note": "Links by label and alias stop resolving to the asset."
+    },
+    "M11_hidden_dir_guard_removed": {
+      "from": "        if (segments.some((s) => s.startsWith(\".\"))) {",
+      "to": "        if (false) {",
+      "expect": ["D12"],
+      "_note": "The asset under .obsidian/ is then moved."
+    },
+    "M12_case_sensitive_links": {
+      "from": "  return t.trim().replace(/\\.md$/i, \"\").toLowerCase();",
+      "to": "  return t.trim().replace(/\\.md$/i, \"\");",
+      "expect": ["D4", "D5"],
+      "_note": "D4 links by the UPPER-cased label, D5 by the alias in its original mixed case while names are lower-cased."
+    }
+  }
+}
