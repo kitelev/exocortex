@@ -28,9 +28,9 @@ runs:
         #   hard — such a corpus blocks the step.
         # A broken tool or input, and any failure AFTER a successful build
         # (validator errors, counts that disagree), are red in EITHER mode.
-        # Flip to `hard` in a one-line PR once T3 (bc98961e) has written the
-        # sections and short names of the corpus.
-        OPENSPEC_GATE: soft
+        # Flipped to `hard` after T3 (bc98961e) wrote the sections and short
+        # names of the corpus (03.12.2026).
+        OPENSPEC_GATE: hard
       run: |
         npx tsx packages/req-audit/src/openspec-artifact.ts build \
           --reqs "$REQS" --out "$RUNNER_TEMP/openspec-artifact" --gate "$OPENSPEC_GATE"
