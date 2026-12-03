@@ -28,6 +28,7 @@ import { ErrorHandler } from "../utils/ErrorHandler.js";
 import { guardStdioAgainstClosedReader } from "../utils/stdioClosedReader.js";
 import { ExitCodes } from "../utils/ExitCodes.js";
 import {
+  InboxFailOpenRefusedError,
   ShaclConformanceError,
   VaultNotFoundError,
 } from "../utils/errors/index.js";
@@ -102,6 +103,14 @@ export interface CreateCommandOptions {
   yes?: boolean;
   timezone?: string;
   skipWikilinkValidation?: boolean;
+  /**
+   * req f719510f — explicit consent to the `01 Inbox/` fail-open when the
+   * class demonstrably has a home elsewhere. Without it that case is refused
+   * (exit 2, nothing written); with it `create` writes into the inbox, exits 0
+   * and prints the req ec3e7b15 warning, as before the refusal existed. A no-op
+   * on every other path.
+   */
+  allowInbox?: boolean;
   /**
    * Opt-in SHACL-lite conformance gate (project 38800c80 W3). Default OFF —
    * without it `create` is byte-identical (no vault load, no extra output).
@@ -607,6 +616,65 @@ export class CreateContext {
 }
 
 /**
+ * The anchor state named by the fail-open warning (req ec3e7b15) and the
+ * refusal (req f719510f) — one wording for both. `absent` and `empty` are
+ * distinguished on purpose: `--property exo__Asset_isDefinedBy=` writes the key
+ * with an empty value, so "is absent" would be a false statement about the
+ * asset that is being created.
+ */
+function describeAnchorState(isDefinedBy: unknown): string {
+  return isDefinedBy === undefined || isDefinedBy === null
+    ? "exo__Asset_isDefinedBy is absent"
+    : String(isDefinedBy).length === 0
+      ? "exo__Asset_isDefinedBy is empty"
+      : `exo__Asset_isDefinedBy=${String(isDefinedBy)} resolved no folder and no sibling shares that anchor`;
+}
+
+/** How a sibling anchor (a wikilink target, or null for none) is printed. */
+function formatAnchor(anchor: string | null): string {
+  return anchor === null ? "no anchor" : `[[${anchor}]]`;
+}
+
+/**
+ * The req f719510f refusal text: the stable prefix, the anchor state, every
+ * home (top 3 by sibling count) with the anchors its siblings carry — so the
+ * caller can copy the anchor of the intended home instead of guessing — and the
+ * `--allow-inbox` escape. Built from the same neighbour scan that decided the
+ * placement, so its numbers are the decision's numbers.
+ */
+function formatInboxRefusal(
+  classArg: string,
+  isDefinedBy: unknown,
+  homes: Array<[string, number]>,
+  anchorsByFolder: Map<string, Map<string | null, number>>,
+): string {
+  const anchorState = describeAnchorState(isDefinedBy);
+  const lines = homes.slice(0, 3).map(([folder, count]) => {
+    const anchors = Array.from(
+      (anchorsByFolder.get(folder) ?? new Map<string | null, number>()).entries(),
+    )
+      .sort(
+        (a, b) =>
+          b[1] - a[1] ||
+          (formatAnchor(a[0]) < formatAnchor(b[0]) ? -1 : 1),
+      )
+      .map(([anchor, n]) => `${formatAnchor(anchor)} (${n})`)
+      .join(", ");
+    return `  - ${folder} (${count}) — anchor ${anchors}`;
+  });
+  const more =
+    homes.length > 3 ? [`  - … +${homes.length - 3} more home(s)`] : [];
+  return [
+    `CO_LOCATION_FAIL_OPEN_REFUSED: this asset of class ${classArg} would land in \`${DEFAULT_INBOX_FOLDER}/\` — ${anchorState} — while the class has homes elsewhere; nothing was written.`,
+    `  Homes of the class (sibling count, anchors their siblings carry):`,
+    ...lines,
+    ...more,
+    `  Set exo__Asset_isDefinedBy to the anchor of the intended home (a \`!\`-prefixed anchor needs --skip-wikilink-validation),`,
+    `  or pass --allow-inbox to write into \`${DEFAULT_INBOX_FOLDER}/\` anyway.`,
+  ].join("\n");
+}
+
+/**
  * Everything `create` decides BEFORE it writes — as ONE function that both
  * `create` and `create-batch` call (req 1848dff9-bb2e-43a9-95e7-d917d6cef552):
  * the label / alias / property-key / body guards, class resolution, the
@@ -930,9 +998,11 @@ export async function planCreate(
       // BOTH priorities declined, so the asset lands in `01 Inbox/` — a
       // folder that need not even exist and that `audit co-location`
       // skips by design (an empty isDefinedBy is a documented skip
-      // reason). rc stays 0 and the JSON stays a single stdout document;
-      // the only thing that changes is that the divergence stops being
-      // silent.
+      // reason). ⛔ SUPERSEDED (req f719510f, 2026-12-03): when the class
+      // has a home elsewhere this is now a REFUSAL (exit 2, nothing
+      // written) unless `--allow-inbox` is given; only with that flag does
+      // the original contract hold — rc 0, a single JSON document on
+      // stdout, and this warning on stderr.
       //
       // The warning is emitted ONLY when the class demonstrably HAS a
       // home elsewhere (`anyAnchor` holds a folder other than the inbox
@@ -946,22 +1016,29 @@ export async function planCreate(
         )
         .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
       if (homes.length > 0) {
+        // req f719510f — the warning condition above IS the proof that the
+        // place is wrong (the class has a home, the caller gave no anchor that
+        // leads there), so without explicit consent it is a refusal: thrown
+        // here, before the build, the `--dry-run` preview and the write, so it
+        // is the same on every path and `create-batch` reports it per item.
+        if (!options.allowInbox) {
+          throw new InboxFailOpenRefusedError(
+            formatInboxRefusal(
+              options.class,
+              isDefinedBy,
+              homes,
+              scan.anyAnchorAnchors,
+            ),
+            { class: options.class },
+          );
+        }
         const shown = homes
           .slice(0, 3)
           .map(([folder, count]) => `${folder} (${count})`)
           .join(", ");
         const more =
           homes.length > 3 ? `, +${homes.length - 3} more` : "";
-        // `absent` and `empty` are distinguished on purpose: an
-        // `--property exo__Asset_isDefinedBy=` writes the key with an
-        // empty value, so "is absent" would be a false statement about
-        // the asset that is being created.
-        const anchorState =
-          isDefinedBy === undefined || isDefinedBy === null
-            ? "exo__Asset_isDefinedBy is absent"
-            : String(isDefinedBy).length === 0
-              ? "exo__Asset_isDefinedBy is empty"
-              : `exo__Asset_isDefinedBy=${String(isDefinedBy)} resolved no folder and no sibling shares that anchor`;
+        const anchorState = describeAnchorState(isDefinedBy);
         // "would land" rather than "lands": the write happens ~150 lines
         // below and `--validate` can still refuse it, while `--dry-run`
         // never writes at all — the placement is decided here, the file
@@ -1059,6 +1136,10 @@ export function createCommand(): Command {
     .option(
       "--skip-wikilink-validation",
       "Skip wikilink existence validation — for --property VALUES, for the --class reference written as exo__Instance_class (issue #4438) and for an explicit --created-by written as exo__Asset_createdBy (issue #4448)",
+    )
+    .option(
+      "--allow-inbox",
+      "Write into 01 Inbox/ even when the class has a home elsewhere and no anchor leads there (without it that case is refused with exit 2 and nothing is written — req f719510f)",
     )
     .option(
       "--validate",

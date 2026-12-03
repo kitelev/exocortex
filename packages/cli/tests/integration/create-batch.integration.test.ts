@@ -706,9 +706,12 @@ describe("req 1848dff9: `cli create-batch` — many assets, one invocation", () 
           NodeFsAdapter.prototype,
           "getMarkdownFiles",
         );
+        // req f719510f: a `!`-anchor no sibling shares, for a class with homes,
+        // is refused without consent — this axis measures scan cost, not that.
         const r = await runBatch(distinctAnchors(n), [
           "--dry-run",
           "--skip-wikilink-validation",
+          "--allow-inbox",
         ]);
         expect(r.exit).toEqual([0]);
         const perFile = new Map<string, number>();
@@ -1093,9 +1096,11 @@ describe("req 1848dff9: `cli create-batch` — many assets, one invocation", () 
       label: `Homeless ${i}`,
       properties: { exo__Asset_isDefinedBy: "[[!nowhere]]" },
     });
+    // req f719510f: without consent these items are refused; the note this
+    // axis is about is printed only on the consented (--allow-inbox) path.
     const r = await runBatch(
       [homeless(0), homeless(1), homeless(2)],
-      ["--dry-run", "--skip-wikilink-validation"],
+      ["--dry-run", "--skip-wikilink-validation", "--allow-inbox"],
     );
     expect(r.exit).toEqual([0]);
     // Printed once (the summary line only quotes it, unprefixed).

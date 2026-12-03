@@ -187,6 +187,14 @@ export interface ClassNeighbourScan {
    * anchor — not by the class having no home).
    */
   anyAnchor: Map<string, number>;
+  /**
+   * For every folder of {@link anyAnchor}: the isDefinedBy anchors its
+   * siblings carry, with counts (the wikilink TARGET — a uid, a `!`-name — or
+   * `null` for a sibling with no anchor). Feeds ONLY the fail-open refusal of
+   * req f719510f, which names the anchor of each home so the caller can copy
+   * it; same single pass, so the anchors cannot drift from the counts.
+   */
+  anyAnchorAnchors: Map<string, Map<string | null, number>>;
 }
 
 /**
@@ -233,6 +241,7 @@ export async function scanClassNeighbours(
   const empty: ClassNeighbourScan = {
     sameAnchor: new Map(),
     anyAnchor: new Map(),
+    anyAnchorAnchors: new Map(),
   };
   const targets = new Set<string>();
   if (classUid) targets.add(classUid);
@@ -247,6 +256,7 @@ export async function scanClassNeighbours(
   const allFiles = await fsAdapter.getMarkdownFiles();
   const folderCounts = new Map<string, number>();
   const anyAnchorCounts = new Map<string, number>();
+  const anchorsByFolder = new Map<string, Map<string | null, number>>();
 
   for (const file of allFiles) {
     let metadata: Record<string, unknown>;
@@ -268,14 +278,25 @@ export async function scanClassNeighbours(
     const dir = path.dirname(file);
     const folder = dir === "." ? "" : dir;
     anyAnchorCounts.set(folder, (anyAnchorCounts.get(folder) ?? 0) + 1);
+    const siblingAnchor = wikilinkTarget(metadata["exo__Asset_isDefinedBy"]);
+    let anchors = anchorsByFolder.get(folder);
+    if (!anchors) {
+      anchors = new Map();
+      anchorsByFolder.set(folder, anchors);
+    }
+    anchors.set(siblingAnchor, (anchors.get(siblingAnchor) ?? 0) + 1);
     // 2. same isDefinedBy anchor as the new asset.
-    if (wikilinkTarget(metadata["exo__Asset_isDefinedBy"]) !== newAnchor) {
+    if (siblingAnchor !== newAnchor) {
       continue;
     }
     folderCounts.set(folder, (folderCounts.get(folder) ?? 0) + 1);
   }
 
-  return { sameAnchor: folderCounts, anyAnchor: anyAnchorCounts };
+  return {
+    sameAnchor: folderCounts,
+    anyAnchor: anyAnchorCounts,
+    anyAnchorAnchors: anchorsByFolder,
+  };
 }
 
 /**

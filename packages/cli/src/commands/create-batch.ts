@@ -54,6 +54,7 @@ const OPTIONAL_ITEM_KEYS = [
   "body",
   "status",
   "createdBy",
+  "allowInbox",
 ] as const;
 
 /** The anchor key `create`'s co-location and range guard read (literal key). */
@@ -69,6 +70,7 @@ const ITEM_KEYS = [
   "body",
   "status",
   "createdBy",
+  "allowInbox",
 ] as const;
 
 /** Canonical (lower-case) UUID — the form `create` itself generates. */
@@ -85,6 +87,8 @@ interface CreateBatchOptions {
   createdBy?: string;
   timezone?: string;
   skipWikilinkValidation?: boolean;
+  /** req f719510f — `create --allow-inbox` for every item of the batch. */
+  allowInbox?: boolean;
   yes?: boolean;
 }
 
@@ -279,6 +283,13 @@ function toBatchItem(
     fail(`"createdBy" must be a string (a creator UUID)`);
   }
 
+  // req f719510f — ⇔ `create --allow-inbox` for this item; a batch-wide
+  // `--allow-inbox` grants it to every item. Only a real boolean is accepted:
+  // a string "false" read as truthy would silently grant the consent.
+  if (item.allowInbox !== undefined && typeof item.allowInbox !== "boolean") {
+    fail(`"allowInbox" must be a boolean`);
+  }
+
   return {
     index,
     label: item.label as string,
@@ -295,6 +306,7 @@ function toBatchItem(
       status,
       timezone: batch.timezone,
       skipWikilinkValidation: batch.skipWikilinkValidation,
+      allowInbox: (item.allowInbox as boolean | undefined) === true || batch.allowInbox === true,
     },
   };
 }
@@ -541,7 +553,7 @@ export function createBatchCommand(): Command {
     )
     .argument(
       "<file>",
-      "JSON file holding an array of items ({class, label, uid?, aliases?, properties?, body?, status?, createdBy?}); '-' reads stdin",
+      "JSON file holding an array of items ({class, label, uid?, aliases?, properties?, body?, status?, createdBy?, allowInbox?}); '-' reads stdin",
     )
     .option("--vault <path>", "Path to Obsidian vault", process.cwd())
     .option(
@@ -559,6 +571,10 @@ export function createBatchCommand(): Command {
     .option(
       "--skip-wikilink-validation",
       "Skip wikilink existence validation, for --property VALUES, for each item's class reference and for an explicit createdBy (as in create)",
+    )
+    .option(
+      "--allow-inbox",
+      "As create --allow-inbox, for every item: write into 01 Inbox/ even when the class has a home elsewhere and no anchor leads there (per item: \"allowInbox\": true)",
     )
     .option(
       "--yes",

@@ -401,7 +401,7 @@ npx @kitelev/exocortex-cli classes ems__Task --vault ~/vault
 
 ### create
 
-Create a new vault asset with auto-generated UUID, timestamps, and frontmatter. Resolves class short names to UUIDs and validates wikilinks in property values. New assets are written to the vault's `01 Inbox/` folder as `<uuid>.md`. On success a JSON object `{uuid, path, label}` is printed to stdout.
+Create a new vault asset with auto-generated UUID, timestamps, and frontmatter. Resolves class short names to UUIDs and validates wikilinks in property values. The new asset is written as `<uuid>.md` into the folder of the ontology its `exo__Asset_isDefinedBy` names; failing that, next to the most siblings of the same class that share its anchor; failing that, into `01 Inbox/` — but only when the class has no home elsewhere. When it has one, `create` refuses (exit `2`, nothing written) and lists the homes with their anchors; `--allow-inbox` writes into `01 Inbox/` anyway and prints a warning. On success a JSON object `{uuid, path, label}` is printed to stdout.
 
 ```bash
 npx @kitelev/exocortex-cli create --class ztlk__PermanentNote --label "My Note" --vault ~/vault
@@ -423,6 +423,7 @@ npx @kitelev/exocortex-cli create --class ztlk__PermanentNote --label "My Note" 
 | `--validate`                 | off           | SHACL-lite conformance gate BEFORE writing (refuses a non-conformant asset)                                                                   |
 | `--use-cache`                | off           | Cached vault load for `--validate`; the next `--use-cache` process picks the new asset up as a delta (#4264)                                  |
 | `--write-through`            | off           | With `--use-cache`: fold the created asset into an existing cache in this process (next process = hit); refused without `--use-cache` (#4264) |
+| `--allow-inbox`              | off           | Write into `01 Inbox/` even when the class has a home elsewhere and no anchor leads there; without it that case is refused with exit `2`      |
 
 `--use-cache` governs the two places `create` touches the triple graph: the vault context
 `--validate` loads (through the shared loader — hit / delta / rebuild instead of a full
@@ -485,6 +486,7 @@ generate-items | npx @kitelev/exocortex-cli create-batch - --vault ~/vault --dry
 | `body`       | `--body-file`       | Taken verbatim — no `\n` escape expansion                                                                                                                                                                                     |
 | `status`     | `--status <name>`   | `false` ⇔ `--no-status`                                                                                                                                                                                                       |
 | `createdBy`  | `--created-by`      | Falls back to the batch-wide `--created-by`, then to the `create` default                                                                                                                                                     |
+| `allowInbox` | `--allow-inbox`     | Boolean; any other type is refused. The batch-wide `--allow-inbox` grants it to every item                                                                                                                                    |
 
 | Option                       | Default       | Description                                                                             |
 | ---------------------------- | ------------- | --------------------------------------------------------------------------------------- |
@@ -494,6 +496,7 @@ generate-items | npx @kitelev/exocortex-cli create-batch - --vault ~/vault --dry
 | `--created-by <uuid>`        | —             | Creator for items that set no `createdBy`; must exist (#4448)                           |
 | `--timezone <tz>`            | `Asia/Almaty` | Timezone for timestamps                                                                 |
 | `--skip-wikilink-validation` | off           | Skip wikilink existence validation                                                      |
+| `--allow-inbox`              | off           | As `create --allow-inbox`, for every item (per item: `"allowInbox": true`)              |
 | `--yes`                      | —             | Accepted for symmetry (no-op)                                                           |
 
 - **All-or-nothing.** Every item is planned and validated before the first write. If any item fails, **nothing** is written, stderr lists every failing item (`✗ item[<index>] "<label>": <reason>` — an item's first shape problem, or else its uid / anchor problems and its first planning failure) and the exit code is `2`. Messages from `create`'s own guards name the equivalent `create` flag. The filesystem is not transactional: an I/O error during the write phase stops the remaining writes, names the items already written and exits `5`.

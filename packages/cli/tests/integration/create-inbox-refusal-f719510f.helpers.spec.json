@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify mutants for req f719510f-021b-49ef-82dc-f763bb624b31 (create / create-batch refuse the inbox fail-open when the class has a home; --allow-inbox restores it). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (both absolute).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/executors/folderRepairHelpers.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/create-inbox-refusal-f719510f.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "M13_anchor_counts_not_accumulated": {
+      "from": "    anchors.set(siblingAnchor, (anchors.get(siblingAnchor) ?? 0) + 1);",
+      "to": "    anchors.set(siblingAnchor, (anchors.get(siblingAnchor) ?? 0) + 0);",
+      "expect": ["R1", "R8", "R14"]
+    }
+  }
+}
