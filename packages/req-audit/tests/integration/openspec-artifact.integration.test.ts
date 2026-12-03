@@ -653,11 +653,15 @@ describe("the poll — a requirements edit yields a new artifact without a code 
   });
 
   /**
-   * Git against a stand that answers 401, under ONE config entry from the
-   * environment scope (which every git in this process tree inherits): first a
-   * plain git — the canary, it must leak — then our ls-remote and clone.
+   * Git against a stand that answers 401. `setup` places a credential in ONE of
+   * the places git reads configuration from (it gets the stand's base URL, so a
+   * URL-keyed key can name it, the form actions/checkout writes); then a plain
+   * git — the canary, it must leak — and our ls-remote and clone, all from the
+   * process's own working directory.
    */
-  async function gitThroughStand(key: string, value: string): Promise<{ canary: Record<string, unknown>[]; ours: { url: string; headers: Record<string, unknown> }[] }> {
+  async function gitThroughStand(
+    setup: (base: string) => { env?: Record<string, string>; chdir?: string; canaryCwd?: string; viaEntry?: boolean },
+  ): Promise<{ canary: Record<string, unknown>[]; ours: { url: string; headers: Record<string, unknown> }[] }> {
     const requests: { url: string; headers: Record<string, unknown> }[] = [];
     const stand = createServer((req, res) => {
       requests.push({ url: req.url ?? "", headers: { ...req.headers } });
@@ -668,30 +672,93 @@ describe("the poll — a requirements edit yields a new artifact without a code 
     const address = stand.address();
     if (address === null || typeof address === "string") throw new Error("no port");
     const base = `http://127.0.0.1:${address.port}/`;
-    Object.assign(process.env, { GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: key, GIT_CONFIG_VALUE_0: value });
+    const { env = {}, chdir, canaryCwd, viaEntry } = setup(base);
+    Object.assign(process.env, { GIT_TERMINAL_PROMPT: "0", ...env });
+    const home = process.cwd();
+    if (chdir) process.chdir(chdir);
     try {
-      await run(["git", "ls-remote", `${base}canary.git`, "HEAD"], { cwd: tmpdir(), timeoutMs: 60_000 });
+      await run(["git", "ls-remote", `${base}canary.git`, "HEAD"], { cwd: canaryCwd, timeoutMs: 60_000 });
       const canary = requests.splice(0).map((r) => r.headers);
-      await expect(remoteHeads([EXO], base)).rejects.toThrow(/gave no sha/);
-      await expect(cloneCorpus(join(tmp("p7"), "reqs"), [EXO], base)).rejects.toThrow(/git clone/);
+      if (viaEntry) {
+        // A real process: the environment it starts with is the one git and
+        // os.tmpdir() see (under jest, process.env is a copy C-level getenv misses).
+        const childEnv = { ...process.env, REQ_AUDIT_REQS_REMOTE_BASE: base };
+        const polled = await run([TSX, ENTRY, "poll", "--force"], { env: childEnv, timeoutMs: 120_000 });
+        expect(polled.code).toBe(2);
+        const cloned = await run([TSX, ENTRY, "clone", "--to", join(tmp("p7"), "reqs")], { env: childEnv, timeoutMs: 120_000 });
+        expect(cloned.code).toBe(2);
+      } else {
+        await expect(remoteHeads([EXO], base)).rejects.toThrow(/gave no sha/);
+        await expect(cloneCorpus(join(tmp("p7"), "reqs"), [EXO], base)).rejects.toThrow(/git clone/);
+      }
       return { canary, ours: requests };
     } finally {
+      process.chdir(home);
       await new Promise<void>((done) => stand.close(() => done()));
     }
   }
 
-  it("P7 @req:19b8d64c-74f1-4004-8591-e019138d4da7 ls-remote and clone send no extra header the git configuration persists (actions/checkout's AUTHORIZATION)", async () => {
-    const { canary, ours } = await gitThroughStand("http.extraHeader", "X-Probe: persisted-token");
-    expect(canary.some((h) => h["x-probe"] === "persisted-token")).toBe(true);
-    expect(ours.map((r) => r.url.split("?")[0])).toEqual([`/${EXO}.git/info/refs`, `/${EXO}.git/info/refs`]);
-    for (const r of ours) expect(r.headers["x-probe"]).toBeUndefined();
+  /** A repository whose LOCAL config carries a URL-keyed extra header — the form actions/checkout persists. */
+  function repoWithHeader(base: string, short = false): string {
+    // short: a TMPDIR under it must leave room for tsx's IPC socket path (macOS
+    // caps a socket path at 104 bytes; /var/folders/… alone eats half of it).
+    const dir = short ? mkdtempSync("/tmp/p7f-") : tmp("p7-repo");
+    if (short) roots.push(dir);
+    execFileSync("git", ["init", "-q", dir]);
+    execFileSync("git", ["-C", dir, "config", `http.${base}.extraheader`, "X-Probe: persisted-token"]);
+    return dir;
+  }
+
+  function expectNoProbe(result: { canary: Record<string, unknown>[]; ours: { url: string; headers: Record<string, unknown> }[] }): void {
+    expect(result.canary.some((h) => h["x-probe"] === "persisted-token")).toBe(true);
+    expect(result.ours.map((r) => r.url.split("?")[0])).toEqual([`/${EXO}.git/info/refs`, `/${EXO}.git/info/refs`]);
+    for (const r of result.ours) expect(r.headers["x-probe"]).toBeUndefined();
+  }
+
+  it("P7 @req:19b8d64c-74f1-4004-8591-e019138d4da7 ls-remote and clone send no extra header from the environment config scope (GIT_CONFIG_COUNT/KEY/VALUE)", async () => {
+    expectNoProbe(
+      await gitThroughStand(() => ({
+        env: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: "X-Probe: persisted-token" },
+      })),
+    );
   });
 
   it("P7b @req:19b8d64c-74f1-4004-8591-e019138d4da7 ls-remote and clone ask no credential helper — a 401 stays a failure", async () => {
-    const { canary, ours } = await gitThroughStand("credential.helper", "!f() { echo username=probe; echo password=helper-secret; }; f");
+    const { canary, ours } = await gitThroughStand(() => ({
+      env: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "credential.helper", GIT_CONFIG_VALUE_0: "!f() { echo username=probe; echo password=helper-secret; }; f" },
+    }));
     expect(canary.some((h) => typeof h.authorization === "string")).toBe(true);
     expect(ours.map((r) => r.url.split("?")[0])).toEqual([`/${EXO}.git/info/refs`, `/${EXO}.git/info/refs`]);
     for (const r of ours) expect(r.headers.authorization).toBeUndefined();
+  });
+
+  it("P7c @req:19b8d64c-74f1-4004-8591-e019138d4da7 run from inside a checkout whose local config carries a URL-keyed extra header, ls-remote and clone do not send it", async () => {
+    expectNoProbe(await gitThroughStand((base) => ({ chdir: repoWithHeader(base) })));
+  });
+
+  it("P7d @req:19b8d64c-74f1-4004-8591-e019138d4da7 a URL-keyed extra header in the global config (~/.gitconfig) is not sent", async () => {
+    expectNoProbe(
+      await gitThroughStand((base) => {
+        const home = tmp("p7-home");
+        execFileSync("git", ["config", "-f", join(home, ".gitconfig"), `http.${base}.extraheader`, "X-Probe: persisted-token"]);
+        return { env: { HOME: home } };
+      }),
+    );
+  });
+
+  it("P7e @req:19b8d64c-74f1-4004-8591-e019138d4da7 a GIT_DIR naming a repository with a URL-keyed extra header does not lend it its config", async () => {
+    expectNoProbe(await gitThroughStand((base) => ({ env: { GIT_DIR: join(repoWithHeader(base), ".git") } })));
+  });
+
+  it("P7f @req:19b8d64c-74f1-4004-8591-e019138d4da7 a temp directory that lives inside a repository with a URL-keyed extra header does not lend it its config", async () => {
+    expectNoProbe(
+      await gitThroughStand((base) => {
+        const repo = repoWithHeader(base, true);
+        const inside = join(repo, "tmp");
+        mkdirSync(inside);
+        return { env: { TMPDIR: inside }, canaryCwd: inside, viaEntry: true };
+      }),
+    );
   });
 
   it("P6 @req:19b8d64c-74f1-4004-8591-e019138d4da7 the poll's clones are anonymous: no credential prompt, a private or missing repository fails loudly", async () => {

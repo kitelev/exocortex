@@ -222,20 +222,6 @@
     "P1b"
    ]
   },
-  "M29_persisted_header_sent": {
-   "from": "  return [[\"git\", \"-c\", \"http.extraHeader=\", \"-c\", \"credential.helper=\", ...args], { cwd: tmpdir(), env: gitEnv() }];",
-   "to": "  return [[\"git\", \"-c\", \"credential.helper=\", ...args], { cwd: tmpdir(), env: gitEnv() }];",
-   "expect": [
-    "P7"
-   ]
-  },
-  "M30_credential_helper_used": {
-   "from": "  return [[\"git\", \"-c\", \"http.extraHeader=\", \"-c\", \"credential.helper=\", ...args], { cwd: tmpdir(), env: gitEnv() }];",
-   "to": "  return [[\"git\", \"-c\", \"http.extraHeader=\", ...args], { cwd: tmpdir(), env: gitEnv() }];",
-   "expect": [
-    "P7b"
-   ]
-  },
   "M31_fork_main_counts": {
    "from": "      a.workflow_run.head_repository_id === a.workflow_run.repository_id,",
    "to": "      true,",
@@ -285,6 +271,38 @@
    "expect": [
     "A9g"
    ]
+  },
+  "Y1_git_runs_in_the_callers_cwd": {
+   "from": "  return [[\"git\", ...args], { cwd: gitHome.dir, env }];",
+   "to": "  return [[\"git\", ...args], { cwd: process.cwd(), env }];",
+   "expect": [
+    "P7c"
+   ]
+  },
+  "Y2_caller_git_env_kept": {
+   "from": "  for (const [key, value] of Object.entries(process.env)) if (!key.startsWith(\"GIT_\")) env[key] = value;",
+   "to": "  for (const [key, value] of Object.entries(process.env)) env[key] = value;",
+   "expect": [
+    "P7",
+    "P7b",
+    "P7e"
+   ],
+   "_note": "The one strip drops three channels of the caller's GIT_* — GIT_CONFIG_COUNT/KEY/VALUE (P7, P7b) and GIT_DIR (P7e)."
+  },
+  "Y3_global_config_read": {
+   "from": "    GIT_CONFIG_GLOBAL: \"/dev/null\",",
+   "to": "    GIT_TRACE_SETUP: \"0\",",
+   "expect": [
+    "P7d"
+   ]
+  },
+  "Y4_enclosing_repo_discovered": {
+   "from": "    GIT_CEILING_DIRECTORIES: dirname(gitHome.dir),",
+   "to": "    GIT_TRACE_SETUP: \"0\",",
+   "expect": [
+    "P7f"
+   ],
+   "_note": "P7f drives the shipped entry as a real process: under jest process.env is a copy, and os.tmpdir() reads the C-level environment, so an in-process TMPDIR never reaches it."
   }
  }
 }

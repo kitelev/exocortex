@@ -27,7 +27,7 @@
  * repositories anonymously over https, so a private repository cannot be read.
  */
 import { spawn } from "child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 import { auditTraceability, DECLARED_REQS_ASSETSPACES, loadCorpus } from "./audit.js";
@@ -194,14 +194,37 @@ function gitEnv(): NodeJS.ProcessEnv {
 }
 
 /**
- * A git command that talks to a remote ANONYMOUSLY, whatever the configuration
- * around it: an empty `http.extraHeader` resets every extra header inherited
- * from any config scope (actions/checkout persists `AUTHORIZATION: basic …`
- * there), an empty `credential.helper` resets every helper, the prompt is off,
- * and the command runs outside any repository (no local config is read).
+ * A git command that talks to a remote ANONYMOUSLY. Git adds credentials from
+ * any configuration it reads — an extra header (actions/checkout persists
+ * `http.https://github.com/.extraheader` = `AUTHORIZATION: basic …` in the
+ * checkout's LOCAL config, keyed by URL), a credential helper, a URL-keyed
+ * setting in the GLOBAL config — and a `-c` reset does not reach a URL-keyed
+ * key. So the command reads no configuration at all:
+ *  - every `GIT_*` variable of the caller is dropped: no `GIT_CONFIG_COUNT` /
+ *    `GIT_CONFIG_KEY_*` / `GIT_CONFIG_PARAMETERS`, no `GIT_DIR` naming a repo;
+ *  - the global config is `/dev/null` (both `~/.gitconfig` and the XDG file);
+ *  - the system config is off (defensive: no axis may write `/etc/gitconfig`);
+ *  - it runs in a fresh empty directory with `GIT_CEILING_DIRECTORIES` at its
+ *    parent, so no enclosing repository is discovered — not the cwd of the
+ *    caller, not a repository the temp directory happens to live in;
+ *  - the credential prompt is off.
  */
+let gitHome: { base: string; dir: string } | null = null;
+
 function anonymousGit(args: string[]): [string[], { cwd: string; env: NodeJS.ProcessEnv }] {
-  return [["git", "-c", "http.extraHeader=", "-c", "credential.helper=", ...args], { cwd: tmpdir(), env: gitEnv() }];
+  const base = tmpdir();
+  if (gitHome === null || gitHome.base !== base || !existsSync(gitHome.dir)) {
+    gitHome = { base, dir: mkdtempSync(join(base, "openspec-git-")) };
+  }
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) if (!key.startsWith("GIT_")) env[key] = value;
+  Object.assign(env, {
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CEILING_DIRECTORIES: dirname(gitHome.dir),
+  });
+  return [["git", ...args], { cwd: gitHome.dir, env }];
 }
 
 /** An empty list of reqs repositories is a broken input, never the state «openspec». */
