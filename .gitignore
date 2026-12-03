@@ -6,6 +6,10 @@ styles.css
 
 # Development dependencies
 node_modules/
+# …and a node_modules that is a SYMLINK (a worktree sharing another checkout's
+# install): `node_modules/` matches a directory only, a symlink is a file.
+/node_modules
+packages/*/node_modules
 
 # Testing artifacts
 coverage/
