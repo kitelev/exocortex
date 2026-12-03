@@ -135,9 +135,10 @@ function mdLinkHitsAsset(raw: string, fromRel: string, noExt: string): boolean {
   }
   const hash = t.indexOf("#");
   if (hash >= 0) t = t.slice(0, hash);
-  // ⛤ Defensive: a URL never equals a vault path after the joins below, so
-  // the scheme test changes no verdict on today's inputs; it keeps a future
-  // path rule from matching `scheme:name.md` (mutant declared with expect []).
+  // A link with a URL scheme (`https:`, `obsidian:`, `q1:plan.md`) is an
+  // external link for Obsidian, not a vault path: without this test the
+  // bare-file-name rule below would match `[x](q1:plan.md)` to a file named
+  // `q1:plan.md` (axis D35).
   if (t.length === 0 || /^[a-z][a-z0-9+.-]*:/i.test(t)) return false;
   t = t.replace(/\.md$/i, "").toLowerCase();
   if (t.startsWith("/")) return t.slice(1) === noExt;
@@ -159,8 +160,9 @@ function linkHitsAsset(target: string, names: Set<string>, noExt: string): boole
  * directories such as `.trash/` are not part of it) that refers to the asset,
  * the asset's own file excluded. A file is listed once, under the first kind
  * found: the full uid anywhere in its text (a wikilink by uid, a bare uid in a
- * property value, a prose mention) or a wikilink by path, file name, label or
- * alias.
+ * property value, a prose mention), a wikilink by path, file name, label or
+ * alias, or a markdown link to the file (relative, vault-absolute or by bare
+ * file name).
  *
  * ⛔ Only THIS vault is searched — the founder's decision of 2026-12-03 (RFC
  * 118592f5): references from other vaults of the machine and from other
@@ -303,6 +305,14 @@ export function moveToTrash(
       ops.unlink(source);
     } catch (unlinkErr) {
       const code = (unlinkErr as NodeJS.ErrnoException).code ?? "error";
+      if (code === "ENOENT") {
+        // The source vanished between claiming the trash name and removing it
+        // (another process deleted it): the trash entry is now the only copy,
+        // so it is kept and named — rolling it back would destroy the content.
+        throw new Error(
+          `${vaultRelative} disappeared while it was being deleted (ENOENT); its copy is kept in ${destRel}.`,
+        );
+      }
       let rolledBack = true;
       try {
         ops.unlink(dest);
@@ -348,7 +358,7 @@ export function moveToTrash(
 export function deleteAssetCommand(): Command {
   return new Command("delete-asset")
     .description(
-      "Move an existing asset into the vault's trash (<vault>/.trash/<path>) when no file of THIS vault refers to it (its uid, or a wikilink by path, file name, label or alias). Refuses (exit 5, nothing moved) when it is referenced, when it is an ontology definition (label prefix__Name) or when its repo is pull-only. Requires --yes (or --dry-run to only check). The deletion reaches the remote with the next `exosync push` or `exosync sync` (exosync-parity lists it as deferred-local-delete until then) and other devices drop the file on their next pull. No button in the plugin — CLI only. Requirement 8fe9d75d.",
+      "Move an existing asset into the vault's trash (<vault>/.trash/<path>) when no file of THIS vault refers to it (its uid, a wikilink by path, file name, label or alias, or a markdown link to the file). Refuses (exit 5, nothing moved) when it is referenced, when it is an ontology definition (label prefix__Name) or when its repo is pull-only. Requires --yes (or --dry-run to only check). The deletion reaches the remote with the next `exosync push` or `exosync sync` (exosync-parity lists it as deferred-local-delete until then) and other devices drop the file on their next pull. No button in the plugin — CLI only. Requirement 8fe9d75d.",
     )
     .argument("<path>", "Vault-relative path to the asset to delete")
     .option("--vault <path>", "Path to Obsidian vault", process.cwd())
@@ -446,7 +456,7 @@ export function deleteAssetCommand(): Command {
         if (refs.length > 0) {
           const shown = refs
             .slice(0, REFUSAL_LIST_LIMIT)
-            .map((r) => `  - ${r.path} (${r.kind === "uid" ? "uid" : "wikilink by name"})`)
+            .map((r) => `  - ${r.path} (${r.kind === "uid" ? "uid" : "link by name"})`)
             .join("\n");
           const more =
             refs.length > REFUSAL_LIST_LIMIT

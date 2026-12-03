@@ -40,15 +40,31 @@
         "D3",
         "D4",
         "D5",
-        "D8"
+        "D8",
+        "D30",
+        "D31",
+        "D32",
+        "D33",
+        "D34"
       ],
-      "_note": "Every reference axis plus the dry-run-with-refs half of D8."
+      "_note": "Every reference axis plus the dry-run-with-refs half of D8. D30–D34 (measured, round 2): each expects a refusal, and with the refusal removed the asset is moved."
     },
     "M4_self_not_excluded": {
       "from": "    if (rel === self) continue;\n",
       "to": "",
-      "expect": ["D1", "D2", "D6", "D8", "D9", "D11", "D13", "D15", "D25"],
-      "_note": "The fixture asset links to itself, so every deletion is refused once its own file counts. D2 reddens too (measured, not predicted): the self-reference becomes the 8th referencing file, and D2 asserts the exact count '7 file(s)'. D25 (measured): the daily note's own frontmatter carries its uid."
+      "expect": [
+        "D1",
+        "D2",
+        "D6",
+        "D8",
+        "D9",
+        "D11",
+        "D13",
+        "D15",
+        "D25",
+        "D35"
+      ],
+      "_note": "The fixture asset links to itself, so every deletion is refused once its own file counts. D2 reddens too (measured, not predicted): the self-reference becomes the 8th referencing file, and D2 asserts the exact count '7 file(s)'. D25 (measured): the daily note's own frontmatter carries its uid. D35 (measured, round 2): the asset's own file carries its uid, so it counts as its own reference and the deletion D35 expects is refused."
     },
     "M5_confirmation_removed": {
       "from": "        if (!options.yes && !options.dryRun) {",
@@ -125,8 +141,8 @@
     "M17_markdown_links_ignored": {
       "from": "    if (!hit && text.includes(\"](\")) {",
       "to": "    if (false && !hit && text.includes(\"](\")) {",
-      "expect": ["D24"],
-      "_note": "Markdown links are not scanned."
+      "expect": ["D24", "D30", "D31", "D32", "D33", "D34"],
+      "_note": "Markdown links are not scanned. D30–D34 (measured, round 2): every markdown-link form depends on the markdown scan; each form also has its own single-axis mutant (M23–M27)."
     },
     "M18_escaped_pipe_kept": {
       "from": "  let t = body.split(\"|\")[0].replace(/\\\\$/, \"\");",
@@ -149,9 +165,44 @@
     "M21_url_scheme_guard_removed": {
       "from": "  if (t.length === 0 || /^[a-z][a-z0-9+.-]*:/i.test(t)) return false;",
       "to": "  if (t.length === 0) return false;",
-      "expect": [],
-      "_note": "Declared zero: a URL never equals a vault path after the joins, so no input today distinguishes the guard (D25 stays green either way). Kept as a defensive guard, see the comment at the line.",
-      "_canary": "M17_markdown_links_ignored"
+      "expect": ["D35"],
+      "_note": "Without the scheme test `[x](q1:plan.md)` matches the file `q1:plan.md` by the bare-file-name rule; Obsidian treats it as an external link. (Round 2 review: the earlier 'declared zero' note was wrong — this input distinguishes the guard.)"
+    },
+    "M22_enoent_rolls_back": {
+      "from": "      if (code === \"ENOENT\") {",
+      "to": "      if (false && code === \"ENOENT\") {",
+      "expect": ["D29"],
+      "_note": "ENOENT treated like any other failure: the only remaining copy in the trash is removed."
+    },
+    "M23_angle_brackets_ignored": {
+      "from": "        if (mdLinkHitsAsset(m[1] ?? m[2], rel, noExt)) {",
+      "to": "        if (mdLinkHitsAsset(m[2] ?? \"\", rel, noExt)) {",
+      "expect": ["D30"],
+      "_note": "The <…> form is matched by the regex but its target is dropped."
+    },
+    "M24_no_uri_decoding": {
+      "from": "    t = decodeURI(t);",
+      "to": "    t = raw;",
+      "expect": ["D31"],
+      "_note": "%20 is compared as written."
+    },
+    "M25_vault_absolute_dropped": {
+      "from": "  if (t.startsWith(\"/\")) return t.slice(1) === noExt;\n",
+      "to": "",
+      "expect": ["D32"],
+      "_note": "A /-rooted link falls through to the relative join and never matches."
+    },
+    "M26_bare_name_dropped": {
+      "from": "  return !t.includes(\"/\") && posix.basename(noExt) === t;",
+      "to": "  return false;",
+      "expect": ["D33"],
+      "_note": "Only links that resolve relative to the referring file count."
+    },
+    "M27_anchor_kept": {
+      "from": "  }\n  const hash = t.indexOf(\"#\");\n  if (hash >= 0) t = t.slice(0, hash);",
+      "to": "  }\n  const hash = t.indexOf(\"#\");\n  if (hash < -1) t = t.slice(0, hash);",
+      "expect": ["D34"],
+      "_note": "The #heading stays in the target, so the .md suffix is not stripped."
     }
   }
 }

@@ -15,7 +15,7 @@
  *   D2  wikilink by uid (with and without alias) → exit 5, file untouched,
  *       message names the count and the referencing files (up to five + "more")
  *   D3  bare uid in a property value → refused
- *   D4  wikilink by LABEL → refused (kind "wikilink by name")
+ *   D4  wikilink by LABEL → refused (kind "link by name")
  *   D5  wikilink by ALIAS → refused
  *   D6  self-reference and a referencing file inside .trash/ do not count
  *   D7  without --yes and --dry-run → exit 2, nothing moved
@@ -34,6 +34,10 @@
  *       count), table-escaped pipe
  *   D27 cross-filesystem copy fallback never overwrites the trash
  *   D28 failed removal of the source rolls the trash entry back
+ *   D29 the source vanishing mid-delete (ENOENT) keeps the trash copy
+ *   D30–D34 markdown-link forms: <angle brackets>, URL-encoded, vault-absolute,
+ *       bare file name from another folder, #heading
+ *   D35 a link with a URL scheme is external even when a file has that name
  */
 import { jest, describe, it, expect, beforeEach, afterEach } from "@jest/globals";
 import * as fs from "fs";
@@ -158,12 +162,12 @@ describe("req 8fe9d75d: `cli delete-asset` moves an unreferenced asset to the va
     expect(errLines.join("\n")).toContain(`${DIR}/${REF_UID}.md (uid)`);
   });
 
-  it("D4 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 wikilink by label → refused as a wikilink by name", async () => {
+  it("D4 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 wikilink by label → refused as a link by name", async () => {
     write(`${DIR}/${REF_UID}.md`, asset(REF_UID, "", `see [[${LABEL.toUpperCase()}#раздел]]\n`));
     await run(TARGET);
     expect(exitCodes).toEqual([5]);
     expectUntouched();
-    expect(errLines.join("\n")).toContain(`${DIR}/${REF_UID}.md (wikilink by name)`);
+    expect(errLines.join("\n")).toContain(`${DIR}/${REF_UID}.md (link by name)`);
   });
 
   it("D5 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 wikilink by alias → refused", async () => {
@@ -376,6 +380,63 @@ describe("req 8fe9d75d: `cli delete-asset` moves an unreferenced asset to the va
     ).toThrow(/Could not remove .* \(EACCES\); the copy placed in .* was removed again\. Nothing was deleted\./);
     expect(fs.readFileSync(source, "utf-8")).toBe(TARGET_BODY);
     expect(fs.existsSync(trashOf(TARGET))).toBe(false);
+  });
+
+  const SPACED = `${DIR}/my note.md`;
+  const SPACED_TEXT = `---\nexo__Asset_uid: a1b2c3d4-0000-4000-8000-00000000d030\nexo__Asset_label: "Spaced"\n---\n`;
+  async function spacedRefusedBy(body: string): Promise<void> {
+    write(SPACED, SPACED_TEXT);
+    write(`${DIR}/${REFERRER}.md`, asset(REFERRER, "", body));
+    await run(SPACED);
+    expect(exitCodes).toEqual([5]);
+    expect(fs.readFileSync(path.join(vault, SPACED), "utf-8")).toBe(SPACED_TEXT);
+  }
+
+  it("D29 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 the source vanishing mid-delete (ENOENT) keeps the trash copy and says so", () => {
+    const source = path.join(vault, TARGET);
+    expect(() =>
+      moveToTrash(vault, TARGET, source, new Date(), {
+        ...REAL_FS_OPS,
+        unlink: (p) => {
+          fs.unlinkSync(p);
+          if (p === source) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+        },
+      }),
+    ).toThrow(/disappeared while it was being deleted \(ENOENT\); its copy is kept in \.trash\//);
+    expect(fs.existsSync(source)).toBe(false);
+    expect(fs.readFileSync(trashOf(TARGET), "utf-8")).toBe(TARGET_BODY);
+  });
+
+  it("D30 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 markdown link in angle brackets → refused", async () => {
+    await spacedRefusedBy("see [x](<my note.md>)\n");
+  });
+
+  it("D31 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 URL-encoded markdown link → refused", async () => {
+    await spacedRefusedBy("see [x](my%20note.md)\n");
+  });
+
+  it("D32 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 vault-absolute markdown link → refused", async () => {
+    await dailyRefusedBy(`see [x](/${DAILY})\n`);
+    expectDailyRefused();
+  });
+
+  it("D33 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 markdown link by the bare file name from another folder → refused", async () => {
+    await dailyRefusedBy("see [x](2026-12-03.md)\n");
+    expectDailyRefused();
+  });
+
+  it("D34 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 markdown link with a #heading → refused", async () => {
+    await dailyRefusedBy("see [x](../daily/2026-12-03.md#Утро)\n");
+    expectDailyRefused();
+  });
+
+  it("D35 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 a link with a URL scheme is external even when a file has that name", async () => {
+    const target = `${DIR}/q1:plan.md`;
+    write(target, `---\nexo__Asset_uid: a1b2c3d4-0000-4000-8000-00000000d035\nexo__Asset_label: "Plan"\n---\n`);
+    write(`${DIR}/${REFERRER}.md`, asset(REFERRER, "", "see [x](q1:plan.md)\n"));
+    await run(target);
+    expect(exitCodes).toEqual([]);
+    expect(fs.existsSync(trashOf(target))).toBe(true);
   });
 
   it("D14 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 WIRING — delete-asset is registered in the CLI program", () => {
