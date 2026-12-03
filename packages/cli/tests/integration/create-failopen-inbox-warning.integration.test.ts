@@ -190,7 +190,9 @@ describe("Ticket 3f8b640f: `cli create` fail-open into `01 Inbox/` is audible", 
       "[[!kitelev]]",
     );
 
-    const { result, stderr } = await runCreate(CLASS_UID, []);
+    // req f719510f: this case is now refused unless the caller consents;
+    // the warning contract of ec3e7b15 holds on the consented path.
+    const { result, stderr } = await runCreate(CLASS_UID, ["--allow-inbox"]);
 
     // Placement is UNCHANGED — the fix makes the fail-open audible, not silent-moved.
     expect(result.path).toBe(`${INBOX}/${result.uuid}.md`);
@@ -308,6 +310,7 @@ describe("Ticket 3f8b640f: `cli create` fail-open into `01 Inbox/` is audible", 
     const { result, stderr } = await runCreate(CLASS_UID, [
       "--property",
       "exo__Asset_isDefinedBy=[[!someoneelse]]",
+      "--allow-inbox",
     ]);
 
     expect(result.path).toBe(`${INBOX}/${result.uuid}.md`);
