@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for scripts/check-bundled-audit.mjs (RFC f4218cfc stage 2, req 4eaceacd-c639-47d5-b11d-d90dfb5e43a7): a high/critical advisory on a bundled lockfile node of the ROOT lock must fail the release gate; every 'could not judge' path must be rc 2/3, never clean. Axes B1-B10 in cli-bundled-audit.test.ts, driven against a throw-away tree and a local advisory stub (npm_config_registry). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "_doc": "Revert-verify for scripts/check-bundled-audit.mjs (RFC f4218cfc stage 2, req 4eaceacd-c639-47d5-b11d-d90dfb5e43a7): a high/critical advisory on a bundled lockfile node of the ROOT lock must fail the release gate; every 'could not judge' path must be rc 2/3, never clean. Axes B1-B11 in cli-bundled-audit.test.ts, driven against a throw-away tree and a local advisory stub (npm_config_registry). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/scripts/check-bundled-audit.mjs",
   "symlink_node_modules": [
@@ -42,7 +42,7 @@
       "_why": "An empty bundled list makes every advisory 'not bundled' — a broken input must not read as clean.",
       "from": "if (byLockPath.size === 0) {",
       "to": "if (false) {",
-      "expect": ["B7"]
+      "expect": ["B11"]
     },
     "A6_unreadable_list_passes": {
       "_why": "Same, for a list that cannot be read at all.",

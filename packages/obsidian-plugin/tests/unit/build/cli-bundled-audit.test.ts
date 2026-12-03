@@ -212,18 +212,22 @@ describe("check-bundled-audit.mjs — bundled CLI packages stay under the releas
     rmSync(t.dir, { recursive: true, force: true });
   });
 
-  it("B7 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a missing or empty bundled list is NOT JUDGED (rc=3), not 'nothing bundled'", async () => {
+  it("B7 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a missing bundled list is NOT JUDGED (rc=3), not 'nothing bundled'", async () => {
     advisories = { ora: { severity: "high", range: "*" } };
-    const missing = makeTree("9.3.0", null);
-    const m = await audit(missing);
-    expect(m.out).toContain("cannot read the bundled list");
-    expect(m.rc).toBe(3);
-    rmSync(missing.dir, { recursive: true, force: true });
-    const empty = makeTree("9.3.0", { packages: [] });
-    const e = await audit(empty);
-    expect(e.out).toContain("lists no bundled package");
-    expect(e.rc).toBe(3);
-    rmSync(empty.dir, { recursive: true, force: true });
+    const t = makeTree("9.3.0", null);
+    const { rc, out } = await audit(t);
+    expect(out).toContain("cannot read the bundled list");
+    expect(rc).toBe(3);
+    rmSync(t.dir, { recursive: true, force: true });
+  });
+
+  it("B11 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 an empty bundled list is NOT JUDGED (rc=3) — every advisory would read as 'not bundled'", async () => {
+    advisories = { ora: { severity: "high", range: "*" } };
+    const t = makeTree("9.3.0", { packages: [] });
+    const { rc, out } = await audit(t);
+    expect(out).toContain("lists no bundled package");
+    expect(rc).toBe(3);
+    rmSync(t.dir, { recursive: true, force: true });
   });
 
   it("B10 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a root without a lockfile is NOT JUDGED (rc=3) — npm's error report is not read as an empty one", async () => {

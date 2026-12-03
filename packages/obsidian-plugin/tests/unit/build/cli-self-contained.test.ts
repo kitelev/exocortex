@@ -220,8 +220,7 @@ describe("cli-bundled-packages.mjs — the bundled list is derived from the esbu
   const cliDir = "/repo/packages/cli";
   const manifests = `(d) => ({ name: d.split("/node_modules/").pop().replace(/^node_modules\\//, "").replace(/^packages\\//, "@ws/"), version: "1.0.0", engines: { node: ">=18" } })`;
 
-  it("D1 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 only inputs that contribute bytes are bundled; the CLI's own sources are excluded; nested, scoped and workspace paths map to lockfile paths", () => {
-    const r = lib(`m.deriveBundledPackages({ outputs: { "dist/index.js": { inputs: {
+  const METAFILE = `{ outputs: { "dist/index.js": { inputs: {
       "src/index.ts": { bytesInOutput: 900 },
       "../../node_modules/ora/index.js": { bytesInOutput: 10 },
       "../../node_modules/ora/node_modules/chalk/source/index.js": { bytesInOutput: 5 },
@@ -229,23 +228,42 @@ describe("cli-bundled-packages.mjs — the bundled list is derived from the esbu
       "../../node_modules/@scope/pkg/lib/a.js": { bytesInOutput: 3 },
       "../core/dist/index.js": { bytesInOutput: 2 },
       "../../node_modules/tree-shaken/index.js": { bytesInOutput: 0 }
-    } } } }, { workingDir: ${JSON.stringify(cliDir)}, repoRoot: ${JSON.stringify(repo)}, selfPath: "packages/cli", readManifest: ${manifests} }).map((p) => p.lockPath + (p.workspace ? " ws" : ""))`) as { ok: string[] };
-    expect(r.ok).toEqual([
-      "node_modules/@scope/pkg",
-      "node_modules/ora",
-      "node_modules/ora/node_modules/chalk",
-      "packages/cli/node_modules/glob",
-      "packages/core ws",
-    ]);
+    } } } }`;
+  const derived = (): string[] =>
+    (lib(`m.deriveBundledPackages(${METAFILE}, { workingDir: ${JSON.stringify(cliDir)}, repoRoot: ${JSON.stringify(repo)}, selfPath: "packages/cli", readManifest: ${manifests} }).map((p) => p.lockPath + (p.workspace ? " ws" : ""))`) as { ok: string[] }).ok;
+
+  it("D1 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a package esbuild loaded but tree-shook to zero bytes is not listed as bundled", () => {
+    const list = derived();
+    expect(list).toContain("node_modules/ora");
+    expect(list).not.toContain("node_modules/tree-shaken");
   });
 
-  it("D2 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a metafile without outputs or without inputs throws instead of yielding an empty list", () => {
+  it("D4 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 the CLI's own sources are not listed as a bundled package", () => {
+    expect(derived().filter((p) => p.startsWith("packages/cli"))).toEqual(["packages/cli/node_modules/glob"]);
+  });
+
+  it("D5 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a scoped package maps to node_modules/@scope/name", () => {
+    expect(derived()).toContain("node_modules/@scope/pkg");
+  });
+
+  it("D6 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a nested copy is its own lockfile node — the innermost node_modules names it", () => {
+    expect(derived()).toContain("node_modules/ora/node_modules/chalk");
+  });
+
+  it("D8 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a workspace member is listed by its package directory and flagged as workspace", () => {
+    expect(derived()).toContain("packages/core ws");
+  });
+
+  it("D2 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a metafile without outputs throws instead of yielding an empty list", () => {
     const noOutputs = lib(`m.deriveBundledPackages({ outputs: {} }, { workingDir: "/r/p", repoRoot: "/r", selfPath: "p" })`) as { threw?: string };
     expect(noOutputs.threw).toContain("no outputs");
-    const noInputs = lib(`m.deriveBundledPackages({ outputs: { "dist/index.js": { inputs: {} } } }, { workingDir: "/r/p", repoRoot: "/r", selfPath: "p" })`) as { threw?: string };
-    expect(noInputs.threw).toContain("lists no inputs");
     const missing = lib(`m.deriveBundledPackages(undefined, { workingDir: "/r/p", repoRoot: "/r", selfPath: "p" })`) as { threw?: string };
     expect(missing.threw).toContain("no outputs");
+  });
+
+  it("D7 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 an output listing no inputs throws instead of yielding an empty list", () => {
+    const noInputs = lib(`m.deriveBundledPackages({ outputs: { "dist/index.js": { inputs: {} } } }, { workingDir: "/r/p", repoRoot: "/r", selfPath: "p" })`) as { threw?: string };
+    expect(noInputs.threw).toContain("lists no inputs");
   });
 
   it("D3 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 engines floors are compared by the lowest admitted version, a disjunction by its smallest branch", () => {
