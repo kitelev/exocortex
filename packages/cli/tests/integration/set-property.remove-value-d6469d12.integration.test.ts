@@ -538,6 +538,50 @@ describe(`req d6469d12: set-property --remove-value removes one value from a lis
     expect(out.content).toContain('aliases:\n  - "Beta"\nexo__Asset_updatedAt');
   });
 
+  it(`V31 a second block list after the target list keeps the comment of the target list (the walk stops at the next key) ${REQ}`, async () => {
+    const before = seed([
+      "aliases:",
+      "  # c",
+      '  - "Alpha"',
+      '  - "Beta"',
+      "exo__Asset_relates:",
+      `  - "[[${L1}]]"`,
+    ]).toString("utf-8");
+    const out = await run(removeArgs("exo__Asset_aliases", "Alpha"));
+    expectNaturalExit(out.exit);
+    expect(out.content).toBe(stamped(before.replace('  - "Alpha"\n', "")));
+  });
+
+  it(`V32 a column-0 list whose items run over several lines is refused, not rewritten into unparseable YAML ${REQ}`, async () => {
+    const before = seed([
+      "exo__Asset_note:",
+      "- a",
+      "",
+      "- |-",
+      "  body line",
+      "- c",
+    ]);
+    const out = await run(removeArgs("exo__Asset_note", "a"));
+    expectRefusedUntouched(out, before);
+    expect(out.message).toContain("--input");
+  });
+
+  it(`V33 removing a YAML anchor that an alias still uses is refused (no dangling alias) ${REQ}`, async () => {
+    const before = seed(["exo__Asset_note:", "  - &x foo", "  - *x"]);
+    const out = await run(removeArgs("exo__Asset_note", "&x foo"));
+    expectRefusedUntouched(out, before);
+  });
+
+  it(`V34 "removeValue" in --input is refused with the flag named — it is not silently ignored ${REQ}`, async () => {
+    const before = seed([]);
+    const out = await run([
+      "--input",
+      JSON.stringify({ property: "exo__Asset_relates", value: `[[${L1}]]`, removeValue: true }),
+    ]);
+    expectRefusedUntouched(out, before);
+    expect(out.message).toContain("--remove-value");
+  });
+
   it(`V25 without --remove-value the same call is the plain set-property (control: scalar over a list is refused, not a removal) ${REQ}`, async () => {
     const before = seed(LIST_OF_THREE);
     const out = await run(["--property", "exo__Asset_relates", "--value", `[[${L2}]]`]);

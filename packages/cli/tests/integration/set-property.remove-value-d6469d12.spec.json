@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req d6469d12-35af-4ec7-ac96-a8f9c56614ea (RFC c9ba1882 step 2): set-property --remove-value removes ONE value from a list. The harness drives the REAL setPropertyCommand() with command-line arguments against a temp vault and judges the bytes on disk. M7 and M8 share their red set (V8): both break the same guarantee (comments inside the list survive) through two different lines — M7 drops the checked line edit, M8 its comment ownership; one axis pins the bytes both protect. cli-jest maps @kitelev/exocortex-core onto core/src, so no core rebuild is needed between mutants.",
+  "_doc": "Revert-verify mutants for req d6469d12-35af-4ec7-ac96-a8f9c56614ea (RFC c9ba1882 step 2): set-property --remove-value removes ONE value from a list. The harness drives the REAL setPropertyCommand() with command-line arguments against a temp vault and judges the bytes on disk. M7 and M8 share their red set (V8, V31): both break the same guarantee (comments inside the list survive) through two different lines — M7 drops the checked line edit, M8 its comment ownership; one axis pins the bytes both protect. cli-jest maps @kitelev/exocortex-core onto core/src, so no core rebuild is needed between mutants.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -52,14 +52,14 @@
     "M7_no_surgical_edit": {
       "from": "    removeBlockListItems(original, fm, yamlKey, drop, kept) ??",
       "to": "    (null as string | null) ??",
-      "expect": ["V8"],
-      "_note": "Every removal rewrites the list whole: comment lines inside the list are dropped. Other layouts are re-serialised to the same bytes, so only V8 reddens."
+      "expect": ["V31", "V8"],
+      "_note": "Every removal rewrites the list whole: comment lines inside the list are dropped. Other layouts are re-serialised to the same bytes, so only V8 reddens. V31 too: its target list carries a comment line, and the whole write drops it."
     },
     "M8_comment_owned_by_item": {
       "from": "    if (!blockScalarItem && /^[ \\t]+#/.test(t)) {",
       "to": "    if (!blockScalarItem && /^[ \\t]+#/.test(t) && yamlKey === \"\\u0000\") {",
-      "expect": ["V8"],
-      "_note": "A comment line after an item is taken as part of that item and removed with it. Shares V8 with M7 — distinct lines of V8's expectation, same axis; see _doc."
+      "expect": ["V31", "V8"],
+      "_note": "A comment line after an item is taken as part of that item and removed with it. Shares V8 with M7 — distinct lines of V8's expectation, same axis; see _doc. V31 too: with comments no longer skipped, a comment BEFORE the first item stops the walk (it is neither an item nor a continuation), the item count disagrees, and the whole write drops the comment."
     },
     "M9_blank_not_owned": {
       "from": "      for (const b of pending) owner.set(b, item);",
@@ -142,8 +142,8 @@
     "M22_edit_not_checked": {
       "from": "  if (!same(after[yamlKey], kept)) return null;",
       "to": "  if (!same(after[yamlKey], after[yamlKey])) return null;",
-      "expect": ["V30"],
-      "_note": "The checked edit no longer compares the key: a result the line reader reads as an EMPTY list (comment + blank line before the first item) is written, and the next CLI read of the property sees no values."
+      "expect": ["V30", "V32"],
+      "_note": "The checked edit no longer compares the key: a result the line reader reads as an EMPTY list (comment + blank line before the first item) is written, and the next CLI read of the property sees no values. V32 too: there the line edit leaves `key:` + blank line + items — YAML reads it right (so the YAML read-back alone would let it through at exit 0), but the line reader reads it as an EMPTY list; the check routes it to the whole write, which the YAML read-back then refuses."
     },
     "M23_other_keys_not_checked": {
       "from": "    if (k !== yamlKey && !same(before[k], after[k])) return null;",
@@ -158,6 +158,24 @@
       "expect": [],
       "_note": "Defensive: the walk mirrors parseObject's ownership, so its item count equals the reader's on every layout the YAML cross-check lets through; a miscount would also be caught by the key check (M22). Declared zero with a canary.",
       "_canary": "M22_edit_not_checked"
+    },
+    "M25_walk_not_stopped": {
+      "from": "      continue;\n    }\n    break;\n  }\n  if (item + 1 !== kept.length + drop.size) return null;",
+      "to": "      continue;\n    }\n    continue;\n  }\n  if (item + 1 !== kept.length + drop.size) return null;",
+      "expect": ["V31"],
+      "_note": "The walk does not stop at the next top-level key: the second list's items are counted as the target list's, the checked edit fails and the whole-list write drops the target list's comment (gate-2 review LOW)."
+    },
+    "M26_yaml_readback_removed": {
+      "from": "  if (after && same(after[yamlKey], expected) && othersKept) return;",
+      "to": "  if (after !== undefined) return;",
+      "expect": ["V32", "V33"],
+      "_note": "The YAML read-back of the result is gone: a column-0 list with a multi-line item is rewritten into unparseable YAML (V32) and a removed anchor leaves a dangling alias (V33), both at exit 0 (gate-2 review HIGH + MEDIUM)."
+    },
+    "M27_removevalue_key_ignored": {
+      "from": "    if (\"removeValue\" in obj) {",
+      "to": "    if (\"removeValue\" in obj && property === \"\\u0000\") {",
+      "expect": ["V34"],
+      "_note": "\"removeValue\" in --input is ignored again: the call writes the value it was meant to remove (gate-2 review MEDIUM)."
     }
   }
 }

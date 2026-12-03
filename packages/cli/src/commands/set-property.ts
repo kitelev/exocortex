@@ -403,8 +403,10 @@ const BLOCK_SCALAR_HEADER_RE = /^[|>](?:[1-9][-+]?|[-+][1-9]?)?$/;
  * ⛤ The result is CHECKED, not trusted: the line reader must read exactly
  * `kept` under the key and every other key as before. Any disagreement (or a
  * shape this walk does not handle) returns `null`, and the caller writes the
- * kept items whole through `updateProperty` — exact by construction, it only
- * loses comment lines inside the list.
+ * kept items whole through `updateProperty`, which drops comment lines inside
+ * the list. ⛔ That whole write is NOT exact on every layout (a column-0 list
+ * with multi-line items comes out unparseable) — both paths are read back by
+ * YAML in {@link assertRemovalReadsBack}.
  */
 function removeBlockListItems(
   original: string,
@@ -555,7 +557,63 @@ function contentWithoutValue(
   const content =
     removeBlockListItems(original, fm, yamlKey, drop, kept) ??
     fm.updateProperty(original, yamlKey, kept);
+  assertRemovalReadsBack(property, original, content, yamlKey, drop);
   return { content, removed: drop.size, keyRemoved: false };
+}
+
+/**
+ * The result of `--remove-value` is read back by the REAL YAML parser (the
+ * reader the graph uses) before anything is written (req d6469d12, gate-2
+ * review HIGH): under the key YAML must read exactly the values it read before
+ * minus the removed ones, and every other key as before. Otherwise the command
+ * refuses (exit 1, nothing written).
+ *
+ * ⛤ Why the line-reader check in `removeBlockListItems` is not enough: it
+ * guards only the line edit, and it uses the reader that YAML disagrees with.
+ * The whole-list write (`updateProperty`) re-indents item lines but not their
+ * continuation lines, so a list written with its dash in column 0 and a
+ * multi-line item came out as text YAML no longer parses — at exit 0. A YAML
+ * anchor (`- &x foo` / `- *x`) removed with its value left a dangling alias the
+ * line reader cannot see. Neither layout is on live data (measured 03.12);
+ * the check makes both a refusal instead of a corruption.
+ *
+ * Original frontmatter YAML cannot parse ⇒ no YAML reading to compare with,
+ * and the line reader's result stands (the same fail-open as the cross-check).
+ */
+function assertRemovalReadsBack(
+  property: string,
+  original: string,
+  result: string,
+  yamlKey: string,
+  drop: Set<number>,
+): void {
+  const before = (() => {
+    const block = matchFrontmatterBlock(original);
+    return block ? parseYamlFrontmatterTolerant(block.body) : null;
+  })();
+  if (!before || !Array.isArray(before[yamlKey])) return;
+  const afterBlock = matchFrontmatterBlock(result);
+  const after = afterBlock
+    ? parseYamlFrontmatterTolerant(afterBlock.body)
+    : null;
+  const expected = (before[yamlKey] as unknown[]).filter(
+    (_, i) => !drop.has(i),
+  );
+  const same = (a: unknown, b: unknown): boolean =>
+    JSON.stringify(a) === JSON.stringify(b);
+  const keys = new Set([
+    ...Object.keys(before),
+    ...Object.keys(after ?? {}),
+  ]);
+  const othersKept = [...keys].every(
+    (k) => k === yamlKey || same(before[k], after?.[k]),
+  );
+  if (after && same(after[yamlKey], expected) && othersKept) return;
+  throw new SetPropertyListRefusal(
+    `Refusing to remove the value from "${property}": the list on disk is in a layout this command cannot edit item by item without changing what the rest of it means ` +
+      `(an item in column 0 with continuation lines, a YAML anchor or alias). ` +
+      `Use --input with a JSON array (without --remove-value) to replace the whole list.`,
+  );
 }
 
 interface SetPropertyOptions {
@@ -635,6 +693,14 @@ function resolvePropertyValueAndAppend(options: SetPropertyOptions): {
     }
     if (!("value" in obj)) {
       throw new Error(`--input.value is required`);
+    }
+    // req d6469d12 (gate-2 review MEDIUM): `--remove-value` is a FLAG only. A
+    // `"removeValue"` key would otherwise be ignored like any unknown key and
+    // the call would WRITE the value it was meant to remove.
+    if ("removeValue" in obj) {
+      throw new SetPropertyListRefusal(
+        `--input does not take "removeValue": pass the --remove-value flag (it works with --input too).`,
+      );
     }
     if ("append" in obj && typeof obj.append !== "boolean") {
       throw new SetPropertyListRefusal(
