@@ -373,8 +373,10 @@ export function auditVerdict({
         rc: 0,
         verdict: "WITHHELD-BY-AUDIT",
         message:
-          "every required check is satisfied; the release is withheld by a failing " +
-          `release-only audit step, which is correct. Gate said: ${gateReason}`,
+          "every required check is satisfied; the release is withheld by an audit step that " +
+          `did not succeed. Gate said: ${gateReason}. If the step failed on an advisory, fix it ` +
+          "and the next commit on main releases; if it was the registry, a timeout or a failed " +
+          "setup, re-run the failed job (gh run rerun <run-id> --failed).",
       };
     return {
       rc: 0,

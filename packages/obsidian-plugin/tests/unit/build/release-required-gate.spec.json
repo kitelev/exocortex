@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for the release gate (issue #4488): Auto Release must be gated on the REQUIRED-check SET read from the API at run time, not on the whole CI run's verdict — and a release skipped at a green required set must go RED (the issue's second acceptance item). Axes D1-D45 live in release-required-gate.test.ts (D23-D45 and M11-M27: release-only checks, RFC f4218cfc, @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b); the subject is the gate script itself, driven as a process against a local stand-in API via GITHUB_API_URL. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout. Recorded runs: see the PR body.",
+  "_doc": "Revert-verify for the release gate (issue #4488): Auto Release must be gated on the REQUIRED-check SET read from the API at run time, not on the whole CI run's verdict — and a release skipped at a green required set must go RED (the issue's second acceptance item). Axes D1-D46 live in release-required-gate.test.ts (D23-D45 and M11-M29: release-only checks, RFC f4218cfc, @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b); the subject is the gate script itself, driven as a process against a local stand-in API via GITHUB_API_URL. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout. Recorded runs: see the PR body.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/.github/scripts/release-required-gate.mjs",
   "symlink_node_modules": [
@@ -24,8 +24,8 @@
       "_why": "A GATE has no later poll, so an unknown conclusion must block rather than be read as green (unlike a WATCHER, where 'keep waiting' is harmless). D10 feeds `stale`, a real check-run conclusion outside the PASS set.",
       "from": "  return PASS_CONCLUSIONS.has(conclusion) ? \"pass\" : \"fail\";",
       "to": "  return conclusion === null ? \"pending\" : \"pass\";",
-      "expect": ["D10", "D2"],
-      "_note": "D2 reddens too, and that is the mutation being WIDER than its theme rather than a defect: collapsing every completed conclusion to `pass` also makes a required `failure` satisfied, which is exactly what D2 asserts against. Recorded instead of silently widened."
+      "expect": ["D10", "D2", "D46"],
+      "_note": "D2 reddens too, and that is the mutation being WIDER than its theme rather than a defect: collapsing every completed conclusion to `pass` also makes a required `failure` satisfied, which is exactly what D2 asserts against. Recorded instead of silently widened. D46 (review round 2) reddens too for the same reason: it feeds a required `lint=failure`, which this mutant reads as satisfied (measured by mutant-driver)."
     },
     "M4_first_not_latest_check_run": {
       "_why": "A stale RED shadowing a re-run's GREEN would block releases silently — the same class of silence this gate exists to remove. D11 supplies one name twice with the failure first.",
@@ -180,8 +180,8 @@
       "_why": "A measurement failure reported as the audit's own verdict makes the audit job green on a release nobody established a reason for (review MEDIUM: the #4488 class through a new door). D40.",
       "from": "      : releaseOnlyBlocked.some((r) => r.kind === \"unjudged\")\n        ? \"unjudged\"",
       "to": "      : releaseOnlyBlocked.some((r) => r.kind === \"unjudged\")\n        ? \"withheld\"",
-      "expect": ["D38", "D40"],
-      "_note": "D38: Axes D37-D40/D45, added after the PR review, run through the same path, so they redden too (measured by mutant-driver, not predicted)."
+      "expect": ["D27", "D38", "D40"],
+      "_note": "D38: Axes D37-D40/D45, added after the PR review, run through the same path, so they redden too (measured by mutant-driver, not predicted). D27 reddens too since review round 2 added its `release_only_state=unjudged` assertion (measured by mutant-driver)."
     },
     "M26_release_audit_quiet_on_unjudged": {
       "_why": "The release audit must go RED when the required set is green and a release-only check could not be judged. D41.",
@@ -194,6 +194,18 @@
       "from": "    if (gateReleaseOnlyState === \"withheld\")",
       "to": "    if (false)",
       "expect": ["D42"]
+    },
+    "M28_release_only_state_set_when_required_already_refused": {
+      "_why": "With the required set red the release-only verdict changes nothing; reporting `unjudged` there would turn the release audit red with 'every required check is satisfied' on a commit whose required set failed (review round 2). D46.",
+      "from": "    releaseOnlyState: !requiredOk",
+      "to": "    releaseOnlyState: false",
+      "expect": ["D46"]
+    },
+    "M29_pending_reported_as_withheld": {
+      "_why": "A pending audit job has no verdict; calling it `withheld` would label it 'an audit step that did not succeed' and keep the release audit green (review round 2). D27.",
+      "from": "  if (classify(run) === \"pending\") return unjudged(`${spec.job}=pending`);",
+      "to": "  if (classify(run) === \"pending\")\n    return { ok: false, kind: \"withheld\", detail: `${spec.job}=pending` };",
+      "expect": ["D27"]
     }
   }
 }

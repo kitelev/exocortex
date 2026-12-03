@@ -526,6 +526,7 @@ describe("release-required-gate.mjs — release gates on the required SET, not t
     const { out } = await runGate({ WORKFLOW_CONCLUSION: "success" });
     expect(out.release).toBe("false");
     expect(out.release_only_blocked).toBe(`${AUDIT_JOB}=pending`);
+    expect(out.release_only_state).toBe("unjudged");
     expect(seen.some((x) => x.url.includes("/actions/jobs/"))).toBe(false);
   });
 
@@ -793,6 +794,29 @@ describe("release-required-gate.mjs — release gates on the required SET, not t
         .map((st) => st.name ?? "<unnamed>");
       expect({ job, offenders }).toEqual({ job, offenders: [] });
     }
+  });
+
+  it("D46 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b with the REQUIRED set red, the release-only state stays empty (no false unjudged alarm)", async () => {
+    // A cancelled CI run: a required check failed AND the audit job left no check-run. The
+    // required set already refused, so the release-only verdict changes nothing — the release
+    // audit must not go red with "every required check is satisfied" (review round 2).
+    scenario.checkRuns = [
+      ...green(REQUIRED.filter((n) => n !== "lint")),
+      { name: "lint", status: "completed", conclusion: "failure", id: 1 },
+    ];
+    scenario.auditRun = null;
+    const { out } = await runGate({ WORKFLOW_CONCLUSION: "cancelled" });
+    expect(out.release).toBe("false");
+    expect(out.release_only_state).toBe("");
+    const audit = await runAudit({
+      GATE_JUDGED: out.judged,
+      GATE_RELEASE: out.release,
+      GATE_REASON: out.reason,
+      GATE_RELEASE_ONLY_STATE: out.release_only_state,
+      AR_RESULT: "skipped",
+    });
+    expect(audit.rc).toBe(0);
+    expect(audit.stdout).toContain("NO-RELEASE-EXPECTED");
   });
 
   it("D33 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b the gate job of auto-release.yml may read job steps (actions: read) and runs this script", () => {
