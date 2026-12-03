@@ -1156,12 +1156,17 @@ describe("req 1848dff9: `cli create-batch` — many assets, one invocation", () 
     // message must not send the caller looking for "item[0]" elsewhere.
     const before = countMd(vault);
     const selfUid = "adad0000-0000-4000-8000-000000000001";
+    // req f719510f: without `allowInbox` the item would ALSO be refused for the
+    // inbox fail-open (the class has homes), which leaves the planned set empty
+    // and blinds M3 (all-or-nothing → best-effort) to this axis. Consenting
+    // keeps the self-anchor the item's only refusal.
     const r = await runBatch([
       {
         class: "concept__Concept",
         label: "Self-anchored",
         uid: selfUid,
         properties: { exo__Asset_isDefinedBy: `[[${selfUid}]]` },
+        allowInbox: true,
       },
     ]);
     expect(r.exit).toEqual([2]);
