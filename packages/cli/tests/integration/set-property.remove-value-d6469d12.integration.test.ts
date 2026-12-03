@@ -528,6 +528,16 @@ describe(`req d6469d12: set-property --remove-value removes one value from a lis
     expect(out.echo.coLocationWarning).toBeUndefined();
   });
 
+  it(`V30 an edit the line reader would misread falls back to writing the remaining items whole ${REQ}`, async () => {
+    // Removing Alpha would leave \`aliases:\` + comment + blank line + item,
+    // which the core line reader reads as an EMPTY list. The checked edit
+    // refuses that result and writes the remaining items whole instead.
+    seed(["aliases:", '  - "Alpha"', "  # c", "", '  - "Beta"']);
+    const out = await run(removeArgs("exo__Asset_aliases", "Alpha"));
+    expectNaturalExit(out.exit);
+    expect(out.content).toContain('aliases:\n  - "Beta"\nexo__Asset_updatedAt');
+  });
+
   it(`V25 without --remove-value the same call is the plain set-property (control: scalar over a list is refused, not a removal) ${REQ}`, async () => {
     const before = seed(LIST_OF_THREE);
     const out = await run(["--property", "exo__Asset_relates", "--value", `[[${L2}]]`]);

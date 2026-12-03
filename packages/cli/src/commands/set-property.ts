@@ -494,6 +494,13 @@ function removeBlockListItems(
   return result;
 }
 
+/** The list-item identity of a RAW item as `parseObject` carries it (core
+ * `decodeYamlSequenceItem` + `listItemIdentity`, the identity `--append`
+ * dedups by). */
+function rawItemIdentity(raw: string): string {
+  return listItemIdentity(decodeYamlSequenceItem(raw));
+}
+
 /**
  * `--remove-value` (req d6469d12): the content after removing every item whose
  * list-item identity (core `decodeYamlSequenceItem` + `listItemIdentity`, the
@@ -511,8 +518,7 @@ function contentWithoutValue(
   value: string,
 ): { content: string; removed: number; keyRemoved: boolean } {
   const target = listItemIdentity(value);
-  const identityOf = (raw: string): string =>
-    listItemIdentity(decodeYamlSequenceItem(raw));
+  const identityOf = rawItemIdentity;
 
   if (onDisk === undefined || onDisk === "") {
     refuseValueNotPresent(property, value, []);
@@ -936,12 +942,12 @@ export function setPropertyCommand(): Command {
         let removal:
           | { content: string; removed: number; keyRemoved: boolean }
           | undefined;
+        if (removeValue && Array.isArray(value)) {
+          throw new SetPropertyListRefusal(
+            `--remove-value removes ONE value; got an array for "${property}". To replace the whole list use --input with a JSON array (without --remove-value).`,
+          );
+        }
         if (removeValue) {
-          if (Array.isArray(value)) {
-            throw new SetPropertyListRefusal(
-              `--remove-value removes ONE value; got an array for "${property}". To replace the whole list use --input with a JSON array (without --remove-value).`,
-            );
-          }
           removal = contentWithoutValue(
             original,
             fm,
@@ -989,12 +995,12 @@ export function setPropertyCommand(): Command {
         // Ticket 2227d660: the declared range is keyed by the property NAME
         // (`prefix__Name` label of the mounted def) — the canonical `aliases`
         // key has no TBox def and keeps its `STRING_SCALAR_PROPERTIES` rule.
+        const declaredRange =
+          await propertyNameValidator.declaredRange(property);
         let afterSet: string;
         if (removal !== undefined) {
           afterSet = removal.content;
         } else if (append) {
-          const declaredRange =
-            await propertyNameValidator.declaredRange(property);
           const serialized = serializeForWrite(value, yamlKey, declaredRange);
           // A value already in the list is a no-op: the file is left as it is
           // (not even re-serialised — a flow list `[a, b]` would otherwise be
@@ -1014,8 +1020,6 @@ export function setPropertyCommand(): Command {
             afterSet = inserted ?? fm.updateProperty(original, yamlKey, merged);
           }
         } else {
-          const declaredRange =
-            await propertyNameValidator.declaredRange(property);
           const serialized = serializeForWrite(value, yamlKey, declaredRange);
           afterSet = fm.updateProperty(original, yamlKey, serialized);
         }
