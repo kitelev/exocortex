@@ -506,6 +506,60 @@ describe("req f719510f: `create` refuses the inbox fail-open when the class has 
     expect(r.stderr).toContain(`item[0] "withdrawn": ${PREFIX}`);
   });
 
+  /** The definition of CLASS_UID, labelled `probe__Thing`. */
+  function writeClassDefinition(): void {
+    const defDir = path.join(vault, "assetspaces/kitelev/exoas-probe/probe");
+    fs.mkdirSync(defDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(defDir, `${CLASS_UID}.md`),
+      md({ exo__Asset_uid: CLASS_UID, exo__Asset_label: "probe__Thing" }),
+    );
+  }
+
+  it(`R22 ${REQ} priority 2 places by a same-anchor sibling that references the class by LABEL when the class is passed by UID`, async () => {
+    writeClassDefinition();
+    writeSibling(vault, OTHER_DIR, "2222bbbb-0000-0000-0000-000000000001", "probe__Thing", "[[!kitelev]]");
+
+    const r = await runCreate(CLASS_UID, [
+      "--property",
+      "exo__Asset_isDefinedBy=[[!kitelev]]",
+    ]);
+
+    expect(r.exit.every((code) => code === 0)).toBe(true);
+    const result = JSON.parse(r.stdout.trim());
+    expect(result.path).toBe(`${OTHER_DIR}/${result.uuid}.md`);
+  });
+
+  it(`R23 ${REQ} only the label of THIS class's definition is learned — another class's instances are not a home`, async () => {
+    writeClassDefinition();
+    const otherUid = "0be70000-0000-4000-8000-000000000001";
+    const otherDir = path.join(vault, "assetspaces/kitelev/exoas-other/defs");
+    fs.mkdirSync(otherDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(otherDir, `${otherUid}.md`),
+      md({ exo__Asset_uid: otherUid, exo__Asset_label: "other__Thing" }),
+    );
+    writeSibling(vault, "assetspaces/kitelev/exoas-foreign/home", "2323aaaa-0000-0000-0000-000000000001", "other__Thing", "[[!foreign]]");
+
+    const r = await runCreate(CLASS_UID, []);
+
+    expect(r.exit.every((code) => code === 0)).toBe(true);
+    const result = JSON.parse(r.stdout.trim());
+    expect(result.path).toBe(`${INBOX}/${result.uuid}.md`);
+    expect(r.stderr).not.toContain(PREFIX);
+  });
+
+  it(`R24 ${REQ} a folder that merely starts with the inbox name ("01 Inbox-archive") is a home`, async () => {
+    writeSibling(vault, `${INBOX}-archive`, "2424aaaa-0000-0000-0000-000000000001", CLASS_UID, "[[!kitelev]]");
+    const before = mdFiles(vault);
+
+    const r = await runCreate(CLASS_UID, []);
+
+    expect(r.exit[0]).toBe(2);
+    expect(mdFiles(vault)).toEqual(before);
+    expect(r.stderr).toContain(`${INBOX}-archive (1)`);
+  });
+
   it(`R12 ${REQ} create-batch: a non-boolean allowInbox is refused by name, not read as consent`, async () => {
     seedHome();
     const before = mdFiles(vault);

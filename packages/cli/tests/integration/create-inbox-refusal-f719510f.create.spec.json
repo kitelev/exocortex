@@ -29,6 +29,7 @@
         "R1b",
         "R2",
         "R21",
+        "R24",
         "R4",
         "R8",
         "R9"
@@ -38,7 +39,7 @@
     "M2_refused_whenever_the_place_is_the_inbox": {
       "from": "      if (homes.length > 0) {",
       "to": "      if (homes.length >= 0) {",
-      "expect": ["R20", "R5", "R9"]
+      "expect": ["R20", "R23", "R5", "R9"]
     },
     "M3_anchors_of_a_home_listed_least_used_first": {
       "from": "          b[1] - a[1] ||\n          (formatAnchor(a[0])",
@@ -89,6 +90,11 @@
       "from": "      ? \"exo__Asset_isDefinedBy is empty\"",
       "to": "      ? \"exo__Asset_isDefinedBy is absent\"",
       "expect": ["R16b"]
+    },
+    "M25_a_folder_starting_with_the_inbox_name_is_not_a_home": {
+      "from": "            !folder.startsWith(`${DEFAULT_INBOX_FOLDER}/`),",
+      "to": "            !folder.startsWith(DEFAULT_INBOX_FOLDER),",
+      "expect": ["R24"]
     }
   }
 }
