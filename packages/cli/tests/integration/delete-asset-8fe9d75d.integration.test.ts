@@ -27,6 +27,8 @@
  *   D13 a reference from ANOTHER vault does not block (own-vault scope)
  *   D14 WIRING — delete-asset registered in createProgram()
  *   D15 --json result carries deleted:true and the trash path
+ *   D18 wikilink by FILE NAME of a non-uid-named asset → refused
+ *   D19 wikilink by an all-lower-case label → refused (separates M10 from M12)
  */
 import { jest, describe, it, expect, beforeEach, afterEach } from "@jest/globals";
 import * as fs from "fs";
@@ -260,6 +262,27 @@ describe("req 8fe9d75d: `cli delete-asset` moves an unreferenced asset to the va
     await run(TARGET);
     expect(exitCodes).toEqual([]);
     expect(fs.existsSync(trashOf(TARGET))).toBe(true);
+  });
+
+  it("D18 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 wikilink by FILE NAME of a non-uid-named asset (daily note) → refused", async () => {
+    const daily = "assetspaces/kitelev/exoas-my/daily/2026-12-03.md";
+    const text = `---\nexo__Asset_uid: ${REF_UID}\nexo__Asset_label: "Day"\n---\n`;
+    write(daily, text);
+    const referrer = "a1b2c3d4-0000-4000-8000-00000000d018";
+    write(`${DIR}/${referrer}.md`, asset(referrer, "", "see [[2026-12-03]]\n"));
+    await run(daily);
+    expect(exitCodes).toEqual([5]);
+    expect(fs.readFileSync(path.join(vault, daily), "utf-8")).toBe(text);
+  });
+
+  it("D19 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 wikilink by an all-lower-case label → refused (separates M10 from M12)", async () => {
+    const target = `${DIR}/a1b2c3d4-0000-4000-8000-00000000d019.md`;
+    const text = `---\nexo__Asset_uid: a1b2c3d4-0000-4000-8000-00000000d019\nexo__Asset_label: "лишняя запись"\n---\n`;
+    write(target, text);
+    write(`${DIR}/${REF_UID}.md`, asset(REF_UID, "", "see [[лишняя запись]]\n"));
+    await run(target);
+    expect(exitCodes).toEqual([5]);
+    expect(fs.readFileSync(path.join(vault, target), "utf-8")).toBe(text);
   });
 
   it("D14 @req:8fe9d75d-2faf-4add-b75f-a3accecd6602 WIRING — delete-asset is registered in the CLI program", () => {

@@ -21,13 +21,13 @@
     "M2_wikilink_scan_removed": {
       "from": "    if (!text.includes(\"[[\")) continue;",
       "to": "    continue;",
-      "expect": ["D4", "D5"],
-      "_note": "Only links by label/alias depend on the wikilink scan; uid links are caught by the uid search first."
+      "expect": ["D4", "D5", "D18", "D19"],
+      "_note": "Only links by label/alias depend on the wikilink scan; uid links are caught by the uid search first. D18/D19: every by-name link is lost."
     },
     "M3_reference_refusal_removed": {
       "from": "        if (refs.length > 0) {",
       "to": "        if (false && refs.length > 0) {",
-      "expect": ["D2", "D3", "D4", "D5", "D8"],
+      "expect": ["D2", "D3", "D4", "D5", "D8", "D18", "D19"],
       "_note": "Every reference axis plus the dry-run-with-refs half of D8."
     },
     "M4_self_not_excluded": {
@@ -69,8 +69,8 @@
     "M10_label_alias_names_dropped": {
       "from": "  for (const n of [label, ...aliases]) {",
       "to": "  for (const n of [] as (string | null)[]) {",
-      "expect": ["D4", "D5"],
-      "_note": "Links by label and alias stop resolving to the asset."
+      "expect": ["D4", "D5", "D19"],
+      "_note": "Links by label and alias stop resolving to the asset. D18 stays green: the file-name name survives."
     },
     "M11_hidden_dir_guard_removed": {
       "from": "        if (segments.some((s) => s.startsWith(\".\"))) {",
@@ -82,7 +82,7 @@
       "from": "  return t.trim().replace(/\\.md$/i, \"\").toLowerCase();",
       "to": "  return t.trim().replace(/\\.md$/i, \"\");",
       "expect": ["D4", "D5"],
-      "_note": "D4 links by the UPPER-cased label, D5 by the alias in its original mixed case while names are lower-cased."
+      "_note": "D4 links by the UPPER-cased label, D5 by the alias in its original mixed case while names are lower-cased. D19 stays green: its label is all lower-case, so the un-lowered target still matches the lower-cased names."
     }
   }
 }
