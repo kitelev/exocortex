@@ -23,6 +23,14 @@ updates:
     # ⛤ 3, а не прежние 10: после восьми месяцев тишины накопленная дельта
     # выльется залпом. Поднять, когда первая волна разгребена.
     open-pull-requests-limit: 3
+    # ⛤ cooldown (RFC 4d5dbeb7, шаг 3): Dependabot не предлагает версию, вышедшую меньше
+    # 7 дней назад — окно, в которое обычно находят и снимают скомпрометированный релиз.
+    # 7 = один недельный цикл расписания выше. Действует только на плановые обновления:
+    # security-обновления задержкой не тормозятся (документация Dependabot, cooldown).
+    # ⛔ На этот ключ опирается автослияние dev-групп (~/.claude/bin/dependabot-watch.py в
+    # dotfiles): без него тик не сливает ничего. Снимая ключ, снимаешь и автослияние.
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
     commit-message:
@@ -131,6 +139,9 @@ updates:
       time: "09:00"
       timezone: "UTC"
     open-pull-requests-limit: 3
+    # у github-actions в cooldown есть только default-days (semver-* не поддерживаются)
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "github-actions"
