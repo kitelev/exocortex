@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link extraction of wikilinks.ts against axes B1–B43 (brokenLinksCheck.test.ts). Replace the path placeholders and run with mutant-driver.py.",
+  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link extraction of wikilinks.ts against axes B1–B45 (brokenLinksCheck.test.ts). Replace the path placeholders and run with mutant-driver.py.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/wikilinks.ts",
   "symlink_node_modules": [
@@ -139,6 +139,18 @@
       "from": "      parsed = yaml.load(block, { json: true, schema: yaml.YAML11_SCHEMA });",
       "to": "      parsed = undefined;",
       "expect": ["B43"]
+    },
+    "WM22_run_length_collapsed": {
+      "_note": "Every backtick run is taken as one backtick (review round 3, P6: hides 3 live links). Expect measured by mutant-driver 04.12.2026.",
+      "from": "        const n = backtickRun(line, i);",
+      "to": "        const n = Math.min(1, backtickRun(line, i));",
+      "expect": ["B44"]
+    },
+    "WM23_escaped_backtick_opens_code": {
+      "_note": "An escaped backtick opens inline code. Expect measured by mutant-driver 04.12.2026.",
+      "from": "      if (line[i] === \"\\\\\" && line[i + 1] === \"`\") {",
+      "to": "      if (line[i] === \"\\\\\" && line[i + 1] === \"`\" && i < 0) {",
+      "expect": ["B45"]
     }
   }
 }

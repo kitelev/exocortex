@@ -446,4 +446,18 @@ describe("broken-links check (RFC dc99ef69 step 2)", () => {
     };
     expect(await linksOf(ctx)).toEqual([["a/dup.md", "gone-dup", "text"]]);
   });
+
+  it(`B44 ${REQ} an opening run longer than one backtick keeps the single backticks inside its span`, async () => {
+    const body = "`` a ` [[in-span]] `` [[gone-after]]";
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-after", "text"],
+    ]);
+  });
+
+  it(`B45 ${REQ} an escaped backtick does not open inline code`, async () => {
+    const body = "\\`not code [[gone-a]] `in code [[in-span]]`";
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-a", "text"],
+    ]);
+  });
 });

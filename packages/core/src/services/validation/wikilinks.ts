@@ -101,6 +101,10 @@ export function bodyWikilinks(body: string): string[] {
         } else i += 1;
         continue;
       }
+      if (line[i] === "\\" && line[i + 1] === "`") {
+        i += 2; // an escaped backtick is text, not a code span (CommonMark)
+        continue;
+      }
       if (line[i] === "`") {
         // Inline code: neither links nor comment markers inside it.
         const n = backtickRun(line, i);
