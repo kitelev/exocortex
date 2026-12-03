@@ -13,14 +13,10 @@
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/set-property.ts",
   "mutants": {
     "N2_guard_not_wired_into_set_property": {
-      "from": "        if (property === ISDEFINEDBY_KEY) {\n          await assertIsDefinedByIsOntology(\n            value,\n            new NodeFsAdapter(vaultPath),\n            vaultRelative,\n            \"set-property\",\n          );\n        }\n\n",
+      "from": "        if (property === ISDEFINEDBY_KEY && !removeValue) {\n          await assertIsDefinedByIsOntology(\n            value,\n            new NodeFsAdapter(vaultPath),\n            vaultRelative,\n            \"set-property\",\n          );\n        }\n\n",
       "to": "",
-      "expect": [
-        "V4",
-        "V9",
-        "V13"
-      ],
-      "_note": "Reddens BOTH doors of set-property (--property/--value and --input) and leaves create's axes green. The pair V4/V9 is what shows the guard sits where both doors land, rather than on one of them. ⛤ V13 joined this set with the multi-value fix: the --input ARRAY door is the same call site."
+      "expect": ["V4", "V9", "V13"],
+      "_note": "Reddens BOTH doors of set-property (--property/--value and --input) and leaves create's axes green. The pair V4/V9 is what shows the guard sits where both doors land, rather than on one of them. ⛤ V13 joined this set with the multi-value fix: the --input ARRAY door is the same call site. Re-anchored 2026-12-03 (req d6469d12): the block is now conditioned on `!removeValue` — `--remove-value` writes nothing, so the range guard does not judge the removed value; the mutant still deletes the whole call."
     }
   }
 }
