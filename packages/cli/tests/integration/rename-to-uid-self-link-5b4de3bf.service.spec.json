@@ -1,0 +1,29 @@
+{
+  "_doc": "Revert-verify for ems__Bug 5b4de3bf review fixes in RenameToUidService: the uid-named target is checked BEFORE any write (T1 core unit, L4 live apply), a case-only rename is not a collision (T2), and every write of the old basename is literal — a `$&` basename (L3). Harness runs the core unit suite and the cli integration suites; both exit codes are combined. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout (both absolute). D4-D6 need initialised submodules.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/RenameToUidService.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../..\" && { node ../../node_modules/jest/bin/jest.js tests/services/RenameToUidService.test.ts 2>&1; a=$?; cd ../cli && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/command-dry-run.integration.test.ts tests/integration/rename-to-uid-update-inbound-links.integration.test.ts 2>&1; b=$?; exit $((a | b)); }",
+  "red_re": "› ([DLT]\\d+\\w*) ",
+  "mutants": {
+    "M5_target_precheck_never_refuses": {
+      "from": "      throw new Error(`Target file already exists: ${newPath}`);\n",
+      "to": "",
+      "expect": ["T1", "L4"]
+    },
+    "M6_case_only_rename_treated_as_collision": {
+      "from": "      targetBasename.toLowerCase() !== currentBasename.toLowerCase() &&\n",
+      "to": "",
+      "expect": ["T2"]
+    },
+    "M7_frontmatter_rewrite_by_string_replacement": {
+      "from": "        () => `---\\n${frontmatterContent}\\n---`,\n",
+      "to": "        `---\\n${frontmatterContent}\\n---`,\n",
+      "expect": ["L3"]
+    }
+  }
+}

@@ -208,22 +208,25 @@ describe("Issue #3113: rename-to-uid updates inbound wikilinks", () => {
     // Before the fix `updateLinks` skipped the renamed file
     // (`excludeRelPath: oldPath`), so after the rename that link pointed at a
     // basename no file has any more (vault-my, 04.12.2026, CLI v17.29.0).
-    // The `$` in the name also pins that the substitution is literal.
-    const ontoRel = "onto/$x-concepts.md";
+    // `$&` in the name: a STRING replacement would expand it to the matched
+    // text, so the label/alias assertions below also pin that every write of
+    // the old name is literal (review LOW-2 — a plain `$x` pins nothing).
+    const OLD = "$&x-concepts";
+    const ontoRel = `onto/${OLD}.md`;
     write(
       ontoRel,
       [
         "---",
         `exo__Asset_uid: ${ASSET_UID}`,
-        `exo__Asset_isDefinedBy: "[[$x-concepts]]"`,
+        `exo__Asset_isDefinedBy: "[[${OLD}]]"`,
         `exo__Instance_class:`,
         `  - "[[exo__Ontology]]"`,
         "---",
         "",
-        "Self anchor [[$x-concepts#Раздел]] and alias [[$x-concepts|Себя]].",
+        `Self anchor [[${OLD}#Раздел]] and alias [[${OLD}|Себя]].`,
         "",
         "```",
-        "Fenced self-link [[$x-concepts]] stays.",
+        `Fenced self-link [[${OLD}]] stays.`,
         "```",
         "",
         "## Раздел",
@@ -233,7 +236,7 @@ describe("Issue #3113: rename-to-uid updates inbound wikilinks", () => {
     // Inbound links keep being rewritten exactly as before.
     const inbound = write(
       "onto/member.md",
-      `---\nexo__Asset_isDefinedBy: "[[$x-concepts]]"\n---\nSee [[$x-concepts#Раздел]].\n`,
+      `---\nexo__Asset_isDefinedBy: "[[${OLD}]]"\n---\nSee [[${OLD}#Раздел]].\n`,
     );
 
     await runApply(ontoRel, ["--yes"]);
@@ -249,16 +252,43 @@ describe("Issue #3113: rename-to-uid updates inbound wikilinks", () => {
     expect(self).toContain(`Self anchor [[${ASSET_UID}#Раздел]]`);
     expect(self).toContain(`alias [[${ASSET_UID}]].`);
     // Fenced code is still skipped inside the renamed file too.
-    expect(self).toContain("Fenced self-link [[$x-concepts]] stays.");
-    // Exactly one stale `[[$x-concepts` remains: the fenced one.
-    expect(self.split("[[$x-concepts").length - 1).toBe(1);
-    // The old basename is kept as a plain label/alias — not a wikilink.
-    expect(self).toMatch(/^exo__Asset_label: \$x-concepts$/m);
-    expect(self).toMatch(/^aliases:\n {2}- \$x-concepts$/m);
+    expect(self).toContain(`Fenced self-link [[${OLD}]] stays.`);
+    // Exactly one stale `[[<old>` remains: the fenced one.
+    expect(self.split(`[[${OLD}`).length - 1).toBe(1);
+    // The old basename is kept as a plain, literal label/alias — not a wikilink.
+    const lines = self.split("\n");
+    expect(lines).toContain(`exo__Asset_label: ${OLD}`);
+    expect(lines[lines.indexOf("aliases:") + 1]).toBe(`  - ${OLD}`);
 
     const member = fs.readFileSync(inbound, "utf-8");
     expect(member).toContain(`exo__Asset_isDefinedBy: "[[${ASSET_UID}]]"`);
     expect(member).toContain(`See [[${ASSET_UID}#Раздел]].`);
+  });
+
+  it("L4 a taken uid-named target refuses BEFORE any write — no link, label or alias touched (review LOW-1, ems__Bug 5b4de3bf)", async () => {
+    // `rename` fails when `<folder>/<uid>.md` already holds another asset. The
+    // label/alias and every link to the old name used to be written FIRST, so
+    // a failed rename left them pointing at the squatter — with the 5b4de3bf
+    // fix that would include the file's own self-links.
+    const fooRel = "a/Foo.md";
+    const foo = write(
+      fooRel,
+      `---\nexo__Asset_uid: ${ASSET_UID}\nexo__Asset_isDefinedBy: "[[Foo]]"\n---\nSelf [[Foo]].\n`,
+    );
+    const squatter = write(
+      `a/${ASSET_UID}.md`,
+      `---\nexo__Asset_uid: ${OTHER_UID}\nexo__Asset_label: Squatter\n---\n`,
+    );
+    const ref = write("c/ref.md", "Refers to [[Foo]].\n");
+    const before = [foo, squatter, ref].map((f) => fs.readFileSync(f, "utf-8"));
+
+    await runApply(fooRel, ["--yes"]);
+
+    expect([foo, squatter, ref].map((f) => fs.readFileSync(f, "utf-8"))).toEqual(
+      before,
+    );
+    const err = consoleErrorSpy.mock.calls.flat().join("\n");
+    expect(err).toContain("Target file already exists");
   });
 
   it("L2 dry-run leaves inbound links and the target untouched", async () => {

@@ -11,6 +11,7 @@ describe("RenameToUidService", () => {
       rename: jest.fn(),
       process: jest.fn().mockResolvedValue(""),
       updateLinks: jest.fn(),
+      exists: jest.fn().mockResolvedValue(false),
     } as any;
 
     mockFile = {
@@ -77,6 +78,35 @@ describe("RenameToUidService", () => {
 
       expect(mockVault.rename).not.toHaveBeenCalled();
       expect(mockVault.process).not.toHaveBeenCalled();
+    });
+
+    it("T1 refuses BEFORE any write when the uid-named target holds another file (ems__Bug 5b4de3bf, review LOW-1)", async () => {
+      mockVault.exists.mockResolvedValue(true);
+
+      await expect(
+        service.renameToUid(mockFile, { exo__Asset_uid: "asset-123" }),
+      ).rejects.toThrow("Target file already exists: /folder/asset-123.md");
+
+      expect(mockVault.exists).toHaveBeenCalledWith("/folder/asset-123.md");
+      expect(mockVault.process).not.toHaveBeenCalled();
+      expect(mockVault.updateLinks).not.toHaveBeenCalled();
+      expect(mockVault.rename).not.toHaveBeenCalled();
+    });
+
+    it("T2 a case-only rename is not a collision: exists() true for the SAME file on a case-insensitive FS still renames", async () => {
+      // `ASSET-123.md` → `asset-123.md`: on APFS/NTFS `exists("asset-123.md")`
+      // answers true for the file itself.
+      const upper: IFile = {
+        path: "/folder/ASSET-123.md",
+        name: "ASSET-123.md",
+        basename: "ASSET-123",
+        parent: { path: "/folder" },
+      } as IFile;
+      mockVault.exists.mockResolvedValue(true);
+
+      await service.renameToUid(upper, { exo__Asset_uid: "asset-123" });
+
+      expect(mockVault.rename).toHaveBeenCalledWith(upper, "/folder/asset-123.md");
     });
 
     it("should update label when missing", async () => {
