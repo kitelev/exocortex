@@ -704,6 +704,34 @@ describe("ExocortexPlugin", () => {
       expect(mockLogger.info).toHaveBeenCalledWith("Exocortex Plugin unloaded");
       expect(document.querySelectorAll(".exocortex-auto-layout").length).toBe(0);
     });
+
+    // eslint-plugin-obsidianmd 0.6 no-misused-promises: Obsidian calls onunload()
+    // synchronously and never awaits it. The former `async onunload` awaited
+    // sparql.dispose() first, so every later cleanup ran in a microtask and a
+    // rejected dispose skipped them all. Now the cleanups run in the same call
+    // and the dispose failure is logged.
+    it("runs every cleanup synchronously even when the SPARQL dispose rejects", async () => {
+      await plugin.onload();
+      const failure = new Error("indexer dispose exploded");
+      jest.spyOn(plugin.sparql, "dispose").mockRejectedValue(failure);
+      document.body.insertAdjacentHTML("beforeend", '<div class="exocortex-auto-layout"></div>');
+      expect(document.querySelectorAll(".exocortex-auto-layout").length).toBe(1);
+      mockLogger.info.mockClear();
+
+      const returned = plugin.onunload() as unknown;
+      // A promise here is the old async shape; swallow it so the assertions below,
+      // not an unhandled rejection, report the regression.
+      if (returned instanceof Promise) returned.catch(() => undefined);
+
+      expect(returned).toBeUndefined();
+      expect(mockLogger.info).toHaveBeenCalledWith("Exocortex Plugin unloaded");
+      expect(document.querySelectorAll(".exocortex-auto-layout").length).toBe(0);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(mockLogger.error).toHaveBeenCalledWith(
+        "Failed to dispose the SPARQL API on unload",
+        failure,
+      );
+    });
   });
 
   describe("loadSettings", () => {

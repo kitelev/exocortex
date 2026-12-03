@@ -49,7 +49,7 @@ export interface TableLayoutRendererProps {
    * @param columnUid - The column UID
    * @param newValue - The new cell value
    */
-  onCellChange?: (rowId: string, columnUid: string, newValue: CellValue) => void;
+  onCellChange?: (rowId: string, columnUid: string, newValue: CellValue) => void | Promise<void>;
 
   /**
    * Layout options

@@ -260,9 +260,12 @@ export class NoteToRDFConverter {
   /**
    * Regex pattern to match wikilinks in markdown body content.
    * Matches: [[Target]] or [[Target|Alias]]
-   * Does not match wikilinks with angle brackets (embedded images: ![[image.png]])
+   * Does not match embeds (![[image.png]]) — that exclusion lives in
+   * {@link extractBodyWikilinks}, not in the pattern: a lookbehind `(?<!!)` is a
+   * SyntaxError on iOS before 16.4 and would stop the whole plugin from loading
+   * there (eslint-plugin-obsidianmd regex-lookbehind).
    */
-  private readonly BODY_WIKILINK_PATTERN = /(?<!!)\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g;
+  private readonly BODY_WIKILINK_PATTERN = /\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g;
 
   // Side-channel for rdf:type triples emitted by valueToRDFObject for enum instance IRIs.
   // Reset at start of each convertLegacyNote call, flushed after the frontmatter loop.
@@ -2328,6 +2331,14 @@ export class NoteToRDFConverter {
     const pattern = new RegExp(this.BODY_WIKILINK_PATTERN.source, "g");
 
     while ((match = pattern.exec(bodyContent)) !== null) {
+      // An embed (`![[…]]`) is not a link. This reproduces the former lookbehind
+      // `(?<!!)` exactly: reject a match preceded by `!` and resume the scan ONE
+      // character later — the next position the lookbehind form would have tried —
+      // not after the whole match (`![[[x]]` still yields `x`).
+      if (match.index > 0 && bodyContent[match.index - 1] === "!") {
+        pattern.lastIndex = match.index + 1;
+        continue;
+      }
       // match[1] contains the link target (without alias)
       // Issue #4219 — a POSIX bracket expression quoted in the body
       // (`[[:space:]]` inside a grep pattern) is not a link target.
