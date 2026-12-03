@@ -1,0 +1,22 @@
+{
+  "_doc": "Wiring mutant for req 8fe9d75d: the registration line in program.ts. Only D14 sees it — D1–D13 call deleteAssetCommand() directly.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "red_re": "› (?:@req:[0-9a-f-]+ )?([A-Z]\\d+[a-z]?)[: ]",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/program.ts",
+  "harness": "cd \"$(dirname {subject})/../\" && CI=true NODE_OPTIONS=--experimental-vm-modules node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/delete-asset-8fe9d75d.integration.test.ts 2>&1",
+  "mutants": {
+    "W1_not_registered": {
+      "from": "  program.addCommand(deleteAssetCommand());\n",
+      "to": "",
+      "expect": ["D14"],
+      "_note": "The verb exists but is unreachable from the CLI."
+    }
+  }
+}
