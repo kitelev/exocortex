@@ -51,7 +51,7 @@ interface ActiveLayout {
   /** Event reference for metadata change listener */
   eventRef?: EventRef;
   /** Debounce timeout for refresh scheduling */
-  refreshTimeout?: ReturnType<typeof setTimeout>;
+  refreshTimeout?: number;
   /** Timestamp when the layout was rendered (for TTL tracking) */
   startTime: number;
 }
@@ -91,7 +91,7 @@ class LayoutCleanupComponent extends MarkdownRenderChild {
     const layout = this.activeLayouts.get(this.el);
     if (layout) {
       if (layout.refreshTimeout) {
-        clearTimeout(layout.refreshTimeout);
+        window.clearTimeout(layout.refreshTimeout);
       }
       if (layout.eventRef) {
         this.plugin.app.metadataCache.offref(layout.eventRef);
@@ -121,7 +121,7 @@ export class LayoutCodeBlockProcessor {
   private readonly LAYOUT_MAX_AGE_MS = 5 * 60 * 1000;
   /** Interval for stale layout cleanup (1 minute in milliseconds) */
   private readonly CLEANUP_INTERVAL_MS = 60 * 1000;
-  private cleanupIntervalId: ReturnType<typeof setInterval> | null = null;
+  private cleanupIntervalId: number | null = null;
   private readonly logger = LoggerFactory.create("LayoutCodeBlockProcessor");
 
   /**
@@ -145,7 +145,7 @@ export class LayoutCodeBlockProcessor {
     if (this.cleanupIntervalId !== null) {
       return;
     }
-    this.cleanupIntervalId = setInterval(() => {
+    this.cleanupIntervalId = window.setInterval(() => {
       this.cleanupStaleLayouts();
     }, this.CLEANUP_INTERVAL_MS);
   }
@@ -155,7 +155,7 @@ export class LayoutCodeBlockProcessor {
    */
   private stopCleanupInterval(): void {
     if (this.cleanupIntervalId !== null) {
-      clearInterval(this.cleanupIntervalId);
+      window.clearInterval(this.cleanupIntervalId);
       this.cleanupIntervalId = null;
     }
   }
@@ -181,7 +181,7 @@ export class LayoutCodeBlockProcessor {
       const layout = this.activeLayouts.get(el);
       if (layout) {
         if (layout.refreshTimeout) {
-          clearTimeout(layout.refreshTimeout);
+          window.clearTimeout(layout.refreshTimeout);
         }
         if (layout.eventRef) {
           this.plugin.app.metadataCache.offref(layout.eventRef);
@@ -250,7 +250,7 @@ export class LayoutCodeBlockProcessor {
     el.innerHTML = "";
     el.classList.add("exo-layout-code-block");
 
-    const container = document.createElement("div");
+    const container = createDiv();
     container.className = "exo-layout-container";
     el.appendChild(container);
 
@@ -331,11 +331,11 @@ export class LayoutCodeBlockProcessor {
     if (!layout) return;
 
     if (layout.refreshTimeout) {
-      clearTimeout(layout.refreshTimeout);
+      window.clearTimeout(layout.refreshTimeout);
     }
 
-    layout.refreshTimeout = setTimeout(async () => {
-      await this.refreshLayout(el, container, wikilink, sourcePath);
+    layout.refreshTimeout = window.setTimeout(() => {
+      void this.refreshLayout(el, container, wikilink, sourcePath);
     }, this.DEBOUNCE_DELAY);
   }
 
@@ -746,7 +746,7 @@ export class LayoutCodeBlockProcessor {
    */
   private showLoadingState(container: HTMLElement, message: string): void {
     container.innerHTML = "";
-    const loadingDiv = document.createElement("div");
+    const loadingDiv = createDiv();
     loadingDiv.className = "exo-layout-loading";
     loadingDiv.textContent = message;
     container.appendChild(loadingDiv);
@@ -763,15 +763,15 @@ export class LayoutCodeBlockProcessor {
     container: HTMLElement,
     layoutType: string
   ): void {
-    const noticeDiv = document.createElement("div");
+    const noticeDiv = createDiv();
     noticeDiv.className = "exo-layout-notice";
 
-    const titleEl = document.createElement("div");
+    const titleEl = createDiv();
     titleEl.className = "exo-layout-notice-title";
     titleEl.textContent = "Layout not available in code blocks";
     noticeDiv.appendChild(titleEl);
 
-    const messageEl = document.createElement("div");
+    const messageEl = createDiv();
     messageEl.className = "exo-layout-notice-message";
     messageEl.textContent =
       `Code blocks currently support table layouts only — the "${layoutType}" ` +
@@ -789,22 +789,22 @@ export class LayoutCodeBlockProcessor {
     error: string,
     wikilink: string
   ): void {
-    const errorDiv = document.createElement("div");
+    const errorDiv = createDiv();
     errorDiv.className = "exo-layout-error";
 
-    const titleEl = document.createElement("div");
+    const titleEl = createDiv();
     titleEl.className = "exo-layout-error-title";
     titleEl.textContent = "Error loading layout";
     errorDiv.appendChild(titleEl);
 
     if (wikilink) {
-      const linkEl = document.createElement("div");
+      const linkEl = createDiv();
       linkEl.className = "exo-layout-error-link";
       linkEl.textContent = `Layout: ${wikilink}`;
       errorDiv.appendChild(linkEl);
     }
 
-    const messageEl = document.createElement("div");
+    const messageEl = createDiv();
     messageEl.className = "exo-layout-error-message";
     messageEl.textContent = error;
     errorDiv.appendChild(messageEl);
@@ -818,14 +818,14 @@ export class LayoutCodeBlockProcessor {
   private showRefreshIndicator(container: HTMLElement): void {
     const existing = container.querySelector(".exo-layout-refresh-indicator");
     if (!existing) {
-      const indicator = document.createElement("div");
+      const indicator = createDiv();
       indicator.className = "exo-layout-refresh-indicator";
 
-      const spinner = document.createElement("div");
+      const spinner = createDiv();
       spinner.className = "exo-layout-spinner";
       indicator.appendChild(spinner);
 
-      const text = document.createElement("span");
+      const text = createSpan();
       text.textContent = "Refreshing...";
       indicator.appendChild(text);
 
@@ -861,7 +861,7 @@ export class LayoutCodeBlockProcessor {
     // Clear all active layout timeouts and event refs
     for (const [el, layout] of this.activeLayouts.entries()) {
       if (layout.refreshTimeout) {
-        clearTimeout(layout.refreshTimeout);
+        window.clearTimeout(layout.refreshTimeout);
       }
       if (layout.eventRef) {
         this.plugin.app.metadataCache.offref(layout.eventRef);

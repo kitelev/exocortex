@@ -19,7 +19,7 @@ interface DailyTasksTableRowProps {
   showTimeEstimate: boolean;
   showFullDateInEffortTimes: boolean;
   hasOverlap: boolean;
-  onTaskClick?: (path: string, event: React.MouseEvent) => void;
+  onTaskClick?: (path: string, event: React.MouseEvent) => void | Promise<void>;
   getAssetLabel?: (path: string) => string | null;
   getEffortArea?: (metadata: Record<string, unknown>) => string | null;
 }

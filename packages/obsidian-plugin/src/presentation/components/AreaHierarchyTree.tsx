@@ -17,7 +17,7 @@ export type AreaClickEvent = React.MouseEvent | React.KeyboardEvent;
 export interface AreaHierarchyTreeProps {
   tree: AreaNode;
   currentAreaPath: string;
-  onAreaClick?: (path: string, event: AreaClickEvent) => void;
+  onAreaClick?: (path: string, event: AreaClickEvent) => void | Promise<void>;
   getAssetLabel?: (path: string) => string | null;
 }
 
@@ -25,7 +25,7 @@ interface AreaTreeNodeProps {
   node: AreaNode;
   currentAreaPath: string;
   depth: number;
-  onAreaClick?: (path: string, event: AreaClickEvent) => void;
+  onAreaClick?: (path: string, event: AreaClickEvent) => void | Promise<void>;
   getAssetLabel?: (path: string) => string | null;
 }
 

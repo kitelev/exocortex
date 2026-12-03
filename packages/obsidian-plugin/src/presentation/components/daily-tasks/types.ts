@@ -41,7 +41,7 @@ export interface DailyTask {
 
 export interface DailyTasksTableProps {
   tasks: DailyTask[];
-  onTaskClick?: (path: string, event: React.MouseEvent) => void;
+  onTaskClick?: (path: string, event: React.MouseEvent) => void | Promise<void>;
   getAssetLabel?: (path: string) => string | null;
   getEffortArea?: (metadata: Record<string, unknown>) => string | null;
   showEffortArea?: boolean;
@@ -69,13 +69,13 @@ export interface DailyTasksTableWithToggleProps
     | "showTimeEstimate"
   > {
   showEffortArea?: boolean;
-  onToggleEffortArea?: () => void;
+  onToggleEffortArea?: () => void | Promise<void>;
   showEffortVotes?: boolean;
-  onToggleEffortVotes?: () => void;
+  onToggleEffortVotes?: () => void | Promise<void>;
   showArchived?: boolean;
-  onToggleArchived?: () => void;
+  onToggleArchived?: () => void | Promise<void>;
   showFullDateInEffortTimes?: boolean;
-  onToggleFullDate?: () => void;
+  onToggleFullDate?: () => void | Promise<void>;
   focusMode?: boolean;
   onToggleFocusMode?: () => void;
   showEmptySlots?: boolean;
@@ -85,7 +85,7 @@ export interface DailyTasksTableWithToggleProps
   showStatus?: boolean;
   onToggleStatus?: () => void;
   showTimeEstimate?: boolean;
-  onToggleTimeEstimate?: () => void;
+  onToggleTimeEstimate?: () => void | Promise<void>;
 }
 
 export interface WikiLink {

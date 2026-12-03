@@ -1,5 +1,5 @@
 import "reflect-metadata";
-import { NoteToRDFConverter } from "../../../src/services/NoteToRDFConverter";
+import { NoteToRDFConverter, isPosixBracketExpression } from "../../../src/services/NoteToRDFConverter";
 import { IVaultAdapter, IFile, IFrontmatter } from "../../../src/interfaces/IVaultAdapter";
 import type { ILogger } from "../../../src/interfaces/ILogger";
 import { IRI } from "../../../src/domain/models/rdf/IRI";
@@ -2198,6 +2198,64 @@ describe("NoteToRDFConverter", () => {
     };
 
     describe("extractBodyWikilinks", () => {
+      // eslint-plugin-obsidianmd 0.6 regex-lookbehind: the pattern lost its `(?<!!)`
+      // lookbehind (a SyntaxError on iOS before 16.4 — the plugin would not load) and
+      // the embed exclusion moved into the scan loop. These axes pin that the loop is
+      // the SAME function the lookbehind computed.
+      it("skips embeds but keeps a link after one (regex-lookbehind rewrite)", () => {
+        const links = converter.extractBodyWikilinks(
+          "![[image.png]] then [[Note A]], ![[b|alias]]![[c]][[Note B]] and !![[x]]",
+        );
+        expect(links).toEqual(["Note A", "Note B"]);
+      });
+
+      it("resumes one character after a rejected embed, as the lookbehind did", () => {
+        // `![[[x]]`: the lookbehind refuses the `[[` at index 1 (preceded by `!`) and
+        // matches the `[[` at index 2 → target "x". Skipping the whole rejected match
+        // instead would lose it.
+        expect(converter.extractBodyWikilinks("![[[x]]")).toEqual(["x"]);
+      });
+
+      it("agrees with the former lookbehind pattern on generated bodies", () => {
+        const lookbehind = /(?<!!)\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/g;
+        const reference = (body: string): string[] => {
+          const out = new Set<string>();
+          for (const m of body.matchAll(lookbehind)) {
+            if (m[1] && !isPosixBracketExpression(m[1].trim())) out.add(m[1]);
+          }
+          return Array.from(out);
+        };
+        // Deterministic LCG — the same 20 000 bodies on every run.
+        let seed = 0x2f6b;
+        const next = (n: number): number => {
+          seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+          return (seed >>> 8) % n;
+        };
+        // Tokens, not single characters: `[[`/`]]` as units make links frequent.
+        const alphabet = ["!", "!", "[[", "[[", "[[", "]]", "]]", "]]", "[", "]", "|", "a", "a", "b", " ", ":"];
+        let disagreements = 0;
+        let withLinks = 0;
+        let withEmbedAndLink = 0;
+        for (let i = 0; i < 20000; i++) {
+          let body = "";
+          const len = 1 + next(12);
+          for (let k = 0; k < len; k++) body += alphabet[next(alphabet.length)];
+          const expected = reference(body);
+          if (expected.length > 0) withLinks++;
+          if (expected.length > 0 && body.includes("![[")) withEmbedAndLink++;
+          if (JSON.stringify(converter.extractBodyWikilinks(body)) !== JSON.stringify(expected)) {
+            disagreements++;
+          }
+        }
+        // Canary: the generator must actually produce links, or "0 disagreements"
+        // would be vacuous.
+        // Measured on this generator: 3 890 bodies with a link, 577 of them also
+        // carrying an embed — the case the loop has to reproduce.
+        expect(withLinks).toBeGreaterThan(3000);
+        expect(withEmbedAndLink).toBeGreaterThan(400);
+        expect(disagreements).toBe(0);
+      });
+
       it("should extract simple wikilinks from body content", () => {
         const bodyContent = "This links to [[Note A]] and [[Note B]].";
         const links = converter.extractBodyWikilinks(bodyContent);

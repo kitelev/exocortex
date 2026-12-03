@@ -6437,3 +6437,12 @@
   color: var(--text-normal);
   border-bottom-color: var(--text-muted);
 }
+
+/* Auto-rendered layout under the Properties block (ExocortexPlugin.autoRenderLayout).
+   Was an inline style.cssText until eslint-plugin-obsidianmd 0.6
+   (no-static-styles-assignment); same values. */
+.exocortex-auto-layout {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--background-modifier-border);
+}
