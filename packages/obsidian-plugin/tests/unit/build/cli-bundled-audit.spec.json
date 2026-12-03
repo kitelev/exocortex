@@ -17,7 +17,8 @@
       "_why": "The bar is high and above, like the --omit=dev step this complements. B8 reddens too: its second half is the same high advisory.",
       "from": "const BLOCKING = new Set([\"high\", \"critical\"]);",
       "to": "const BLOCKING = new Set([\"critical\"]);",
-      "expect": ["B1", "B8"]
+      "expect": ["B1", "B8", "B12"],
+      "_note": "B12 (added in review round 1) is the B1 scenario — a high advisory on the bundled ora@9.3.0 — run under an inherited omit=dev; it goes through the same blocking decision, so it reddens with every mutant that breaks that decision."
     },
     "A2_critical_not_blocking": {
       "_why": "Critical is above high; dropping it would let the worst advisories through.",
@@ -29,14 +30,15 @@
       "_why": "The gate judges bundled nodes only; matching every node would block releases on dev tooling the CLI never ships.",
       "from": "  const hits = (info?.nodes ?? []).filter((n) => byLockPath.has(n));",
       "to": "  const hits = info?.nodes ?? [];",
-      "expect": ["B3"]
+      "expect": ["B3", "B15"],
+      "_note": "B15 (added in review round 1) carries a second, not bundled copy (old-spinner/node_modules/ora@8.0.0) that a high advisory <9.0.0 hits; counting every node pins that advisory on the gate."
     },
     "A4_omit_dev_reintroduced": {
       "_why": "The bundled nodes are dev-marked after stage 1: auditing with --omit=dev is exactly the blind spot this script closes.",
       "from": "  raw = execFileSync(\"npm\", [\"audit\", \"--json\", \"--include=dev\"], {",
       "to": "  raw = execFileSync(\"npm\", [\"audit\", \"--json\", \"--omit=dev\"], {",
-      "expect": ["B1", "B3", "B4", "B5", "B6", "B8"],
-      "_note": "B3 and B6 were not predicted and are recorded from the run (integration-test-revert-verify A44): every fixture package is dev, so with --omit=dev npm audits nothing — B3 then counts 0 vulnerable names instead of 1, and B6's dead endpoint is never contacted, so the run is green instead of NOT JUDGED. Both are the same blind spot the mutant models."
+      "expect": ["B1", "B3", "B4", "B5", "B6", "B8", "B12", "B15"],
+      "_note": "B3 and B6 were not predicted and are recorded from the run (integration-test-revert-verify A44): every fixture package is dev, so with --omit=dev npm audits nothing — B3 then counts 0 vulnerable names instead of 1, and B6's dead endpoint is never contacted, so the run is green instead of NOT JUDGED. Both are the same blind spot the mutant models. B12 and B15 were added in review round 1: B12 is the same high-on-bundled case under an inherited omit=dev, and B15 expects the moderate advisory on the bundled copy to be reported below the bar — with --omit=dev it is not audited at all."
     },
     "A5_empty_list_passes": {
       "_why": "An empty bundled list makes every advisory 'not bundled' — a broken input must not read as clean.",
@@ -54,7 +56,8 @@
       "_why": "The decision itself: blocking findings must end the run with rc 1.",
       "from": "if (blocking.length > 0) {",
       "to": "if (false) {",
-      "expect": ["B1", "B5", "B8"]
+      "expect": ["B1", "B5", "B8", "B12"],
+      "_note": "B12 (added in review round 1) is the B1 scenario — a high advisory on the bundled ora@9.3.0 — run under an inherited omit=dev; it goes through the same blocking decision, so it reddens with every mutant that breaks that decision."
     },
     "A8_transient_exec_failure_not_retryable": {
       "_why": "A registry failure surfacing as npm's non-zero exit must be rc 2 (retryable), not a verdict.",
