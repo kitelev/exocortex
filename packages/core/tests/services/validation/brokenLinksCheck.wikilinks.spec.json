@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link extraction of wikilinks.ts against axes B1–B45 (brokenLinksCheck.test.ts). Replace the path placeholders and run with mutant-driver.py.",
+  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link extraction of wikilinks.ts against axes B1–B46 (brokenLinksCheck.test.ts). Replace the path placeholders and run with mutant-driver.py.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/wikilinks.ts",
   "symlink_node_modules": [
@@ -148,9 +148,15 @@
     },
     "WM23_escaped_backtick_opens_code": {
       "_note": "An escaped backtick opens inline code. Expect measured by mutant-driver 04.12.2026.",
-      "from": "      if (line[i] === \"\\\\\" && line[i + 1] === \"`\") {",
-      "to": "      if (line[i] === \"\\\\\" && line[i + 1] === \"`\" && i < 0) {",
+      "from": "      if (line[i] === \"\\\\\" && (line[i + 1] === \"`\" || line[i + 1] === \"\\\\\")) {",
+      "to": "      if (line[i] === \"\\\\\" && line[i + 1] === \"\\\\\") {",
       "expect": ["B45"]
+    },
+    "WM24_only_backtick_escaped": {
+      "_note": "Only a backtick is escaped: a literal backslash then a backtick reads as an escaped backtick (review round 4, E3). Expect measured by mutant-driver 04.12.2026.",
+      "from": "      if (line[i] === \"\\\\\" && (line[i + 1] === \"`\" || line[i + 1] === \"\\\\\")) {",
+      "to": "      if (line[i] === \"\\\\\" && line[i + 1] === \"`\") {",
+      "expect": ["B46"]
     }
   }
 }

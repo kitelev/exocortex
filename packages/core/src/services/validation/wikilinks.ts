@@ -101,8 +101,10 @@ export function bodyWikilinks(body: string): string[] {
         } else i += 1;
         continue;
       }
-      if (line[i] === "\\" && line[i + 1] === "`") {
-        i += 2; // an escaped backtick is text, not a code span (CommonMark)
+      if (line[i] === "\\" && (line[i + 1] === "`" || line[i + 1] === "\\")) {
+        // An escaped backtick is text, not a code span; an escaped backslash
+        // is consumed whole, so the backtick after it does open one (CommonMark).
+        i += 2;
         continue;
       }
       if (line[i] === "`") {

@@ -460,4 +460,11 @@ describe("broken-links check (RFC dc99ef69 step 2)", () => {
       ["a/src.md", "gone-a", "text"],
     ]);
   });
+
+  it(`B46 ${REQ} an escaped backslash before a backtick is a literal backslash — the backtick opens inline code`, async () => {
+    const body = "\\\\`code [[in-span]]` [[gone-after]]";
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-after", "text"],
+    ]);
+  });
 });
