@@ -94,15 +94,16 @@ try {
     stop(3, [`⛔ ${TAG}: NOT JUDGED — npm audit printed nothing: ${errText.slice(0, 300)}`]);
   }
 }
+// A transient registry failure always reaches the catch above (npm exits non-zero), so from here
+// on a malformed or error-carrying report is a broken input, not a retryable one.
 let report;
 try {
   report = JSON.parse(raw);
 } catch {
-  stop(TRANSIENT.test(raw) ? 2 : 3, [`⛔ ${TAG}: NOT JUDGED — npm audit output is not JSON: ${raw.slice(0, 300)}`]);
+  stop(3, [`⛔ ${TAG}: NOT JUDGED — npm audit output is not JSON: ${raw.slice(0, 300)}`]);
 }
 if (report?.error) {
-  const text = JSON.stringify(report.error);
-  stop(TRANSIENT.test(text) ? 2 : 3, [`⛔ ${TAG}: NOT JUDGED — npm audit reported an error: ${text.slice(0, 300)}`]);
+  stop(3, [`⛔ ${TAG}: NOT JUDGED — npm audit reported an error: ${JSON.stringify(report.error).slice(0, 300)}`]);
 }
 const vulns = report?.vulnerabilities;
 if (!vulns || typeof vulns !== "object") {
@@ -115,8 +116,9 @@ const belowBar = [];
 let vulnerableNames = 0;
 for (const [name, info] of Object.entries(vulns)) {
   vulnerableNames += 1;
+  // Only a package's OWN advisories (`via` objects) count; a carrier lists bare names there, and
+  // the package it carries is judged under its own entry.
   const own = (info?.via ?? []).filter((v) => v && typeof v === "object");
-  if (own.length === 0) continue; // a carrier: its vulnerable dependency is listed under its own name
   const hits = (info?.nodes ?? []).filter((n) => byLockPath.has(n));
   if (hits.length === 0) continue;
   for (const adv of own) {

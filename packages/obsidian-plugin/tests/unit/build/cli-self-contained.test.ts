@@ -65,10 +65,11 @@ function makeCli(fx: Fixture = {}): string {
   return dir;
 }
 
-function runAssert(dir: string): { rc: number; out: string } {
+function runAssert(dir: string, env: Record<string, string> = {}): { rc: number; out: string } {
   const r = spawnSync(process.execPath, [assertScript, "--cli-dir", dir], {
     encoding: "utf8",
     timeout: 120_000,
+    env: { ...process.env, ...env },
   });
   rmSync(dir, { recursive: true, force: true });
   return { rc: r.status ?? -1, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
@@ -180,6 +181,40 @@ describe("assert-cli-self-contained.mjs — the published CLI runs without node_
   });
 });
 
+describe("assert-cli-self-contained.mjs — the isolation it relies on is proven, not assumed (RFC f4218cfc)", () => {
+  it("S12 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a node_modules above the sandbox makes the run NOT JUDGED instead of a borrowed pass", () => {
+    const outer = mkdtempSync(path.join(tmpdir(), "cli-sc-outer-"));
+    mkdirSync(path.join(outer, "node_modules"));
+    mkdirSync(path.join(outer, "tmp"));
+    const { rc, out } = runAssert(makeCli(), { TMPDIR: path.join(outer, "tmp") });
+    rmSync(outer, { recursive: true, force: true });
+    expect(out).toContain("cannot isolate");
+    expect(rc).toBe(2);
+  });
+
+  it("S13 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a module reachable through Node's global folders ($HOME/.node_modules) trips the isolation canary", () => {
+    const home = mkdtempSync(path.join(tmpdir(), "cli-sc-home-"));
+    mkdirSync(path.join(home, ".node_modules/commander"), { recursive: true });
+    writeFileSync(path.join(home, ".node_modules/commander/index.js"), "module.exports = {};\n");
+    const { rc, out } = runAssert(makeCli(), { HOME: home });
+    rmSync(home, { recursive: true, force: true });
+    expect(out).toContain("the sandbox is not isolated");
+    expect(rc).toBe(2);
+  });
+});
+
+describe("assert-cli-self-contained.mjs — inherited module paths are cleared before the sandbox run (RFC f4218cfc)", () => {
+  it("S14 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a NODE_PATH that would resolve a bundled module is dropped, so the canary stays red and the run is judged", () => {
+    const extra = mkdtempSync(path.join(tmpdir(), "cli-sc-nodepath-"));
+    mkdirSync(path.join(extra, "commander"));
+    writeFileSync(path.join(extra, "commander/index.js"), "module.exports = {};\n");
+    const { rc, out } = runAssert(makeCli(), { NODE_PATH: extra });
+    rmSync(extra, { recursive: true, force: true });
+    expect(out).not.toContain("not isolated");
+    expect(rc).toBe(0);
+  });
+});
+
 describe("cli-bundled-packages.mjs — the bundled list is derived from the esbuild metafile (RFC f4218cfc)", () => {
   const repo = "/repo";
   const cliDir = "/repo/packages/cli";
@@ -214,7 +249,7 @@ describe("cli-bundled-packages.mjs — the bundled list is derived from the esbu
   });
 
   it("D3 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 engines floors are compared by the lowest admitted version, a disjunction by its smallest branch", () => {
-    const r = lib(`[m.lowestAdmitted(">=22.12.0"), m.lowestAdmitted("18 || 20 || >=22"), m.lowestAdmitted("^12.17.0 || ^14.13 || >=16.0.0"), m.lowestAdmitted(null), m.compareVersions([22,12,0],[22,12,0]), m.compareVersions([22,13,0],[22,12,9]) > 0]`) as { ok: unknown[] };
-    expect(r.ok).toEqual([[22, 12, 0], [18, 0, 0], [12, 17, 0], null, 0, true]);
+    const r = lib(`[m.lowestAdmitted(">=22.12.0"), m.lowestAdmitted("18 || 20 || >=22"), m.lowestAdmitted("^12.17.0 || ^14.13 || >=16.0.0"), m.lowestAdmitted(null), m.lowestAdmitted(">=22 || 20"), m.compareVersions([22,12,0],[22,12,0]), m.compareVersions([22,13,0],[22,12,9]) > 0]`) as { ok: unknown[] };
+    expect(r.ok).toEqual([[22, 12, 0], [18, 0, 0], [12, 17, 0], null, [20, 0, 0], 0, true]);
   });
 });

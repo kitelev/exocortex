@@ -1,0 +1,72 @@
+{
+  "_doc": "Revert-verify for scripts/check-bundled-audit.mjs (RFC f4218cfc stage 2, req 4eaceacd-c639-47d5-b11d-d90dfb5e43a7): a high/critical advisory on a bundled lockfile node of the ROOT lock must fail the release gate; every 'could not judge' path must be rc 2/3, never clean. Axes B1-B10 in cli-bundled-audit.test.ts, driven against a throw-away tree and a local advisory stub (npm_config_registry). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/scripts/check-bundled-audit.mjs",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/..\" && CI=true node ./node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/build/cli-bundled-audit.test.ts --coverageThreshold='{}' 2>&1",
+  "red_re": "› (B\\d+\\w*) ",
+  "mutants": {
+    "A1_high_not_blocking": {
+      "_why": "The bar is high and above, like the --omit=dev step this complements. B8 reddens too: its second half is the same high advisory.",
+      "from": "const BLOCKING = new Set([\"high\", \"critical\"]);",
+      "to": "const BLOCKING = new Set([\"critical\"]);",
+      "expect": ["B1", "B8"]
+    },
+    "A2_critical_not_blocking": {
+      "_why": "Critical is above high; dropping it would let the worst advisories through.",
+      "from": "const BLOCKING = new Set([\"high\", \"critical\"]);",
+      "to": "const BLOCKING = new Set([\"high\"]);",
+      "expect": ["B5"]
+    },
+    "A3_any_node_matches": {
+      "_why": "The gate judges bundled nodes only; matching every node would block releases on dev tooling the CLI never ships.",
+      "from": "  const hits = (info?.nodes ?? []).filter((n) => byLockPath.has(n));",
+      "to": "  const hits = info?.nodes ?? [];",
+      "expect": ["B3"]
+    },
+    "A4_omit_dev_reintroduced": {
+      "_why": "The bundled nodes are dev-marked after stage 1: auditing with --omit=dev is exactly the blind spot this script closes.",
+      "from": "  raw = execFileSync(\"npm\", [\"audit\", \"--json\"], {",
+      "to": "  raw = execFileSync(\"npm\", [\"audit\", \"--json\", \"--omit=dev\"], {",
+      "expect": ["B1", "B3", "B4", "B5", "B6", "B8"],
+      "_note": "B3 and B6 were not predicted and are recorded from the run (integration-test-revert-verify A44): every fixture package is dev, so with --omit=dev npm audits nothing — B3 then counts 0 vulnerable names instead of 1, and B6's dead endpoint is never contacted, so the run is green instead of NOT JUDGED. Both are the same blind spot the mutant models."
+    },
+    "A5_empty_list_passes": {
+      "_why": "An empty bundled list makes every advisory 'not bundled' — a broken input must not read as clean.",
+      "from": "if (byLockPath.size === 0) {",
+      "to": "if (false) {",
+      "expect": ["B7"]
+    },
+    "A6_unreadable_list_passes": {
+      "_why": "Same, for a list that cannot be read at all.",
+      "from": "  stop(3, [\n    `⛔ ${TAG}: NOT JUDGED — cannot read the bundled list ${BUNDLED}: ${err.message}`,",
+      "to": "  stop(0, [\n    `⛔ ${TAG}: NOT JUDGED — cannot read the bundled list ${BUNDLED}: ${err.message}`,",
+      "expect": ["B7"]
+    },
+    "A7_blocking_not_enforced": {
+      "_why": "The decision itself: blocking findings must end the run with rc 1.",
+      "from": "if (blocking.length > 0) {",
+      "to": "if (false) {",
+      "expect": ["B1", "B5", "B8"]
+    },
+    "A8_transient_exec_failure_not_retryable": {
+      "_why": "A registry failure surfacing as npm's non-zero exit must be rc 2 (retryable), not a verdict.",
+      "from": "  if (TRANSIENT.test(errText)) {",
+      "to": "  if (false) {",
+      "expect": ["B6"]
+    },
+    "A9_error_report_read_as_empty": {
+      "_why": "npm reports a missing lockfile (ENOLOCK) as a JSON error object with no vulnerabilities; that must be a broken input named as such. The vulnerabilities guard below would still exit 3, so B10 also asserts the message only this branch prints.",
+      "from": "if (report?.error) {",
+      "to": "if (false) {",
+      "expect": ["B10"]
+    }
+  }
+}

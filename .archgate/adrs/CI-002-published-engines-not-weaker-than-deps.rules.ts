@@ -19,6 +19,12 @@
 // consumer on Node 20. None of the required checks reads `engines` at all. The
 // failure surfaces as somebody else's `SyntaxError`, in their install, days later.
 //
+// ⛤ packages/cli is no longer judged here (RFC f4218cfc): it declares no runtime
+// dependencies — esbuild bundles them — so `manifest.dependencies` is empty and this rule
+// has nothing to read. The same comparison, over EVERY bundled package (transitive ones
+// included, since their code runs inside the CLI), moved to scripts/assert-cli-self-contained.mjs
+// (axis 3), which the CLI's own build runs on the esbuild metafile.
+//
 // ── Relationship to CI-001 ───────────────────────────────────────────────────
 // CI-001 compares a manifest against the CI ENVIRONMENT (container tag,
 // `node-version:`). This is the third form of the same class — manifest against

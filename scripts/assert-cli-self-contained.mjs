@@ -137,7 +137,6 @@ try {
   copyFileSync(bundlePath, copy);
   const env = { ...process.env };
   delete env.NODE_PATH;
-  delete env.NODE_OPTIONS;
 
   const canary = spawnSync(process.execPath, ["-e", "require('commander')"], {
     cwd: sandbox,

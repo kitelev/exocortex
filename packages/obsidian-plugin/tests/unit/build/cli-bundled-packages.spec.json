@@ -1,0 +1,60 @@
+{
+  "_doc": "Revert-verify for scripts/lib/cli-bundled-packages.mjs (RFC f4218cfc, req 4eaceacd-c639-47d5-b11d-d90dfb5e43a7): the derivation of dist/bundled-packages.json from the esbuild metafile and the engines-floor reading shared with archgate CI-002. Axes D1-D3 (and S8 through the assert script) in cli-self-contained.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout. shared_tmpdir: see cli-self-contained.spec.json.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/scripts/lib/cli-bundled-packages.mjs",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "shared_tmpdir": true,
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node ./node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/build/cli-self-contained.test.ts --coverageThreshold='{}' 2>&1",
+  "red_re": "› ([SD]\\d+\\w*) ",
+  "mutants": {
+    "L1_tree_shaken_inputs_counted": {
+      "_why": "A package esbuild loaded but tree-shook to zero bytes does not ship and must not be listed as bundled.",
+      "from": "      if (!info || !(info.bytesInOutput > 0)) continue;",
+      "to": "      if (!info) continue;",
+      "expect": ["D1"]
+    },
+    "L2_own_sources_listed": {
+      "_why": "The CLI's own sources are not a bundled dependency.",
+      "from": "      if (!owner || owner === selfPath) continue;",
+      "to": "      if (!owner) continue;",
+      "expect": ["D1"]
+    },
+    "L3_no_outputs_yields_empty": {
+      "_why": "A metafile with no outputs must throw, never yield an empty list (D2 then sees the other message).",
+      "from": "  if (outputs.length === 0) {",
+      "to": "  if (false) {",
+      "expect": ["D2"]
+    },
+    "L4_no_inputs_yields_empty": {
+      "_why": "An output listing no inputs must throw, never yield an empty list.",
+      "from": "  if (inputCount === 0) {",
+      "to": "  if (false) {",
+      "expect": ["D2"]
+    },
+    "L5_scope_dropped": {
+      "_why": "A scoped package's lockfile path is node_modules/@scope/name; dropping the second segment names the wrong node.",
+      "from": "    const name = rest[0]?.startsWith(\"@\") ? `${rest[0]}/${rest[1] ?? \"\"}` : rest[0];",
+      "to": "    const name = rest[0];",
+      "expect": ["D1"]
+    },
+    "L6_outermost_node_modules": {
+      "_why": "A nested copy (ora/node_modules/chalk) is its own lockfile node; the INNERMOST node_modules names it.",
+      "from": "  const at = p.lastIndexOf(NM);",
+      "to": "  const at = p.indexOf(NM);",
+      "expect": ["D1"]
+    },
+    "L7_first_branch_taken": {
+      "_why": "A disjunction admits its smallest branch, wherever it is written.",
+      "from": "    if (lowest === null || compareVersions(v, lowest) < 0) lowest = v;",
+      "to": "    if (lowest === null) lowest = v;",
+      "expect": ["D3"]
+    }
+  }
+}
