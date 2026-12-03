@@ -187,6 +187,14 @@ export interface ClassNeighbourScan {
    * anchor — not by the class having no home).
    */
   anyAnchor: Map<string, number>;
+  /**
+   * For every folder of {@link anyAnchor}: the isDefinedBy anchors its
+   * siblings carry, with counts (the wikilink TARGET — a uid, a `!`-name — or
+   * `null` for a sibling with no anchor). Feeds ONLY the fail-open refusal of
+   * req f719510f, which names the anchor of each home so the caller can copy
+   * it; same single pass, so the anchors cannot drift from the counts.
+   */
+  anyAnchorAnchors: Map<string, Map<string | null, number>>;
 }
 
 /**
@@ -233,6 +241,7 @@ export async function scanClassNeighbours(
   const empty: ClassNeighbourScan = {
     sameAnchor: new Map(),
     anyAnchor: new Map(),
+    anyAnchorAnchors: new Map(),
   };
   const targets = new Set<string>();
   if (classUid) targets.add(classUid);
@@ -247,7 +256,16 @@ export async function scanClassNeighbours(
   const allFiles = await fsAdapter.getMarkdownFiles();
   const folderCounts = new Map<string, number>();
   const anyAnchorCounts = new Map<string, number>();
+  const anchorsByFolder = new Map<string, Map<string | null, number>>();
 
+  // req f719510f (review of PR #4668): a sibling may reference its class by
+  // LABEL (`[[probe__Thing]]`) while the caller passed the class by UID — then
+  // neither target above names it and the class looked homeless. The class's
+  // own label comes from its definition file, which this very pass reads, so
+  // the files are collected first and matched after the pass: still ONE read
+  // of the vault.
+  const seen: Array<{ folder: string; refs: string[]; anchor: string | null }> =
+    [];
   for (const file of allFiles) {
     let metadata: Record<string, unknown>;
     try {
@@ -255,27 +273,53 @@ export async function scanClassNeighbours(
     } catch {
       continue;
     }
-    // 1. class matches (any wikilink form, list-aware).
+    if (
+      classUid &&
+      metadata["exo__Asset_uid"] === classUid &&
+      typeof metadata["exo__Asset_label"] === "string" &&
+      metadata["exo__Asset_label"] !== ""
+    ) {
+      targets.add(metadata["exo__Asset_label"]);
+    }
     const rawClass = metadata["exo__Instance_class"];
-    const refs = Array.isArray(rawClass) ? rawClass : [rawClass];
-    const isSibling = refs.some((ref) => {
-      const target = wikilinkTarget(ref);
-      return target !== null && targets.has(target);
-    });
-    if (!isSibling) {
+    const refs = (Array.isArray(rawClass) ? rawClass : [rawClass])
+      .map((ref) => wikilinkTarget(ref))
+      .filter((target): target is string => target !== null);
+    if (refs.length === 0) {
       continue;
     }
     const dir = path.dirname(file);
-    const folder = dir === "." ? "" : dir;
+    seen.push({
+      folder: dir === "." ? "" : dir,
+      refs,
+      anchor: wikilinkTarget(metadata["exo__Asset_isDefinedBy"]),
+    });
+  }
+
+  for (const { folder, refs, anchor: siblingAnchor } of seen) {
+    // 1. class matches (any wikilink form, list-aware).
+    if (!refs.some((target) => targets.has(target))) {
+      continue;
+    }
     anyAnchorCounts.set(folder, (anyAnchorCounts.get(folder) ?? 0) + 1);
+    let anchors = anchorsByFolder.get(folder);
+    if (!anchors) {
+      anchors = new Map();
+      anchorsByFolder.set(folder, anchors);
+    }
+    anchors.set(siblingAnchor, (anchors.get(siblingAnchor) ?? 0) + 1);
     // 2. same isDefinedBy anchor as the new asset.
-    if (wikilinkTarget(metadata["exo__Asset_isDefinedBy"]) !== newAnchor) {
+    if (siblingAnchor !== newAnchor) {
       continue;
     }
     folderCounts.set(folder, (folderCounts.get(folder) ?? 0) + 1);
   }
 
-  return { sameAnchor: folderCounts, anyAnchor: anyAnchorCounts };
+  return {
+    sameAnchor: folderCounts,
+    anyAnchor: anyAnchorCounts,
+    anyAnchorAnchors: anchorsByFolder,
+  };
 }
 
 /**
