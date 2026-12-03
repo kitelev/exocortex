@@ -79,7 +79,7 @@ const UNIVERSAL_TARGET_CLASSES = new Set(["exo__Asset"]);
  * ⛔ The issue's preferred fix (derive the lifecycle set by walking
  * `exo__Class_superClass` up to `ems__Effort`) is NOT implementable here: the
  * `ems__` TBox lives in `exoas-public`, which this repo does not pin — only
- * `exoas-exo`, `exoas-exocmd` and `exoas-exo-reqs` are submodules. Walking a
+ * `exoas-exo` and `exoas-exocmd` are submodules. Walking a
  * chain whose nodes are absent would classify everything as "unreachable".
  *
  * So the ratchet is the fallback the issue itself names as the minimum, and it

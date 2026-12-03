@@ -3,14 +3,9 @@
 # восемь месяцев. Security-updates при этом работали (они включаются в настройках
 # репо, а не здесь), и живые security-PR маскировали мёртвый плановый канал.
 #
-# ⛔ Три npm-записи — это НЕ дубль. В репо три package-lock.json, и корневой
-# покрывает только workspaces (`packages/*`):
-#   /               — корневой лок, весь workspace-граф
-#   /packages/core  — СВОЙ лок; он вход `npm audit` job-а npm-audit-exocortex
-#                     (ci.yml: working-directory: packages/core) и его
-#                     cache-dependency-path. Без этой записи он дрейфует от
-#                     корневого — что и наблюдалось: js-yaml 3.14.2 против 3.15.1.
-#   /docs-site      — ВНЕ workspaces корня, поэтому корневая запись его не видит.
+# ⛤ npm-запись ОДНА — корневой лок (`/`): он покрывает все workspaces (`packages/*`).
+# Прежние отдельные записи сняты: `/packages/core` — его лок удалён 2026-10-02
+# (разбор ниже), `/docs-site` — сайт требований снят 2026-12-03 (RFC 5e1cd48e §Этап 2).
 #
 # ⛤ `reviewers:` из прежней версии убран — ключ deprecated в схеме Dependabot.
 # CODEOWNERS в репо нет, PR и так приходят владельцу.
@@ -125,24 +120,6 @@ updates:
   # ⇒ Второго лока в workspace больше нет, поэтому и причины для отдельной записи
   # `directory: "/packages/core"` тоже нет: корневая запись выше покрывает всех членов.
   # ⛔ Не возвращать её — механизм поломки описан выше и в PR #4140/#4143.
-
-  # ── npm: docs-site (вне workspaces корня) ─────────────────────────────────
-  - package-ecosystem: "npm"
-    directory: "/docs-site"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "09:00"
-      timezone: "UTC"
-    open-pull-requests-limit: 2
-    labels:
-      - "dependencies"
-    commit-message:
-      prefix: "chore(deps)"
-    groups:
-      docs-site:
-        patterns: ["*"]
-        update-types: ["minor", "patch"]
 
   # ── GitHub Actions ────────────────────────────────────────────────────────
   # Дрейф уже наблюдаем: actions/checkout@v4 и @v6 сосуществуют в одном репо.
