@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for the release gate (issue #4488): Auto Release must be gated on the REQUIRED-check SET read from the API at run time, not on the whole CI run's verdict — and a release skipped at a green required set must go RED (the issue's second acceptance item). Axes D1-D46 live in release-required-gate.test.ts (D23-D45 and M11-M29: release-only checks, RFC f4218cfc, @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b); the subject is the gate script itself, driven as a process against a local stand-in API via GITHUB_API_URL. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout. Recorded runs: see the PR body.",
+  "_doc": "Revert-verify for the release gate (issue #4488): Auto Release must be gated on the REQUIRED-check SET read from the API at run time, not on the whole CI run's verdict — and a release skipped at a green required set must go RED (the issue's second acceptance item). Axes D1-D47 live in release-required-gate.test.ts (D23-D45 and M11-M29: release-only checks, RFC f4218cfc, @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b); the subject is the gate script itself, driven as a process against a local stand-in API via GITHUB_API_URL. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout. Recorded runs: see the PR body.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/.github/scripts/release-required-gate.mjs",
   "symlink_node_modules": [
@@ -70,8 +70,8 @@
       "_why": "Releasing while a required check is still running publishes an unvalidated main. D4 leaves one required check `in_progress` with conclusion null.",
       "from": "  if (conclusion === null) return \"pending\";",
       "to": "  if (conclusion === null) return \"pass\";",
-      "expect": ["D27", "D4"],
-      "_note": "D27 (RFC f4218cfc) reddens too, legitimately: the release-only check asks the same classify() whether the audit job is pending; read as `pass`, the pending job is no longer reported as `pending` and its steps get fetched."
+      "expect": ["D27", "D4", "D47"],
+      "_note": "D27 (RFC f4218cfc) reddens too, legitimately: the release-only check asks the same classify() whether the audit job is pending; read as `pass`, the pending job is no longer reported as `pending` and its steps get fetched. D47 (split from D27 after review round 2) reddens too: it asserts the release-only state of the same pending input (measured by mutant-driver)."
     },
     "M1b_empty_check_runs_still_judged": {
       "_why": "The canary on the OTHER input: with a non-empty required set and an EMPTY check-run listing every context reads as 'missing', which is indistinguishable from a transport failure. Judging that as a plain `false` would publish a verdict built on an empty measurement (self-satisfying-metric-weak-verifier §A7).",
@@ -123,7 +123,8 @@
       "_why": "A running audit has no verdict yet; releasing on it is releasing unaudited. D27.",
       "from": "  if (classify(run) === \"pending\") return unjudged(`${spec.job}=pending`);",
       "to": "  if (classify(run) === \"pending\")\n    return { ok: true, kind: \"pass\", detail: `${spec.job}=pending` };",
-      "expect": ["D27"]
+      "expect": ["D27", "D47"],
+      "_note": "D47 (split from D27 after review round 2) reddens too: it asserts the release-only state of the same pending input (measured by mutant-driver)."
     },
     "M17_job_without_an_audit_step_passes": {
       "_why": "A renamed or removed `npm audit …` step must not turn the gate into a no-op. D30 serves a job with the ratchet only.",
@@ -180,8 +181,8 @@
       "_why": "A measurement failure reported as the audit's own verdict makes the audit job green on a release nobody established a reason for (review MEDIUM: the #4488 class through a new door). D40.",
       "from": "      : releaseOnlyBlocked.some((r) => r.kind === \"unjudged\")\n        ? \"unjudged\"",
       "to": "      : releaseOnlyBlocked.some((r) => r.kind === \"unjudged\")\n        ? \"withheld\"",
-      "expect": ["D27", "D38", "D40"],
-      "_note": "D38: Axes D37-D40/D45, added after the PR review, run through the same path, so they redden too (measured by mutant-driver, not predicted). D27 reddens too since review round 2 added its `release_only_state=unjudged` assertion (measured by mutant-driver)."
+      "expect": ["D38", "D40", "D47"],
+      "_note": "D38: Axes D37-D40/D45, added after the PR review, run through the same path, so they redden too (measured by mutant-driver, not predicted). D47 (split from D27 after review round 2) reddens too: it asserts the release-only state of the same pending input (measured by mutant-driver)."
     },
     "M26_release_audit_quiet_on_unjudged": {
       "_why": "The release audit must go RED when the required set is green and a release-only check could not be judged. D41.",
@@ -202,10 +203,10 @@
       "expect": ["D46"]
     },
     "M29_pending_reported_as_withheld": {
-      "_why": "A pending audit job has no verdict; calling it `withheld` would label it 'an audit step that did not succeed' and keep the release audit green (review round 2). D27.",
+      "_why": "A pending audit job has no verdict; calling it `withheld` would label it 'an audit step that did not succeed' and keep the release audit green (review round 2). D47.",
       "from": "  if (classify(run) === \"pending\") return unjudged(`${spec.job}=pending`);",
       "to": "  if (classify(run) === \"pending\")\n    return { ok: false, kind: \"withheld\", detail: `${spec.job}=pending` };",
-      "expect": ["D27"]
+      "expect": ["D47"]
     }
   }
 }

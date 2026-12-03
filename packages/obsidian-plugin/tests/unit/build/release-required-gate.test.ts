@@ -526,7 +526,6 @@ describe("release-required-gate.mjs — release gates on the required SET, not t
     const { out } = await runGate({ WORKFLOW_CONCLUSION: "success" });
     expect(out.release).toBe("false");
     expect(out.release_only_blocked).toBe(`${AUDIT_JOB}=pending`);
-    expect(out.release_only_state).toBe("unjudged");
     expect(seen.some((x) => x.url.includes("/actions/jobs/"))).toBe(false);
   });
 
@@ -817,6 +816,14 @@ describe("release-required-gate.mjs — release gates on the required SET, not t
     });
     expect(audit.rc).toBe(0);
     expect(audit.stdout).toContain("NO-RELEASE-EXPECTED");
+  });
+
+  it("D47 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b a pending audit job is reported as UNJUDGED, not as an audit that failed", async () => {
+    // Split from D27 (review round 2): D27 holds "no release", this axis holds the NAME — a
+    // pending job relabelled `withheld` would keep the release audit green.
+    scenario.auditRun = auditRun(null);
+    const { out } = await runGate({ WORKFLOW_CONCLUSION: "success" });
+    expect(out.release_only_state).toBe("unjudged");
   });
 
   it("D33 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b the gate job of auto-release.yml may read job steps (actions: read) and runs this script", () => {
