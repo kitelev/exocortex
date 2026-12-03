@@ -273,7 +273,7 @@ jobs:
         # Issue #4475: 12 of the 229 mutant-driver specs (28 mutants) anchor on vault
         # assets inside packages/exoas-*. Without the submodules those subjects are
         # absent and `check-spec-anchors.mjs` exits 2 ("not judged") rather than
-        # pretending a narrower sweep is a clean one. The three submodules total ~4 MB
+        # pretending a narrower sweep is a clean one. The submodules total under ~4 MB
         # and six other jobs in this file already check them out recursively; lint
         # measured 71 s on main@88a8c4e0 against the 2-minute budget.
         with:

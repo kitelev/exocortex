@@ -226,8 +226,12 @@ describe("corpus floor — every declared assetspace must actually contribute", 
     // for a corpus to go missing in production.
     const yaml = readWorkflow();
     const job = yaml.slice(yaml.indexOf("  requirements-trace:"));
-    const jobEnd = job.indexOf("\n  living-docs:");
-    const scope = jobEnd === -1 ? job : job.slice(0, jobEnd);
+    // The job ends where the next top-level job key begins (two-space indent).
+    // The former end marker named a `living-docs:` job that never lived in
+    // ci.yml (it was its own workflow, removed by RFC 5e1cd48e §Этап 2), so the
+    // slice silently ran to the end of the file.
+    const nextJob = /\n  [A-Za-z0-9_-]+:\n/.exec(job.slice(1));
+    const scope = nextJob ? job.slice(0, nextJob.index + 1) : job;
 
     const declaredInWorkflow = /REQS_ASSETSPACES:\s*([\w.,-]+)/.exec(scope);
     expect(declaredInWorkflow).not.toBeNull(); // canary: the enumeration exists
