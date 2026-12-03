@@ -240,6 +240,7 @@ function assertKeyNotDuplicated(
   property: string,
   original: string,
   yamlKey: string,
+  action: "append to" | "remove a value from" = "append to",
 ): void {
   const block = matchFrontmatterBlock(original);
   if (!block) return;
@@ -248,7 +249,7 @@ function assertKeyNotDuplicated(
     .filter((line) => line.startsWith(`${yamlKey}:`)).length;
   if (count <= 1) return;
   throw new SetPropertyListRefusal(
-    `Refusing to append to "${property}": the key "${yamlKey}" appears ${count} times in the frontmatter, so it is not clear which one to extend. ` +
+    `Refusing to ${action} "${property}": the key "${yamlKey}" appears ${count} times in the frontmatter, so it is not clear which one to ${action === "append to" ? "extend" : "edit"}. ` +
       `Remove the duplicate key first.`,
   );
 }
@@ -358,12 +359,206 @@ function insertBlockListItem(
   return original.slice(0, at) + insertion + original.slice(at);
 }
 
+/**
+ * `--remove-value` (req d6469d12-35af-4ec7-ac96-a8f9c56614ea, RFC c9ba1882
+ * step 2) refuses when the value is not on disk: exit 1, file untouched. The
+ * message names the property and the number of values on disk; when the value
+ * is a bare id and the list holds it as a LINK, it says so (the identity is the
+ * one `--append` uses: a bare id and `[[id]]` are different values).
+ */
+function refuseValueNotPresent(
+  property: string,
+  value: string,
+  items: string[],
+): never {
+  const n = items.length;
+  const asLink = listItemIdentity(`[[${value}]]`);
+  const hint =
+    !value.startsWith("[[") &&
+    items.some(
+      (raw) => listItemIdentity(decodeYamlSequenceItem(raw)) === asLink,
+    )
+      ? ` It is there as a link: use --value "[[${value}]]".`
+      : "";
+  throw new SetPropertyListRefusal(
+    `Refusing to remove a value that is not there: "${property}" has ${n} value${n === 1 ? "" : "s"} on disk, none of them ${JSON.stringify(value)}.${hint}`,
+  );
+}
+
+/** The header of a YAML block scalar (`|`, `>-`, `|2+` …) — the same pattern
+ * as core `YAML_BLOCK_SCALAR_HEADER`, which the core index does not export. */
+const BLOCK_SCALAR_HEADER_RE = /^[|>](?:[1-9][-+]?|[-+][1-9]?)?$/;
+
+/**
+ * `--remove-value` on a non-empty BLOCK list: drop the lines of the items whose
+ * index is in `drop` (the item line `- …` and the lines it owns), and leave
+ * every other byte of the file as it is — other items, comment lines and blank
+ * lines inside the list included (req d6469d12).
+ *
+ * Ownership mirrors `FrontmatterService.parseObject`: an item line
+ * (`^ {0,2}- `) opens an item; an indented line continues it, a comment line
+ * (`  # …`) belongs to no item unless the item is a block scalar (there `#` is
+ * text); a blank line belongs to the item only when an owned line follows it.
+ *
+ * ⛤ The result is CHECKED, not trusted: the line reader must read exactly
+ * `kept` under the key and every other key as before. Any disagreement (or a
+ * shape this walk does not handle) returns `null`, and the caller writes the
+ * kept items whole through `updateProperty` — exact by construction, it only
+ * loses comment lines inside the list.
+ */
+function removeBlockListItems(
+  original: string,
+  fm: FrontmatterService,
+  yamlKey: string,
+  drop: Set<number>,
+  kept: string[],
+): string | null {
+  const block = matchFrontmatterBlock(original);
+  if (!block || block.body === "") return null;
+  const bodyOffset = original.indexOf(block.body, block.blockStart);
+  if (bodyOffset < 0 || bodyOffset > block.blockStart + 5) return null;
+
+  const lines: { text: string; eol: string }[] = [];
+  const re = /([^\r\n]*)(\r\n|\r|\n|$)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(block.body)) !== null) {
+    lines.push({ text: m[1], eol: m[2] });
+    if (m[2] === "") break;
+  }
+
+  const keyLine = (t: string): boolean => t.startsWith(`${yamlKey}:`);
+  const keyIdx = lines.findIndex((l) => keyLine(l.text));
+  if (keyIdx < 0 || lines.filter((l) => keyLine(l.text)).length !== 1) {
+    return null;
+  }
+  if (lines[keyIdx].text.slice(yamlKey.length + 1).trim() !== "") return null;
+
+  // owner[j] = index of the item that owns line j (or -1).
+  const owner = new Map<number, number>();
+  let item = -1;
+  let blockScalarItem = false;
+  let pending: number[] = [];
+  for (let j = keyIdx + 1; j < lines.length; j++) {
+    const t = lines[j].text;
+    const dash = /^ {0,2}- (.*)$/.exec(t);
+    if (dash) {
+      item += 1;
+      owner.set(j, item);
+      blockScalarItem = BLOCK_SCALAR_HEADER_RE.test(dash[1].trim());
+      pending = [];
+      continue;
+    }
+    if (t.trim() === "") {
+      if (item >= 0) pending.push(j);
+      continue;
+    }
+    if (!blockScalarItem && /^[ \t]+#/.test(t)) {
+      pending = [];
+      continue;
+    }
+    if (item >= 0 && /^[ \t]/.test(t)) {
+      for (const b of pending) owner.set(b, item);
+      pending = [];
+      owner.set(j, item);
+      continue;
+    }
+    break;
+  }
+  if (item + 1 !== kept.length + drop.size) return null;
+
+  const last = lines.length - 1;
+  const out = lines.filter((_, j) => {
+    const o = owner.get(j);
+    return o === undefined || !drop.has(o);
+  });
+  // The body's last line carries no line ending; if it was dropped, the new
+  // last line must not carry one either.
+  if (out.length > 0 && out[out.length - 1] !== lines[last]) {
+    out[out.length - 1] = { ...out[out.length - 1], eol: "" };
+  }
+  const body = out.map((l) => l.text + l.eol).join("");
+  const result =
+    original.slice(0, bodyOffset) +
+    body +
+    original.slice(bodyOffset + block.body.length);
+
+  const before = fm.parseObject(original) ?? {};
+  const after = fm.parseObject(result) ?? {};
+  const same = (a: unknown, b: unknown): boolean =>
+    JSON.stringify(a) === JSON.stringify(b);
+  if (!same(after[yamlKey], kept)) return null;
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const k of keys) {
+    if (k !== yamlKey && !same(before[k], after[k])) return null;
+  }
+  return result;
+}
+
+/**
+ * `--remove-value` (req d6469d12): the content after removing every item whose
+ * list-item identity (core `decodeYamlSequenceItem` + `listItemIdentity`, the
+ * identity `--append` dedups by) equals the value's. Returns the new content
+ * and the number of items removed; refuses (exit 1, nothing written) when the
+ * value is not on disk. The last value gone, or a scalar equal to the value ⇒
+ * the key is removed whole, like `remove-property`.
+ */
+function contentWithoutValue(
+  original: string,
+  fm: FrontmatterService,
+  property: string,
+  yamlKey: string,
+  onDisk: unknown,
+  value: string,
+): { content: string; removed: number; keyRemoved: boolean } {
+  const target = listItemIdentity(value);
+  const identityOf = (raw: string): string =>
+    listItemIdentity(decodeYamlSequenceItem(raw));
+
+  if (onDisk === undefined || onDisk === "") {
+    refuseValueNotPresent(property, value, []);
+  }
+  if (!Array.isArray(onDisk)) {
+    const raw = String(onDisk);
+    const asItem = isUnquotedWikilink(raw)
+      ? quoteYamlString(raw)
+      : blockScalarAsSequenceItem(raw);
+    if (identityOf(asItem) !== target) {
+      refuseValueNotPresent(property, value, [asItem]);
+    }
+    return {
+      content: fm.removeProperty(original, yamlKey),
+      removed: 1,
+      keyRemoved: true,
+    };
+  }
+
+  const items = onDisk as string[];
+  const drop = new Set<number>();
+  items.forEach((raw, i) => {
+    if (identityOf(raw) === target) drop.add(i);
+  });
+  if (drop.size === 0) refuseValueNotPresent(property, value, items);
+  const kept = items.filter((_, i) => !drop.has(i));
+  if (kept.length === 0) {
+    return {
+      content: fm.removeProperty(original, yamlKey),
+      removed: drop.size,
+      keyRemoved: true,
+    };
+  }
+  const content =
+    removeBlockListItems(original, fm, yamlKey, drop, kept) ??
+    fm.updateProperty(original, yamlKey, kept);
+  return { content, removed: drop.size, keyRemoved: false };
+}
+
 interface SetPropertyOptions {
   vault: string;
   input?: string;
   property?: string;
   value?: string;
   append?: boolean;
+  removeValue?: boolean;
   skipWikilinkValidation?: boolean;
   timezone?: string;
   frozenClock?: string;
@@ -377,6 +572,24 @@ interface SetPropertyOptions {
  * exclusive.
  */
 function resolvePropertyAndValue(options: SetPropertyOptions): {
+  property: string;
+  value: unknown;
+  append: boolean;
+  removeValue: boolean;
+} {
+  const resolved = resolvePropertyValueAndAppend(options);
+  const removeValue = options.removeValue === true;
+  // req d6469d12 — the two list edits are opposite operations: refused
+  // together (exit 1, before any write), whichever door set `append`.
+  if (removeValue && resolved.append) {
+    throw new SetPropertyListRefusal(
+      `Pass --append OR --remove-value, not both: one adds a value, the other removes one.`,
+    );
+  }
+  return { ...resolved, removeValue };
+}
+
+function resolvePropertyValueAndAppend(options: SetPropertyOptions): {
   property: string;
   value: unknown;
   append: boolean;
@@ -544,6 +757,10 @@ export function setPropertyCommand(): Command {
       'Append ONE value to the list instead of replacing the whole value (also `"append": true` in --input). A value already in the list is a no-op. Without it, a scalar over a non-empty list on disk is refused.',
     )
     .option(
+      "--remove-value",
+      "Remove ONE value from the property (the value given with --value, or a scalar value in --input), leaving the other values as they are. Matched like --append (a link with an alias is the same value as the bare link). The last value removed removes the property. A value that is not there is refused (exit 1).",
+    )
+    .option(
       "--skip-wikilink-validation",
       "Skip [[...]] wikilink existence validation",
     )
@@ -614,6 +831,7 @@ export function setPropertyCommand(): Command {
           property: rawProperty,
           value,
           append,
+          removeValue,
         } = resolvePropertyAndValue(options);
         // Normalise a full-IRI-shaped property to prefixed form so the guard
         // denylists (prefixed keys) still match (mirrors executePropertySet).
@@ -656,7 +874,13 @@ export function setPropertyCommand(): Command {
         const propertyNameValidator = new PropertyNameValidator(vaultPath, {
           warn: (msg) => process.stderr.write(`⚠ ${msg}\n`),
         });
-        await propertyNameValidator.validate([property]);
+        // ⛤ `--remove-value` (req d6469d12) does NOT validate the name — the
+        // delete side is inverted, as in `remove-property` (req 59220c17):
+        // removing a value from an undeclared property is cleaning, and a typo
+        // is bounded by construction (no value under it ⇒ refused, exit 1).
+        if (!removeValue) {
+          await propertyNameValidator.validate([property]);
+        }
 
         // Reject a non-scalar / non-scalar-array value (fail-loud, #3795 review M1).
         assertScalarOrScalarArray(value);
@@ -691,16 +915,48 @@ export function setPropertyCommand(): Command {
         if (append) {
           assertKeyNotDuplicated(property, original, yamlKey);
         }
+        if (removeValue) {
+          assertKeyNotDuplicated(
+            property,
+            original,
+            yamlKey,
+            "remove a value from",
+          );
+        }
         if (append || !Array.isArray(value)) {
           assertYamlAgreesWithReader(property, original, yamlKey, onDisk);
         }
-        if (!append) {
+        if (!append && !removeValue) {
           assertNotScalarOverList(property, value, onDisk);
+        }
+
+        // req d6469d12 — `--remove-value`: one value out, the others kept.
+        // Computed HERE, with the other value checks and before any write, so a
+        // value that is not there is refused on both doors and on --dry-run.
+        let removal:
+          | { content: string; removed: number; keyRemoved: boolean }
+          | undefined;
+        if (removeValue) {
+          if (Array.isArray(value)) {
+            throw new SetPropertyListRefusal(
+              `--remove-value removes ONE value; got an array for "${property}". To replace the whole list use --input with a JSON array (without --remove-value).`,
+            );
+          }
+          removal = contentWithoutValue(
+            original,
+            fm,
+            property,
+            yamlKey,
+            onDisk,
+            String(value),
+          );
         }
 
         // Wikilink existence validation — the CLI/Bash write path bypasses the
         // PreToolUse validate-wikilinks hook, so validate here like `create`.
-        if (!options.skipWikilinkValidation) {
+        // Not on `--remove-value`: nothing is written, and removing a BROKEN link
+        // is a legitimate clean-up (req d6469d12 §4).
+        if (!options.skipWikilinkValidation && !removeValue) {
           const validator = new WikilinkValidator(new NodeFsAdapter(vaultPath));
           const values = Array.isArray(value) ? value : [value];
           for (const v of values) {
@@ -714,7 +970,7 @@ export function setPropertyCommand(): Command {
         // the wikilink check (a dangling reference keeps ITS message) and before
         // any write, so a repoint onto a non-ontology is refused on every path —
         // `--property/--value` and `--input` alike, since both land here.
-        if (property === ISDEFINEDBY_KEY) {
+        if (property === ISDEFINEDBY_KEY && !removeValue) {
           await assertIsDefinedByIsOntology(
             value,
             new NodeFsAdapter(vaultPath),
@@ -733,11 +989,13 @@ export function setPropertyCommand(): Command {
         // Ticket 2227d660: the declared range is keyed by the property NAME
         // (`prefix__Name` label of the mounted def) — the canonical `aliases`
         // key has no TBox def and keeps its `STRING_SCALAR_PROPERTIES` rule.
-        const declaredRange =
-          await propertyNameValidator.declaredRange(property);
-        const serialized = serializeForWrite(value, yamlKey, declaredRange);
         let afterSet: string;
-        if (append) {
+        if (removal !== undefined) {
+          afterSet = removal.content;
+        } else if (append) {
+          const declaredRange =
+            await propertyNameValidator.declaredRange(property);
+          const serialized = serializeForWrite(value, yamlKey, declaredRange);
           // A value already in the list is a no-op: the file is left as it is
           // (not even re-serialised — a flow list `[a, b]` would otherwise be
           // rewritten in block form by a write that changes nothing).
@@ -756,6 +1014,9 @@ export function setPropertyCommand(): Command {
             afterSet = inserted ?? fm.updateProperty(original, yamlKey, merged);
           }
         } else {
+          const declaredRange =
+            await propertyNameValidator.declaredRange(property);
+          const serialized = serializeForWrite(value, yamlKey, declaredRange);
           afterSet = fm.updateProperty(original, yamlKey, serialized);
         }
         // A no-op (the property already holds this value, serialised the same
@@ -782,7 +1043,7 @@ export function setPropertyCommand(): Command {
         // `apply repair-folder` (which reads the just-written isDefinedBy). The
         // clean workflow is: set-property (repoint) → apply repair-folder (move).
         let coLocationWarning: string | undefined;
-        if (property === ISDEFINEDBY_KEY) {
+        if (property === ISDEFINEDBY_KEY && !removeValue) {
           const anchorRef = Array.isArray(value) ? value[0] : value;
           const coFolder = await resolveCoLocationFolder(
             new NodeFsAdapter(vaultPath),
@@ -823,6 +1084,13 @@ export function setPropertyCommand(): Command {
           property,
           value,
           ...(append ? { append: true } : {}),
+          ...(removal !== undefined
+            ? {
+                removeValue: true,
+                removed: removal.removed,
+                propertyRemoved: removal.keyRemoved,
+              }
+            : {}),
           changed,
           ...(updatedAt ? { updatedAt } : {}),
           ...(coLocationWarning ? { coLocationWarning: true } : {}),
