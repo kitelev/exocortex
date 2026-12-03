@@ -1,0 +1,208 @@
+{
+  "_doc": "Revert-verify mutants for req 8fe9d75d — delete-asset predicate half. Wiring lives in delete-asset-8fe9d75d.wiring.spec.json (program.ts is a different subject). Expectations written before the run.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "red_re": "› (?:@req:[0-9a-f-]+ )?([A-Z]\\d+[a-z]?)[: ]",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/delete-asset.ts",
+  "harness": "cd \"$(dirname {subject})/../../\" && CI=true NODE_OPTIONS=--experimental-vm-modules node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/delete-asset-8fe9d75d.integration.test.ts 2>&1",
+  "mutants": {
+    "M1_uid_search_removed": {
+      "from": "    if (text.toLowerCase().includes(uidLower)) {",
+      "to": "    if (false && text.toLowerCase().includes(uidLower)) {",
+      "expect": ["D2", "D3", "D20"],
+      "_note": "Without the uid search a [[uid]] link is still caught as a wikilink by FILE NAME (the basename is the uid), so D2 still refuses but names the kind wrongly; the bare uid in a property value (D3) is not a wikilink at all and slips through. D20 (measured): the bare UPPER-case uid is caught only by the uid search."
+    },
+    "M2_wikilink_scan_removed": {
+      "from": "    if (text.includes(\"[[\")) {",
+      "to": "    if (false && text.includes(\"[[\")) {",
+      "expect": ["D4", "D5", "D18", "D19", "D21", "D22", "D23", "D26"],
+      "_note": "Only links by label/alias depend on the wikilink scan; uid links are caught by the uid search first. D18/D19: every by-name link is lost. Re-anchored after the scan was restructured for markdown links."
+    },
+    "M3_reference_refusal_removed": {
+      "from": "        if (refs.length > 0) {",
+      "to": "        if (false && refs.length > 0) {",
+      "expect": [
+        "D18",
+        "D19",
+        "D2",
+        "D20",
+        "D21",
+        "D22",
+        "D23",
+        "D24",
+        "D26",
+        "D3",
+        "D4",
+        "D5",
+        "D8",
+        "D30",
+        "D31",
+        "D32",
+        "D33",
+        "D34"
+      ],
+      "_note": "Every reference axis plus the dry-run-with-refs half of D8. D30–D34 (measured, round 2): each expects a refusal, and with the refusal removed the asset is moved."
+    },
+    "M4_self_not_excluded": {
+      "from": "    if (rel === self) continue;\n",
+      "to": "",
+      "expect": [
+        "D1",
+        "D2",
+        "D6",
+        "D8",
+        "D9",
+        "D11",
+        "D13",
+        "D15",
+        "D25",
+        "D35"
+      ],
+      "_note": "The fixture asset links to itself, so every deletion is refused once its own file counts. D2 reddens too (measured, not predicted): the self-reference becomes the 8th referencing file, and D2 asserts the exact count '7 file(s)'. D25 (measured): the daily note's own frontmatter carries its uid. D35 (measured, round 2): the asset's own file carries its uid, so it counts as its own reference and the deletion D35 expects is refused."
+    },
+    "M5_confirmation_removed": {
+      "from": "        if (!options.yes && !options.dryRun) {",
+      "to": "        if (false) {",
+      "expect": ["D7"],
+      "_note": "Without the gate a bare call moves the file."
+    },
+    "M6_dry_run_moves": {
+      "from": "        if (options.dryRun) {",
+      "to": "        if (false) {",
+      "expect": ["D8"],
+      "_note": "Dry run falls through to the move."
+    },
+    "M7_trash_overwrite": {
+      "from": "  link: (src, dest) => linkSync(src, dest),",
+      "to": "  link: (src, dest) => copyFileSync(src, dest),",
+      "expect": ["D9"],
+      "_note": "A plain copy overwrites the previously deleted file of the same name. Re-anchored onto REAL_FS_OPS.link after the fs calls became injectable."
+    },
+    "M8_tbox_guard_removed": {
+      "from": "        if (label !== null && TBOX_LABEL_RE.test(label)) {",
+      "to": "        if (false && label !== null && TBOX_LABEL_RE.test(label)) {",
+      "expect": ["D10"],
+      "_note": "The definition has no references in the fixture, so only this guard stops it."
+    },
+    "M9_pull_only_guard_removed": {
+      "from": "        if (repo !== null) {",
+      "to": "        if (false && repo !== null) {",
+      "expect": ["D11"],
+      "_note": "The asset has no references, so only this guard stops it."
+    },
+    "M10_label_alias_names_dropped": {
+      "from": "  for (const n of [label, ...aliases]) {",
+      "to": "  for (const n of [] as (string | null)[]) {",
+      "expect": ["D4", "D5", "D19", "D22"],
+      "_note": "Links by label and alias stop resolving to the asset. D18 stays green: the file-name name survives."
+    },
+    "M11_hidden_dir_guard_removed": {
+      "from": "        if (segments.some((s) => s.startsWith(\".\"))) {",
+      "to": "        if (false) {",
+      "expect": ["D12"],
+      "_note": "The asset under .obsidian/ is then moved."
+    },
+    "M12_case_sensitive_links": {
+      "from": "  return t.trim().replace(/\\.md$/i, \"\").toLowerCase();",
+      "to": "  return t.trim().replace(/\\.md$/i, \"\");",
+      "expect": ["D4", "D5", "D22"],
+      "_note": "D4 links by the UPPER-cased label, D5 by the alias in its original mixed case while names are lower-cased. D19 stays green: its label is all lower-case, so the un-lowered target still matches the lower-cased names. D22 (measured): the second alias starts with a capital letter."
+    },
+    "M13_uid_search_case_sensitive": {
+      "from": "    if (text.toLowerCase().includes(uidLower)) {",
+      "to": "    if (text.includes(uidLower)) {",
+      "expect": ["D20"],
+      "_note": "Only the bare UPPER-case uid in D20 depends on it: an upper-case [[UID]] link would still be caught by the case-insensitive file-name match."
+    },
+    "M14_partial_path_dropped": {
+      "from": "  return target.includes(\"/\") && noExt.endsWith(`/${target}`);",
+      "to": "  return false;",
+      "expect": ["D21"],
+      "_note": "A [[folder/name]] link stops resolving."
+    },
+    "M15_first_alias_only": {
+      "from": "  for (const n of [label, ...aliases]) {",
+      "to": "  for (const n of [label, ...aliases.slice(0, 1)]) {",
+      "expect": ["D22"],
+      "_note": "A link by the second alias is lost."
+    },
+    "M16_md_extension_kept": {
+      "from": "  return t.trim().replace(/\\.md$/i, \"\").toLowerCase();",
+      "to": "  return t.trim().toLowerCase();",
+      "expect": ["D23"],
+      "_note": "[[name.md]] no longer equals the name."
+    },
+    "M17_markdown_links_ignored": {
+      "from": "    if (!hit && text.includes(\"](\")) {",
+      "to": "    if (false && !hit && text.includes(\"](\")) {",
+      "expect": ["D24", "D30", "D31", "D32", "D33", "D34"],
+      "_note": "Markdown links are not scanned. D30–D34 (measured, round 2): every markdown-link form depends on the markdown scan; each form also has its own single-axis mutant (M23–M27)."
+    },
+    "M18_escaped_pipe_kept": {
+      "from": "  let t = body.split(\"|\")[0].replace(/\\\\$/, \"\");",
+      "to": "  let t = body.split(\"|\")[0];",
+      "expect": ["D26"],
+      "_note": "The table-escaped [[name\\|alias]] keeps a trailing backslash in its target."
+    },
+    "M19_copy_fallback_overwrites": {
+      "from": "    copyFileSync(src, dest, fsConstants.COPYFILE_EXCL),",
+      "to": "    copyFileSync(src, dest),",
+      "expect": ["D27"],
+      "_note": "The cross-filesystem fallback overwrites the previously deleted file."
+    },
+    "M20_no_rollback_on_unlink_failure": {
+      "from": "        ops.unlink(dest);\n",
+      "to": "",
+      "expect": ["D28"],
+      "_note": "The trash copy stays while the source is still in place."
+    },
+    "M21_url_scheme_guard_removed": {
+      "from": "  if (t.length === 0 || /^[a-z][a-z0-9+.-]*:/i.test(t)) return false;",
+      "to": "  if (t.length === 0) return false;",
+      "expect": ["D35"],
+      "_note": "Without the scheme test `[x](q1:plan.md)` matches the file `q1:plan.md` by the bare-file-name rule; Obsidian treats it as an external link. (Round 2 review: the earlier 'declared zero' note was wrong — this input distinguishes the guard.)"
+    },
+    "M22_enoent_rolls_back": {
+      "from": "      if (code === \"ENOENT\") {",
+      "to": "      if (false && code === \"ENOENT\") {",
+      "expect": ["D29"],
+      "_note": "ENOENT treated like any other failure: the only remaining copy in the trash is removed."
+    },
+    "M23_angle_brackets_ignored": {
+      "from": "        if (mdLinkHitsAsset(m[1] ?? m[2], rel, noExt)) {",
+      "to": "        if (mdLinkHitsAsset(m[2] ?? \"\", rel, noExt)) {",
+      "expect": ["D30"],
+      "_note": "The <…> form is matched by the regex but its target is dropped."
+    },
+    "M24_no_uri_decoding": {
+      "from": "    t = decodeURI(t);",
+      "to": "    t = raw;",
+      "expect": ["D31"],
+      "_note": "%20 is compared as written."
+    },
+    "M25_vault_absolute_dropped": {
+      "from": "  if (t.startsWith(\"/\")) return t.slice(1) === noExt;\n",
+      "to": "",
+      "expect": ["D32"],
+      "_note": "A /-rooted link falls through to the relative join and never matches."
+    },
+    "M26_bare_name_dropped": {
+      "from": "  return !t.includes(\"/\") && posix.basename(noExt) === t;",
+      "to": "  return false;",
+      "expect": ["D33"],
+      "_note": "Only links that resolve relative to the referring file count."
+    },
+    "M27_anchor_kept": {
+      "from": "  }\n  const hash = t.indexOf(\"#\");\n  if (hash >= 0) t = t.slice(0, hash);",
+      "to": "  }\n  const hash = t.indexOf(\"#\");\n  if (hash < -1) t = t.slice(0, hash);",
+      "expect": ["D34"],
+      "_note": "The #heading stays in the target, so the .md suffix is not stripped."
+    }
+  }
+}

@@ -378,6 +378,18 @@ npx @kitelev/exocortex-cli validate schema --shapes-mode --vault ~/vault
 npx @kitelev/exocortex-cli validate schema --staged --vault ~/vault
 ```
 
+#### validate vault
+
+Run the vault-integrity checks enabled by validation-check `setting__Setting` instances (`scaffold validation-settings` creates them); `--all` runs every known check. Exits `1` if any enabled check fails or errors.
+
+Checks: `uid-uniqueness`, `co-location`, `filename-uid`, `broken-links`, and `shacl` / `dag-ontology-imports` (not wired in the CLI yet — enabling them reports an error, never a silent pass).
+
+`broken-links` (RFC dc99ef69) — a wikilink of a note (body, or a frontmatter value that is a link as a whole) that opens no file of THIS vault by the Obsidian rule: file name or path suffix, case-insensitive, anchor and alias cut off. Links in code and comments are not links; `[[#heading]]` of the same note and a `prefix__Name` equal to an asset label are not findings. Each finding names the note, the link text (`link`) and its kind (`kind`: `uuid`, `named-differently`, `uuid-prefix`, `label`, `prefix-name`, `bang`, `path`, `attachment`, `empty`, `text`); `--output json` adds a count by kind (`byKind`). The check is not scaffolded: it is red while any link is broken.
+
+```bash
+npx @kitelev/exocortex-cli validate vault --vault ~/vault --all --output json
+```
+
 ---
 
 ## Auxiliary Commands

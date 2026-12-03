@@ -114,6 +114,32 @@ updates:
       #   а не раньше; условие проверяется одним grep-ом по воркфлоу.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # ⛔ Playwright заперт на 1.62.x, пока компонентные тесты живут на
+      # @playwright/experimental-ct-react. Стабильных версий пакета после 1.62.1 нет
+      # (`npm view @playwright/experimental-ct-react dist-tags`, 04.12.2026); документация
+      # Playwright (https://playwright.dev/docs/test-components) велит до миграции
+      # оставаться на 1.62. Бамп одного
+      # @playwright/test кладёт в лок две копии playwright, и test-component падает
+      # «Playwright Test did not expect test.describe() to be called here» (PR #4665).
+      # Образ контейнера CI (mcr.microsoft.com/playwright:v1.62.1-jammy) согласован
+      # с 1.62.1 и тоже не двигается.
+      # Снять все четыре записи — после миграции packages/obsidian-plugin/tests/component
+      # на fixtures.mount() из @playwright/test (идея e9d99e1b, vault-exodev), в том же
+      # PR, что поднимает пакеты и образ CI.
+      # ⚠ ignore глушит и security-PR этих пакетов ≥ 1.63 (документация Dependabot,
+      # «controlling dependencies updated»). На 04.12.2026 advisory против 1.62.1 нет;
+      # появится уязвимость с фиксом только в ≥ 1.63 — разбирать вручную.
+      # ⛤ `playwright` и `playwright-core` ни в одном package.json не объявлены
+      # (транзитивные, их пинит @playwright/test): для плановых обновлений записи
+      # инертны и стоят как защита security-канала.
+      - dependency-name: "@playwright/test"
+        versions: [">=1.63.0"]
+      - dependency-name: "@playwright/experimental-ct-react"
+        versions: [">=1.63.0"]
+      - dependency-name: "playwright"
+        versions: [">=1.63.0"]
+      - dependency-name: "playwright-core"
+        versions: [">=1.63.0"]
 
   # ⛔ Записи для /packages/core здесь НЕТ, и это осознанно (проверено замером
   # 2026-08-20, PR #4129 → #4143). `packages/core` — workspace-ЧЛЕН, его зависимости

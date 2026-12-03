@@ -42,8 +42,28 @@ export interface ShaclViolationLike {
  */
 export interface CheckContext {
   readonly assets: readonly VaultAssetRecord[];
+  /**
+   * File listing + note texts for the broken-links check (RFC dc99ef69 step 2).
+   * Read lazily — only that check calls it. Absent → that check is reported
+   * fail-loud.
+   */
+  readonly links?: VaultLinkSource;
   readonly runShacl?: () => Promise<readonly ShaclViolationLike[]>;
   readonly runDag?: () => Promise<readonly CheckFinding[]>;
+}
+
+/**
+ * What the broken-links check reads besides the warm asset array: every file
+ * of the vault (notes and attachments, hidden folders excluded — the set
+ * Obsidian resolves a link against) and the raw text of a note. The plugin
+ * provides `vault.getFiles()` + `vault.cachedRead` (desktop and mobile, no Node
+ * API); the CLI the same files from its fs-walk.
+ */
+export interface VaultLinkSource {
+  /** Vault-relative paths of all files of the vault. */
+  listFiles(): readonly string[];
+  /** Raw text of a markdown file listed by {@link listFiles}; rejects when unreadable. */
+  readMarkdown(path: string): Promise<string>;
 }
 
 /** One problem a check found. */
@@ -52,6 +72,10 @@ export interface CheckFinding {
   readonly path?: string;
   /** Human-readable description. */
   readonly message: string;
+  /** Machine-readable class of the finding, when the check names one (broken-links: the link kind). */
+  readonly kind?: string;
+  /** The offending link text, when the finding is about a link (broken-links). */
+  readonly link?: string;
 }
 
 export type CheckStatus = "pass" | "fail" | "error";

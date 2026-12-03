@@ -16,6 +16,8 @@ export { coLocationCheck } from "./checks/coLocationCheck";
 export { shaclCheck } from "./checks/shaclCheck";
 export { dagOntologyImportsCheck } from "./checks/dagOntologyImportsCheck";
 export { filenameUidCheck } from "./checks/filenameUidCheck";
+export { brokenLinksCheck, splitLinkText, type BrokenLinkKind } from "./checks/brokenLinksCheck";
+export { bodyWikilinks, frontmatterWikilinks, splitNote } from "./wikilinks";
 export {
   readUid,
   readIsDefinedByRef,
