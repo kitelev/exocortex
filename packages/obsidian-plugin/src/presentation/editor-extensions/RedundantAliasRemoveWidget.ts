@@ -37,7 +37,7 @@ export class RedundantAliasRemoveWidget extends WidgetType {
   }
 
   override toDOM(): HTMLElement {
-    const span = document.createElement("span");
+    const span = createSpan();
     span.className = "exocortex-alias-remove-icon";
     span.setAttribute("aria-label", `Remove redundant alias "${this.alias}"`);
     span.setAttribute("data-target-path", this.targetPath);
@@ -53,7 +53,7 @@ export class RedundantAliasRemoveWidget extends WidgetType {
       span.classList.remove("is-hovered");
     });
 
-    span.addEventListener("click", async (e) => {
+    span.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
       this.handleClick(span);

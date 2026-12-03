@@ -340,54 +340,64 @@ export class UniversalLayoutRenderer {
   public async handleMetadataChange(filePath: string): Promise<void> {
     if (this.debounceTimeout) window.clearTimeout(this.debounceTimeout);
 
-    this.debounceTimeout = window.setTimeout(async () => {
-      if (!this.rootContainer || filePath !== this.currentFilePath) return;
-
-      // Use app.vault to get proper TFile instance (not IFile from adapter)
-      const abstractFile = this.app.vault.getAbstractFileByPath(filePath);
-      if (!abstractFile || !(abstractFile instanceof TFile)) return;
-      const currentFile = abstractFile;
-
-      const oldMetadata = this.metadataCache.get(filePath) || {};
-      const newMetadata = this.metadataExtractor.extractMetadata(currentFile);
-      const delta = this.deltaDetector.detectChanges(oldMetadata, newMetadata);
-      const changedProps = this.deltaDetector.getAllChangedProperties(delta);
-
-      if (changedProps.length === 0) return;
-
-      this.metadataCache.set(filePath, newMetadata);
-      const affectedSections = this.dependencyResolver.getAffectedSections(changedProps);
-
-      // Refresh per-file triples + drop cached precondition results BEFORE
-      // re-rendering the BUTTONS section. The BUTTONS section's preconditions
-      // read from the triple store; without this, `updateButtons` would call
-      // `buildCategoryGroups` against pre-mutation triples and reach the
-      // same precondition decision as the previous render — the user-
-      // visible "click does nothing" symptom on `ems__Task_zone`-gated
-      // criticality buttons (Issue followup to #3279 button restore).
-      //
-      // Gated on `BUTTONS in affectedSections` so non-tracked frontmatter
-      // changes (timestamp bumps from ai-task workflows, claimedAt/claimedBy
-      // writes) continue to early-return at `changedProps.length === 0` /
-      // pay no triple-store + global-cache-wipe cost. The companion +150ms
-      // `scheduleHotReindex` in ExocortexPlugin still runs for the full
-      // cache-invalidation path on every "changed" event.
-      if (
-        affectedSections.includes(LayoutSection.BUTTONS) &&
-        this.prepareForRefresh
-      ) {
-        try {
-          await this.prepareForRefresh(currentFile);
-        } catch (err) {
-          this.logger.warn(
-            `[handleMetadataChange] prepareForRefresh failed for ${filePath}: ${String(err)}`,
-          );
-        }
-      }
-
-      await this.incrementalUpdateHandler.updateSections(
-        this.rootContainer, currentFile, affectedSections, this.currentConfig);
+    this.debounceTimeout = window.setTimeout(() => {
+      void this.applyMetadataChange(filePath);
     }, 50);
+  }
+
+  /**
+   * The debounced body of {@link handleMetadataChange}. A method of its own so the
+   * timer callback stays synchronous (eslint-plugin-obsidianmd `no-misused-promises`):
+   * the callback starts this promise and returns, exactly as the former `async`
+   * callback did — the timer never awaited it.
+   */
+  private async applyMetadataChange(filePath: string): Promise<void> {
+    if (!this.rootContainer || filePath !== this.currentFilePath) return;
+
+    // Use app.vault to get proper TFile instance (not IFile from adapter)
+    const abstractFile = this.app.vault.getAbstractFileByPath(filePath);
+    if (!abstractFile || !(abstractFile instanceof TFile)) return;
+    const currentFile = abstractFile;
+
+    const oldMetadata = this.metadataCache.get(filePath) || {};
+    const newMetadata = this.metadataExtractor.extractMetadata(currentFile);
+    const delta = this.deltaDetector.detectChanges(oldMetadata, newMetadata);
+    const changedProps = this.deltaDetector.getAllChangedProperties(delta);
+
+    if (changedProps.length === 0) return;
+
+    this.metadataCache.set(filePath, newMetadata);
+    const affectedSections = this.dependencyResolver.getAffectedSections(changedProps);
+
+    // Refresh per-file triples + drop cached precondition results BEFORE
+    // re-rendering the BUTTONS section. The BUTTONS section's preconditions
+    // read from the triple store; without this, `updateButtons` would call
+    // `buildCategoryGroups` against pre-mutation triples and reach the
+    // same precondition decision as the previous render — the user-
+    // visible "click does nothing" symptom on `ems__Task_zone`-gated
+    // criticality buttons (Issue followup to #3279 button restore).
+    //
+    // Gated on `BUTTONS in affectedSections` so non-tracked frontmatter
+    // changes (timestamp bumps from ai-task workflows, claimedAt/claimedBy
+    // writes) continue to early-return at `changedProps.length === 0` /
+    // pay no triple-store + global-cache-wipe cost. The companion +150ms
+    // `scheduleHotReindex` in ExocortexPlugin still runs for the full
+    // cache-invalidation path on every "changed" event.
+    if (
+      affectedSections.includes(LayoutSection.BUTTONS) &&
+      this.prepareForRefresh
+    ) {
+      try {
+        await this.prepareForRefresh(currentFile);
+      } catch (err) {
+        this.logger.warn(
+          `[handleMetadataChange] prepareForRefresh failed for ${filePath}: ${String(err)}`,
+        );
+      }
+    }
+
+    await this.incrementalUpdateHandler.updateSections(
+      this.rootContainer, currentFile, affectedSections, this.currentConfig);
   }
 
   public async render(source: string, el: HTMLElement, _ctx: MarkdownPostProcessorContext): Promise<void> {

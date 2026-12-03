@@ -28,7 +28,7 @@ export class AliasIconWidget extends WidgetType {
   }
 
   override toDOM(): HTMLElement {
-    const span = document.createElement("span");
+    const span = createSpan();
     span.className = "exocortex-alias-add-icon";
     span.setAttribute("aria-label", `Add "${this.alias}" to aliases`);
     span.setAttribute("data-target-path", this.targetPath);
@@ -45,7 +45,7 @@ export class AliasIconWidget extends WidgetType {
       span.classList.remove("is-hovered");
     });
 
-    span.addEventListener("click", async (e) => {
+    span.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
       this.handleClick(span);
