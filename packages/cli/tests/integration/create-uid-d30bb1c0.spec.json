@@ -16,8 +16,8 @@
     "M1_existence_check_finds_nothing": {
       "from": "const existing = await findExistingAsset(ctx.fsAdapter, requestedUid);",
       "to": "const existing = await findExistingAsset(ctx.fsAdapter, \"00000000-0000-0000-0000-000000000000\");",
-      "expect": ["U5", "U6", "U12", "U14", "U15", "U18"],
-      "_note": "Type-preserving: the early lookup runs for a uid nothing carries. Red wherever the existing asset sits at ANOTHER path than the write would take (declared-uid lookup U5/U18, other folders U14/U15), under --dry-run (U6) and where planning would refuse (U12). ⛤ U4/U16/U17/U20 stay GREEN by design: the write lands on the same path, the exclusive write refuses it and the EEXIST fallback reports the asset — two layers, measured."
+      "expect": ["U5", "U6", "U12", "U14", "U15", "U18", "U25", "U26", "U27"],
+      "_note": "Type-preserving: the early lookup runs for a uid nothing carries. Red wherever the existing asset sits at ANOTHER path than the write would take (declared-uid lookup U5/U18, other folders U14/U15), under --dry-run (U6) and where planning would refuse (U12). ⛤ U4/U16/U17/U20 stay GREEN by design: the write lands on the same path, the exclusive write refuses it and the EEXIST fallback reports the asset — two layers, measured. U25–U27 (review round 4): their files declare no uid and sit at another path than the write, so nothing reports them and a new file is written."
     },
     "M2_no_declared_uid_lookup": {
       "from": "const path = byName ?? (await fsAdapter.findFileByUID(uid));",
@@ -121,8 +121,8 @@
     "M13_prefix_name_lookup": {
       "from": "  const byName = (await fsAdapter.getMarkdownFiles()).find(\n    (file) => basename(file).toLowerCase() === wanted,\n  );",
       "to": "  const byName =\n    (await fsAdapter.findFileByUidFilename(wanted.slice(0, -3))) ?? undefined;",
-      "expect": ["U13", "U14", "U24"],
-      "_note": "The wikilink-validation walk (prefix match) instead of the exact name: a file whose name only STARTS with the uid is reported as the existing asset (reviewer HIGH-1, probes P4b/P13). U24: the readdir walk does not count a symbolic link as a file, so a dangling <uid>.md is missed."
+      "expect": ["U13", "U14", "U24", "U25", "U26", "U27"],
+      "_note": "The wikilink-validation walk (prefix match) instead of the exact name: a file whose name only STARTS with the uid is reported as the existing asset (reviewer HIGH-1, probes P4b/P13). U24: the readdir walk does not count a symbolic link as a file, so a dangling <uid>.md is missed. U25–U27: that walk skips node_modules, does not descend into a linked folder (Dirent.isDirectory() is false for a link) and compares `.md` case-sensitively."
     },
     "M14_declared_uid_before_name": {
       "from": "const path = byName ?? (await fsAdapter.findFileByUID(uid));",
@@ -133,8 +133,8 @@
     "M15_no_name_lookup": {
       "from": "(file) => basename(file).toLowerCase() === wanted,",
       "to": "(file) => basename(file).toLowerCase() === wanted + \"\\u0000\",",
-      "expect": ["U15", "U16", "U24"],
-      "_note": "Only the declared uid is looked up: a <uid>.md with unreadable frontmatter is missed (reviewer survivor W1); U16 goes red through the fallback too, which also cannot find it by name. U24: a dangling <uid>.md has no readable frontmatter, so only the name finds it."
+      "expect": ["U15", "U16", "U24", "U25", "U26", "U27"],
+      "_note": "Only the declared uid is looked up: a <uid>.md with unreadable frontmatter is missed (reviewer survivor W1); U16 goes red through the fallback too, which also cannot find it by name. U24: a dangling <uid>.md has no readable frontmatter, so only the name finds it. U25–U27: their files declare no uid, so only the name finds them."
     },
     "M16_missing_label_reported_as_empty": {
       "from": "let label: string | null = null;",
@@ -189,6 +189,24 @@
       "to": "  const byName = (\n    await Promise.all(\n      (await fsAdapter.getMarkdownFiles())\n        .filter((file) => basename(file).toLowerCase() === wanted)\n        .map(async (file) => ((await fsAdapter.fileExists(file)) ? file : undefined)),\n    )\n  ).find((file) => file !== undefined);",
       "expect": ["U24"],
       "_note": "Name hits are kept only when they resolve (fileExists follows the link): a dangling <uid>.md link is not counted, the write meets the exclusive write's refusal and the fallback, filtering the same way, re-throws it (review round 3, Y6)."
+    },
+    "M26_node_modules_skipped": {
+      "from": "(file) => basename(file).toLowerCase() === wanted,",
+      "to": "(file) => basename(file).toLowerCase() === wanted && !file.split(/[\\\\/]/).includes(\"node_modules\"),",
+      "expect": ["U25"],
+      "_note": "The name lookup skips node_modules, which the vault listing includes (review round 4, Z1)."
+    },
+    "M27_walk_skips_linked_folders": {
+      "from": "  const byName = (await fsAdapter.getMarkdownFiles()).find(\n    (file) => basename(file).toLowerCase() === wanted,\n  );",
+      "to": "  const { readdirSync } = await import(\"fs\");\n  const root = (fsAdapter as unknown as { rootPath: string }).rootPath;\n  const walk = (dir: string): string | undefined => {\n    for (const e of readdirSync(dir, { withFileTypes: true })) {\n      const full = resolve(dir, e.name);\n      if (e.isDirectory() && !e.name.startsWith(\".\")) {\n        const f = walk(full);\n        if (f) return f;\n      } else if ((e.isFile() || e.isSymbolicLink()) && e.name.toLowerCase() === wanted) {\n        return relativePath(root, full);\n      }\n    }\n    return undefined;\n  };\n  const byName = walk(root);",
+      "expect": ["U26"],
+      "_note": "A readdir walk replaces the vault listing: it sees link FILES but does not descend into symbolically linked folders (Dirent.isDirectory() is false for a link) (review round 4, Z2)."
+    },
+    "M28_upper_case_extension_missed": {
+      "from": "(file) => basename(file).toLowerCase() === wanted,",
+      "to": "(file) => basename(file).toLowerCase() === wanted && file.endsWith(\".md\"),",
+      "expect": ["U27"],
+      "_note": "A listed <uid>.MD is not matched: the extension is compared case-sensitively (review round 4, Y9)."
     }
   }
 }

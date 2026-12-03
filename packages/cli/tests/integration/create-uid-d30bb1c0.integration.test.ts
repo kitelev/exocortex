@@ -44,6 +44,7 @@ const { ExitCodes } = await import("../../src/utils/ExitCodes.js");
 const { FileSystemVaultAdapter } = await import(
   "../../src/adapters/FileSystemVaultAdapter.js"
 );
+const { NodeFsAdapter } = await import("../../src/adapters/NodeFsAdapter.js");
 const { EXOCORTEX_NAME_UID_NAMESPACE, nameBasedUid, GenericAssetCreationService } =
   await import("@kitelev/exocortex-core");
 
@@ -52,6 +53,7 @@ const { EXOCORTEX_NAME_UID_NAMESPACE, nameBasedUid, GenericAssetCreationService 
 // failed test and call it recursively (review round 3: heap OOM, no axis named).
 const REAL_ADAPTER_CREATE = FileSystemVaultAdapter.prototype.create;
 const REAL_CREATE_ASSET = GenericAssetCreationService.prototype.createAsset;
+const REAL_GET_MARKDOWN_FILES = NodeFsAdapter.prototype.getMarkdownFiles;
 
 const CLASS_UID = "65b58c34-7451-4b89-bea3-483f7c65fe73"; // pass-through (ztlk:Note)
 const REQ = "@req:d30bb1c0-6f5b-4a5e-aac8-037996a7c0d8";
@@ -104,6 +106,10 @@ describe("req d30bb1c0: cli create takes a caller-chosen uid and is idempotent o
     stdoutSpy.mockRestore();
     stderrSpy.mockRestore();
     consoleErrSpy.mockRestore();
+    // A helper's own `finally` does not run when its test times out; its spy
+    // would then answer the NEXT test's calls (review round 4: a later plain
+    // create reported `existed:true` or "disk full"). Restore every spy here.
+    jest.restoreAllMocks();
     fs.rmSync(vault, { recursive: true, force: true });
   });
 
@@ -629,5 +635,64 @@ describe("req d30bb1c0: cli create takes a caller-chosen uid and is idempotent o
     expect(exitSpy).not.toHaveBeenCalled();
     expect(json()).toEqual({ uuid: U, path: `01 Inbox/${U}.md`, label: null, existed: true });
     expect(fs.existsSync(outside)).toBe(false);
+  });
+
+  // U25–U27: the name lookup sees what the vault listing sees (review round 4,
+  // Z1/Z2/Y9). Each file carries a label but no exo__Asset_uid, so only the
+  // NAME lookup can find it — the declared-uid fallback would hide a defect.
+  const seedNameOnly = (rel: string, label: string): void => {
+    fs.mkdirSync(path.dirname(path.join(vault, rel)), { recursive: true });
+    fs.writeFileSync(path.join(vault, rel), `---\nexo__Asset_label: ${label}\n---\n`);
+  };
+
+  it(`U25 ${REQ} a <uid>.md under node_modules is the existing asset`, async () => {
+    seedNameOnly(`node_modules/pkg/${U}.md`, "IN_NODE_MODULES");
+    await run(["--uid", U]);
+    expect(errChunks.join(" || ")).toBe("");
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(json()).toEqual({
+      uuid: U,
+      path: `node_modules/pkg/${U}.md`,
+      label: "IN_NODE_MODULES",
+      existed: true,
+    });
+    expect(files()).toEqual([`node_modules/pkg/${U}.md`]);
+  });
+
+  it(`U26 ${REQ} a <uid>.md directly inside a symbolically linked folder is the existing asset`, async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "cli-d30bb1c0-out-"));
+    try {
+      fs.writeFileSync(
+        path.join(outside, `${U}.md`),
+        "---\nexo__Asset_label: LINKED\n---\n",
+      );
+      fs.symlinkSync(outside, path.join(vault, "linked"), "dir");
+      await run(["--uid", U]);
+      expect(errChunks.join(" || ")).toBe("");
+      expect(exitSpy).not.toHaveBeenCalled();
+      expect(json()).toEqual({ uuid: U, path: `linked/${U}.md`, label: "LINKED", existed: true });
+      expect(fs.readdirSync(path.join(vault, "01 Inbox"))).toEqual([]);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it(`U27 ${REQ} a <uid>.MD the listing returns is the existing asset (case-insensitive name compare)`, async () => {
+    // The CLI listing returns <uid>.MD on macOS and Windows (case-insensitive
+    // glob), not on Linux. The listing is pinned here so the axis runs on every
+    // platform and judges only the name comparison.
+    seedNameOnly(`notes/${U}.MD`, "UPPER_EXT");
+    const extra = `notes/${U}.MD`;
+    jest
+      .spyOn(NodeFsAdapter.prototype, "getMarkdownFiles")
+      .mockImplementation(async function (this: InstanceType<typeof NodeFsAdapter>, root?: string) {
+        const listed = await REAL_GET_MARKDOWN_FILES.call(this, root);
+        return listed.includes(extra) ? listed : [...listed, extra].sort();
+      });
+    await run(["--uid", U]);
+    expect(errChunks.join(" || ")).toBe("");
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(json()).toEqual({ uuid: U, path: extra, label: "UPPER_EXT", existed: true });
+    expect(fs.readdirSync(path.join(vault, "01 Inbox"))).toEqual([]);
   });
 });
