@@ -1,0 +1,49 @@
+name: OpenSpec artifact
+description: >
+  RFC 5e1cd48e §«Этап 1» (CI) — req ad69513f-4822-4ebe-9b32-fccf31536a61.
+  Builds the OpenSpec folder from a cloned requirements corpus with the T6
+  command (`requirements-audit openspec`), checks it with the PINNED validator
+  in its normal mode, cross-checks what OpenSpec itself parsed against the
+  build and the audit of the same corpus, and uploads the directory as an
+  artifact named by the state of the corpus (one `_<assetspace>-<sha12>` per
+  declared reqs repository). ONE definition of the step, shared by the
+  `requirements-trace` job (ci.yml) and the poll (requirements-openspec.yml,
+  req 19b8d64c). The caller checks out the repo and installs dependencies.
+inputs:
+  reqs:
+    description: Directory holding one clone per declared reqs assetspace
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Build, validate (pinned), cross-check the counts
+      id: build
+      shell: bash
+      env:
+        REQS: ${{ inputs.reqs }}
+        # ⛔ THE gate switch — the only place it is set (T7 of project ee13a9c5,
+        # orchestrator decision 1A under the founder's mandate, 03.12.2026).
+        #   soft — a corpus the build REFUSES keeps the step green; the refusal
+        #          report goes into the artifact and the step summary;
+        #   hard — such a corpus blocks the step.
+        # A broken tool or input, and any failure AFTER a successful build
+        # (validator errors, counts that disagree), are red in EITHER mode.
+        # Flip to `hard` in a one-line PR once T3 (bc98961e) has written the
+        # sections and short names of the corpus.
+        OPENSPEC_GATE: soft
+      run: |
+        npx tsx packages/req-audit/src/openspec-artifact.ts build \
+          --reqs "$REQS" --out "$RUNNER_TEMP/openspec-artifact" --gate "$OPENSPEC_GATE"
+
+    - name: Upload the OpenSpec artifact
+      # Also when the step is red: the refusal report / validator errors are
+      # the diagnostics. No name = the corpus state could not be read, and the
+      # build step already failed loudly.
+      if: always() && steps.build.outputs.name != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ steps.build.outputs.name }}
+        path: ${{ runner.temp }}/openspec-artifact
+        if-no-files-found: error
+        # A re-run of the same job uploads the same name again.
+        overwrite: true

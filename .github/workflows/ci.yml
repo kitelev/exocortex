@@ -523,6 +523,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # The reqs clones below are anonymous (req ad69513f — only public
+          # content reaches the OpenSpec artifact): no token is persisted into
+          # the checkout's git config. No step of this job pushes.
+          persist-credentials: false
 
       - name: Setup Node & install deps
         uses: ./.github/actions/setup-node-pnpm
@@ -537,6 +542,7 @@ jobs:
             --config packages/req-audit/jest.config.js
 
       - name: Clone reqs assetspaces (public)
+        id: clone
         # The audit walks `$RUNNER_TEMP/reqs` recursively, so each per-module
         # reqs assetspace (RFC 0003 §3.2) is one more name in REQS_ASSETSPACES —
         # ⛔ do NOT add a clone line here, and do NOT repeat the name anywhere
@@ -646,6 +652,22 @@ jobs:
                 " active requirement(s), all bound.",
             );
           '
+
+      - name: OpenSpec artifact (build, pinned validator, counts)
+        # RFC 5e1cd48e §«Этап 1» (CI) — req ad69513f-4822-4ebe-9b32-fccf31536a61
+        # (T7 of project ee13a9c5). The OpenSpec folder built from the SAME fresh
+        # clones, checked by the pinned validator, counts cross-checked, uploaded
+        # as an artifact named by the corpus state. The gate switch
+        # (OPENSPEC_GATE soft|hard) lives in the composite action — ONE place,
+        # shared with the poll of requirements-openspec.yml (req 19b8d64c), which
+        # rebuilds the artifact when only the requirements changed.
+        # ⛔ Keep this comment BELOW the `- name:` line: the axes of req 99e06488
+        # cut the gate step above up to the next `- name:`, so a comment between
+        # the two steps would become part of the gate's script.
+        if: always() && steps.clone.outcome == 'success'
+        uses: ./.github/actions/openspec-artifact
+        with:
+          reqs: ${{ runner.temp }}/reqs
 
       - name: Write step summary
         if: always()

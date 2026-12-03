@@ -1,0 +1,52 @@
+{
+ "_doc": "Revert-verify mutants for the runnable entry of the CI OpenSpec artifact (openspec-artifact.ts) — reqs ad69513f (A<N>) and 19b8d64c (P<N>). Replace the path placeholder, then from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Every `expect` is the red set of a driver run (2026-12-03, control 0 red); each mutant reds only the axes of its own guard.",
+ "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+ "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/req-audit/src/openspec-artifact.ts",
+ "symlink_node_modules": [
+  "node_modules",
+  "packages/req-audit/node_modules"
+ ],
+ "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/req-audit/jest.config.js packages/req-audit/tests/integration/openspec-artifact.integration.test.ts --verbose 2>&1",
+ "red_re": "›\\s+([AP]\\d+[a-z]?)\\s",
+ "mutants": {
+  "W1_any_gate_accepted": {
+   "from": "      if (gate !== \"soft\" && gate !== \"hard\") throw new Error(`--gate must be soft or hard, got ${gate ?? \"nothing\"}`);",
+   "to": "      if (gate === \"\\u0000\") throw new Error(`--gate must be soft or hard, got ${gate ?? \"nothing\"}`);",
+   "expect": [
+    "A12b"
+   ]
+  },
+  "W2_force_ignored": {
+   "from": "      const seen = rest.includes(\"--force\") ? false : await artifactOnMain(name);",
+   "to": "      const seen = await artifactOnMain(name);",
+   "expect": [
+    "P3b"
+   ]
+  },
+  "W3_always_build": {
+   "from": "      print(`build=${seen ? \"false\" : \"true\"}`);",
+   "to": "      print(`build=true`);",
+   "expect": [
+    "P3"
+   ]
+  },
+  "W4_exit_code_lost": {
+   "from": "      return summary.exitCode;",
+   "to": "      return 0;",
+   "expect": [
+    "A12",
+    "A12d"
+   ],
+   "_note": "A12d drives the shipped entry into a broken verdict and asserts its exit 2 — the code this mutant zeroes."
+  },
+  "W5_repos_not_the_declared_list": {
+   "from": "      print(`repos=${DECLARED_REQS_ASSETSPACES.join(\",\")}`);",
+   "to": "      print(`repos=${DECLARED_REQS_ASSETSPACES.slice(1).join(\",\")}`);",
+   "expect": [
+    "P3",
+    "P3b",
+    "P3d"
+   ]
+  }
+ }
+}
