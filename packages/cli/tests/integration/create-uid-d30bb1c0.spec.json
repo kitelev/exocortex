@@ -9,7 +9,7 @@
     "packages/req-audit/node_modules"
   ],
   "red_re": "› ([A-Z]\\d+[a-z]?) @req",
-  "_doc": "Revert-verify mutants for req d30bb1c0 (create --uid / --uid-v5, idempotent create). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (both absolute). One mutant per guard of the diff in create.ts: flag resolution (M5-M8b, M11, M17, M19, M20, M23), the existence lookup (M1, M2, M12-M16), the uid pin on the write and on --validate (M3, M4), the race report (M22) and the unchanged default output (M9). The exclusive write itself lives in FileSystemVaultAdapter.ts — its mutant is in create-uid-d30bb1c0.adapter.spec.json. The namespace constant lives in core — its mutant is in create-uid-d30bb1c0.core.spec.json. Expectations were written into this file BEFORE the run.",
+  "_doc": "Revert-verify mutants for req d30bb1c0 (create --uid / --uid-v5, idempotent create). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (both absolute). One mutant per guard of the diff in create.ts: flag resolution (M5-M8b, M11, M17, M19, M20, M23), the existence lookup (M1, M2, M12-M16), the uid pin on the write and on --validate (M3, M4), the race report and its narrowing to EEXIST (M22, M24), the exact-name rule (M13, M13b) and the unchanged default output (M9). The exclusive write itself lives in FileSystemVaultAdapter.ts — its mutant is in create-uid-d30bb1c0.adapter.spec.json. The namespace constant lives in core — its mutant is in create-uid-d30bb1c0.core.spec.json. Expectations were written into this file BEFORE the run.",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/create.ts",
   "harness": "cd \"$(dirname {subject})/../../../cli\" && CI=true NODE_OPTIONS=--experimental-vm-modules node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/create-uid-d30bb1c0.integration.test.ts 2>&1",
   "mutants": {
@@ -30,18 +30,21 @@
       "to": "uidGenerator: { next: () => liveUidGenerator().next() },",
       "expect": [
         "U1",
+        "U12",
+        "U13",
+        "U13b",
+        "U19",
         "U2",
+        "U20",
+        "U20b",
+        "U21",
+        "U21b",
         "U3",
         "U4",
         "U6b",
-        "U9c",
-        "U12",
-        "U13",
-        "U19",
-        "U20",
-        "U20b"
+        "U9c"
       ],
-      "_note": "Flags are parsed and checked, the write mints a random uid. U7 stays GREEN: --validate pins the uid on its own line (M4). Axes whose asset already exists stay green — the early lookup still uses the requested uid."
+      "_note": "Flags are parsed and checked, the write mints a random uid. U7 stays GREEN: --validate pins the uid on its own line (M4). Axes whose asset already exists stay green — the early lookup still uses the requested uid. U21b: the adapter spy seeds the winner at the RANDOM path the write takes, so the report names that path, not <uid>.md — measured."
     },
     "M4_validate_ignores_the_chosen_uid": {
       "from": "const pinnedUid = requestedUid ?? liveUidGenerator().next();",
@@ -158,16 +161,28 @@
       "_note": "Type-preserving stand-in for a missing refusal: the unencodable name would be written under some uid."
     },
     "M22_no_report_after_exclusive_write_refusal": {
-      "from": "requestedUid !== undefined &&\n              (code === \"EEXIST\"",
-      "to": "requestedUid === \"\\u0000\" &&\n              (code === \"EEXIST\"",
-      "expect": ["U20b"],
-      "_note": "The loser of a race fails with 'File already exists' instead of reporting the winner. U20 stays green: nothing is overwritten (the exclusive write still refuses). ⛤ Retrying with the PLANNING adapter instead of a fresh one fails the same way (its listing predates the winner's write) — same observable, so not a separate mutant."
+      "from": "requestedUid !== undefined && code === \"EEXIST\"",
+      "to": "requestedUid === \"\\u0000\" && code === \"EEXIST\"",
+      "expect": ["U20b", "U21", "U21b"],
+      "_note": "The loser of a race fails with 'File already exists' instead of reporting the winner, whichever adapter branch refused it: exclusive write (U20b, through the barrier), pre-check (U21), adapter refusal at write time (U21b). U20 stays green: nothing is overwritten. ⛤ Retrying with the PLANNING adapter instead of a fresh one fails the same way (its listing predates the winner's write) — same observable, so not a separate mutant."
     },
     "M23_trim_of_uid_dropped": {
       "from": "const value = String(options.uid).trim();",
       "to": "const value = String(options.uid);",
       "expect": ["U19"],
       "_note": "Surrounding spaces of --uid make it fail the shape check (reviewer survivor W8)."
+    },
+    "M24_any_write_failure_reported_as_existing": {
+      "from": "requestedUid !== undefined && code === \"EEXIST\"",
+      "to": "requestedUid !== undefined && (code === \"EEXIST\" || code !== \"EEXIST\")",
+      "expect": ["U22"],
+      "_note": "Every write failure falls into the lookup; when the uid exists anywhere by then, a real error (disk full) is swallowed and reported as existed:true (review round 2, W20)."
+    },
+    "M13b_name_suffix_match": {
+      "from": "basename(file).toLowerCase() === wanted,",
+      "to": "basename(file).toLowerCase().endsWith(wanted),",
+      "expect": ["U13b"],
+      "_note": "A file whose name only ENDS with the uid (`old-<uid>.md`) is reported as the existing asset (review round 2, W10)."
     }
   }
 }

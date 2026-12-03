@@ -436,7 +436,8 @@ URL namespace), so the same uid can be computed without the CLI — in Python:
 `uuid.uuid5(uuid.uuid5(uuid.NAMESPACE_URL, "https://exocortex.my/"), name)`.
 
 The existing asset is looked up by the exact file name `<uid>.md`, then by `exo__Asset_uid` — not
-by a file name that merely starts with the uid. When one exists, nothing is written, the exit code is
+by a file name that merely starts or ends with the uid; the lookup sees what the vault listing sees
+(hidden folders skipped, symbolic links followed). When one exists, nothing is written, the exit code is
 `0` and the JSON is `{uuid, path, label, existed: true}` with the existing asset's path and label
 (`label` is `null` when it has none). Otherwise the JSON carries `existed: false` (under `--dry-run`
 nothing is written either). The write is exclusive: of two calls racing with the same uid, one

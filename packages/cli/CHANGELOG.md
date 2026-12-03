@@ -21,7 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   planning, so a repeat that planning would now refuse still reports the asset written earlier.
 - `FileSystemVaultAdapter.create` writes exclusively (`wx`): of two calls racing with the same
   uid, one writes and the other reports `existed: true` instead of silently replacing the file.
-  The refusal keeps its message (`File already exists: …`) and now carries `code: "EEXIST"`.
+  Both of its refusals — the pre-check (the usual case across processes) and the exclusive write —
+  keep their message (`File already exists: …`) and now carry `code: "EEXIST"`; `create` reports the
+  winner on that code only, every other write failure stays an error.
 - Malformed `--uid`, a blank or unencodable `--uid-v5` name and both flags together are refused
   with exit `2`. Without either flag the command and its output are unchanged.
 

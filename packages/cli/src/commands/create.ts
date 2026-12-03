@@ -1474,12 +1474,11 @@ export function createCommand(): Command {
             // between our check and our (exclusive) write. Look again with a
             // FRESH adapter (the planning one memoises the listing it took
             // before that write) and report the asset that won.
+            // Both refusals of the adapter (its pre-check, typical across
+            // processes, and its exclusive write) carry `code: "EEXIST"`; every
+            // other failure is re-thrown.
             const code = (error as NodeJS.ErrnoException)?.code;
-            const message = String((error as Error)?.message ?? "");
-            if (
-              requestedUid !== undefined &&
-              (code === "EEXIST" || message.startsWith("File already exists: "))
-            ) {
+            if (requestedUid !== undefined && code === "EEXIST") {
               const winner = await findExistingAsset(
                 new NodeFsAdapter(vaultPath),
                 requestedUid,

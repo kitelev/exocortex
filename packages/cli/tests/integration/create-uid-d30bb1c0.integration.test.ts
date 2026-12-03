@@ -15,7 +15,12 @@
  * U6/U6b dry-run · U7 --validate · U8–U8e/U9–U9d/U10 refusals · U11 unchanged default
  * output · U12 the existence check runs before planning · U13–U18 which file is
  * the existing asset (exact name, then declared uid; label null when absent) ·
- * U19 trimmed --uid · U20/U20b concurrent calls (exclusive write; the loser reports).
+ * U19 trimmed --uid · U20/U20b concurrent calls (exclusive write; the loser reports) ·
+ * U21 the cross-process race (pre-check refusal) · U22 other write failures stay errors ·
+ * U21b the adapter's write-time refusal reported · U23/U23b the exclusive write's own
+ * refusal and its code (deterministic, via a dangling link). U20/U20b race two real
+ * calls through a barrier at the adapter, so the loser always meets the exclusive
+ * write's refusal (without the barrier the branch depended on the scheduler).
  *
  * Revert-verify: mutants in create-uid-d30bb1c0.spec.json (create.ts) and
  * create-uid-d30bb1c0.core.spec.json (the namespace constant in core).
@@ -35,9 +40,11 @@ import { v5 as uuidv5 } from "uuid";
 
 const { createCommand } = await import("../../src/commands/create.js");
 const { ExitCodes } = await import("../../src/utils/ExitCodes.js");
-const { EXOCORTEX_NAME_UID_NAMESPACE, nameBasedUid } = await import(
-  "@kitelev/exocortex-core"
+const { FileSystemVaultAdapter } = await import(
+  "../../src/adapters/FileSystemVaultAdapter.js"
 );
+const { EXOCORTEX_NAME_UID_NAMESPACE, nameBasedUid, GenericAssetCreationService } =
+  await import("@kitelev/exocortex-core");
 
 const CLASS_UID = "65b58c34-7451-4b89-bea3-483f7c65fe73"; // pass-through (ztlk:Note)
 const REQ = "@req:d30bb1c0-6f5b-4a5e-aac8-037996a7c0d8";
@@ -361,6 +368,13 @@ describe("req d30bb1c0: cli create takes a caller-chosen uid and is idempotent o
     expect(files()).toEqual([`01 Inbox/${U}.md`, `archive/${U}-old.md`]);
   });
 
+  it(`U13b ${REQ} a file whose name only ends with the uid is not the existing asset`, async () => {
+    seed(`archive/old-${U}.md`, "99999999-0000-4000-8000-000000000003", "Other asset");
+    await run(["--uid", U]);
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(json()).toMatchObject({ uuid: U, path: `01 Inbox/${U}.md`, existed: false });
+  });
+
   it(`U14 ${REQ} the exact <uid>.md is reported even when a prefixed file is listed first`, async () => {
     seed(`a/${U}-reflection.md`, "99999999-0000-4000-8000-000000000002", "Prefixed");
     seed(`b/${U}.md`, U, "Real");
@@ -429,10 +443,39 @@ describe("req d30bb1c0: cli create takes a caller-chosen uid and is idempotent o
     const swallowExit = (e: unknown): void => {
       if (!/^__process_exit_\d+__$/.test(String((e as Error)?.message))) throw e;
     };
-    await Promise.all([
-      createCommand().parseAsync(argv("A")).catch(swallowExit),
-      createCommand().parseAsync(argv("B")).catch(swallowExit),
-    ]);
+    // Barrier at the adapter's create: both calls pass the existence check and
+    // planning, then BOTH run the adapter's pre-check before either writes — so
+    // the loser is refused by the exclusive write itself, deterministically
+    // (without the barrier the branch it took depended on the scheduler). A
+    // timer releases a lone arrival so a broken run fails instead of hanging.
+    const original = FileSystemVaultAdapter.prototype.create;
+    let arrived = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const timer = setTimeout(() => release(), 10_000);
+    const spy = jest
+      .spyOn(FileSystemVaultAdapter.prototype, "create")
+      .mockImplementation(async function (
+        this: InstanceType<typeof FileSystemVaultAdapter>,
+        ...rest: Parameters<typeof original>
+      ) {
+        arrived += 1;
+        if (arrived >= 2) release();
+        await gate;
+        return original.apply(this, rest);
+      });
+    try {
+      await Promise.all([
+        createCommand().parseAsync(argv("A")).catch(swallowExit),
+        createCommand().parseAsync(argv("B")).catch(swallowExit),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      spy.mockRestore();
+    }
+    expect(arrived).toBe(2);
     return stdoutChunks
       .join("")
       .split("\n")
@@ -460,5 +503,106 @@ describe("req d30bb1c0: cli create takes a caller-chosen uid and is idempotent o
     expect(reporter.path).toBe(writer.path);
     // The reporter names the label that is ON DISK — the writer's.
     expect(reporter.label).toBe(writer.label);
+  });
+
+  /**
+   * Runs `create` with `createAsset` wrapped: `before` runs just before the
+   * real write — the moment another process wins the race (U21) or the disk
+   * fails (U22). The spy is restored in `finally` (feature-sdd §A155).
+   */
+  const runWithWrite = async (
+    args: string[],
+    before: () => void,
+    replaceWith?: Error,
+  ): Promise<void> => {
+    const original = GenericAssetCreationService.prototype.createAsset;
+    const spy = jest
+      .spyOn(GenericAssetCreationService.prototype, "createAsset")
+      .mockImplementation(async function (
+        this: InstanceType<typeof GenericAssetCreationService>,
+        ...rest: Parameters<typeof original>
+      ) {
+        before();
+        if (replaceWith) throw replaceWith;
+        return original.apply(this, rest);
+      });
+    try {
+      await run(args);
+    } finally {
+      spy.mockRestore();
+    }
+  };
+
+  it(`U21 ${REQ} another process writes the file between our check and our write: it is reported, not an error`, async () => {
+    // Across processes the loser's existence check runs seconds before its
+    // write, so the winner's file is usually already there when the adapter's
+    // pre-check runs — the refusal that must carry code EEXIST too.
+    await runWithWrite(["--uid", U], () => {
+      seed(`01 Inbox/${U}.md`, U, "WINNER");
+    });
+    expect(errChunks.join(" || ")).toBe("");
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(json()).toEqual({ uuid: U, path: `01 Inbox/${U}.md`, label: "WINNER", existed: true });
+  });
+
+  it(`U22 ${REQ} a write failure that is not "already exists" is an error, even when the uid exists elsewhere by then`, async () => {
+    await runWithWrite(
+      ["--uid", U],
+      () => {
+        seed(`elsewhere/${U}.md`, U, "Elsewhere");
+      },
+      new Error("disk full"),
+    );
+    expect(exitSpy).toHaveBeenCalled();
+    expect(exitSpy).not.toHaveBeenCalledWith(0);
+    expect(errChunks.join(" || ")).toContain("disk full");
+    expect(stdoutChunks.join("")).not.toContain('"existed":true');
+  });
+
+  /** A dangling link at `01 Inbox/x.md`; returns what the adapter's create threw. */
+  const createOverDanglingLink = async (): Promise<{ caught: unknown; outside: string }> => {
+    // The deterministic way into the exclusive write's refusal: \`pathExists\`
+    // follows the link and answers "absent", the \`wx\` write sees the link
+    // itself. A plain write followed the link and created the file OUTSIDE the
+    // place the caller named.
+    const outside = path.join(vault, "nowhere", "target.md");
+    fs.symlinkSync(outside, path.join(vault, "01 Inbox", "x.md"));
+    let caught: unknown;
+    try {
+      await new FileSystemVaultAdapter(vault).create("01 Inbox/x.md", "content");
+    } catch (error) {
+      caught = error;
+    }
+    return { caught, outside };
+  };
+
+  it(`U23 ${REQ} the exclusive write refuses a target the pre-check cannot see (a dangling link) and writes nothing`, async () => {
+    const { caught, outside } = await createOverDanglingLink();
+    expect((caught as Error)?.message).toBe("File already exists: 01 Inbox/x.md");
+    expect(fs.existsSync(outside)).toBe(false);
+  });
+
+  it(`U23b ${REQ} the exclusive write's refusal carries code EEXIST`, async () => {
+    const { caught } = await createOverDanglingLink();
+    expect((caught as NodeJS.ErrnoException)?.code).toBe("EEXIST");
+  });
+
+  it(`U21b ${REQ} the adapter refuses with code EEXIST at write time (bypassing its pre-check): the winner is reported`, async () => {
+    const spy = jest
+      .spyOn(FileSystemVaultAdapter.prototype, "create")
+      .mockImplementation(async (filePath: string) => {
+        seed(filePath, U, "WINNER2");
+        const refusal = new Error(`File already exists: ${filePath}`);
+        (refusal as NodeJS.ErrnoException).code = "EEXIST";
+        throw refusal;
+      });
+    try {
+      await run(["--uid", U]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(errChunks.join(" || ")).toBe("");
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(json()).toEqual({ uuid: U, path: `01 Inbox/${U}.md`, label: "WINNER2", existed: true });
   });
 });
