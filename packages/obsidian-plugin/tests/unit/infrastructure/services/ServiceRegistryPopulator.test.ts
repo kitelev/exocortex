@@ -74,6 +74,9 @@ function createMockDeps(withVaultAdapter = false): ServiceRegistryDeps {
       create: jest.fn().mockResolvedValue(mockIFile),
       createFolder: jest.fn().mockResolvedValue(undefined),
       rename: jest.fn().mockResolvedValue(undefined),
+      // RenameToUidService refuses a taken uid-named target before any write
+      // (ems__Bug 5b4de3bf) — the target is free here.
+      exists: jest.fn().mockResolvedValue(false),
       updateLinks: jest.fn().mockResolvedValue(undefined),
       process: jest.fn().mockImplementation(
         async (_file: unknown, fn: (content: string) => string) => {

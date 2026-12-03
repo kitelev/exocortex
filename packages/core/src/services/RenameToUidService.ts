@@ -30,6 +30,25 @@ export class RenameToUidService {
       throw new Error("File is already named according to UID");
     }
 
+    const folderPath = file.parent?.path || "";
+    const newPath = folderPath
+      ? `${folderPath}/${targetBasename}.md`
+      : `${targetBasename}.md`;
+
+    // Refuse BEFORE any write (ems__Bug 5b4de3bf, review LOW-1): the steps
+    // below rewrite the frontmatter and every link to the old name, and only
+    // then `rename` — which fails when the target path is taken. Failing that
+    // late left links (now including the file's own self-links) pointing at
+    // the OTHER asset that holds the uid-named path. A case-only difference
+    // (same folder, basenames equal ignoring case) is the same file on a
+    // case-insensitive filesystem, not a collision.
+    if (
+      targetBasename.toLowerCase() !== currentBasename.toLowerCase() &&
+      (await this.vault.exists(newPath))
+    ) {
+      throw new Error(`Target file already exists: ${newPath}`);
+    }
+
     const currentLabel = metadata.exo__Asset_label as string | undefined;
     const needsLabelUpdate = !currentLabel || currentLabel.trim() === "";
     const needsAliasUpdate = !this.isAssetArchived(metadata);
@@ -40,11 +59,6 @@ export class RenameToUidService {
         appendAlias: needsAliasUpdate,
       });
     }
-
-    const folderPath = file.parent?.path || "";
-    const newPath = folderPath
-      ? `${folderPath}/${targetBasename}.md`
-      : `${targetBasename}.md`;
 
     await this.vault.updateLinks(file.path, newPath, currentBasename);
 

@@ -3,7 +3,7 @@ import path from "path";
 import * as glob from "glob";
 
 export interface RewriteOptions {
-  /** Relative-to-root path of the file being renamed (skipped during scan). */
+  /** Relative-to-root path of a file to skip during the scan. */
   excludeRelPath?: string;
 }
 
@@ -30,7 +30,8 @@ export interface RewriteResult {
  *   [[OldName^block|Display]]   -> [[NewBase^block]]
  *
  * Skips fenced code blocks (``` … ```), inline code (` … `), and embeds (`![[…]]`).
- * Skips the renamed file itself via `excludeRelPath`.
+ * `excludeRelPath` skips one file; the rename path does NOT pass it — the
+ * renamed file's own self-links must be rewritten too (ems__Bug 5b4de3bf).
  */
 export async function rewriteInboundWikilinks(
   rootPath: string,

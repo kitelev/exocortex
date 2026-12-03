@@ -591,20 +591,26 @@ export class FileSystemVaultAdapter implements IVaultAdapter {
   }
 
   /**
-   * Rewrites inbound wikilinks pointing at `oldBasename` so they collapse to a
-   * bare `[[newBasename]]` — display label is resolved at render time from the
-   * target's `exo__Asset_label`. Honors fenced/inline code-block exclusion and
-   * skips the file being renamed itself. Issue #3113.
+   * Rewrites wikilinks pointing at `oldBasename` so they collapse to a bare
+   * `[[newBasename]]` — display label is resolved at render time from the
+   * target's `exo__Asset_label`. Honors fenced/inline code-block exclusion.
+   * Issue #3113.
+   *
+   * The file being renamed is NOT skipped (ems__Bug 5b4de3bf): its own links
+   * to `oldBasename` — an ontology's `exo__Asset_isDefinedBy: "[[<self>]]"`,
+   * a body `[[<self>#Heading]]` — dangle once the file is renamed, exactly
+   * like inbound ones. `RenameToUidService` calls this BEFORE `rename`, so
+   * the file is still at `oldPath` and is rewritten in place; the old
+   * basename it keeps in `aliases:` / `exo__Asset_label` is a plain scalar,
+   * not a wikilink, and is left alone.
    */
   async updateLinks(
-    oldPath: string,
+    _oldPath: string,
     newPath: string,
     oldBasename: string,
   ): Promise<void> {
     const newBasename = path.basename(newPath, ".md");
-    await rewriteInboundWikilinks(this.rootPath, oldBasename, newBasename, {
-      excludeRelPath: oldPath,
-    });
+    await rewriteInboundWikilinks(this.rootPath, oldBasename, newBasename);
     // Rewrites files across the vault, outside `modify` — forget them all.
     this.forgetFrontmatter();
   }
