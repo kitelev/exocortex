@@ -277,12 +277,21 @@ describe("Issue #2333: create command", () => {
     expect(option!.mandatory).toBeFalsy();
   });
 
-  it("should register exactly 17 options", () => {
+  it("should register exactly 18 options", () => {
     const cmd = createCommand();
     // 15th = `--validate` (W3: opt-in pre-write SHACL-lite conformance gate),
     // 16th = `--use-cache` (#4264: cached vault load for --validate),
-    // 17th = `--write-through` (#4264: opt-in write-through, needs --use-cache).
-    expect(cmd.options).toHaveLength(17);
+    // 17th = `--write-through` (#4264: opt-in write-through, needs --use-cache),
+    // 18th = `--allow-inbox` (req f719510f: consent to the inbox fail-open).
+    expect(cmd.options).toHaveLength(18);
+  });
+
+  it("should register --allow-inbox as an optional opt-in flag (req f719510f)", () => {
+    const cmd = createCommand();
+    const option = cmd.options.find((o) => o.long === "--allow-inbox");
+    expect(option).toBeDefined();
+    expect(option!.mandatory).toBeFalsy();
+    expect(option!.defaultValue).toBeUndefined();
   });
 
   it("should register --validate as an optional opt-in flag", () => {
