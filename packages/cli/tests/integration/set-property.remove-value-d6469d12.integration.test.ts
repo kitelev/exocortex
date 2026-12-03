@@ -605,6 +605,13 @@ describe(`req d6469d12: set-property --remove-value removes one value from a lis
     expectRefusedUntouched(out, before);
   });
 
+  it(`V38 a key written with a space before the colon (key : v) is refused — not reported as removed while the file stays the same ${REQ}`, async () => {
+    const before = seed(["exo__Asset_note : foo"]);
+    const out = await run(removeArgs("exo__Asset_note", "foo"));
+    expectRefusedUntouched(out, before);
+    expect(out.message).not.toContain('"removed"');
+  });
+
   it(`V25 without --remove-value the same call is the plain set-property (control: scalar over a list is refused, not a removal) ${REQ}`, async () => {
     const before = seed(LIST_OF_THREE);
     const out = await run(["--property", "exo__Asset_relates", "--value", `[[${L2}]]`]);

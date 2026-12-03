@@ -606,25 +606,23 @@ function assertRemovalReadsBack(
           after?.[yamlKey],
           (before[yamlKey] as unknown[]).filter((_, i) => !drop.has(i)),
         );
-  // Other keys must read as before. A key `removeProperty` drops together with
-  // the canonical one (its legacy spelling, req 960d7a3f) is not "another key".
+  // Other keys must read as before. ⛔ No exemption for a legacy spelling that
+  // `removeProperty` drops with the canonical key (req 960d7a3f): the only
+  // legacy pair in core (`archived`) is a guarded property, refused before this
+  // point, so such an exemption could not be reached nor proven (gate-2 round 3).
+  // A future unguarded legacy pair would be refused here — the safe side.
   const keys = new Set([
     ...Object.keys(before),
     ...Object.keys(after ?? {}),
   ]);
   const othersKept = [...keys].every(
-    (k) =>
-      k === yamlKey ||
-      (drop === KEY_REMOVED &&
-        canonicalYamlKey(k) === yamlKey &&
-        !(k in (after ?? {}))) ||
-      same(before[k], after?.[k]),
+    (k) => k === yamlKey || same(before[k], after?.[k]),
   );
   if (after && keyRight && othersKept) return;
   throw new SetPropertyListRefusal(
-    `Refusing to remove the value from "${property}": the list on disk is in a layout this command cannot edit item by item without changing what the rest of it means ` +
-      `(an item in column 0 with continuation lines, a YAML anchor or alias). ` +
-      `Use --input with a JSON array (without --remove-value) to replace the whole list.`,
+    `Refusing to remove the value from "${property}": after the edit YAML would not read the frontmatter as expected ` +
+      `(the other values of "${property}" and every other key unchanged). ` +
+      `Replace the value whole instead: --input with a JSON array (without --remove-value), or remove-property.`,
   );
 }
 

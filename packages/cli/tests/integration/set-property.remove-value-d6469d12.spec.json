@@ -168,8 +168,8 @@
     "M26_yaml_readback_removed": {
       "from": "  if (after && keyRight && othersKept) return;",
       "to": "  if (after !== undefined) return;",
-      "expect": ["V32", "V33", "V35", "V36", "V37"],
-      "_note": "The YAML read-back of the result is gone: a column-0 list with a multi-line item is rewritten into unparseable YAML (V32), a removed anchor leaves a dangling alias (V33, V36, V37), a redefined anchor silently changes another key (V35) — all at exit 0 (gate-2 review HIGH + MEDIUM, rounds 1–2)."
+      "expect": ["V32", "V33", "V35", "V36", "V37", "V38"],
+      "_note": "The YAML read-back of the result is gone: a column-0 list with a multi-line item is rewritten into unparseable YAML (V32), a removed anchor leaves a dangling alias (V33, V36, V37), a redefined anchor silently changes another key (V35) — all at exit 0 (gate-2 review HIGH + MEDIUM, rounds 1–2). V38 too: without any read-back, `key : v` is reported removed while the file stays the same."
     },
     "M27_removevalue_key_ignored": {
       "from": "    if (\"removeValue\" in obj) {",
@@ -186,8 +186,14 @@
     "M29_key_removal_not_read_back": {
       "from": "  if (drop !== KEY_REMOVED && !Array.isArray(before[yamlKey])) return;",
       "to": "  if (drop === KEY_REMOVED || !Array.isArray(before[yamlKey])) return;",
-      "expect": ["V36", "V37"],
-      "_note": "The key-removal paths (last value, equal scalar) skip the YAML read-back: an anchor another key still refers to is removed with its value, leaving unparseable YAML at exit 0 (gate-2 round 2, MEDIUM)."
+      "expect": ["V36", "V37", "V38"],
+      "_note": "The key-removal paths (last value, equal scalar) skip the YAML read-back: an anchor another key still refers to is removed with its value, leaving unparseable YAML at exit 0 (gate-2 round 2, MEDIUM). V38 too: the key-gone check lives on the same skipped path."
+    },
+    "M30_key_gone_not_checked": {
+      "from": "      ? after !== null && !(yamlKey in after)",
+      "to": "      ? after !== null",
+      "expect": ["V38"],
+      "_note": "A key-removal result is not checked for the key being gone: on `key : v` (space before the colon) removeProperty finds nothing, and the call reports removed:1 / propertyRemoved:true while the file stays the same, exit 0 (gate-2 round 3, LOW)."
     }
   }
 }
