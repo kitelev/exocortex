@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the guards of brokenLinksCheck.ts against axes B1–B19 (brokenLinksCheck.test.ts). Replace the path placeholders and run: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Axis names are B<N>. Axis B12 (the listing is the vault) has no mutant: it is the control that a note outside the listing resolves nothing; BM2 already removes resolution as a whole.",
+  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the guards of brokenLinksCheck.ts against axes B1–B37 (brokenLinksCheck.test.ts). Replace the path placeholders and run: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Axis names are B<N>. Axis B12 (the listing is the vault) has no mutant: it is the control that a note outside the listing resolves nothing; BM2 already removes resolution as a whole.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/checks/brokenLinksCheck.ts",
   "symlink_node_modules": [
@@ -16,20 +16,20 @@
   "mutants": {
     "BM1_same_note_anchor_flagged": {
       "_note": "A link to a heading of the same note ([[#…]]) becomes an empty finding. Expect measured by mutant-driver 03.12.2026.",
-      "from": "    if (target === \"\" && anchor !== null) return; // [[#heading]] — this note",
-      "to": "    if (target === \"\" && anchor !== null && target.length < 0) return; // [[#heading]] — this note",
+      "from": "    if (target === \"\" && anchor !== null) continue; // [[#heading]] — this note",
+      "to": "    if (target === \"\" && anchor !== null && target.length < 0) continue; // [[#heading]] — this note",
       "expect": ["B5"]
     },
     "BM2_nothing_resolves": {
       "_note": "No link resolves: every link becomes a finding. Expect measured by mutant-driver 03.12.2026.",
-      "from": "    if (target !== \"\" && index.resolves(target)) return;",
-      "to": "    if (target !== \"\" && index.resolves(target) && target.length < 0) return;",
+      "from": "    if (target !== \"\" && index.resolves(target)) continue;",
+      "to": "    if (target !== \"\" && index.resolves(target) && target.length < 0) continue;",
       "expect": ["B10", "B2", "B20", "B25", "B26", "B3", "B6"]
     },
     "BM3_prefix_name_label_not_a_class": {
       "_note": "A prefix__Name label of an asset no longer resolves as a class. Expect measured by mutant-driver 03.12.2026.",
-      "from": "    if (PREFIX_NAME_RE.test(target) && labels.has(target.toLowerCase())) return; // a class",
-      "to": "    if (PREFIX_NAME_RE.test(target) && labels.has(target.toLowerCase()) && target.length < 0) return; // a class",
+      "from": "    if (PREFIX_NAME_RE.test(target) && labels.has(target.toLowerCase())) continue; // a class",
+      "to": "    if (PREFIX_NAME_RE.test(target) && labels.has(target.toLowerCase()) && target.length < 0) continue; // a class",
       "expect": ["B22"]
     },
     "BM4_case_sensitive_resolution": {
@@ -58,9 +58,9 @@
     },
     "BM8_frontmatter_links_ignored": {
       "_note": "Frontmatter links are not checked. Expect measured by mutant-driver 03.12.2026.",
-      "from": "      for (const { key, link } of frontmatterWikilinks(fm)) {",
-      "to": "      for (const { key, link } of frontmatterWikilinks({})) {",
-      "expect": ["B11", "B6"]
+      "from": "  for (const { key, link } of frontmatterWikilinks(frontmatter)) {",
+      "to": "  for (const { key, link } of frontmatterWikilinks({})) {",
+      "expect": ["B11", "B14", "B37", "B6"]
     },
     "BM9_no_source_passes": {
       "_note": "Without a link source the check passes silently instead of erroring. Expect measured by mutant-driver 03.12.2026.",
@@ -117,10 +117,22 @@
       "expect": ["B6", "B9"]
     },
     "BM18_message_without_link": {
-      "_note": "The finding message no longer names the link text. Expect predicted from the B1 assertion; measured by mutant-driver 03.12.2026.",
+      "_note": "The finding message no longer names the link text. Expect predicted from the B1 assertion; measured by mutant-driver 03.12.2026. Expect measured by mutant-driver 03.12.2026.",
       "from": "      message: `broken link [[${raw}]] (${kind}) in ${where}`,",
       "to": "      message: `broken link (${kind}) in ${where}`,",
       "expect": ["B1"]
+    },
+    "BM19_prefix_name_unanchored": {
+      "_note": "The prefix-name kind matches a prefix__Name anywhere in the target. Expect measured by mutant-driver 03.12.2026.",
+      "from": "const PREFIX_NAME_RE = /^[A-Za-z][A-Za-z0-9]*__[A-Za-z0-9_]+$/;",
+      "to": "const PREFIX_NAME_RE = /[A-Za-z][A-Za-z0-9]*__[A-Za-z0-9_]+/;",
+      "expect": ["B31"]
+    },
+    "BM20_uuid_prefix_unanchored": {
+      "_note": "The uuid-prefix kind needs only 8 leading hex characters. Expect measured by mutant-driver 03.12.2026.",
+      "from": "  if (UUID_PREFIX_RE.test(target) && target.length < 36) return \"uuid-prefix\";",
+      "to": "  if (/^[0-9a-f]{8}/i.test(target) && target.length < 36) return \"uuid-prefix\";",
+      "expect": ["B32"]
     }
   }
 }

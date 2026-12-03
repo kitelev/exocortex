@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link extraction of wikilinks.ts against axes B1–B19 (brokenLinksCheck.test.ts). Replace the path placeholders and run with mutant-driver.py.",
+  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link extraction of wikilinks.ts against axes B1–B37 (brokenLinksCheck.test.ts). Replace the path placeholders and run with mutant-driver.py.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/wikilinks.ts",
   "symlink_node_modules": [
@@ -16,39 +16,39 @@
   "mutants": {
     "WM1_fence_not_code": {
       "_note": "A fenced block is not treated as code. Expect measured by mutant-driver 03.12.2026.",
-      "from": "    if (fence !== null) {\n      inFence = fence[1];\n      continue;\n    }",
-      "to": "    if (fence !== null && fence.length < 0) {\n      inFence = fence[1];\n      continue;\n    }",
-      "expect": ["B16", "B4"]
+      "from": "      if (open !== null) {\n        inFence = open[1];",
+      "to": "      if (open !== null && open.length < 0) {\n        inFence = open[1];",
+      "expect": ["B16", "B28", "B29", "B33", "B4"]
     },
     "WM2_quote_prefix_not_stripped": {
       "_note": "A fence inside a quote (> ~~~) is not recognised. Expect measured by mutant-driver 03.12.2026.",
-      "from": "    const fence = FENCE_RE.exec(lstripChars(line, \" \\t>\"));",
-      "to": "    const fence = FENCE_RE.exec(lstripChars(line, \" \\t\"));",
+      "from": "      const bare = lstripChars(line, \" \\t>\");",
+      "to": "      const bare = lstripChars(line, \" \\t\");",
       "expect": ["B16"]
     },
     "WM3_inline_code_not_code": {
-      "_note": "An inline code span is not treated as code. Expect measured by mutant-driver 03.12.2026.",
-      "from": "      if (spans.some(([a, b]) => a <= pos && pos < b)) continue; // inline code",
-      "to": "      if (spans.some(([a, b]) => a <= pos && pos < b && b < 0)) continue; // inline code",
-      "expect": ["B17"]
+      "_note": "An inline code span is not skipped: neither its links nor its comment markers are text. Expect measured by mutant-driver 03.12.2026.",
+      "from": "      if (spanEnd !== undefined) {",
+      "to": "      if (spanEnd !== undefined && spanEnd < 0) {",
+      "expect": ["B17", "B34"]
     },
     "WM4_html_comment_not_comment": {
       "_note": "An HTML comment is not treated as a comment. Expect measured by mutant-driver 03.12.2026.",
-      "from": "      if (inHtml || opensHtmlComment(pre)) continue; // <!-- … -->",
-      "to": "      if ((inHtml || opensHtmlComment(pre)) && pos < 0) continue; // <!-- … -->",
-      "expect": ["B18", "B23"]
+      "from": "      if (line.startsWith(\"<!--\", i)) {",
+      "to": "      if (line.startsWith(\"<!--\", i) && i < 0) {",
+      "expect": ["B18", "B23", "B35", "B36"]
     },
     "WM5_pct_comment_not_comment": {
       "_note": "An Obsidian %% comment is not treated as a comment. Expect measured by mutant-driver 03.12.2026.",
-      "from": "      if (inPct || countOf(pre, \"%%\") % 2 === 1) continue; // %% … %%",
-      "to": "      if ((inPct || countOf(pre, \"%%\") % 2 === 1) && pos < 0) continue; // %% … %%",
-      "expect": ["B19"]
+      "from": "      if (line.startsWith(\"%%\", i)) {\n        inPct = true;",
+      "to": "      if (line.startsWith(\"%%\", i) && i < 0) {\n        inPct = true;",
+      "expect": ["B19", "B35", "B36"]
     },
     "WM6_frontmatter_not_stripped": {
-      "_note": "The frontmatter block is read as body. Expect measured by mutant-driver 03.12.2026.",
-      "from": "  if (!text.startsWith(\"---\")) return text;",
-      "to": "  if (!text.startsWith(\"---\") || text.length > 0) return text;",
-      "expect": ["B14"]
+      "_note": "The frontmatter block is read as body too. Expect measured by mutant-driver 03.12.2026.",
+      "from": "    body: text.slice(block.blockEnd),",
+      "to": "    body: text,",
+      "expect": ["B11", "B14", "B37", "B6"]
     },
     "WM7_unquoted_form_ignored": {
       "_note": "The unquoted [[x]] frontmatter form (YAML [[\"x\"]]) is not a link. Expect measured by mutant-driver 03.12.2026.",
@@ -60,7 +60,7 @@
       "_note": "A link inside property prose counts as a frontmatter link. Expect measured by mutant-driver 03.12.2026.",
       "from": "const WHOLE_LINK_RE = /^\\[\\[([^\\]]+)\\]\\]$/;",
       "to": "const WHOLE_LINK_RE = /\\[\\[([^\\]]+)\\]\\]/;",
-      "expect": ["B6"]
+      "expect": ["B37", "B6"]
     },
     "WM9_list_items_ignored": {
       "_note": "Items of a frontmatter list are not checked. Expect measured by mutant-driver 03.12.2026.",
@@ -68,11 +68,41 @@
       "to": "    for (const item of value.slice(value.length)) {\n      const link = wholeLink(item);",
       "expect": ["B15", "B6"]
     },
-    "WM10_multiline_html_not_tracked": {
-      "_note": "A multi-line HTML comment is not carried to the next lines. Expect measured by mutant-driver 03.12.2026.",
-      "from": "    if (opensHtmlComment(line)) inHtml = true;",
-      "to": "    if (opensHtmlComment(line) && line.length < 0) inHtml = true;",
-      "expect": ["B23"]
+    "WM10_comment_not_carried": {
+      "_note": "A comment open at the end of a line is forgotten on the next line. Expect measured by mutant-driver 03.12.2026.",
+      "from": "  for (const line of body.split(\"\\n\")) {\n    if (!inHtml && !inPct) {",
+      "to": "  for (const line of body.split(\"\\n\")) {\n    inHtml = false;\n    if (!inHtml && !inPct) {",
+      "expect": ["B23", "B35"]
+    },
+    "WM11_fence_char_not_compared": {
+      "_note": "Any fence closes a block, whatever its character. Expect measured by mutant-driver 03.12.2026.",
+      "from": "        if (close !== null && close[1][0] === inFence[0] && close[1].length >= inFence.length) {",
+      "to": "        if (close !== null && close[1].length >= inFence.length) {",
+      "expect": ["B28"]
+    },
+    "WM12_fence_length_not_compared": {
+      "_note": "A shorter fence closes a longer one. Expect measured by mutant-driver 03.12.2026.",
+      "from": "        if (close !== null && close[1][0] === inFence[0] && close[1].length >= inFence.length) {",
+      "to": "        if (close !== null && close[1][0] === inFence[0]) {",
+      "expect": ["B29"]
+    },
+    "WM13_two_backticks_open_a_fence": {
+      "_note": "Two backticks open a fence. Expect measured by mutant-driver 03.12.2026.",
+      "from": "const FENCE_OPEN_RE = /^(`{3,}|~{3,})/;",
+      "to": "const FENCE_OPEN_RE = /^(`{2,}|~{3,})/;",
+      "expect": ["B30"]
+    },
+    "WM14_info_string_closes": {
+      "_note": "A fence with an info string closes an open block. Expect measured by mutant-driver 03.12.2026.",
+      "from": "const FENCE_CLOSE_RE = /^(`{3,}|~{3,})[ \\t]*$/;",
+      "to": "const FENCE_CLOSE_RE = /^(`{3,}|~{3,})/;",
+      "expect": ["B33"]
+    },
+    "WM15_rest_of_closing_line_dropped": {
+      "_note": "The rest of the line after a closing --> is dropped. Expect measured by mutant-driver 03.12.2026.",
+      "from": "          inHtml = false;\n          i += 3;",
+      "to": "          inHtml = false;\n          i = line.length;",
+      "expect": ["B15", "B35", "B36"]
     }
   }
 }

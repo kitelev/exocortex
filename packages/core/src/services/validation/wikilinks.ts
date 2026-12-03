@@ -3,44 +3,30 @@
  *
  * Pure text functions shared by every reader (CLI fs-walk, plugin
  * `vault.cachedRead` — desktop and mobile): the same bytes give the same links
- * on every surface, because the extraction runs here, in core, not in the
- * reader.
+ * on every surface, because the extraction — frontmatter included — runs here,
+ * in core, over the note text, not in the reader.
  *
- * What counts as a link (the rule the census of the link-repair direction uses,
- * RFC dc99ef69 «Починка ссылок: план», Фаза 0):
+ * What counts as a link:
  * - body: every `[[…]]` / `![[…]]` OUTSIDE a fenced code block (``` / ~~~,
- *   also inside a quote), an inline code span, an HTML comment `<!-- -->` and an
- *   Obsidian comment `%% %%`;
+ *   also inside a quote; it closes only on a bare fence of the same character
+ *   and at least the same length, as in CommonMark), an inline code span, an
+ *   HTML comment `<!-- -->` and an Obsidian comment `%% %%`. Comment markers
+ *   inside an inline code span are text, not comment markers; a link after
+ *   `-->` / `%%` on the closing line counts.
  * - frontmatter: a value that is a wikilink AS A WHOLE — a top-level string
  *   `"[[x]]"`, a list item `"[[x]]"`, or the unquoted YAML form `[[x]]` (which
  *   YAML parses as a one-element list inside a one-element list). A wikilink
  *   inside prose of a property is not a link (the graph converter reads only a
  *   whole value, `NoteToRDFConverter.extractWikilink`).
  */
+import * as yaml from "js-yaml";
+import { matchFrontmatterBlock } from "../../utilities/frontmatterBlock";
 
-const LINK_RE = /!?\[\[([^[\]\n]+?)\]\]/g;
-const FENCE_RE = /^(`{3,}|~{3,})/;
+const LINK_AT = /!?\[\[([^[\]\n]+?)\]\]/y;
+const FENCE_OPEN_RE = /^(`{3,}|~{3,})/;
+const FENCE_CLOSE_RE = /^(`{3,}|~{3,})[ \t]*$/;
 const INLINE_CODE_RE = /(`+)(.+?)\1/g;
 const WHOLE_LINK_RE = /^\[\[([^\]]+)\]\]$/;
-const FRONTMATTER_RE = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(\r?\n|$)/;
-
-/** Strip the leading `---…---` frontmatter block; the rest is the body. */
-export function markdownBody(text: string): string {
-  if (!text.startsWith("---")) return text;
-  const m = FRONTMATTER_RE.exec(text);
-  return m === null ? text : text.slice(m[0].length);
-}
-
-/** Count non-overlapping occurrences of `needle` in `hay`. */
-function countOf(hay: string, needle: string): number {
-  let n = 0;
-  let i = hay.indexOf(needle);
-  while (i !== -1) {
-    n += 1;
-    i = hay.indexOf(needle, i + needle.length);
-  }
-  return n;
-}
 
 /** Strip any of the characters `chars` from the start of `s` (Python `lstrip`). */
 function lstripChars(s: string, chars: string): string {
@@ -49,10 +35,14 @@ function lstripChars(s: string, chars: string): string {
   return s.slice(i);
 }
 
-/** True when `<!--` opens in `s` and its last opening is not closed by `-->`. */
-function opensHtmlComment(s: string): boolean {
-  const at = s.lastIndexOf("<!--");
-  return at !== -1 && !s.slice(at).includes("-->");
+/** Start → end offsets of the inline code spans of a line. */
+function codeSpans(line: string): Map<number, number> {
+  const spans = new Map<number, number>();
+  INLINE_CODE_RE.lastIndex = 0;
+  for (let m = INLINE_CODE_RE.exec(line); m !== null; m = INLINE_CODE_RE.exec(line)) {
+    spans.set(m.index, m.index + m[0].length);
+  }
+  return spans;
 }
 
 /**
@@ -66,38 +56,62 @@ export function bodyWikilinks(body: string): string[] {
   let inHtml = false;
   let inPct = false;
   for (const line of body.split("\n")) {
-    const fence = FENCE_RE.exec(lstripChars(line, " \t>"));
-    if (inFence !== null) {
-      if (
-        fence !== null &&
-        fence[1][0] === inFence[0] &&
-        fence[1].length >= inFence.length
-      ) {
-        inFence = null;
+    if (!inHtml && !inPct) {
+      const bare = lstripChars(line, " \t>");
+      if (inFence !== null) {
+        const close = FENCE_CLOSE_RE.exec(bare);
+        if (close !== null && close[1][0] === inFence[0] && close[1].length >= inFence.length) {
+          inFence = null;
+        }
+        continue; // the whole fenced block, both fence lines included, is code
       }
-      continue; // the whole fenced block, both fence lines included, is code
+      const open = FENCE_OPEN_RE.exec(bare);
+      if (open !== null) {
+        inFence = open[1];
+        continue;
+      }
     }
-    if (fence !== null) {
-      inFence = fence[1];
-      continue;
+    const spans = codeSpans(line);
+    let i = 0;
+    while (i < line.length) {
+      if (inHtml) {
+        if (line.startsWith("-->", i)) {
+          inHtml = false;
+          i += 3;
+        } else i += 1;
+        continue;
+      }
+      if (inPct) {
+        if (line.startsWith("%%", i)) {
+          inPct = false;
+          i += 2;
+        } else i += 1;
+        continue;
+      }
+      const spanEnd = spans.get(i);
+      if (spanEnd !== undefined) {
+        i = spanEnd; // inline code: neither links nor comment markers
+        continue;
+      }
+      if (line.startsWith("<!--", i)) {
+        inHtml = true;
+        i += 4;
+        continue;
+      }
+      if (line.startsWith("%%", i)) {
+        inPct = true;
+        i += 2;
+        continue;
+      }
+      LINK_AT.lastIndex = i;
+      const link = LINK_AT.exec(line);
+      if (link !== null) {
+        out.push(link[1]);
+        i += link[0].length;
+        continue;
+      }
+      i += 1;
     }
-    const spans: Array<[number, number]> = [];
-    INLINE_CODE_RE.lastIndex = 0;
-    for (let cm = INLINE_CODE_RE.exec(line); cm !== null; cm = INLINE_CODE_RE.exec(line)) {
-      spans.push([cm.index, cm.index + cm[0].length]);
-    }
-    LINK_RE.lastIndex = 0;
-    for (let mm = LINK_RE.exec(line); mm !== null; mm = LINK_RE.exec(line)) {
-      const pos = mm.index;
-      if (spans.some(([a, b]) => a <= pos && pos < b)) continue; // inline code
-      const pre = line.slice(0, pos);
-      if (inHtml || opensHtmlComment(pre)) continue; // <!-- … -->
-      if (inPct || countOf(pre, "%%") % 2 === 1) continue; // %% … %%
-      out.push(mm[1]);
-    }
-    if (opensHtmlComment(line)) inHtml = true;
-    else if (inHtml && line.includes("-->")) inHtml = false;
-    if (countOf(line, "%%") % 2 === 1) inPct = !inPct;
   }
   return out;
 }
@@ -144,4 +158,34 @@ export function frontmatterWikilinks(
     }
   }
   return out;
+}
+
+/** YAML mapping of a frontmatter block, or null — quietly (the reader already warned). */
+function parseQuietly(block: string): Record<string, unknown> | null {
+  let parsed: unknown;
+  try {
+    parsed = yaml.load(block, { schema: yaml.YAML11_SCHEMA });
+  } catch {
+    try {
+      parsed = yaml.load(block, { json: true, schema: yaml.YAML11_SCHEMA });
+    } catch {
+      return null;
+    }
+  }
+  return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : null;
+}
+
+/** A note split into its parsed frontmatter (`{}` when none or malformed) and its body. */
+export function splitNote(text: string): {
+  frontmatter: Record<string, unknown>;
+  body: string;
+} {
+  const block = matchFrontmatterBlock(text);
+  if (block === null) return { frontmatter: {}, body: text };
+  return {
+    frontmatter: parseQuietly(block.body) ?? {},
+    body: text.slice(block.blockEnd),
+  };
 }

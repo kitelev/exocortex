@@ -36,7 +36,13 @@ function ctxOf(notes: readonly Note[], attachments: readonly string[] = []): Che
     path: n.path,
     frontmatter: n.fm ?? {},
   }));
-  const texts = new Map(notes.map((n) => [n.path, `---\nx: 1\n---\n${n.body ?? ""}`]));
+  // The frontmatter is written INTO the note text (JSON is valid YAML flow):
+  // the check reads it from the text, as both readers hand it over.
+  const fmText = (fm: Record<string, unknown> | undefined): string =>
+    Object.entries(fm ?? { x: 1 })
+      .map(([k, v]) => `${k}: ${JSON.stringify(v)}`)
+      .join("\n");
+  const texts = new Map(notes.map((n) => [n.path, `---\n${fmText(n.fm)}\n---\n${n.body ?? ""}`]));
   return {
     assets,
     links: {
@@ -117,7 +123,7 @@ describe("broken-links check (RFC dc99ef69 step 2)", () => {
   });
 
   it(`B4 ${REQ} a link inside a fenced code block (both fence lines included) is not a link`, async () => {
-    const body = ["```", `[[${GONE}]]`, "``` [[gone-fence]]", "after [[gone-after]]"].join("\n");
+    const body = ["```js", `[[${GONE}]]`, "```", "after [[gone-after]]"].join("\n");
     expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
       ["a/src.md", "gone-after", "text"],
     ]);
@@ -284,7 +290,7 @@ describe("broken-links check (RFC dc99ef69 step 2)", () => {
     expect(noSource.ok).toBe(false);
   });
 
-  it(`B14 ${REQ} body extraction skips the frontmatter block and reads every note of the listing, not only assets with frontmatter`, async () => {
+  it(`B14 ${REQ} frontmatter and body are read from the note text (not from ctx.assets), for every note of the listing`, async () => {
     const ctx: CheckContext = {
       assets: [],
       links: {
@@ -296,6 +302,7 @@ describe("broken-links check (RFC dc99ef69 step 2)", () => {
       },
     };
     expect(await linksOf(ctx)).toEqual([
+      ["a/fm.md", "in-fm-text", "text"],
       ["a/fm.md", "gone-body", "text"],
       ["a/plain.md", "gone-plain", "text"],
     ]);
@@ -311,5 +318,82 @@ describe("broken-links check (RFC dc99ef69 step 2)", () => {
 
   it(`B24 ${REQ} frontmatterWikilinks takes the unquoted [[x]] form (YAML [["x"]])`, () => {
     expect(frontmatterWikilinks({ m: [["v"]], o: [["a", "b"]] })).toEqual([{ key: "m", link: "v" }]);
+  });
+
+  it(`B28 ${REQ} a fence of the other character does not close a block (~~~ inside \`\`\`)`, async () => {
+    const body = ["```", "~~~", `[[${GONE}]]`, "```", "after [[gone-after]]"].join("\n");
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-after", "text"],
+    ]);
+  });
+
+  it(`B29 ${REQ} a shorter fence does not close a longer one (\`\`\` inside \`\`\`\`)`, async () => {
+    const body = ["````", "```", `[[${GONE}]]`, "````", "after [[gone-after]]"].join("\n");
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-after", "text"],
+    ]);
+  });
+
+  it(`B30 ${REQ} two backticks are not a fence — the lines after them are not code`, async () => {
+    const body = ["``", "[[gone-after]]"].join("\n");
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-after", "text"],
+    ]);
+  });
+
+  it(`B33 ${REQ} a fence with an info string does not close an open block (CommonMark)`, async () => {
+    const body = ["```python", `[[${GONE}]]`, "```bash", `[[${GONE}]]`, "```", "after [[gone-after]]"].join("\n");
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-after", "text"],
+    ]);
+  });
+
+  it(`B31 ${REQ} the prefix-name kind needs the whole target to be prefix__Name`, async () => {
+    const body = "[[x ems__Y]]";
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "x ems__Y", "text"],
+    ]);
+  });
+
+  it(`B32 ${REQ} the uuid-prefix kind needs the whole target to be a uid prefix`, async () => {
+    const body = "[[abcdef12zz]]";
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "abcdef12zz", "text"],
+    ]);
+  });
+
+  it(`B34 ${REQ} %% and <!-- inside inline code are text, not comment openers — the links after them count`, async () => {
+    const body = ["use `%%` and `<!--` in code", "then [[gone-a]]", "`${v%%x}` [[gone-b]]"].join("\n");
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-a", "text"],
+      ["a/src.md", "gone-b", "text"],
+    ]);
+  });
+
+  it(`B35 ${REQ} a link after the closing --> or %% on the same line counts; one before it does not`, async () => {
+    const body = ["<!-- open", "[[in-c]] end --> see [[gone-a]]", "%% open", "[[in-p]] end %% see [[gone-b]]"].join("\n");
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-a", "text"],
+      ["a/src.md", "gone-b", "text"],
+    ]);
+  });
+
+  it(`B36 ${REQ} two comments on one line: a link inside the second is not a link`, async () => {
+    const body = "<!-- a --> [[gone-a]] <!-- b [[in-b]] --> %% [[in-p]] %%";
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-a", "text"],
+    ]);
+  });
+
+  it(`B37 ${REQ} a note with a leading BOM: its frontmatter is frontmatter (a whole-value link once, prose not a link)`, async () => {
+    const ctx: CheckContext = {
+      assets: [],
+      links: {
+        listFiles: () => ["a/bom.md"],
+        readMarkdown: async () =>
+          `\uFEFF---\nexo__Asset_relates: "[[gone-fm]]"\nexo__Asset_label: "prose [[in-prose]]"\n---\nbody`,
+      },
+    };
+    expect(await linksOf(ctx)).toEqual([["a/bom.md", "gone-fm", "text"]]);
   });
 });

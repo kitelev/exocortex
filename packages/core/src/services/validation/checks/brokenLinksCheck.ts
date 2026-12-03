@@ -1,6 +1,6 @@
 import type { CheckContext, CheckFinding } from "../types";
 import { readUid } from "../frontmatterRefs";
-import { bodyWikilinks, frontmatterWikilinks, markdownBody } from "../wikilinks";
+import { bodyWikilinks, frontmatterWikilinks, splitNote } from "../wikilinks";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UUID_PREFIX_RE =
@@ -120,18 +120,40 @@ function kindOf(
   return "text";
 }
 
-/** Read every markdown file through the reader, at most READ_CONCURRENCY at once. */
-async function readAll(
+/** What one note contributes: its links (in order) and its identity (uid, labels). */
+interface ParsedNote {
+  readonly links: ReadonlyArray<{ raw: string; where: string }>;
+  readonly uid: string | null;
+  readonly labels: readonly string[];
+}
+
+/** Parse one note text: frontmatter links first, then body links. */
+function parseNote(text: string): ParsedNote {
+  const { frontmatter, body } = splitNote(text);
+  const links: Array<{ raw: string; where: string }> = [];
+  for (const { key, link } of frontmatterWikilinks(frontmatter)) {
+    links.push({ raw: link, where: `frontmatter ${key}` });
+  }
+  for (const link of bodyWikilinks(body)) links.push({ raw: link, where: "body" });
+  return { links, uid: readUid(frontmatter), labels: labelsOf(frontmatter) };
+}
+
+/**
+ * Read and parse every markdown file, at most READ_CONCURRENCY at once. Each
+ * text is parsed as soon as it is read and dropped — only the links stay in
+ * memory, not the vault.
+ */
+async function parseAll(
   paths: readonly string[],
   read: (path: string) => Promise<string>,
-): Promise<string[]> {
-  const out: string[] = new Array<string>(paths.length).fill("");
+): Promise<ParsedNote[]> {
+  const out = new Array<ParsedNote>(paths.length);
   let next = 0;
   const worker = async (): Promise<void> => {
     while (next < paths.length) {
       const i = next;
       next += 1;
-      out[i] = await read(paths[i]);
+      out[i] = parseNote(await read(paths[i]));
     }
   };
   await Promise.all(
@@ -154,9 +176,11 @@ async function readAll(
  * off — `[[<uid>#heading]]` to an existing file is not broken.
  *
  * Reads the note texts through `ctx.links` (CLI: the file system; plugin:
- * `vault.cachedRead`, desktop and mobile) — the extraction itself is this core
- * code on every surface. Absent `ctx.links` → throws, so the runner reports the
- * check FAIL-LOUD instead of a silent pass.
+ * `vault.cachedRead`, desktop and mobile) — the extraction itself, frontmatter
+ * included, is this core code over the note text on every surface, so a cold
+ * metadata cache cannot hide frontmatter links. `ctx.assets` is not read.
+ * Absent `ctx.links` → throws, so the runner reports the check FAIL-LOUD
+ * instead of a silent pass.
  */
 export async function brokenLinksCheck(ctx: CheckContext): Promise<CheckFinding[]> {
   const source = ctx.links;
@@ -168,42 +192,31 @@ export async function brokenLinksCheck(ctx: CheckContext): Promise<CheckFinding[
   const files = source.listFiles();
   const index = new VaultNameIndex(files);
 
-  const fmByPath = new Map<string, Readonly<Record<string, unknown>>>();
+  const notes = files.filter((f) => f.toLowerCase().endsWith(".md")).sort();
+  const parsed = await parseAll(notes, (p) => source.readMarkdown(p));
+
   const declaredUids = new Set<string>();
   const labels = new Set<string>();
-  for (const a of ctx.assets) {
-    fmByPath.set(a.path, a.frontmatter);
-    const uid = readUid(a.frontmatter);
-    if (uid !== null) declaredUids.add(uid.toLowerCase());
-    for (const l of labelsOf(a.frontmatter)) labels.add(l.toLowerCase());
+  for (const note of parsed) {
+    if (note.uid !== null) declaredUids.add(note.uid.toLowerCase());
+    for (const l of note.labels) labels.add(l.toLowerCase());
   }
 
-  const notes = files.filter((f) => f.toLowerCase().endsWith(".md")).sort();
-  const texts = await readAll(notes, (p) => source.readMarkdown(p));
-
   const findings: CheckFinding[] = [];
-  const check = (path: string, raw: string, where: string): void => {
-    const { target, anchor } = splitLinkText(raw);
-    if (target === "" && anchor !== null) return; // [[#heading]] — this note
-    if (target !== "" && index.resolves(target)) return;
-    if (PREFIX_NAME_RE.test(target) && labels.has(target.toLowerCase())) return; // a class
-    const kind = kindOf(target, declaredUids, labels);
-    findings.push({
-      path,
-      kind,
-      link: raw,
-      message: `broken link [[${raw}]] (${kind}) in ${where}`,
-    });
-  };
-
   notes.forEach((path, i) => {
-    const fm = fmByPath.get(path);
-    if (fm !== undefined) {
-      for (const { key, link } of frontmatterWikilinks(fm)) {
-        check(path, link, `frontmatter ${key}`);
-      }
+    for (const { raw, where } of parsed[i].links) {
+      const { target, anchor } = splitLinkText(raw);
+      if (target === "" && anchor !== null) continue; // [[#heading]] — this note
+      if (target !== "" && index.resolves(target)) continue;
+      if (PREFIX_NAME_RE.test(target) && labels.has(target.toLowerCase())) continue; // a class
+      const kind = kindOf(target, declaredUids, labels);
+      findings.push({
+        path,
+        kind,
+        link: raw,
+        message: `broken link [[${raw}]] (${kind}) in ${where}`,
+      });
     }
-    for (const link of bodyWikilinks(markdownBody(texts[i]))) check(path, link, "body");
   });
   return findings;
 }
