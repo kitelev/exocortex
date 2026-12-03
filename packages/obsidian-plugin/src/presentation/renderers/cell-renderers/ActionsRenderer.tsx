@@ -16,8 +16,9 @@ import { LoggerFactory } from "@plugin/adapters/logging/LoggerFactory";
 
 // Console traces of this cell renderer. Plugin warn/error raise a Notice by default
 // (DEFAULT_LOG_CHANNELS), and the user-facing text already goes through `onError`,
-// so the traces use the console-only levels: info where it is the only trace,
-// debug where `onError` carries the same message.
+// so the traces use the console-only levels: info where the console holds what the
+// user does not see (the hidden-button precondition failure; the failed command's
+// stack — `onError` shows only its message), debug where `onError` carries it all.
 const logger = LoggerFactory.create("ActionsRenderer");
 
 /**
@@ -307,7 +308,7 @@ export const ActionsRenderer: React.FC<ActionsRendererProps> = ({
         }
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
-        logger.debug(`Command execution failed for ${cmd.label}:`, error);
+        logger.info(`Command execution failed for ${cmd.label}:`, error);
         onError?.(`Failed to run "${cmd.label}": ${detail}`);
       } finally {
         setCommandStates((prev) => ({

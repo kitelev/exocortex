@@ -439,6 +439,46 @@ describe("ActionsRenderer", () => {
       expect(onError.mock.calls[0][0]).toContain("boom");
     });
 
+    // Review of the linters-bump PR (MEDIUM): `onError` shows the user only the
+    // message; the stack of the failed command lives in the console. It must stay at
+    // a level DevTools shows by default (info — debug is "Verbose", hidden) and must
+    // not raise a Notice next to the one `onError` already raises.
+    it("keeps the failed command's error in the console at info, without a Notice", async () => {
+      const notices: string[] = [];
+      Logger.configure({
+        channels: DEFAULT_LOG_CHANNELS,
+        noticeCallback: (message: string) => notices.push(message),
+      });
+      const infoSpy = jest.spyOn(console, "info").mockImplementation(() => undefined);
+      try {
+        const failure = new Error("boom");
+        const onError = jest.fn();
+        const onExecuteCommand = jest.fn().mockRejectedValue(failure);
+
+        render(
+          <ActionsRenderer
+            actions={createMockActions()}
+            {...defaultProps}
+            onExecuteCommand={onExecuteCommand}
+            onError={onError}
+          />,
+        );
+        screen.getByRole("button").click();
+
+        await waitFor(() => {
+          expect(onError).toHaveBeenCalledTimes(1);
+        });
+        expect(infoSpy).toHaveBeenCalledWith(
+          "[ActionsRenderer] Command execution failed for Start:",
+          failure,
+        );
+        expect(notices).toEqual([]);
+      } finally {
+        infoSpy.mockRestore();
+        Logger.resetChannels();
+      }
+    });
+
     it("does not surface an error on a successful execution", async () => {
       const onError = jest.fn();
       const onExecuteCommand = jest
