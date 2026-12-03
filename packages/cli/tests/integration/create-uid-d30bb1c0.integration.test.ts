@@ -20,7 +20,8 @@
  * U21b the adapter's write-time refusal reported · U23/U23b the exclusive write's own
  * refusal and its code (deterministic, via a dangling link). U20/U20b race two real
  * calls through a barrier at the adapter, so the loser always meets the exclusive
- * write's refusal (without the barrier the branch depended on the scheduler).
+ * write's refusal (without the barrier the branch depended on the scheduler) ·
+ * U24 a dangling <uid>.md link counts as present.
  *
  * Revert-verify: mutants in create-uid-d30bb1c0.spec.json (create.ts) and
  * create-uid-d30bb1c0.core.spec.json (the namespace constant in core).
@@ -45,6 +46,12 @@ const { FileSystemVaultAdapter } = await import(
 );
 const { EXOCORTEX_NAME_UID_NAMESPACE, nameBasedUid, GenericAssetCreationService } =
   await import("@kitelev/exocortex-core");
+
+// The REAL methods, captured once at import time (feature-sdd §A155): a helper
+// that read `prototype.<m>` at call time would pick up a spy left over by a
+// failed test and call it recursively (review round 3: heap OOM, no axis named).
+const REAL_ADAPTER_CREATE = FileSystemVaultAdapter.prototype.create;
+const REAL_CREATE_ASSET = GenericAssetCreationService.prototype.createAsset;
 
 const CLASS_UID = "65b58c34-7451-4b89-bea3-483f7c65fe73"; // pass-through (ztlk:Note)
 const REQ = "@req:d30bb1c0-6f5b-4a5e-aac8-037996a7c0d8";
@@ -447,24 +454,31 @@ describe("req d30bb1c0: cli create takes a caller-chosen uid and is idempotent o
     // planning, then BOTH run the adapter's pre-check before either writes — so
     // the loser is refused by the exclusive write itself, deterministically
     // (without the barrier the branch it took depended on the scheduler). A
-    // timer releases a lone arrival so a broken run fails instead of hanging.
-    const original = FileSystemVaultAdapter.prototype.create;
+    // lone arrival is released by a timer SHORTER than jest's 5 s test timeout,
+    // and what released the gate is asserted, so that case fails as a named axis.
     let arrived = 0;
+    let releasedBy: "second arrival" | "timer" | null = null;
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const timer = setTimeout(() => release(), 10_000);
+    const timer = setTimeout(() => {
+      releasedBy ??= "timer";
+      release();
+    }, 2_000);
     const spy = jest
       .spyOn(FileSystemVaultAdapter.prototype, "create")
       .mockImplementation(async function (
         this: InstanceType<typeof FileSystemVaultAdapter>,
-        ...rest: Parameters<typeof original>
+        ...rest: Parameters<typeof REAL_ADAPTER_CREATE>
       ) {
         arrived += 1;
-        if (arrived >= 2) release();
+        if (arrived >= 2) {
+          releasedBy ??= "second arrival";
+          release();
+        }
         await gate;
-        return original.apply(this, rest);
+        return REAL_ADAPTER_CREATE.apply(this, rest);
       });
     try {
       await Promise.all([
@@ -475,6 +489,7 @@ describe("req d30bb1c0: cli create takes a caller-chosen uid and is idempotent o
       clearTimeout(timer);
       spy.mockRestore();
     }
+    expect(releasedBy).toBe("second arrival");
     expect(arrived).toBe(2);
     return stdoutChunks
       .join("")
@@ -515,16 +530,15 @@ describe("req d30bb1c0: cli create takes a caller-chosen uid and is idempotent o
     before: () => void,
     replaceWith?: Error,
   ): Promise<void> => {
-    const original = GenericAssetCreationService.prototype.createAsset;
     const spy = jest
       .spyOn(GenericAssetCreationService.prototype, "createAsset")
       .mockImplementation(async function (
         this: InstanceType<typeof GenericAssetCreationService>,
-        ...rest: Parameters<typeof original>
+        ...rest: Parameters<typeof REAL_CREATE_ASSET>
       ) {
         before();
         if (replaceWith) throw replaceWith;
-        return original.apply(this, rest);
+        return REAL_CREATE_ASSET.apply(this, rest);
       });
     try {
       await run(args);
@@ -604,5 +618,16 @@ describe("req d30bb1c0: cli create takes a caller-chosen uid and is idempotent o
     expect(errChunks.join(" || ")).toBe("");
     expect(exitSpy).not.toHaveBeenCalled();
     expect(json()).toEqual({ uuid: U, path: `01 Inbox/${U}.md`, label: "WINNER2", existed: true });
+  });
+
+  it(`U24 ${REQ} a dangling <uid>.md link counts as the existing asset, with label null`, async () => {
+    const link = path.join(vault, "01 Inbox", `${U}.md`);
+    const outside = path.join(vault, "nowhere", "target.md");
+    fs.symlinkSync(outside, link);
+    await run(["--uid", U]);
+    expect(errChunks.join(" || ")).toBe("");
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(json()).toEqual({ uuid: U, path: `01 Inbox/${U}.md`, label: null, existed: true });
+    expect(fs.existsSync(outside)).toBe(false);
   });
 });

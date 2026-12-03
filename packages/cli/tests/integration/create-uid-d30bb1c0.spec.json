@@ -121,8 +121,8 @@
     "M13_prefix_name_lookup": {
       "from": "  const byName = (await fsAdapter.getMarkdownFiles()).find(\n    (file) => basename(file).toLowerCase() === wanted,\n  );",
       "to": "  const byName =\n    (await fsAdapter.findFileByUidFilename(wanted.slice(0, -3))) ?? undefined;",
-      "expect": ["U13", "U14"],
-      "_note": "The wikilink-validation walk (prefix match) instead of the exact name: a file whose name only STARTS with the uid is reported as the existing asset (reviewer HIGH-1, probes P4b/P13)."
+      "expect": ["U13", "U14", "U24"],
+      "_note": "The wikilink-validation walk (prefix match) instead of the exact name: a file whose name only STARTS with the uid is reported as the existing asset (reviewer HIGH-1, probes P4b/P13). U24: the readdir walk does not count a symbolic link as a file, so a dangling <uid>.md is missed."
     },
     "M14_declared_uid_before_name": {
       "from": "const path = byName ?? (await fsAdapter.findFileByUID(uid));",
@@ -133,14 +133,14 @@
     "M15_no_name_lookup": {
       "from": "(file) => basename(file).toLowerCase() === wanted,",
       "to": "(file) => basename(file).toLowerCase() === wanted + \"\\u0000\",",
-      "expect": ["U15", "U16"],
-      "_note": "Only the declared uid is looked up: a <uid>.md with unreadable frontmatter is missed (reviewer survivor W1); U16 goes red through the fallback too, which also cannot find it by name."
+      "expect": ["U15", "U16", "U24"],
+      "_note": "Only the declared uid is looked up: a <uid>.md with unreadable frontmatter is missed (reviewer survivor W1); U16 goes red through the fallback too, which also cannot find it by name. U24: a dangling <uid>.md has no readable frontmatter, so only the name finds it."
     },
     "M16_missing_label_reported_as_empty": {
       "from": "let label: string | null = null;",
       "to": "let label: string | null = \"\";",
-      "expect": ["U16", "U17"],
-      "_note": "An existing asset without a readable label must be reported with label null, not with a stand-in (reviewer survivor W6)."
+      "expect": ["U16", "U17", "U24"],
+      "_note": "An existing asset without a readable label must be reported with label null, not with a stand-in (reviewer survivor W6). U24: a dangling link has no label either."
     },
     "M17_reserved_uids_accepted": {
       "from": "if (RESERVED_UIDS.has(uid)) {",
@@ -183,6 +183,12 @@
       "to": "basename(file).toLowerCase().endsWith(wanted),",
       "expect": ["U13b"],
       "_note": "A file whose name only ENDS with the uid (`old-<uid>.md`) is reported as the existing asset (review round 2, W10)."
+    },
+    "M25_dangling_link_not_counted": {
+      "from": "  const byName = (await fsAdapter.getMarkdownFiles()).find(\n    (file) => basename(file).toLowerCase() === wanted,\n  );",
+      "to": "  const byName = (\n    await Promise.all(\n      (await fsAdapter.getMarkdownFiles())\n        .filter((file) => basename(file).toLowerCase() === wanted)\n        .map(async (file) => ((await fsAdapter.fileExists(file)) ? file : undefined)),\n    )\n  ).find((file) => file !== undefined);",
+      "expect": ["U24"],
+      "_note": "Name hits are kept only when they resolve (fileExists follows the link): a dangling <uid>.md link is not counted, the write meets the exclusive write's refusal and the fallback, filtering the same way, re-throws it (review round 3, Y6)."
     }
   }
 }
