@@ -166,16 +166,28 @@
       "_note": "The walk does not stop at the next top-level key: the second list's items are counted as the target list's, the checked edit fails and the whole-list write drops the target list's comment (gate-2 review LOW)."
     },
     "M26_yaml_readback_removed": {
-      "from": "  if (after && same(after[yamlKey], expected) && othersKept) return;",
+      "from": "  if (after && keyRight && othersKept) return;",
       "to": "  if (after !== undefined) return;",
-      "expect": ["V32", "V33"],
-      "_note": "The YAML read-back of the result is gone: a column-0 list with a multi-line item is rewritten into unparseable YAML (V32) and a removed anchor leaves a dangling alias (V33), both at exit 0 (gate-2 review HIGH + MEDIUM)."
+      "expect": ["V32", "V33", "V35", "V36", "V37"],
+      "_note": "The YAML read-back of the result is gone: a column-0 list with a multi-line item is rewritten into unparseable YAML (V32), a removed anchor leaves a dangling alias (V33, V36, V37), a redefined anchor silently changes another key (V35) — all at exit 0 (gate-2 review HIGH + MEDIUM, rounds 1–2)."
     },
     "M27_removevalue_key_ignored": {
       "from": "    if (\"removeValue\" in obj) {",
       "to": "    if (\"removeValue\" in obj && property === \"\\u0000\") {",
       "expect": ["V34"],
       "_note": "\"removeValue\" in --input is ignored again: the call writes the value it was meant to remove (gate-2 review MEDIUM)."
+    },
+    "M28_other_keys_not_compared": {
+      "from": "  if (after && keyRight && othersKept) return;",
+      "to": "  if (after && keyRight) return;",
+      "expect": ["V35"],
+      "_note": "The read-back compares only the edited key: removing an anchor redefined inside the list silently changes what another key reads (gate-2 round 2, LOW)."
+    },
+    "M29_key_removal_not_read_back": {
+      "from": "  if (drop !== KEY_REMOVED && !Array.isArray(before[yamlKey])) return;",
+      "to": "  if (drop === KEY_REMOVED || !Array.isArray(before[yamlKey])) return;",
+      "expect": ["V36", "V37"],
+      "_note": "The key-removal paths (last value, equal scalar) skip the YAML read-back: an anchor another key still refers to is removed with its value, leaving unparseable YAML at exit 0 (gate-2 round 2, MEDIUM)."
     }
   }
 }

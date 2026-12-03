@@ -582,6 +582,29 @@ describe(`req d6469d12: set-property --remove-value removes one value from a lis
     expect(out.message).toContain("--remove-value");
   });
 
+  it(`V35 a removal that would change what ANOTHER key reads (an anchor redefined inside the list) is refused ${REQ}`, async () => {
+    const before = seed([
+      "exo__Asset_note:",
+      "  - &x one",
+      "  - &x two",
+      "exo__Asset_other: *x",
+    ]);
+    const out = await run(removeArgs("exo__Asset_note", "&x two"));
+    expectRefusedUntouched(out, before);
+  });
+
+  it(`V36 removing the LAST value is refused when another key still refers to its YAML anchor ${REQ}`, async () => {
+    const before = seed(["exo__Asset_note:", "  - &x foo", "exo__Asset_other: *x"]);
+    const out = await run(removeArgs("exo__Asset_note", "&x foo"));
+    expectRefusedUntouched(out, before);
+  });
+
+  it(`V37 removing an equal SCALAR is refused when another key still refers to its YAML anchor ${REQ}`, async () => {
+    const before = seed(["exo__Asset_note: &x foo", "exo__Asset_other: *x"]);
+    const out = await run(removeArgs("exo__Asset_note", "&x foo"));
+    expectRefusedUntouched(out, before);
+  });
+
   it(`V25 without --remove-value the same call is the plain set-property (control: scalar over a list is refused, not a removal) ${REQ}`, async () => {
     const before = seed(LIST_OF_THREE);
     const out = await run(["--property", "exo__Asset_relates", "--value", `[[${L2}]]`]);

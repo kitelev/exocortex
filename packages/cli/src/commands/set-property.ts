@@ -496,6 +496,9 @@ function removeBlockListItems(
   return result;
 }
 
+/** `--remove-value` removed the whole key (last value, or an equal scalar). */
+const KEY_REMOVED = Symbol("key removed");
+
 /** The list-item identity of a RAW item as `parseObject` carries it (core
  * `decodeYamlSequenceItem` + `listItemIdentity`, the identity `--append`
  * dedups by). */
@@ -533,11 +536,9 @@ function contentWithoutValue(
     if (identityOf(asItem) !== target) {
       refuseValueNotPresent(property, value, [asItem]);
     }
-    return {
-      content: fm.removeProperty(original, yamlKey),
-      removed: 1,
-      keyRemoved: true,
-    };
+    const content = fm.removeProperty(original, yamlKey);
+    assertRemovalReadsBack(property, original, content, yamlKey, KEY_REMOVED);
+    return { content, removed: 1, keyRemoved: true };
   }
 
   const items = onDisk as string[];
@@ -548,11 +549,9 @@ function contentWithoutValue(
   if (drop.size === 0) refuseValueNotPresent(property, value, items);
   const kept = items.filter((_, i) => !drop.has(i));
   if (kept.length === 0) {
-    return {
-      content: fm.removeProperty(original, yamlKey),
-      removed: drop.size,
-      keyRemoved: true,
-    };
+    const content = fm.removeProperty(original, yamlKey);
+    assertRemovalReadsBack(property, original, content, yamlKey, KEY_REMOVED);
+    return { content, removed: drop.size, keyRemoved: true };
   }
   const content =
     removeBlockListItems(original, fm, yamlKey, drop, kept) ??
@@ -565,8 +564,9 @@ function contentWithoutValue(
  * The result of `--remove-value` is read back by the REAL YAML parser (the
  * reader the graph uses) before anything is written (req d6469d12, gate-2
  * review HIGH): under the key YAML must read exactly the values it read before
- * minus the removed ones, and every other key as before. Otherwise the command
- * refuses (exit 1, nothing written).
+ * minus the removed ones — or no key at all when the whole key was removed
+ * (last value, an equal scalar; gate-2 round 2) — and every other key as
+ * before. Otherwise the command refuses (exit 1, nothing written).
  *
  * ⛤ Why the line-reader check in `removeBlockListItems` is not enough: it
  * guards only the line edit, and it uses the reader that YAML disagrees with.
@@ -585,30 +585,42 @@ function assertRemovalReadsBack(
   original: string,
   result: string,
   yamlKey: string,
-  drop: Set<number>,
+  drop: Set<number> | typeof KEY_REMOVED,
 ): void {
   const before = (() => {
     const block = matchFrontmatterBlock(original);
     return block ? parseYamlFrontmatterTolerant(block.body) : null;
   })();
-  if (!before || !Array.isArray(before[yamlKey])) return;
+  if (!before) return;
+  if (drop !== KEY_REMOVED && !Array.isArray(before[yamlKey])) return;
   const afterBlock = matchFrontmatterBlock(result);
   const after = afterBlock
     ? parseYamlFrontmatterTolerant(afterBlock.body)
     : null;
-  const expected = (before[yamlKey] as unknown[]).filter(
-    (_, i) => !drop.has(i),
-  );
   const same = (a: unknown, b: unknown): boolean =>
     JSON.stringify(a) === JSON.stringify(b);
+  const keyRight =
+    drop === KEY_REMOVED
+      ? after !== null && !(yamlKey in after)
+      : same(
+          after?.[yamlKey],
+          (before[yamlKey] as unknown[]).filter((_, i) => !drop.has(i)),
+        );
+  // Other keys must read as before. A key `removeProperty` drops together with
+  // the canonical one (its legacy spelling, req 960d7a3f) is not "another key".
   const keys = new Set([
     ...Object.keys(before),
     ...Object.keys(after ?? {}),
   ]);
   const othersKept = [...keys].every(
-    (k) => k === yamlKey || same(before[k], after?.[k]),
+    (k) =>
+      k === yamlKey ||
+      (drop === KEY_REMOVED &&
+        canonicalYamlKey(k) === yamlKey &&
+        !(k in (after ?? {}))) ||
+      same(before[k], after?.[k]),
   );
-  if (after && same(after[yamlKey], expected) && othersKept) return;
+  if (after && keyRight && othersKept) return;
   throw new SetPropertyListRefusal(
     `Refusing to remove the value from "${property}": the list on disk is in a layout this command cannot edit item by item without changing what the rest of it means ` +
       `(an item in column 0 with continuation lines, a YAML anchor or alias). ` +
