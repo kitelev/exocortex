@@ -1,14 +1,18 @@
 import { Command } from "commander";
 import { existsSync, statSync } from "fs";
-import { resolve } from "path";
+import { readFile } from "fs/promises";
+import { join, resolve } from "path";
+import * as glob from "glob";
 import {
   VaultCheckRunner,
   createDefaultCheckRegistry,
   KNOWN_CHECK_IDS,
   readEnabledCheckIds,
   type CheckContext,
+  type CheckFinding,
   type IVaultCheckReader,
   type VaultAssetRecord,
+  type VaultLinkSource,
 } from "@kitelev/exocortex-core";
 import { CachingNodeFsAdapter } from "../adapters/CachingNodeFsAdapter.js";
 import { ErrorHandler, type OutputFormat } from "../utils/ErrorHandler.js";
@@ -16,7 +20,8 @@ import { VaultNotFoundError } from "../utils/errors/index.js";
 
 /**
  * CLI vault-check reader (RFC f402002b, M1.5): a single fs-walk yields the warm
- * asset array, which powers the portable uid-uniqueness, co-location and filename-uid checks.
+ * asset array, which powers the portable uid-uniqueness, co-location and filename-uid checks;
+ * a lazy file listing + note reader powers broken-links (RFC dc99ef69 step 2).
  *
  * The SHACL and DAG runners are intentionally absent here: SHACL needs the
  * triple-build (`exocortex validate schema`) and DAG the imports graph
@@ -36,8 +41,50 @@ class CliFsCheckReader implements IVaultCheckReader {
       path: a.path,
       frontmatter: a.metadata,
     }));
-    return { assets };
+    return { assets, links: this.linkSource() };
   }
+
+  /**
+   * Link source for the broken-links check: every file of the vault (notes and
+   * attachments; hidden folders and files excluded, as Obsidian does) and the
+   * note text. Lazy — walked and read only when that check runs.
+   */
+  private linkSource(): VaultLinkSource {
+    const root = this.vaultPath;
+    let files: string[] | null = null;
+    return {
+      listFiles(): readonly string[] {
+        if (files === null) {
+          files = glob
+            .sync("**/*", { cwd: root, nodir: true, dot: false, posix: true })
+            .map((f) => f.split("\\").join("/"))
+            .sort();
+        }
+        return files;
+      },
+      readMarkdown(path: string): Promise<string> {
+        return readFile(join(root, path), "utf-8");
+      },
+    };
+  }
+}
+
+/**
+ * Findings counted by `kind` (broken-links names the kind of every broken
+ * link), most frequent first, ties by name; undefined when no finding has one.
+ */
+function countByKind(
+  findings: readonly CheckFinding[],
+): Record<string, number> | undefined {
+  const counts = new Map<string, number>();
+  for (const f of findings) {
+    if (f.kind !== undefined) counts.set(f.kind, (counts.get(f.kind) ?? 0) + 1);
+  }
+  if (counts.size === 0) return undefined;
+  const ordered = [...counts.entries()].sort(
+    (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0),
+  );
+  return Object.fromEntries(ordered);
 }
 
 export interface ValidateVaultOptions {
@@ -84,7 +131,11 @@ export function validateVaultCommand(): Command {
         ).runWithContext(ctx, enabled);
 
         if (fmt === "json") {
-          console.log(JSON.stringify({ vaultPath, ...report }, null, 2));
+          const results = report.results.map((r) => {
+            const byKind = countByKind(r.findings);
+            return byKind === undefined ? r : { ...r, byKind };
+          });
+          console.log(JSON.stringify({ vaultPath, ...report, results }, null, 2));
         } else {
           if (enabled.length === 0) {
             console.log(
@@ -97,6 +148,11 @@ export function validateVaultCommand(): Command {
             else if (r.status === "error") console.error(`${head}: ${r.errorMessage}`);
             else {
               console.error(`${head}: ${r.findings.length} violation(s)`);
+              const byKind = countByKind(r.findings);
+              if (byKind !== undefined) {
+                const parts = Object.entries(byKind).map(([k, n]) => `${k} ${n}`);
+                console.error(`  by kind: ${parts.join(", ")}`);
+              }
               for (const f of r.findings.slice(0, 50)) {
                 console.error(`  ${f.path ? f.path + " — " : ""}${f.message}`);
               }
