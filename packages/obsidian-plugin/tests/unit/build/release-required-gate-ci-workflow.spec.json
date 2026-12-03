@@ -10,14 +10,15 @@
   ],
   "harness": "cd \"$(dirname {subject})/../..\" && CI=true node ./node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/build/release-required-gate.test.ts --coverageThreshold='{}' 2>&1",
   "red_re": "› (D\\d+\\w*) ",
-  "_doc": "Revert-verify of D32 and D34-D36 (RFC f4218cfc, @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b): the job the release gate waits on must exist in ci.yml with an unconditional `npm audit …` step. The subject is the workflow, not the script, so the mutants are here. Anchors avoid every line PR #4671 rewrites. Run like release-required-gate.spec.json.",
+  "_doc": "Revert-verify of D32, D34-D36 and D45 (RFC f4218cfc, @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b): the job the release gate waits on must exist in ci.yml with an unconditional `npm audit …` step. The subject is the workflow, not the script, so the mutants are here. Anchors avoid every line PR #4671 rewrites. Run like release-required-gate.spec.json.",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/.github/workflows/ci.yml",
   "mutants": {
     "W1_production_audit_step_renamed": {
       "_why": "Renamed out of the prefix, the step drops out of the gate; D32 must fail on the workflow, not let every release pass unaudited or wait forever.",
       "from": "      - name: npm audit (block high+ in production deps)",
       "to": "      - name: audit production deps (block high+)",
-      "expect": ["D35"]
+      "expect": ["D35", "D45"],
+      "_note": "D45: Axes D37-D40/D45, added after the PR review, run through the same path, so they redden too (measured by mutant-driver, not predicted)."
     },
     "W2_audit_job_renamed": {
       "_why": "The gate keys on the check-run name, i.e. the job key; a renamed job leaves the gate waiting on a check that never comes (every release withheld).",
@@ -33,10 +34,16 @@
       "expect": ["D34"]
     },
     "W4_audit_step_allowed_to_fail": {
-      "_why": "`continue-on-error` on the audit step makes the STEP read success whatever npm audit found — the gate would see green on a high advisory.",
+      "_why": "`continue-on-error` on the audit step lets the job — and the gate's reading of it — go on past a failed audit (whether the API then reports the step as failure or success was not measured: no such step exists on main); D36 forbids the shape outright.",
       "from": "      - name: npm audit (block high+ in production deps)\n        shell: bash",
       "to": "      - name: npm audit (block high+ in production deps)\n        continue-on-error: true\n        shell: bash",
       "expect": ["D36"]
+    },
+    "W5_second_audit_step_named_out_of_the_prefix": {
+      "_why": "A step that RUNS an audit but is named outside the prefix silently stops gating the release while another prefixed step keeps D35 green (review MEDIUM — the shape a rename of the PR #4671 bundled step would take). D45.",
+      "from": "      - name: Dependabot-alert ratchet (NEW vulnerable name anywhere in the lock graph)",
+      "to": "      - name: Audit again (prod)\n        run: npm audit --audit-level=high --omit=dev\n\n      - name: Dependabot-alert ratchet (NEW vulnerable name anywhere in the lock graph)",
+      "expect": ["D45"]
     }
   }
 }

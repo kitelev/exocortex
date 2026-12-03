@@ -145,48 +145,55 @@ export const RELEASE_ONLY_CHECKS = Object.freeze([
  * @param {object|undefined} args.run    the latest check-run with that name, if any
  * @param {object[]|null} args.steps     the job's steps; null ⇒ they could not be read
  * @param {string|null} [args.stepsError]
- * @returns {{ok: boolean, detail: string}}
+ * @returns {{ok: boolean, kind: "pass"|"withheld"|"unjudged", detail: string}}
+ *   `withheld` — an audit step ran and did not succeed (or was skipped/cancelled): the release is
+ *   held back BY THE AUDIT, which is visible as a red CI job on the commit.
+ *   `unjudged` — the gate could not tell (job missing or pending, steps unreadable on a red job, no
+ *   step with the prefix): the release is held back by a MEASUREMENT problem, which nothing else
+ *   reports — the `audit` job goes RED on it (RELEASE-ONLY-UNJUDGED).
  */
 export function judgeReleaseOnly({ spec, run, steps, stepsError = null }) {
-  if (!run) return { ok: false, detail: `${spec.job}=missing` };
-  if (classify(run) === "pending")
-    return { ok: false, detail: `${spec.job}=pending` };
+  const unjudged = (detail) => ({ ok: false, kind: "unjudged", detail });
+  if (!run) return unjudged(`${spec.job}=missing`);
+  if (classify(run) === "pending") return unjudged(`${spec.job}=pending`);
 
   if (!Array.isArray(steps)) {
-    // A job that SUCCEEDED had every step succeed, so its audit steps did too — the step list
-    // adds nothing the conclusion does not already guarantee. Any other conclusion needs the
-    // steps to tell an audit failure from a ratchet failure, and without them nothing is known.
+    // Only `success` vouches for the audit steps without reading them: no audit step carries an
+    // `if:` or `continue-on-error` (D36 holds that), so in a SUCCEEDED job each of them ran and
+    // succeeded. Other steps of a green job may be `skipped` (Post steps) — irrelevant here. Any
+    // other conclusion, `skipped`/`neutral` included, needs the steps to tell an audit failure
+    // from a ratchet failure, and without them nothing is known.
     if (run.conclusion === "success")
       return {
         ok: true,
+        kind: "pass",
         detail: `${spec.job}=success (steps unread: ${stepsError ?? "<no reason>"})`,
       };
-    return {
-      ok: false,
-      detail:
-        `${spec.job}=${run.conclusion} and its steps could not be read ` +
+    return unjudged(
+      `${spec.job}=${run.conclusion} and its steps could not be read ` +
         `(${stepsError ?? "<no reason>"}) — an audit failure cannot be told from a ratchet one`,
-    };
+    );
   }
 
   const audit = steps.filter(
     (s) => typeof s?.name === "string" && s.name.startsWith(spec.stepPrefix),
   );
   if (audit.length === 0)
-    return {
-      ok: false,
-      detail: `${spec.job}: no step named '${spec.stepPrefix}…' (renamed or removed?)`,
-    };
+    return unjudged(
+      `${spec.job}=${run.conclusion}: no step named '${spec.stepPrefix}…' (renamed or removed?)`,
+    );
   const bad = audit.filter((s) => s.conclusion !== "success");
   if (bad.length > 0)
     return {
       ok: false,
+      kind: "withheld",
       detail:
         `${spec.job}: ` +
         bad.map((s) => `'${s.name}'=${s.conclusion ?? "pending"}`).join(", "),
     };
   return {
     ok: true,
+    kind: "pass",
     detail:
       `${spec.job}=${run.conclusion}, ${audit.length} '${spec.stepPrefix}…' step(s) success` +
       (run.conclusion === "success"
@@ -286,6 +293,16 @@ export function decide({
     missing,
     failing,
     releaseOnlyBlocked: releaseOnlyBlocked.map((r) => r.detail),
+    // What held the release back when the REQUIRED set did not: the audit itself (`withheld`)
+    // or a measurement the gate could not complete (`unjudged`). Empty when the required set
+    // already refused — then the release-only verdict changes nothing.
+    releaseOnlyState: !requiredOk
+      ? ""
+      : releaseOnlyBlocked.some((r) => r.kind === "unjudged")
+        ? "unjudged"
+        : releaseOnlyBlocked.length > 0
+          ? "withheld"
+          : "ok",
   };
 }
 
@@ -314,6 +331,7 @@ export function auditVerdict({
   gateJudged,
   gateRelease,
   gateReason,
+  gateReleaseOnlyState = "",
   autoReleaseResult,
   hasCommits,
   tagExists,
@@ -334,10 +352,34 @@ export function auditVerdict({
   }
 
   if (gateRelease !== true) {
+    // RFC f4218cfc — the required set was green and a RELEASE-ONLY check held the release back.
+    // `withheld` is the audit doing its job (and the red CI job on the commit already says so).
+    // `unjudged` is NOT: the gate could not complete the measurement (job missing, steps
+    // unreadable on a red job, the `npm audit…` step gone), so "required green, nothing
+    // published" happened for a reason nobody established — the #4488 class through a new door.
+    // Unlike UNJUDGED above, the required set WAS read here, so whether a release should have
+    // happened is known — and it was withheld anyway; that has to be RED, not quiet.
+    if (gateReleaseOnlyState === "unjudged")
+      return {
+        rc: 1,
+        verdict: "RELEASE-ONLY-UNJUDGED",
+        message:
+          "every required check is satisfied, yet the release was withheld because a " +
+          `release-only check could not be judged. Gate said: ${gateReason}. Re-run the CI job ` +
+          "named there (or dispatch Auto Release on main) once the cause is fixed.",
+      };
+    if (gateReleaseOnlyState === "withheld")
+      return {
+        rc: 0,
+        verdict: "WITHHELD-BY-AUDIT",
+        message:
+          "every required check is satisfied; the release is withheld by a failing " +
+          `release-only audit step, which is correct. Gate said: ${gateReason}`,
+      };
     return {
       rc: 0,
       verdict: "NO-RELEASE-EXPECTED",
-      message: `required set not satisfied, so not releasing is correct. ${gateReason}`,
+      message: `the gate refused to release, so not releasing is correct. ${gateReason}`,
     };
   }
 
@@ -393,6 +435,7 @@ export function auditMain() {
     gateJudged: boolEnv("GATE_JUDGED"),
     gateRelease: boolEnv("GATE_RELEASE"),
     gateReason: process.env.GATE_REASON || "<no reason reported>",
+    gateReleaseOnlyState: process.env.GATE_RELEASE_ONLY_STATE || "",
     autoReleaseResult: process.env.AR_RESULT || "<absent>",
     hasCommits: boolEnv("AR_HAS_COMMITS"),
     tagExists: boolEnv("AR_TAG_EXISTS"),
@@ -405,6 +448,7 @@ export function auditMain() {
       `gate.release=${process.env.GATE_RELEASE ?? "<absent>"} ` +
       `auto-release.result=${process.env.AR_RESULT ?? "<absent>"} ` +
       `has_commits=${process.env.AR_HAS_COMMITS ?? "<absent>"} ` +
+      `release_only_state=${process.env.GATE_RELEASE_ONLY_STATE ?? "<absent>"} ` +
       `tag_exists=${process.env.AR_TAG_EXISTS ?? "<absent>"}`,
   );
   const line = `release-audit: ${result.verdict} — ${result.message}`;
@@ -608,6 +652,7 @@ export async function main() {
   emit("reason", verdict.reason.replace(/\n/g, " "));
   emit("required_n", String(verdict.requiredN));
   emit("green_n", String(verdict.greenN));
+  emit("release_only_state", verdict.releaseOnlyState ?? "");
   emit(
     "release_only_blocked",
     (verdict.releaseOnlyBlocked ?? []).join("; ").replace(/\n/g, " "),

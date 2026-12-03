@@ -10,7 +10,7 @@
   ],
   "harness": "cd \"$(dirname {subject})/../..\" && CI=true node ./node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/build/release-required-gate.test.ts --coverageThreshold='{}' 2>&1",
   "red_re": "› (D\\d+\\w*) ",
-  "_doc": "Revert-verify of D33 (RFC f4218cfc, @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b): the gate job may read job steps. Subject is auto-release.yml. Run like release-required-gate.spec.json.",
+  "_doc": "Revert-verify of D33 and D44 (RFC f4218cfc, @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b): the gate job may read job steps. Subject is auto-release.yml. Run like release-required-gate.spec.json.",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/.github/workflows/auto-release.yml",
   "mutants": {
     "A1_gate_cannot_read_job_steps": {
@@ -18,6 +18,12 @@
       "from": "      actions: read\n",
       "to": "",
       "expect": ["D33"]
+    },
+    "A2_audit_job_blind_to_the_release_only_state": {
+      "_why": "Without the state the audit job cannot tell a release withheld by the audit from one withheld by a failed measurement, and RELEASE-ONLY-UNJUDGED never fires in production. D44.",
+      "from": "          GATE_RELEASE_ONLY_STATE: ${{ needs.gate.outputs.release_only_state }}\n",
+      "to": "",
+      "expect": ["D44"]
     }
   }
 }

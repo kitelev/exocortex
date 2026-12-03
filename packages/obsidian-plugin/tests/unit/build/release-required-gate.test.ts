@@ -551,7 +551,7 @@ describe("release-required-gate.mjs — release gates on the required SET, not t
     expect(out.release).toBe("false");
     // Loud, not silent: the refusal names the job AND the prefix it looked for.
     expect(out.release_only_blocked).toBe(
-      `${AUDIT_JOB}: no step named 'npm audit…' (renamed or removed?)`,
+      `${AUDIT_JOB}=success: no step named 'npm audit…' (renamed or removed?)`,
     );
   });
 
@@ -649,6 +649,150 @@ describe("release-required-gate.mjs — release gates on the required SET, not t
           if: st.if ?? null,
           coe: st["continue-on-error"] ?? null,
         }).toEqual({ step: st.name, if: null, coe: null });
+  });
+
+  it("D37 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b a CANCELLED audit step withholds the release (a timeout mid-audit is not a pass)", async () => {
+    // After PR #4671 the job builds the CLI and loops twice; a cancel by its budget can land
+    // inside the bundled audit.
+    scenario.auditRun = auditRun("cancelled");
+    scenario.jobSteps = {
+      [AUDIT_ID]: steps(
+        [PROD_AUDIT, "success"],
+        [
+          "Build the CLI (self-contained check + bundled-package list)",
+          "success",
+        ],
+        [BUNDLED_AUDIT, "cancelled"],
+      ),
+    };
+    const { out } = await runGate({ WORKFLOW_CONCLUSION: "cancelled" });
+    expect(out.release).toBe("false");
+    expect(out.release_only_blocked).toBe(
+      `${AUDIT_JOB}: '${BUNDLED_AUDIT}'=cancelled`,
+    );
+    expect(out.release_only_state).toBe("withheld");
+  });
+
+  it("D38 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b a SKIPPED audit job (no steps ran) withholds the release as unjudged", async () => {
+    scenario.auditRun = auditRun("skipped");
+    scenario.jobSteps = { [AUDIT_ID]: [] };
+    const { out } = await runGate({ WORKFLOW_CONCLUSION: "success" });
+    expect(out.release).toBe("false");
+    expect(out.release_only_state).toBe("unjudged");
+  });
+
+  it("D39 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b unreadable steps vouch only for `success` — a skipped job with no steps read blocks", async () => {
+    scenario.auditRun = auditRun("skipped");
+    scenario.jobsForbidden = true;
+    const { out } = await runGate({ WORKFLOW_CONCLUSION: "success" });
+    expect(out.release).toBe("false");
+    expect(out.release_only_blocked).toContain(
+      "skipped and its steps could not be read",
+    );
+  });
+
+  it("D40 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b the gate names WHY the release-only check held the release: withheld vs unjudged vs ok", async () => {
+    // Ratchet-only red ⇒ ok.
+    scenario.auditRun = auditRun("failure");
+    scenario.jobSteps = {
+      [AUDIT_ID]: steps([PROD_AUDIT, "success"], [RATCHET, "failure"]),
+    };
+    expect(
+      (await runGate({ WORKFLOW_CONCLUSION: "failure" })).out
+        .release_only_state,
+    ).toBe("ok");
+    // Audit step red ⇒ withheld.
+    scenario.jobSteps = { [AUDIT_ID]: steps([PROD_AUDIT, "failure"]) };
+    expect(
+      (await runGate({ WORKFLOW_CONCLUSION: "failure" })).out
+        .release_only_state,
+    ).toBe("withheld");
+    // Red job, steps unreadable ⇒ unjudged.
+    scenario.jobsForbidden = true;
+    expect(
+      (await runGate({ WORKFLOW_CONCLUSION: "failure" })).out
+        .release_only_state,
+    ).toBe("unjudged");
+    // Missing job ⇒ unjudged.
+    scenario.jobsForbidden = false;
+    scenario.auditRun = null;
+    expect(
+      (await runGate({ WORKFLOW_CONCLUSION: "success" })).out
+        .release_only_state,
+    ).toBe("unjudged");
+  });
+
+  it("D41 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b the release audit goes RED when a release-only check could not be judged", async () => {
+    const { rc, stdout } = await runAudit({
+      GATE_JUDGED: "true",
+      GATE_RELEASE: "false",
+      GATE_RELEASE_ONLY_STATE: "unjudged",
+      GATE_REASON:
+        "every one of 14 required context(s) is satisfied; release-only check not satisfied — npm-audit-exocortex=failure and its steps could not be read (HTTP 502)",
+      AR_RESULT: "skipped",
+    });
+    expect(rc).toBe(1);
+    expect(stdout).toContain("RELEASE-ONLY-UNJUDGED");
+  });
+
+  it("D42 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b the release audit names a release withheld BY THE AUDIT, without blaming the required set", async () => {
+    const { rc, stdout } = await runAudit({
+      GATE_JUDGED: "true",
+      GATE_RELEASE: "false",
+      GATE_RELEASE_ONLY_STATE: "withheld",
+      GATE_REASON:
+        "every one of 14 required context(s) is satisfied; release-only check not satisfied — npm-audit-exocortex: 'npm audit (block high+ in production deps)'=failure",
+      AR_RESULT: "skipped",
+    });
+    expect(rc).toBe(0);
+    expect(stdout).toContain("WITHHELD-BY-AUDIT");
+    expect(stdout).not.toContain("required set not satisfied");
+  });
+
+  it("D44 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b auto-release.yml carries the release-only state from the gate into the audit job", () => {
+    const wf = yaml.load(
+      readFileSync(
+        path.join(repoRoot, ".github/workflows/auto-release.yml"),
+        "utf8",
+      ),
+    ) as {
+      jobs: Record<
+        string,
+        {
+          outputs?: Record<string, string>;
+          steps?: { env?: Record<string, string> }[];
+        }
+      >;
+    };
+    expect(wf.jobs.gate?.outputs?.release_only_state).toBe(
+      "${{ steps.gate.outputs.release_only_state }}",
+    );
+    expect(
+      (wf.jobs.audit?.steps ?? []).some(
+        (st) =>
+          st.env?.GATE_RELEASE_ONLY_STATE ===
+          "${{ needs.gate.outputs.release_only_state }}",
+      ),
+    ).toBe(true);
+  });
+
+  it("D45 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b every step of the audit job that RUNS an audit carries the gate's prefix", () => {
+    // D35 only asks for ONE prefixed step. A second audit step renamed out of the prefix (after
+    // PR #4671: the bundled-package audit) would leave D35 green while it silently stopped gating
+    // the release — so the match is derived from what the step RUNS, not from its name.
+    const RUNS_AN_AUDIT = /\bnpm audit\b|check-bundled-audit/;
+    const ci = yaml.load(
+      readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8"),
+    ) as {
+      jobs: Record<string, { steps?: { name?: string; run?: string }[] }>;
+    };
+    for (const { job, stepPrefix } of releaseOnlyInCi()) {
+      const offenders = (ci.jobs[job]?.steps ?? [])
+        .filter((st) => RUNS_AN_AUDIT.test(st.run ?? ""))
+        .filter((st) => !(st.name ?? "").startsWith(stepPrefix))
+        .map((st) => st.name ?? "<unnamed>");
+      expect({ job, offenders }).toEqual({ job, offenders: [] });
+    }
   });
 
   it("D33 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b the gate job of auto-release.yml may read job steps (actions: read) and runs this script", () => {
