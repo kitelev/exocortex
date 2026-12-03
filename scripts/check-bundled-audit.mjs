@@ -42,7 +42,6 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import semver from "semver";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const arg = (name) => {
@@ -61,6 +60,15 @@ const TRANSIENT =
 function stop(code, lines) {
   for (const l of lines) console.error(l);
   process.exit(code);
+}
+
+// Loaded dynamically so that a tree without node_modules is a broken input (rc 3), not an
+// uncaught ERR_MODULE_NOT_FOUND that exits 1 and reads like a found advisory.
+let semver;
+try {
+  semver = (await import("semver")).default;
+} catch (err) {
+  stop(3, [`⛔ ${TAG}: NOT JUDGED — cannot load semver (run npm ci first): ${err.message}`]);
 }
 
 // ── the bundled list ──────────────────────────────────────────────────────────
@@ -90,7 +98,9 @@ try {
 } catch (err) {
   stop(3, [`⛔ ${TAG}: NOT JUDGED — cannot read ${join(ROOT, "package-lock.json")}: ${err.message}`]);
 }
-const unknown = entries.filter((p) => typeof p?.lockPath !== "string" || !(p.lockPath in lockPackages));
+const unknown = entries.filter(
+  (p) => typeof p?.lockPath !== "string" || !Object.prototype.hasOwnProperty.call(lockPackages, p.lockPath),
+);
 if (unknown.length > 0) {
   stop(3, [
     `⛔ ${TAG}: NOT JUDGED — ${unknown.length} bundled entr(y/ies) name no node of the root lock:`,

@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for scripts/check-bundled-audit.mjs (RFC f4218cfc stage 2, req 4eaceacd-c639-47d5-b11d-d90dfb5e43a7): a high/critical advisory on a bundled lockfile node of the ROOT lock must fail the release gate; every 'could not judge' path must be rc 2/3, never clean. Axes B1-B11 in cli-bundled-audit.test.ts, driven against a throw-away tree and a local advisory stub (npm_config_registry). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "_doc": "Revert-verify for scripts/check-bundled-audit.mjs (RFC f4218cfc stage 2, req 4eaceacd-c639-47d5-b11d-d90dfb5e43a7): a high/critical advisory on a bundled lockfile node of the ROOT lock must fail the release gate; every 'could not judge' path must be rc 2/3, never clean. Axes B1-B18 in cli-bundled-audit.test.ts, driven against a throw-away tree and a local advisory stub (npm_config_registry). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout. shared_tmpdir is load-bearing: B18 runs a copy of the script from a temporary directory that must have no node_modules above it, and the driver otherwise points TMPDIR inside the tree copy.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/scripts/check-bundled-audit.mjs",
   "symlink_node_modules": [
@@ -10,6 +10,7 @@
     "packages/req-audit/node_modules",
     "packages/test-utils/node_modules"
   ],
+  "shared_tmpdir": true,
   "harness": "cd \"$(dirname {subject})/..\" && CI=true node ./node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/build/cli-bundled-audit.test.ts --coverageThreshold='{}' 2>&1",
   "red_re": "› (B\\d+\\w*) ",
   "mutants": {
@@ -79,14 +80,14 @@
     },
     "A11_unknown_lock_path_ignored": {
       "_why": "A lockPath that is not a node of the root lock matches no advisory and would read as clean.",
-      "from": "const unknown = entries.filter((p) => typeof p?.lockPath !== \"string\" || !(p.lockPath in lockPackages));",
-      "to": "const unknown = entries.filter((p) => typeof p?.lockPath !== \"string\");",
+      "from": "const unknown = entries.filter(\n  (p) => typeof p?.lockPath !== \"string\" || !Object.prototype.hasOwnProperty.call(lockPackages, p.lockPath),\n);",
+      "to": "const unknown = entries.filter(\n  (p) => typeof p?.lockPath !== \"string\",\n);",
       "expect": ["B13"]
     },
     "A12_missing_lock_path_dropped": {
       "_why": "An entry without a lockPath must be named, not dropped.",
-      "from": "const unknown = entries.filter((p) => typeof p?.lockPath !== \"string\" || !(p.lockPath in lockPackages));",
-      "to": "const unknown = entries.filter((p) => typeof p?.lockPath === \"string\" && !(p.lockPath in lockPackages));",
+      "from": "const unknown = entries.filter(\n  (p) => typeof p?.lockPath !== \"string\" || !Object.prototype.hasOwnProperty.call(lockPackages, p.lockPath),\n);",
+      "to": "const unknown = entries.filter(\n  (p) => typeof p?.lockPath === \"string\" && !Object.prototype.hasOwnProperty.call(lockPackages, p.lockPath),\n);",
       "expect": ["B14"]
     },
     "A13_range_not_checked": {
@@ -94,6 +95,25 @@
       "from": "  return semver.satisfies(version, range, { includePrerelease: true });",
       "to": "  return true;",
       "expect": ["B15"]
+    },
+    "A14_unreadable_version_opens": {
+      "_why": "An advisory whose range or bundled version semver cannot read must block (fail closed); opening it would let an unreadable version pass every advisory.",
+      "from": "  if (typeof range !== \"string\" || !semver.valid(version) || !semver.validRange(range)) return true;",
+      "to": "  if (typeof range !== \"string\" || !semver.valid(version) || !semver.validRange(range)) return false;",
+      "expect": ["B16"],
+      "_note": "Found by the round-2 reviewer (their mutant X1 reddened nothing). An unreadable RANGE does not reach the script — npm drops such an advisory itself — so the axis drives the reachable half, an unreadable bundled version."
+    },
+    "A15_prototype_key_accepted": {
+      "_why": "`in` walks the prototype chain: a lockPath of `constructor` would pass the lock-key check and match nothing.",
+      "from": "!Object.prototype.hasOwnProperty.call(lockPackages, p.lockPath)",
+      "to": "!(p.lockPath in lockPackages)",
+      "expect": ["B17"]
+    },
+    "A16_missing_semver_reads_as_finding": {
+      "_why": "Without node_modules the script must say NOT JUDGED (rc 3); rc 1 would read as a found advisory.",
+      "from": "  stop(3, [`⛔ ${TAG}: NOT JUDGED — cannot load semver (run npm ci first): ${err.message}`]);",
+      "to": "  stop(1, [`⛔ ${TAG}: NOT JUDGED — cannot load semver (run npm ci first): ${err.message}`]);",
+      "expect": ["B18"]
     }
   }
 }

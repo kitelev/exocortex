@@ -1,6 +1,6 @@
 import { createServer, type Server } from "http";
 import { execFileSync, spawn } from "child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import * as path from "path";
 
@@ -302,6 +302,38 @@ describe("check-bundled-audit.mjs — bundled CLI packages stay under the releas
     expect(out).toContain("bundled advisories high+ 0");
     expect(out).toContain("below the bar (not blocking): ora — moderate");
     expect(rc).toBe(0);
+    rmSync(t.dir, { recursive: true, force: true });
+  });
+
+  it("B16 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a bundled version semver cannot read fails closed — the advisory blocks", async () => {
+    advisories = { ora: { severity: "high", range: "<9.4.0" } };
+    const t = makeTree("9.3.0", {
+      packages: [{ name: "ora", version: "9.4", lockPath: "node_modules/ora" }],
+    });
+    const { rc, out } = await audit(t);
+    expect(out).toContain("bundled at node_modules/ora@9.4");
+    expect(rc).toBe(1);
+    rmSync(t.dir, { recursive: true, force: true });
+  });
+
+  it("B17 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a lockPath equal to an Object prototype key is not a node of the lock (rc=3)", async () => {
+    advisories = { ora: { severity: "high", range: "*" } };
+    const t = makeTree("9.3.0", { packages: [{ name: "ora", version: "9.3.0", lockPath: "constructor" }] });
+    const { rc, out } = await audit(t);
+    expect(out).toContain("ora → constructor");
+    expect(rc).toBe(3);
+    rmSync(t.dir, { recursive: true, force: true });
+  });
+
+  it("B18 @req:4eaceacd-c639-47d5-b11d-d90dfb5e43a7 a copy of the script with no node_modules to load semver from is NOT JUDGED (rc=3), not a finding", async () => {
+    const t = makeTree("9.3.0");
+    const lonely = mkdtempSync(path.join(tmpdir(), "bundled-audit-lonely-"));
+    const copy = path.join(lonely, "check-bundled-audit.mjs");
+    writeFileSync(copy, readFileSync(script));
+    const { rc, out } = await run([process.execPath, copy, "--root", t.dir, "--bundled", t.bundledPath], t.dir);
+    expect(out).toContain("cannot load semver");
+    expect(rc).toBe(3);
+    rmSync(lonely, { recursive: true, force: true });
     rmSync(t.dir, { recursive: true, force: true });
   });
 
