@@ -1,7 +1,12 @@
 #!/usr/bin/env node
 /**
  * check-bundled-audit.mjs — a high advisory on code bundled into the published CLI fails the
- * release gate, even though that code is declared as a development dependency.
+ * `npm-audit-exocortex` job, even though that code is declared as a development dependency.
+ *
+ * ⚠ That job is NOT in branch protection's required set, and since #4488 Auto Release gates on the
+ * required set only — so a red here (like a red `npm audit --omit=dev` step beside it) marks the
+ * commit red and does NOT stop a release. This step restores the audit's COVERAGE of the bundled
+ * code; whether the audit job should block releases is a separate branch-protection decision.
  *
  * RFC f4218cfc (stage 2) · req 4eaceacd-c639-47d5-b11d-d90dfb5e43a7.
  *
@@ -9,10 +14,10 @@
  * `packages/cli` is bundled by esbuild and declares no runtime dependencies (stage 1). npm derives
  * the `dev` flag of a lockfile node from the dependency graph, so the packages esbuild copies into
  * `dist/index.js` (ora, commander, fs-extra, glob, js-yaml and their chains) are now `dev: true`
- * in the ROOT lock — and the release gate's `npm audit --omit=dev --audit-level=high` no longer
- * sees them. Without this step, moving the declarations would narrow the gate by exactly the code
- * we ship. This step puts that code back under the same "high or critical blocks the release"
- * rule, keyed on WHAT IS BUNDLED rather than on how it is declared.
+ * in the ROOT lock — and the job's `npm audit --omit=dev --audit-level=high` step no longer sees
+ * them. Without this step, moving the declarations would narrow the audit by exactly the code we
+ * ship. This step puts that code back under the same "high or critical turns the job red" rule,
+ * keyed on WHAT IS BUNDLED rather than on how it is declared.
  *
  * ── Inputs, both derived — none hand-written ─────────────────────────────────
  *   · packages/cli/dist/bundled-packages.json — written by the CLI build from the esbuild

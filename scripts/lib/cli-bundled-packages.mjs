@@ -9,7 +9,7 @@
  * Consumers:
  *   · packages/cli/esbuild.config.mjs        — writes dist/bundled-packages.json (ships in the tarball)
  *   · scripts/assert-cli-self-contained.mjs   — axis 3 (engines of every bundled package)
- *   · scripts/check-bundled-audit.mjs         — the release gate's audit of bundled lockfile nodes
+ *   · scripts/check-bundled-audit.mjs         — the npm-audit-exocortex job's audit of bundled lockfile nodes
  *
  * ⚠ "Bundled package" means a package esbuild resolved as a separate module. A package whose own
  * dist file already inlines its dependencies (glob 14's `dist/esm/index.min.js` carries minimatch,

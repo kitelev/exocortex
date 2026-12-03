@@ -76,7 +76,7 @@ const result = await esbuild.build({
 // tarball (`files` includes dist), so "which version of X does this CLI run" is answered by one
 // file of the INSTALLED package — not by a node_modules tree that never matched the bundle.
 // ⛔ deriveBundledPackages throws on an empty metafile: an empty list must not be written as
-// "nothing bundled", the release gate's bundled-package audit would read it as clean.
+// "nothing bundled", the bundled-package audit (scripts/check-bundled-audit.mjs) would read it as clean.
 const bundled = deriveBundledPackages(result.metafile, {
   workingDir: CLI_DIR,
   repoRoot: REPO_ROOT,

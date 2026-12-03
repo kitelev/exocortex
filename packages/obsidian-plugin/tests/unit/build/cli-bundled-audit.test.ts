@@ -5,7 +5,7 @@ import { tmpdir } from "os";
 import * as path from "path";
 
 /**
- * A high advisory on code bundled into the published CLI fails the release gate — revert-verify
+ * A high advisory on code bundled into the published CLI fails the `npm-audit-exocortex` job — revert-verify
  * binding for `scripts/check-bundled-audit.mjs` (RFC f4218cfc stage 2, req
  * 4eaceacd-c639-47d5-b11d-d90dfb5e43a7).
  *
@@ -28,7 +28,7 @@ const ratchet = path.join(repoRoot, "scripts/check-dependabot-alert-baseline.mjs
 
 type Advisory = { severity: string; range: string };
 
-describe("check-bundled-audit.mjs — bundled CLI packages stay under the release gate's high bar (RFC f4218cfc)", () => {
+describe("check-bundled-audit.mjs — bundled CLI packages stay under the audit job's high bar (RFC f4218cfc)", () => {
   let server: Server;
   let port = 0;
   let advisories: Record<string, Advisory | Advisory[]> = {};
