@@ -269,7 +269,7 @@ function moveToTrash(
 export function deleteAssetCommand(): Command {
   return new Command("delete-asset")
     .description(
-      "Move an existing asset into the vault's trash (<vault>/.trash/<path>) when no file of THIS vault refers to it (its uid, or a wikilink by path, file name, label or alias). Refuses (exit 5, nothing moved) when it is referenced, when it is an ontology definition (label prefix__Name) or when its repo is pull-only. Requires --yes (or --dry-run to only check). No button in the plugin — CLI only. Requirement 8fe9d75d.",
+      "Move an existing asset into the vault's trash (<vault>/.trash/<path>) when no file of THIS vault refers to it (its uid, or a wikilink by path, file name, label or alias). Refuses (exit 5, nothing moved) when it is referenced, when it is an ontology definition (label prefix__Name) or when its repo is pull-only. Requires --yes (or --dry-run to only check). The deletion reaches the remote with the next `exosync push` or `exosync sync` (exosync-parity lists it as deferred-local-delete until then) and other devices drop the file on their next pull. No button in the plugin — CLI only. Requirement 8fe9d75d.",
     )
     .argument("<path>", "Vault-relative path to the asset to delete")
     .option("--vault <path>", "Path to Obsidian vault", process.cwd())

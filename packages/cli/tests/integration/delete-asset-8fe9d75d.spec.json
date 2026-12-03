@@ -33,8 +33,8 @@
     "M4_self_not_excluded": {
       "from": "    if (rel === self) continue;\n",
       "to": "",
-      "expect": ["D1", "D6", "D8", "D9", "D11", "D13", "D15"],
-      "_note": "The fixture asset links to itself, so every deletion is refused once its own file counts."
+      "expect": ["D1", "D2", "D6", "D8", "D9", "D11", "D13", "D15"],
+      "_note": "The fixture asset links to itself, so every deletion is refused once its own file counts. D2 reddens too (measured, not predicted): the self-reference becomes the 8th referencing file, and D2 asserts the exact count '7 file(s)'."
     },
     "M5_confirmation_removed": {
       "from": "        if (!options.yes && !options.dryRun) {",
