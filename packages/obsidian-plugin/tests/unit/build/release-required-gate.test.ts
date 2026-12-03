@@ -7,7 +7,9 @@ import {
 import { mkdtempSync, readFileSync, rmSync, existsSync } from "fs";
 import { tmpdir } from "os";
 import * as path from "path";
-import { spawn } from "child_process";
+import { execFileSync, spawn } from "child_process";
+import { pathToFileURL } from "url";
+import * as yaml from "js-yaml";
 
 /**
  * Release gate — revert-verify binding (issue #4488).
@@ -79,7 +81,46 @@ describe("release-required-gate.mjs — release gates on the required SET, not t
     checkRuns: CheckRun[];
     /** Serve `checkRuns` across pages of this size (exercises the pager). */
     pageSize?: number;
+    /**
+     * The `npm-audit-exocortex` check-run, APPENDED to `checkRuns` by the stand-in (RFC f4218cfc:
+     * it gates the release, not the merge). Defaults to a green run so the #4488 axes keep
+     * judging what they were written for; `null` ⇒ the job left no check-run at all.
+     */
+    auditRun?: CheckRun | null;
+    /** Steps the stand-in serves at `/actions/jobs/{id}`; an absent id ⇒ 404. */
+    jobSteps?: Record<number, JobStep[]>;
+    /** `/actions/jobs/{id}` answers 403 (the token lacks `actions: read`). */
+    jobsForbidden?: boolean;
   };
+
+  type JobStep = { name: string; conclusion: string | null };
+
+  /** The step names as `.github/workflows/ci.yml` spells them (stage 2 = PR #4671). */
+  const PROD_AUDIT = "npm audit (block high+ in production deps)";
+  const BUNDLED_AUDIT =
+    "npm audit of the packages bundled into the CLI (block high+)";
+  const RATCHET =
+    "Dependabot-alert ratchet (NEW vulnerable name anywhere in the lock graph)";
+  const AUDIT_JOB = "npm-audit-exocortex";
+  const AUDIT_ID = 900;
+
+  const auditRun = (
+    conclusion: string | null,
+    id = AUDIT_ID,
+    started_at = "2026-10-01T17:00:00Z",
+  ): CheckRun => ({
+    name: AUDIT_JOB,
+    status: conclusion === null ? "in_progress" : "completed",
+    conclusion,
+    started_at,
+    id,
+  });
+
+  const steps = (...pairs: [string, string | null][]): JobStep[] => [
+    { name: "Set up job", conclusion: "success" },
+    { name: "Checkout", conclusion: "success" },
+    ...pairs.map(([name, conclusion]) => ({ name, conclusion })),
+  ];
 
   let server: Server;
   let base = "";
@@ -125,13 +166,28 @@ describe("release-required-gate.mjs — release gates on the required SET, not t
       }
 
       if (url.includes("/check-runs")) {
+        const all =
+          scenario.auditRun === null || scenario.auditRun === undefined
+            ? scenario.checkRuns
+            : [...scenario.checkRuns, scenario.auditRun];
         const size = scenario.pageSize ?? 100;
         const page = Number(/[?&]page=(\d+)/.exec(url)?.[1] ?? "1");
-        const slice = scenario.checkRuns.slice((page - 1) * size, page * size);
+        const slice = all.slice((page - 1) * size, page * size);
         return json(200, {
-          total_count: scenario.checkRuns.length,
+          total_count: all.length,
           check_runs: slice,
         });
+      }
+
+      const job = /\/actions\/jobs\/(\d+)$/.exec(url);
+      if (job) {
+        if (scenario.jobsForbidden)
+          return json(403, {
+            message: "Resource not accessible by integration",
+          });
+        const st = scenario.jobSteps?.[Number(job[1])];
+        if (!st) return json(404, { message: "Not Found" });
+        return json(200, { id: Number(job[1]), steps: st });
       }
 
       return json(404, { message: `unexpected path ${url}` });
@@ -151,7 +207,14 @@ describe("release-required-gate.mjs — release gates on the required SET, not t
   beforeEach(() => {
     seen = [];
     tmp = mkdtempSync(path.join(tmpdir(), "release-gate-"));
-    scenario = { contexts: [...REQUIRED], checkRuns: green(REQUIRED) };
+    scenario = {
+      contexts: [...REQUIRED],
+      checkRuns: green(REQUIRED),
+      auditRun: auditRun("success"),
+      jobSteps: {
+        [AUDIT_ID]: steps([PROD_AUDIT, "success"], [RATCHET, "success"]),
+      },
+    };
   });
 
   afterEach(() => {
@@ -259,6 +322,9 @@ describe("release-required-gate.mjs — release gates on the required SET, not t
   });
 
   it("D5 ignores a NON-required job that failed — that is the whole point of the fix", async () => {
+    // ⛤ Until RFC f4218cfc this axis also fed a red `npm-audit-exocortex` and expected a release.
+    // That job is now a RELEASE-ONLY check (D23-D32): a red AUDIT step withholds the release,
+    // a red RATCHET step does not (D23). The non-required job left here is the aggregator.
     scenario.checkRuns = [
       ...green(REQUIRED),
       {
@@ -266,12 +332,6 @@ describe("release-required-gate.mjs — release gates on the required SET, not t
         status: "completed",
         conclusion: "cancelled",
         id: 3,
-      },
-      {
-        name: "npm-audit-exocortex",
-        status: "completed",
-        conclusion: "failure",
-        id: 4,
       },
     ];
     const { out } = await runGate({ WORKFLOW_CONCLUSION: "failure" });
@@ -301,6 +361,7 @@ describe("release-required-gate.mjs — release gates on the required SET, not t
 
   it("D8 withholds a verdict when the check-run listing is empty but the required set is not", async () => {
     scenario.checkRuns = [];
+    scenario.auditRun = null;
     const { out } = await runGate({ WORKFLOW_CONCLUSION: "cancelled" });
     expect(out.judged).toBe("false");
     expect(out.reason).toContain("check-runs listing empty");
@@ -400,6 +461,220 @@ describe("release-required-gate.mjs — release gates on the required SET, not t
     expect(seen.every((s) => (s.cacheControl ?? "").includes("no-cache"))).toBe(
       true,
     );
+  });
+
+  /* ── Release-only checks (RFC f4218cfc): the audit gates the RELEASE, not the MERGE ──────── */
+
+  it("D23 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b a red RATCHET alone does not withhold the release (the 6cc3d2d7 shape)", async () => {
+    // Measured on main 6cc3d2d7 (2026-12-02): the job was red only because the ratchet met a
+    // dev-only advisory; the production audit step was green and the release was legitimate.
+    scenario.auditRun = auditRun("failure");
+    scenario.jobSteps = {
+      [AUDIT_ID]: steps([PROD_AUDIT, "success"], [RATCHET, "failure"]),
+    };
+    const { rc, out } = await runGate({ WORKFLOW_CONCLUSION: "failure" });
+    expect(out.release).toBe("true");
+    expect(out.judged).toBe("true");
+    expect(out.release_only_blocked).toBe("");
+    expect(rc).toBe(0);
+  });
+
+  it("D24 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b a failing AUDIT step withholds the release though every required check is green", async () => {
+    scenario.auditRun = auditRun("failure");
+    scenario.jobSteps = {
+      [AUDIT_ID]: steps([PROD_AUDIT, "failure"], [RATCHET, "skipped"]),
+    };
+    const { rc, out } = await runGate({ WORKFLOW_CONCLUSION: "failure" });
+    expect(out.release).toBe("false");
+    expect(out.judged).toBe("true"); // a verdict, not a fallback
+    expect(out.green_n).toBe(String(REQUIRED.length));
+    expect(out.reason).toContain("release-only check not satisfied");
+    expect(out.release_only_blocked).toContain(`'${PROD_AUDIT}'=failure`);
+    expect(rc).toBe(0);
+  });
+
+  it("D25 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b the stage-2 bundled-package step is judged too — a step SKIPPED after a failed build blocks", async () => {
+    // After PR #4671 the job builds the CLI before auditing its bundled packages; a failed
+    // build skips that audit step. An audit that did not run must not read as one that passed.
+    scenario.auditRun = auditRun("failure");
+    scenario.jobSteps = {
+      [AUDIT_ID]: steps(
+        [PROD_AUDIT, "success"],
+        [
+          "Build the CLI (self-contained check + bundled-package list)",
+          "failure",
+        ],
+        [BUNDLED_AUDIT, "skipped"],
+        [RATCHET, "skipped"],
+      ),
+    };
+    const { out } = await runGate({ WORKFLOW_CONCLUSION: "failure" });
+    expect(out.release).toBe("false");
+    expect(out.release_only_blocked).toContain(`'${BUNDLED_AUDIT}'=skipped`);
+  });
+
+  it("D26 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b the audit job left no check-run — missing is not satisfied", async () => {
+    scenario.auditRun = null;
+    const { out } = await runGate({ WORKFLOW_CONCLUSION: "success" });
+    expect(out.release).toBe("false");
+    expect(out.judged).toBe("true");
+    expect(out.release_only_blocked).toBe(`${AUDIT_JOB}=missing`);
+  });
+
+  it("D27 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b the audit job is still running — no release yet, and its steps are not read", async () => {
+    scenario.auditRun = auditRun(null);
+    const { out } = await runGate({ WORKFLOW_CONCLUSION: "success" });
+    expect(out.release).toBe("false");
+    expect(out.release_only_blocked).toBe(`${AUDIT_JOB}=pending`);
+    expect(seen.some((x) => x.url.includes("/actions/jobs/"))).toBe(false);
+  });
+
+  it("D28 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b unreadable steps of a RED job withhold the release (audit vs ratchet unknown)", async () => {
+    scenario.auditRun = auditRun("failure");
+    scenario.jobsForbidden = true;
+    const { out } = await runGate({ WORKFLOW_CONCLUSION: "failure" });
+    expect(out.release).toBe("false");
+    expect(out.judged).toBe("true");
+    expect(out.release_only_blocked).toContain("could not be read");
+  });
+
+  it("D29 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b unreadable steps of a GREEN job release — the conclusion already proves the steps", async () => {
+    scenario.jobsForbidden = true;
+    const { out } = await runGate({ WORKFLOW_CONCLUSION: "success" });
+    expect(out.release).toBe("true");
+    expect(out.reason).toContain("steps unread");
+  });
+
+  it("D30 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b a job with no step named 'npm audit…' withholds the release (renamed or removed)", async () => {
+    scenario.jobSteps = { [AUDIT_ID]: steps([RATCHET, "success"]) };
+    const { out } = await runGate({ WORKFLOW_CONCLUSION: "success" });
+    expect(out.release).toBe("false");
+    // Loud, not silent: the refusal names the job AND the prefix it looked for.
+    expect(out.release_only_blocked).toBe(
+      `${AUDIT_JOB}: no step named 'npm audit…' (renamed or removed?)`,
+    );
+  });
+
+  it("D31 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b a re-run is judged by the steps of its LATEST attempt", async () => {
+    // Attempt 1 failed its audit step; the re-run (a new job id) passed. The gate must fetch the
+    // steps of the re-run, not of the attempt the listing happened to return first.
+    scenario.checkRuns = [
+      ...green(REQUIRED),
+      auditRun("failure", 901, "2026-10-01T17:00:00Z"),
+    ];
+    scenario.auditRun = auditRun("success", 902, "2026-10-01T18:30:00Z");
+    scenario.jobSteps = {
+      901: steps([PROD_AUDIT, "failure"]),
+      902: steps([PROD_AUDIT, "success"]),
+    };
+    const { out } = await runGate({ WORKFLOW_CONCLUSION: "failure" });
+    expect(out.release).toBe("true");
+    const jobCalls = seen
+      .filter((x) => x.url.includes("/actions/jobs/"))
+      .map((x) => x.url.replace(/^.*\/actions\/jobs\//, ""));
+    expect(jobCalls).toEqual(["902"]);
+  });
+
+  /**
+   * The release-only list as the SCRIPT declares it, joined to the job it names in ci.yml. Read
+   * from the script (not repeated here), so a renamed job or step fails D32/D34-D36 rather than
+   * silently on every release afterwards (a missing check withholds every release with rc 0).
+   */
+  type CiStep = { name?: string; if?: unknown; "continue-on-error"?: unknown };
+  type CiJob = { if?: unknown; name?: string; steps?: CiStep[] };
+  const releaseOnlyInCi = (): {
+    job: string;
+    stepPrefix: string;
+    def: CiJob | undefined;
+    auditSteps: CiStep[];
+  }[] => {
+    const listed = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import(${JSON.stringify(pathToFileURL(script).href)}).then((m) => console.log(JSON.stringify(m.RELEASE_ONLY_CHECKS)))`,
+        ],
+        { encoding: "utf8" },
+      ),
+    ) as { job: string; stepPrefix: string }[];
+    const ci = yaml.load(
+      readFileSync(path.join(repoRoot, ".github/workflows/ci.yml"), "utf8"),
+    ) as { jobs: Record<string, CiJob> };
+    expect(listed.length).toBeGreaterThan(0); // input canary: an empty list judges nothing
+    return listed.map(({ job, stepPrefix }) => {
+      const def = ci.jobs[job];
+      return {
+        job,
+        stepPrefix,
+        def,
+        auditSteps: (def?.steps ?? []).filter((st) =>
+          (st.name ?? "").startsWith(stepPrefix),
+        ),
+      };
+    });
+  };
+
+  it("D32 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b ci.yml defines the job the gate waits on, named by its key (the check-run name)", () => {
+    for (const { job, def } of releaseOnlyInCi()) {
+      expect({ job, defined: def !== undefined }).toEqual({
+        job,
+        defined: true,
+      });
+      // The check-run carries the job KEY only when the job sets no `name:`.
+      expect({ job, name: def?.name ?? job }).toEqual({ job, name: job });
+    }
+  });
+
+  it("D34 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b that job has no job-level `if:` — a skipped audit would withhold the release", () => {
+    for (const { job, def } of releaseOnlyInCi())
+      expect({ job, jobIf: def?.if ?? null }).toEqual({ job, jobIf: null });
+  });
+
+  it("D35 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b that job carries at least one step whose name begins with the gate's prefix", () => {
+    for (const { job, stepPrefix, auditSteps } of releaseOnlyInCi())
+      expect({ job, stepPrefix, n: auditSteps.length > 0 }).toEqual({
+        job,
+        stepPrefix,
+        n: true,
+      });
+  });
+
+  it("D36 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b no audit step is conditional or allowed to fail (its conclusion must mean what it says)", () => {
+    for (const { auditSteps } of releaseOnlyInCi())
+      for (const st of auditSteps)
+        expect({
+          step: st.name,
+          if: st.if ?? null,
+          coe: st["continue-on-error"] ?? null,
+        }).toEqual({ step: st.name, if: null, coe: null });
+  });
+
+  it("D33 @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b the gate job of auto-release.yml may read job steps (actions: read) and runs this script", () => {
+    // Without `actions: read` every /actions/jobs read is a 403 in production: a green audit job
+    // still releases (D29), but a job red ONLY by its ratchet withholds the release (D28) — the
+    // whole-job gate this requirement rejected would come back silently through the token.
+    const wf = yaml.load(
+      readFileSync(
+        path.join(repoRoot, ".github/workflows/auto-release.yml"),
+        "utf8",
+      ),
+    ) as {
+      jobs: Record<
+        string,
+        { permissions?: Record<string, string>; steps?: { run?: string }[] }
+      >;
+    };
+    const gate = wf.jobs.gate;
+    expect(gate?.permissions?.actions).toBe("read");
+    expect(
+      (gate?.steps ?? []).some(
+        (st) =>
+          (st.run ?? "").trim() ===
+          "node .github/scripts/release-required-gate.mjs",
+      ),
+    ).toBe(true);
   });
 
   /* ── The class detector ───────────────────────────────────────────────────────────────── */

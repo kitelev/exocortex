@@ -1,0 +1,42 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node ./node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/build/release-required-gate.test.ts --coverageThreshold='{}' 2>&1",
+  "red_re": "› (D\\d+\\w*) ",
+  "_doc": "Revert-verify of D32 and D34-D36 (RFC f4218cfc, @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b): the job the release gate waits on must exist in ci.yml with an unconditional `npm audit …` step. The subject is the workflow, not the script, so the mutants are here. Anchors avoid every line PR #4671 rewrites. Run like release-required-gate.spec.json.",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/.github/workflows/ci.yml",
+  "mutants": {
+    "W1_production_audit_step_renamed": {
+      "_why": "Renamed out of the prefix, the step drops out of the gate; D32 must fail on the workflow, not let every release pass unaudited or wait forever.",
+      "from": "      - name: npm audit (block high+ in production deps)",
+      "to": "      - name: audit production deps (block high+)",
+      "expect": ["D35"]
+    },
+    "W2_audit_job_renamed": {
+      "_why": "The gate keys on the check-run name, i.e. the job key; a renamed job leaves the gate waiting on a check that never comes (every release withheld).",
+      "from": "  npm-audit-exocortex:\n    runs-on: ubuntu-latest",
+      "to": "  npm-audit:\n    runs-on: ubuntu-latest",
+      "expect": ["D32", "D35"],
+      "_note": "D35 reddens too: with the job gone there is no step to carry the prefix either."
+    },
+    "W3_audit_job_path_filtered": {
+      "_why": "A job-level `if:` skips the audit on some commits, and each such commit would then cut no release.",
+      "from": "  npm-audit-exocortex:\n    runs-on: ubuntu-latest",
+      "to": "  npm-audit-exocortex:\n    if: ${{ github.event_name == 'pull_request' }}\n    runs-on: ubuntu-latest",
+      "expect": ["D34"]
+    },
+    "W4_audit_step_allowed_to_fail": {
+      "_why": "`continue-on-error` on the audit step makes the STEP read success whatever npm audit found — the gate would see green on a high advisory.",
+      "from": "      - name: npm audit (block high+ in production deps)\n        shell: bash",
+      "to": "      - name: npm audit (block high+ in production deps)\n        continue-on-error: true\n        shell: bash",
+      "expect": ["D36"]
+    }
+  }
+}

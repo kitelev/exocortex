@@ -102,6 +102,99 @@ export function latestByName(checkRuns) {
   return by;
 }
 
+/* ─────────────────────── Release-only checks: gate the RELEASE, not the MERGE ─────────────── */
+
+/**
+ * Checks that must pass for a release to be cut, on top of the required set — WITHOUT being in
+ * branch protection (RFC f4218cfc: "a package with a high advisory is not released").
+ *
+ * ⛔ Why this is NOT the same thing as the required set, and why it does not contradict "the
+ * required set is derived, never written down" above. The required set gates MERGING; a context
+ * listed here gates only RELEASING. Putting the audit into branch protection would block every
+ * pull request — including the one that fixes the advisory — on a database drift no diff caused
+ * (#4489: three advisories published overnight reddened `main` by themselves). That is wider than
+ * the intent. This list is a release POLICY of its own, not a copy of the protection, so there is
+ * no second source for it to drift from.
+ *
+ * ⛔ Why STEPS and not the whole job. `npm-audit-exocortex` carries two kinds of step:
+ *   • `npm audit …` steps — high/critical advisories on what is SHIPPED (production deps, and the
+ *     packages bundled into the CLI once RFC f4218cfc stage 2 lands). These are the intent.
+ *   • the Dependabot-alert ratchet — a NEW vulnerable name ANYWHERE in the lock graph, dev tooling
+ *     and moderate severity included. It is a signal to triage, not a shipped-package verdict.
+ * MEASURED on `main` (6cc3d2d7, 2026-12-02): the job was red ONLY because of the ratchet (a dev-only
+ * `ws` advisory of jsdom), the production audit step was green, and the release that followed was
+ * legitimate. Gating on the job would have withheld it. So the gate reads the job's steps and
+ * judges only those named `npm audit …`.
+ *
+ * ⛔ Stricter than the required set on purpose: `skipped` does NOT satisfy a release-only check.
+ * A required context may be skipped because a docs-only run skips heavy jobs; an audit that was
+ * skipped audited nothing. The audit job has no path filter, so on `main` it never skips
+ * legitimately — a skip there means the audit did not run (a failed build before it, a cancelled
+ * job), and the release must wait.
+ */
+export const RELEASE_ONLY_CHECKS = Object.freeze([
+  Object.freeze({ job: "npm-audit-exocortex", stepPrefix: "npm audit" }),
+]);
+
+/**
+ * Judge one release-only check from its (latest) check-run and, when they could be read, the
+ * steps of the job behind it.
+ *
+ * @param {object} args
+ * @param {{job: string, stepPrefix: string}} args.spec
+ * @param {object|undefined} args.run    the latest check-run with that name, if any
+ * @param {object[]|null} args.steps     the job's steps; null ⇒ they could not be read
+ * @param {string|null} [args.stepsError]
+ * @returns {{ok: boolean, detail: string}}
+ */
+export function judgeReleaseOnly({ spec, run, steps, stepsError = null }) {
+  if (!run) return { ok: false, detail: `${spec.job}=missing` };
+  if (classify(run) === "pending")
+    return { ok: false, detail: `${spec.job}=pending` };
+
+  if (!Array.isArray(steps)) {
+    // A job that SUCCEEDED had every step succeed, so its audit steps did too — the step list
+    // adds nothing the conclusion does not already guarantee. Any other conclusion needs the
+    // steps to tell an audit failure from a ratchet failure, and without them nothing is known.
+    if (run.conclusion === "success")
+      return {
+        ok: true,
+        detail: `${spec.job}=success (steps unread: ${stepsError ?? "<no reason>"})`,
+      };
+    return {
+      ok: false,
+      detail:
+        `${spec.job}=${run.conclusion} and its steps could not be read ` +
+        `(${stepsError ?? "<no reason>"}) — an audit failure cannot be told from a ratchet one`,
+    };
+  }
+
+  const audit = steps.filter(
+    (s) => typeof s?.name === "string" && s.name.startsWith(spec.stepPrefix),
+  );
+  if (audit.length === 0)
+    return {
+      ok: false,
+      detail: `${spec.job}: no step named '${spec.stepPrefix}…' (renamed or removed?)`,
+    };
+  const bad = audit.filter((s) => s.conclusion !== "success");
+  if (bad.length > 0)
+    return {
+      ok: false,
+      detail:
+        `${spec.job}: ` +
+        bad.map((s) => `'${s.name}'=${s.conclusion ?? "pending"}`).join(", "),
+    };
+  return {
+    ok: true,
+    detail:
+      `${spec.job}=${run.conclusion}, ${audit.length} '${spec.stepPrefix}…' step(s) success` +
+      (run.conclusion === "success"
+        ? ""
+        : " (the job is red for another step)"),
+  };
+}
+
 /**
  * The whole decision, as a pure function — so the axes drive THIS, not a reimplementation.
  *
@@ -109,8 +202,15 @@ export function latestByName(checkRuns) {
  * @param {string[]|null} args.requiredContexts  null ⇒ the set could not be read
  * @param {object[]} args.checkRuns
  * @param {string|null} args.workflowConclusion  the `workflow_run.conclusion` fallback input
+ * @param {Record<string, {steps: object[]|null, error: string|null}>} [args.releaseOnlySteps]
+ *   the steps of each release-only job, keyed by job name; absent ⇒ unread
  */
-export function decide({ requiredContexts, checkRuns, workflowConclusion }) {
+export function decide({
+  requiredContexts,
+  checkRuns,
+  workflowConclusion,
+  releaseOnlySteps = {},
+}) {
   const fallback = () => ({
     release: workflowConclusion === "success",
     judged: false,
@@ -156,17 +256,36 @@ export function decide({ requiredContexts, checkRuns, workflowConclusion }) {
     else missing.push(`${context}=pending`);
   }
 
-  const release = failing.length === 0 && missing.length === 0;
+  // Release-only checks (RFC f4218cfc) — judged only once the required set itself was readable;
+  // the fallback above already waits for the WHOLE run, audit job included, so it is stricter.
+  const releaseOnly = RELEASE_ONLY_CHECKS.map((spec) => {
+    const read = releaseOnlySteps?.[spec.job];
+    return judgeReleaseOnly({
+      spec,
+      run: latest.get(spec.job),
+      steps: Array.isArray(read?.steps) ? read.steps : null,
+      stepsError: read?.error ?? (read ? null : "not fetched"),
+    });
+  });
+  const releaseOnlyBlocked = releaseOnly.filter((r) => !r.ok);
+
+  const requiredOk = failing.length === 0 && missing.length === 0;
+  const release = requiredOk && releaseOnlyBlocked.length === 0;
+  const requiredPart = requiredOk
+    ? `every one of ${requiredContexts.length} required context(s) is satisfied`
+    : `required not satisfied — failing=[${failing.join(", ")}] missing=[${missing.join(", ")}]`;
+  const releaseOnlyPart = releaseOnlyBlocked.length
+    ? `release-only check not satisfied — ${releaseOnlyBlocked.map((r) => r.detail).join("; ")}`
+    : `release-only: ${releaseOnly.map((r) => r.detail).join("; ")}`;
   return {
     release,
     judged: true,
-    reason: release
-      ? `every one of ${requiredContexts.length} required context(s) is satisfied`
-      : `required not satisfied — failing=[${failing.join(", ")}] missing=[${missing.join(", ")}]`,
+    reason: `${requiredPart}; ${releaseOnlyPart}`,
     requiredN: requiredContexts.length,
     greenN,
     missing,
     failing,
+    releaseOnlyBlocked: releaseOnlyBlocked.map((r) => r.detail),
   };
 }
 
@@ -414,6 +533,21 @@ export async function fetchCheckRuns(repo, sha, token) {
   return { checkRuns: out, error: null };
 }
 
+/**
+ * The steps of one Actions job. For a GitHub Actions check-run the check-run id IS the job id
+ * (measured: check-run 143251938886 of `npm-audit-exocortex` on 6cc3d2d7 is
+ * `/actions/runs/46820262328/job/143251938886`), so no second listing is needed. Needs
+ * `actions: read` on the job token.
+ */
+export async function fetchJobSteps(repo, jobId, token) {
+  const res = await api(`/repos/${repo}/actions/jobs/${jobId}`, token);
+  if (!res.ok) return { steps: null, error: res.error };
+  const steps = res.body?.steps;
+  if (!Array.isArray(steps))
+    return { steps: null, error: "steps absent in the job object" };
+  return { steps, error: null };
+}
+
 function emit(name, value) {
   const file = process.env.GITHUB_OUTPUT;
   if (file) appendFileSync(file, `${name}=${value}\n`);
@@ -439,10 +573,23 @@ export async function main() {
     ? await fetchCheckRuns(repo, sha, token)
     : { checkRuns: [] };
 
+  // Steps of each release-only job — read only for a COMPLETED run (a pending or absent one is
+  // judged from the check-run alone, and blocks).
+  const releaseOnlySteps = {};
+  if (req.contexts && Array.isArray(runs.checkRuns)) {
+    const latest = latestByName(runs.checkRuns);
+    for (const spec of RELEASE_ONLY_CHECKS) {
+      const run = latest.get(spec.job);
+      if (run && classify(run) !== "pending" && run.id != null)
+        releaseOnlySteps[spec.job] = await fetchJobSteps(repo, run.id, token);
+    }
+  }
+
   const verdict = decide({
     requiredContexts: req.contexts,
     checkRuns: runs.checkRuns ?? [],
     workflowConclusion,
+    releaseOnlySteps,
   });
 
   /* Positive proof of SCOPE: say what was judged, not only what was found. */
@@ -461,6 +608,10 @@ export async function main() {
   emit("reason", verdict.reason.replace(/\n/g, " "));
   emit("required_n", String(verdict.requiredN));
   emit("green_n", String(verdict.greenN));
+  emit(
+    "release_only_blocked",
+    (verdict.releaseOnlyBlocked ?? []).join("; ").replace(/\n/g, " "),
+  );
 
   const summary = process.env.GITHUB_STEP_SUMMARY;
   if (summary) {
@@ -469,6 +620,7 @@ export async function main() {
       `### Release gate (required-set, #4488)\n\n` +
         `- sha: \`${sha.slice(0, 8)}\`\n` +
         `- required contexts: **${verdict.requiredN}**, satisfied: **${verdict.greenN}**\n` +
+        `- release-only checks (RFC f4218cfc): ${(verdict.releaseOnlyBlocked ?? []).length ? `**blocked** — ${verdict.releaseOnlyBlocked.join("; ")}` : RELEASE_ONLY_CHECKS.map((c) => `\`${c.job}\` (\`${c.stepPrefix}…\` steps)`).join(", ") + " — satisfied or not judged"}\n` +
         `- \`workflow_run.conclusion\`: \`${workflowConclusion ?? "<none>"}\`\n` +
         `- judged from the required set: **${verdict.judged}**\n` +
         `- verdict: **release=${verdict.release}** — ${verdict.reason}\n`,

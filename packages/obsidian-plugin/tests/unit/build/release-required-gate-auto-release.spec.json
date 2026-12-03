@@ -1,0 +1,23 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node ./node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/build/release-required-gate.test.ts --coverageThreshold='{}' 2>&1",
+  "red_re": "› (D\\d+\\w*) ",
+  "_doc": "Revert-verify of D33 (RFC f4218cfc, @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b): the gate job may read job steps. Subject is auto-release.yml. Run like release-required-gate.spec.json.",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/.github/workflows/auto-release.yml",
+  "mutants": {
+    "A1_gate_cannot_read_job_steps": {
+      "_why": "Without `actions: read` every step read is a 403 in production, and a job red only by its ratchet withholds the release again (the whole-job gate, through the token).",
+      "from": "      actions: read\n",
+      "to": "",
+      "expect": ["D33"]
+    }
+  }
+}
