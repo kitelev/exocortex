@@ -1,0 +1,30 @@
+{
+  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link source of PluginVaultCheckReader.ts against axes P4–P5 (PluginVaultCheckReader.test.ts). Replace the path placeholders and run with mutant-driver.py.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/PluginVaultCheckReader.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../../\" && CI=true node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/validation/PluginVaultCheckReader.test.ts --verbose 2>&1",
+  "mutants": {
+    "PM1_link_source_dropped": {
+      "_note": "The plugin reader never builds the link source: broken-links errors. Expect measured by mutant-driver 03.12.2026.",
+      "from": "      listAllPaths !== undefined && readMarkdown !== undefined",
+      "to": "      listAllPaths !== undefined && readMarkdown !== undefined && listAllPaths.length < 0",
+      "expect": ["P4"]
+    },
+    "PM2_empty_source_when_absent": {
+      "_note": "Without getFiles the reader invents an empty link source: broken-links passes instead of erroring. Expect measured by mutant-driver 03.12.2026.",
+      "from": "        : undefined;\n    return { assets, runShacl: this.shaclRunner, links };",
+      "to": "        : { listFiles: () => [], readMarkdown: async () => \"\" };\n    return { assets, runShacl: this.shaclRunner, links };",
+      "expect": ["P5"]
+    }
+  }
+}

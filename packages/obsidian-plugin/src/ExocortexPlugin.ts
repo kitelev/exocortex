@@ -4453,6 +4453,14 @@ export default class ExocortexPlugin extends Plugin {
               | undefined) ?? undefined
           );
         },
+        // broken-links (RFC dc99ef69 step 2): every file of the vault + the
+        // note text through the vault API — desktop and mobile alike.
+        listAllPaths: () => this.app.vault.getFiles().map((f) => f.path),
+        readMarkdown: async (path) => {
+          const file = byPath.get(path);
+          if (!file) throw new Error(`broken-links: no markdown file at ${path}`);
+          return this.app.vault.cachedRead(file);
+        },
       };
     };
 

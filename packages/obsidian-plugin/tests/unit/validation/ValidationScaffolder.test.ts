@@ -10,7 +10,12 @@ import {
   SCAFFOLD_DEFAULTS,
   type ScaffoldFileWriter,
 } from "../../../src/infrastructure/adapters/ValidationScaffolder";
-import { CHECK_ID_UID_UNIQUENESS, CHECK_ID_FILENAME_UID, KNOWN_CHECK_IDS } from "@kitelev/exocortex-core";
+import {
+  CHECK_ID_UID_UNIQUENESS,
+  CHECK_ID_FILENAME_UID,
+  CHECK_ID_BROKEN_LINKS,
+  KNOWN_CHECK_IDS,
+} from "@kitelev/exocortex-core";
 
 function fakeWriter(): { writer: ScaffoldFileWriter; written: Map<string, string> } {
   const written = new Map<string, string>();
@@ -70,7 +75,11 @@ describe("ValidationScaffolder", () => {
   it("P2 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e scaffolds 5 settings, one per known check", async () => {
     const created = await scaffoldOnce();
     expect(created).toHaveLength(5);
-    expect(new Set(created.map((c) => c.checkId))).toEqual(new Set(KNOWN_CHECK_IDS));
+    // broken-links (req 58d05ded) is known but not scaffolded: it is enabled
+    // only after the links of a vault are repaired.
+    expect(new Set(created.map((c) => c.checkId))).toEqual(
+      new Set([...KNOWN_CHECK_IDS].filter((id) => id !== CHECK_ID_BROKEN_LINKS)),
+    );
   });
 
   it("P3 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e enables exactly uid-uniqueness and filename-uid", async () => {
