@@ -13,6 +13,7 @@ import {
   VaultCheckRunner,
   createDefaultCheckRegistry,
   CHECK_ID_FILENAME_UID,
+  CHECK_ID_BROKEN_LINKS,
   type VaultAssetRecord,
 } from "@kitelev/exocortex-core";
 
@@ -72,6 +73,59 @@ describe("filename-uid through the warm plugin reader (RFC dc99ef69 parity)", ()
     expect(report.results[0].label).toBe("filename-uid");
     expect(report.results[0].status).toBe("fail");
     expect(report.results[0].findings.map((f) => f.path)).toEqual([`notes/${NAME_UID}.md`]);
+  });
+});
+
+describe("broken-links through the warm plugin reader (RFC dc99ef69 step 2 parity)", () => {
+  const ONTO_UID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const GONE_UID = "9999fedc-8888-4777-8666-4444444bbbbb";
+  // The notes of the CLI axis L1 (validate-vault.integration.test.ts), as
+  // vault.getFiles() + vault.cachedRead surface them (hidden folders are not
+  // listed by Obsidian).
+  const texts: Record<string, string> = {
+    [`ontology/${ONTO_UID}.md`]: `---\nexo__Asset_uid: ${ONTO_UID}\n---\n`,
+    "notes/src.md": [
+      "---",
+      `exo__Asset_relates: "[[${ONTO_UID}]]"`,
+      "---",
+      `[[${ONTO_UID}#Heading]] ![[img 1.png]] [[#local]]`,
+      "```",
+      `[[${GONE_UID}]]`,
+      "```",
+      `[[${GONE_UID}]] [[hidden-note]]`,
+      "",
+    ].join("\n"),
+  };
+  const frontmatter: Record<string, Record<string, unknown>> = {
+    [`ontology/${ONTO_UID}.md`]: { exo__Asset_uid: ONTO_UID },
+    "notes/src.md": { exo__Asset_relates: `[[${ONTO_UID}]]` },
+  };
+
+  it("P2 @req:58d05ded-cc00-4a2f-b32a-6869d0902b06 the plugin context (getFiles + cachedRead) names the same findings as the CLI axis L1", async () => {
+    const reader = new PluginVaultCheckReader({
+      listMarkdownPaths: () => Object.keys(texts),
+      frontmatterOf: (p) => frontmatter[p],
+      listAllPaths: () => [...Object.keys(texts), "files/img 1.png"],
+      readMarkdown: async (p) => texts[p],
+    });
+    const report = await new VaultCheckRunner(createDefaultCheckRegistry()).runWithContext(
+      await reader.read(),
+      [CHECK_ID_BROKEN_LINKS],
+    );
+    expect(report.results[0].status).toBe("fail");
+    expect(report.results[0].findings.map((f) => [f.path, f.link, f.kind])).toEqual([
+      ["notes/src.md", GONE_UID, "uuid"],
+      ["notes/src.md", "hidden-note", "text"],
+    ]);
+  });
+
+  it("P3 @req:58d05ded-cc00-4a2f-b32a-6869d0902b06 a source without the file listing gives no link source — broken-links errors instead of passing", async () => {
+    const ctx = await new PluginVaultCheckReader(source({ "a/x.md": {} })).read();
+    expect(ctx.links).toBeUndefined();
+    const report = await new VaultCheckRunner(createDefaultCheckRegistry()).runWithContext(ctx, [
+      CHECK_ID_BROKEN_LINKS,
+    ]);
+    expect(report.results[0].status).toBe("error");
   });
 });
 

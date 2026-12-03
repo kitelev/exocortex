@@ -1,0 +1,78 @@
+{
+  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link extraction of wikilinks.ts against axes B1–B19 (brokenLinksCheck.test.ts). Replace the path placeholders and run with mutant-driver.py.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/wikilinks.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../../\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/services/validation/brokenLinksCheck.test.ts --verbose 2>&1",
+  "mutants": {
+    "WM1_fence_not_code": {
+      "_note": "A fenced block is not treated as code. Expect measured by mutant-driver 03.12.2026.",
+      "from": "    if (fence !== null) {\n      inFence = fence[1];\n      continue;\n    }",
+      "to": "    if (fence !== null && fence.length < 0) {\n      inFence = fence[1];\n      continue;\n    }",
+      "expect": ["B16", "B4"]
+    },
+    "WM2_quote_prefix_not_stripped": {
+      "_note": "A fence inside a quote (> ~~~) is not recognised. Expect measured by mutant-driver 03.12.2026.",
+      "from": "    const fence = FENCE_RE.exec(lstripChars(line, \" \\t>\"));",
+      "to": "    const fence = FENCE_RE.exec(lstripChars(line, \" \\t\"));",
+      "expect": ["B16"]
+    },
+    "WM3_inline_code_not_code": {
+      "_note": "An inline code span is not treated as code. Expect measured by mutant-driver 03.12.2026.",
+      "from": "      if (spans.some(([a, b]) => a <= pos && pos < b)) continue; // inline code",
+      "to": "      if (spans.some(([a, b]) => a <= pos && pos < b && b < 0)) continue; // inline code",
+      "expect": ["B17"]
+    },
+    "WM4_html_comment_not_comment": {
+      "_note": "An HTML comment is not treated as a comment. Expect measured by mutant-driver 03.12.2026.",
+      "from": "      if (inHtml || opensHtmlComment(pre)) continue; // <!-- … -->",
+      "to": "      if ((inHtml || opensHtmlComment(pre)) && pos < 0) continue; // <!-- … -->",
+      "expect": ["B18", "B23"]
+    },
+    "WM5_pct_comment_not_comment": {
+      "_note": "An Obsidian %% comment is not treated as a comment. Expect measured by mutant-driver 03.12.2026.",
+      "from": "      if (inPct || countOf(pre, \"%%\") % 2 === 1) continue; // %% … %%",
+      "to": "      if ((inPct || countOf(pre, \"%%\") % 2 === 1) && pos < 0) continue; // %% … %%",
+      "expect": ["B19"]
+    },
+    "WM6_frontmatter_not_stripped": {
+      "_note": "The frontmatter block is read as body. Expect measured by mutant-driver 03.12.2026.",
+      "from": "  if (!text.startsWith(\"---\")) return text;",
+      "to": "  if (!text.startsWith(\"---\") || text.length > 0) return text;",
+      "expect": ["B14"]
+    },
+    "WM7_unquoted_form_ignored": {
+      "_note": "The unquoted [[x]] frontmatter form (YAML [[\"x\"]]) is not a link. Expect measured by mutant-driver 03.12.2026.",
+      "from": "    value.length === 1 &&\n    Array.isArray(value[0]) &&",
+      "to": "    value.length === -1 &&\n    Array.isArray(value[0]) &&",
+      "expect": ["B24", "B6"]
+    },
+    "WM8_prose_link_counted": {
+      "_note": "A link inside property prose counts as a frontmatter link. Expect measured by mutant-driver 03.12.2026.",
+      "from": "const WHOLE_LINK_RE = /^\\[\\[([^\\]]+)\\]\\]$/;",
+      "to": "const WHOLE_LINK_RE = /\\[\\[([^\\]]+)\\]\\]/;",
+      "expect": ["B6"]
+    },
+    "WM9_list_items_ignored": {
+      "_note": "Items of a frontmatter list are not checked. Expect measured by mutant-driver 03.12.2026.",
+      "from": "    for (const item of value) {\n      const link = wholeLink(item);",
+      "to": "    for (const item of value.slice(value.length)) {\n      const link = wholeLink(item);",
+      "expect": ["B15", "B6"]
+    },
+    "WM10_multiline_html_not_tracked": {
+      "_note": "A multi-line HTML comment is not carried to the next lines. Expect measured by mutant-driver 03.12.2026.",
+      "from": "    if (opensHtmlComment(line)) inHtml = true;",
+      "to": "    if (opensHtmlComment(line) && line.length < 0) inHtml = true;",
+      "expect": ["B23"]
+    }
+  }
+}

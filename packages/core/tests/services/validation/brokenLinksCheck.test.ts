@@ -66,7 +66,7 @@ describe("broken-links check (RFC dc99ef69 step 2)", () => {
     expect(findings[0].message).toContain(`[[${GONE}]]`);
   });
 
-  it(`B2 ${REQ} links Obsidian opens are not findings — by name, by path suffix, with anchor and alias, any case, .md tail`, async () => {
+  it(`B2 ${REQ} links Obsidian opens are not findings — by name, by path suffix, any case, a .md tail on a name`, async () => {
     const notes: Note[] = [
       { path: `x/y/${LIVE}.md` },
       { path: "docs/guide/Intro.md" },
@@ -74,11 +74,33 @@ describe("broken-links check (RFC dc99ef69 step 2)", () => {
         path: "a/src.md",
         body: [
           `[[${LIVE}]] [[${LIVE.toUpperCase()}]] [[${LIVE}.md]]`,
-          `[[${LIVE}#Heading]] [[${LIVE}#^blk1]] [[${LIVE}|caption]]`,
-          `| [[${LIVE}\\|cap]] |`,
           "[[guide/Intro]] [[docs/guide/intro]] [[intro]]",
         ].join("\n"),
       },
+    ];
+    expect(await linksOf(ctxOf(notes))).toEqual([]);
+  });
+
+  it(`B20 ${REQ} a path link with a .md tail resolves; the same path to a missing note does not`, async () => {
+    const notes: Note[] = [
+      { path: "docs/guide/Intro.md" },
+      { path: "a/src.md", body: "[[guide/Intro.md]] [[guide/Gone.md]]" },
+    ];
+    expect(await linksOf(ctxOf(notes))).toEqual([["a/src.md", "guide/Gone.md", "path"]]);
+  });
+
+  it(`B25 ${REQ} an anchor (heading or block) after an existing target is cut off — not a finding`, async () => {
+    const notes: Note[] = [
+      { path: `x/${LIVE}.md` },
+      { path: "a/src.md", body: `[[${LIVE}#Heading]] [[${LIVE}#^blk1]]` },
+    ];
+    expect(await linksOf(ctxOf(notes))).toEqual([]);
+  });
+
+  it(`B26 ${REQ} an alias after an existing target is cut off, also the table-escaped \\| form — not a finding`, async () => {
+    const notes: Note[] = [
+      { path: `x/${LIVE}.md` },
+      { path: "a/src.md", body: `[[${LIVE}|caption]]\n| [[${LIVE}\\|cap]] |` },
     ];
     expect(await linksOf(ctxOf(notes))).toEqual([]);
   });
@@ -94,33 +116,54 @@ describe("broken-links check (RFC dc99ef69 step 2)", () => {
     ]);
   });
 
-  it(`B4 ${REQ} links inside fenced code, inline code and comments are not links`, async () => {
-    const body = [
-      "```",
-      `[[${GONE}]]`,
-      "```",
-      "> ~~~",
-      `> [[${GONE}]]`,
-      "> ~~~",
-      `inline \`[[${GONE}]]\` code`,
-      `<!-- [[${GONE}]] -->`,
-      "<!-- open",
-      `[[${GONE}]]`,
-      "close -->",
-      `%% [[${GONE}]] %%`,
-      "%%",
-      `[[${GONE}]]`,
-      "%%",
-      "after [[gone-after]]",
-    ].join("\n");
+  it(`B4 ${REQ} a link inside a fenced code block (both fence lines included) is not a link`, async () => {
+    const body = ["```", `[[${GONE}]]`, "``` [[gone-fence]]", "after [[gone-after]]"].join("\n");
     expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
       ["a/src.md", "gone-after", "text"],
     ]);
   });
 
-  it(`B5 ${REQ} a link to a heading or block of the same note is not a finding; an empty target without an anchor is`, async () => {
-    const body = "[[#Heading]] [[#^blk]] [[|caption]]";
+  it(`B16 ${REQ} a fence inside a quote (tildes) is a code block too`, async () => {
+    const body = ["> ~~~", `> [[${GONE}]]`, "> ~~~", "after [[gone-after]]"].join("\n");
     expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-after", "text"],
+    ]);
+  });
+
+  it(`B17 ${REQ} a link inside an inline code span is not a link`, async () => {
+    const body = `inline \`[[${GONE}]]\` code [[gone-after]]`;
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-after", "text"],
+    ]);
+  });
+
+  it(`B18 ${REQ} a link inside a one-line HTML comment is not a link`, async () => {
+    const body = [`<!-- [[${GONE}]] -->`, "after [[gone-after]]"].join("\n");
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-after", "text"],
+    ]);
+  });
+
+  it(`B23 ${REQ} a link inside a multi-line HTML comment is not a link; after the comment closes links count again`, async () => {
+    const body = ["<!-- open", `[[${GONE}]]`, "close -->", "after [[gone-after]]"].join("\n");
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-after", "text"],
+    ]);
+  });
+
+  it(`B19 ${REQ} a link inside an Obsidian %% comment, one-line or multi-line, is not a link`, async () => {
+    const body = [`%% [[${GONE}]] %%`, "%%", `[[${GONE}]]`, "%%", "after [[gone-after]]"].join("\n");
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body }]))).toEqual([
+      ["a/src.md", "gone-after", "text"],
+    ]);
+  });
+
+  it(`B5 ${REQ} a link to a heading or block of the same note is not a finding`, async () => {
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body: "[[#Heading]] [[#^blk]]" }]))).toEqual([]);
+  });
+
+  it(`B27 ${REQ} an empty target without an anchor is a finding of kind empty`, async () => {
+    expect(await linksOf(ctxOf([{ path: "a/src.md", body: "[[|caption]]" }]))).toEqual([
       ["a/src.md", "|caption", "empty"],
     ]);
   });
@@ -155,23 +198,28 @@ describe("broken-links check (RFC dc99ef69 step 2)", () => {
     ]);
   });
 
-  it(`B8 ${REQ} a label or alias of an asset is broken (kind label); a prefix__Name label resolves as a class`, async () => {
+  it(`B8 ${REQ} a link to the label of an asset (not its file name) is broken, kind label`, async () => {
     const notes: Note[] = [
-      {
-        path: `x/${LIVE}.md`,
-        fm: { exo__Asset_label: "Мой проект", aliases: ["alias one"] },
-      },
-      { path: `x/${GONE}.md`, fm: { exo__Asset_label: "flow__StageDone" } },
-      {
-        path: "a/src.md",
-        body: "[[Мой проект]] [[ALIAS ONE]] [[flow__StageDone]] [[ems__NoSuchClass]]",
-      },
+      { path: `x/${LIVE}.md`, fm: { exo__Asset_label: "Мой проект" } },
+      { path: "a/src.md", body: "[[Мой проект]]" },
     ];
-    expect(await linksOf(ctxOf(notes))).toEqual([
-      ["a/src.md", "Мой проект", "label"],
-      ["a/src.md", "ALIAS ONE", "label"],
-      ["a/src.md", "ems__NoSuchClass", "prefix-name"],
-    ]);
+    expect(await linksOf(ctxOf(notes))).toEqual([["a/src.md", "Мой проект", "label"]]);
+  });
+
+  it(`B21 ${REQ} a link to an alias of an asset, any case, is broken, kind label`, async () => {
+    const notes: Note[] = [
+      { path: `x/${LIVE}.md`, fm: { aliases: ["alias one"] } },
+      { path: "a/src.md", body: "[[ALIAS ONE]]" },
+    ];
+    expect(await linksOf(ctxOf(notes))).toEqual([["a/src.md", "ALIAS ONE", "label"]]);
+  });
+
+  it(`B22 ${REQ} a prefix__Name that is the label of an asset resolves as a class; one without a label is broken, kind prefix-name`, async () => {
+    const notes: Note[] = [
+      { path: `x/${GONE}.md`, fm: { exo__Asset_label: "flow__StageDone" } },
+      { path: "a/src.md", body: "[[flow__StageDone]] [[ems__NoSuchClass]]" },
+    ];
+    expect(await linksOf(ctxOf(notes))).toEqual([["a/src.md", "ems__NoSuchClass", "prefix-name"]]);
   });
 
   it(`B9 ${REQ} kinds by form — truncated uid, path, bang, free text`, async () => {
@@ -253,12 +301,15 @@ describe("broken-links check (RFC dc99ef69 step 2)", () => {
     ]);
   });
 
-  it(`B15 ${REQ} bodyWikilinks keeps a link after a closed comment and an inline code span on the same line`, () => {
+  it(`B15 ${REQ} bodyWikilinks keeps links after a closed comment and an inline code span; frontmatterWikilinks takes a whole string and list items`, () => {
     expect(bodyWikilinks("`c` [[a]] <!-- x --> [[b]] %%y%% [[c]]")).toEqual(["a", "b", "c"]);
-    expect(frontmatterWikilinks({ k: " [[t]] ", l: ["[[u]]", "no"], m: [["v"]], n: 5 })).toEqual([
+    expect(frontmatterWikilinks({ k: " [[t]] ", l: ["[[u]]", "no"], n: 5 })).toEqual([
       { key: "k", link: "t" },
       { key: "l", link: "u" },
-      { key: "m", link: "v" },
     ]);
+  });
+
+  it(`B24 ${REQ} frontmatterWikilinks takes the unquoted [[x]] form (YAML [["x"]])`, () => {
+    expect(frontmatterWikilinks({ m: [["v"]], o: [["a", "b"]] })).toEqual([{ key: "m", link: "v" }]);
   });
 });

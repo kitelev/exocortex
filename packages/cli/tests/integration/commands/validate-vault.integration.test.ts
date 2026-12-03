@@ -14,6 +14,39 @@ const OTHER_UID = "7777dcba-6666-4555-8444-3333333ddddd";
 const QUOTED_UID = "4444beef-5555-4666-8777-88888888eeee";
 const NUMBER_NAME_UID = "5555cafe-6666-4777-8888-99999999ffff";
 const SETTING_CLASS_UID = "35cf35fb-935f-4d35-a150-939f29109aec";
+const BROKEN_LINKS_KEY = "1be5789d-a8aa-4a09-afa5-2c1abb7c6790";
+const GONE_UID = "9999fedc-8888-4777-8666-4444444bbbbb";
+
+/**
+ * The broken-links fixture (req 58d05ded) — the same notes the plugin axis P2
+ * (PluginVaultCheckReader.test.ts) reads, so both surfaces must name the same
+ * findings.
+ */
+function writeLinkFixture(vaultRoot: string, withGone: boolean): void {
+  // The key and the class the enabling setting links to.
+  writeAsset(join(vaultRoot, "ontology"), BROKEN_LINKS_KEY, []);
+  writeAsset(join(vaultRoot, "ontology"), SETTING_CLASS_UID, []);
+  mkdirSync(join(vaultRoot, "notes"), { recursive: true });
+  mkdirSync(join(vaultRoot, "files"), { recursive: true });
+  mkdirSync(join(vaultRoot, ".hidden"), { recursive: true });
+  writeFileSync(join(vaultRoot, "files", "img 1.png"), "png", "utf-8");
+  writeFileSync(join(vaultRoot, ".hidden", "hidden-note.md"), "[[also-gone]]\n", "utf-8");
+  writeFileSync(
+    join(vaultRoot, "notes", "src.md"),
+    [
+      "---",
+      `exo__Asset_relates: "[[${ONTO_UID}]]"`,
+      "---",
+      `[[${ONTO_UID}#Heading]] ![[img 1.png]] [[#local]]`,
+      "```",
+      `[[${GONE_UID}]]`,
+      "```",
+      withGone ? `[[${GONE_UID}]] [[hidden-note]]` : "",
+      "",
+    ].join("\n"),
+    "utf-8",
+  );
+}
 
 /** Write a file under an explicit name (the name need not be the uid). */
 function writeNamed(dir: string, name: string, uid: string): void {
@@ -225,6 +258,52 @@ describe("validate vault + scaffold (RFC f402002b M1.5)", () => {
     expect(report.results[0].status).toBe("pass");
     expect(report.results[0].findings).toEqual([]);
     expect(code).toBeUndefined();
+  });
+
+  it("L1 @req:58d05ded-cc00-4a2f-b32a-6869d0902b06 with only broken-links enabled, links that open no file of the vault fail the run (exit 1) with path, link text, kind and byKind; resolvable, anchored, attachment, code and same-note links do not", async () => {
+    enableOnly(vault, BROKEN_LINKS_KEY);
+    writeLinkFixture(vault, true);
+    const { out, code } = await run(() =>
+      validateVaultCommand().parseAsync(["--vault", vault, "--output", "json"], { from: "user" }),
+    );
+    const report = JSON.parse(out);
+    expect(report.results.map((r: { label: string }) => r.label)).toEqual(["broken-links"]);
+    const res = report.results[0];
+    expect(res.status).toBe("fail");
+    expect(
+      res.findings.map((f: { path: string; link: string; kind: string }) => [f.path, f.link, f.kind]),
+    ).toEqual([
+      ["notes/src.md", GONE_UID, "uuid"],
+      ["notes/src.md", "hidden-note", "text"],
+    ]);
+    expect(res.byKind).toEqual({ text: 1, uuid: 1 });
+    expect(report.ok).toBe(false);
+    expect(code).toBe(1);
+  });
+
+  it("L2 @req:58d05ded-cc00-4a2f-b32a-6869d0902b06 the same vault with every link resolvable passes (exit 0, no findings)", async () => {
+    enableOnly(vault, BROKEN_LINKS_KEY);
+    writeLinkFixture(vault, false);
+    const { out, code } = await run(() =>
+      validateVaultCommand().parseAsync(["--vault", vault, "--output", "json"], { from: "user" }),
+    );
+    const report = JSON.parse(out);
+    expect(report.results[0].label).toBe("broken-links");
+    expect(report.results[0].status).toBe("pass");
+    expect(report.results[0].findings).toEqual([]);
+    expect(code).toBeUndefined();
+  });
+
+  it("L3 @req:58d05ded-cc00-4a2f-b32a-6869d0902b06 text output prints the count by kind and each finding with its path and link", async () => {
+    enableOnly(vault, BROKEN_LINKS_KEY);
+    writeLinkFixture(vault, true);
+    const { out, code } = await run(() =>
+      validateVaultCommand().parseAsync(["--vault", vault], { from: "user" }),
+    );
+    expect(out).toContain("FAIL broken-links: 2 violation(s)");
+    expect(out).toContain("by kind: text 1, uuid 1");
+    expect(out).toContain(`notes/src.md — broken link [[${GONE_UID}]] (uuid) in body`);
+    expect(code).toBe(1);
   });
 
   it("V4 @req:f1d250e9-5fd5-49ff-97a1-708738ab5d3e --all runs filename-uid in the CLI and reports the offending file", async () => {
