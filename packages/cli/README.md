@@ -486,7 +486,7 @@ generate-items | npx @kitelev/exocortex-cli create-batch - --vault ~/vault --dry
 | `body`       | `--body-file`       | Taken verbatim — no `\n` escape expansion                                                                                                                                                                                     |
 | `status`     | `--status <name>`   | `false` ⇔ `--no-status`                                                                                                                                                                                                       |
 | `createdBy`  | `--created-by`      | Falls back to the batch-wide `--created-by`, then to the `create` default                                                                                                                                                     |
-| `allowInbox` | `--allow-inbox`     | Boolean; any other type is refused. The batch-wide `--allow-inbox` grants it to every item                                                                                                                                    |
+| `allowInbox` | `--allow-inbox`     | Boolean; any other type is refused. Wins over the batch-wide `--allow-inbox` (`false` withdraws it)                                                                                                                           |
 
 | Option                       | Default       | Description                                                                             |
 | ---------------------------- | ------------- | --------------------------------------------------------------------------------------- |

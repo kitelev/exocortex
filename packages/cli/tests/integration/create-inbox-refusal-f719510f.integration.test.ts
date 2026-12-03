@@ -13,9 +13,10 @@
  * locking the cases that must NOT be refused.
  *
  * Revert-verify (~/dotfiles/.claude/rules/integration-test-revert-verify.md):
- * dropping the refusal (the `!options.allowInbox` branch) reddens R1, R2, R4,
- * R8, R9; refusing whenever the place is the inbox reddens R5; R3, R6, R7, R10,
- * R11 are the controls that must stay green either way.
+ * the mutants live in `create-inbox-refusal-f719510f.{create,batch,helpers,errors}.spec.json`
+ * (run with ~/.claude/bin/mutant-driver.py); each names the exact axes it reddens.
+ * R3, R5, R6, R7, R20 are the controls that must stay green when the refusal
+ * itself is dropped.
  */
 import {
   jest,
@@ -203,6 +204,15 @@ describe("req f719510f: `create` refuses the inbox fail-open when the class has 
     expect(r.stderr).toContain("exo__Asset_isDefinedBy is absent");
     expect(r.stderr).toContain(`${SIBLING_DIR} (2) — anchor [[!kitelev]] (2)`);
     expect(r.stderr).toContain("--allow-inbox");
+  });
+
+  it(`R1b ${REQ} scripts key on the prefix at the START of a line`, async () => {
+    seedHome();
+
+    const r = await runCreate(CLASS_UID, []);
+
+    expect(r.exit[0]).toBe(2);
+    expect(r.stderr.split("\n").some((line) => line.startsWith(PREFIX))).toBe(true);
   });
 
   it(`R2 ${REQ} the refusal is the same under --dry-run: exit 2, no preview`, async () => {
@@ -399,6 +409,101 @@ describe("req f719510f: `create` refuses the inbox fail-open when the class has 
     expect(r.exit[0]).toBe(2);
     expect(r.stderr).toContain(`item[0] "nulled": ${PREFIX}`);
     expect(r.stderr).not.toContain("must be a boolean");
+  });
+
+  it(`R16 ${REQ} an EMPTY anchor is refused like an absent one, and named "empty"`, async () => {
+    seedHome();
+    const before = mdFiles(vault);
+
+    const r = await runCreate(CLASS_UID, ["--property", "exo__Asset_isDefinedBy="]);
+
+    expect(r.exit[0]).toBe(2);
+    expect(mdFiles(vault)).toEqual(before);
+    expect(r.stderr).toContain(PREFIX);
+  });
+
+  it(`R16b ${REQ} an empty anchor is described as "empty", not "absent" (seen on the consented path)`, async () => {
+    seedHome();
+
+    const r = await runCreate(CLASS_UID, [
+      "--property",
+      "exo__Asset_isDefinedBy=",
+      "--allow-inbox",
+    ]);
+
+    expect(r.exit.every((code) => code === 0)).toBe(true);
+    expect(r.stderr).toContain("exo__Asset_isDefinedBy is empty");
+  });
+
+  it(`R17 ${REQ} a uid anchor with no file behind it is refused`, async () => {
+    seedHome();
+    const before = mdFiles(vault);
+
+    const r = await runCreate(CLASS_UID, [
+      "--property",
+      "exo__Asset_isDefinedBy=[[0000beef-0000-4000-8000-000000000000]]",
+    ]);
+
+    expect(r.exit[0]).toBe(2);
+    expect(mdFiles(vault)).toEqual(before);
+    expect(r.stderr).toContain(PREFIX);
+  });
+
+  it(`R18 ${REQ} an anchor written as bare text (no [[ ]]) that resolves nothing is refused`, async () => {
+    seedHome();
+    const before = mdFiles(vault);
+
+    const r = await runCreate(CLASS_UID, [
+      "--property",
+      "exo__Asset_isDefinedBy=nowhere-anchor",
+    ]);
+
+    expect(r.exit[0]).toBe(2);
+    expect(mdFiles(vault)).toEqual(before);
+    expect(r.stderr).toContain(PREFIX);
+  });
+
+  it(`R19 ${REQ} the class passed by UID while its siblings reference it by LABEL still has a home`, async () => {
+    // The class definition carries the label the siblings use.
+    const defDir = path.join(vault, "assetspaces/kitelev/exoas-probe/probe");
+    fs.mkdirSync(defDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(defDir, `${CLASS_UID}.md`),
+      md({ exo__Asset_uid: CLASS_UID, exo__Asset_label: "probe__Thing" }),
+    );
+    writeSibling(vault, SIBLING_DIR, "1919aaaa-0000-0000-0000-000000000001", "probe__Thing", "[[!kitelev]]");
+    const before = mdFiles(vault);
+
+    const r = await runCreate(CLASS_UID, []);
+
+    expect(r.exit[0]).toBe(2);
+    expect(mdFiles(vault)).toEqual(before);
+    expect(r.stderr).toContain(`${SIBLING_DIR} (1) — anchor [[!kitelev]] (1)`);
+  });
+
+  it(`R20 ${REQ} a subfolder of the inbox is not a home: siblings only there → inbox, not refused`, async () => {
+    writeSibling(vault, `${INBOX}/sub`, "2020aaaa-0000-0000-0000-000000000001", CLASS_UID, "[[!kitelev]]");
+
+    const r = await runCreate(CLASS_UID, []);
+
+    expect(r.exit.every((code) => code === 0)).toBe(true);
+    const result = JSON.parse(r.stdout.trim());
+    expect(result.path).toBe(`${INBOX}/${result.uuid}.md`);
+    expect(r.stderr).not.toContain(PREFIX);
+  });
+
+  it(`R21 ${REQ} create-batch: an item's "allowInbox": false withdraws the batch-wide --allow-inbox`, async () => {
+    seedHome();
+    const before = mdFiles(vault);
+
+    const r = await runBatch(
+      [{ class: CLASS_UID, label: "withdrawn", allowInbox: false }],
+      ["--allow-inbox"],
+    );
+
+    expect(r.exit[0]).toBe(2);
+    expect(mdFiles(vault)).toEqual(before);
+    expect(r.stderr).toContain(`item[0] "withdrawn": ${PREFIX}`);
   });
 
   it(`R12 ${REQ} create-batch: a non-boolean allowInbox is refused by name, not read as consent`, async () => {

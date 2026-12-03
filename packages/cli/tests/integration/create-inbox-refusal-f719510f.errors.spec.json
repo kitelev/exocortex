@@ -16,7 +16,25 @@
     "M14_the_refusal_exits_1": {
       "from": "  readonly exitCode = ExitCodes.INVALID_ARGUMENTS;",
       "to": "  readonly exitCode = ExitCodes.GENERAL_ERROR;",
-      "expect": ["R1", "R13", "R13b", "R14", "R2", "R4", "R8"]
+      "expect": [
+        "R1",
+        "R13",
+        "R13b",
+        "R14",
+        "R16",
+        "R17",
+        "R18",
+        "R19",
+        "R1b",
+        "R2",
+        "R4",
+        "R8"
+      ]
+    },
+    "M22_the_prefix_is_not_at_the_start_of_the_line": {
+      "from": "    return this.message;",
+      "to": "    return `❌ InboxFailOpenRefusedError: ${this.message}`;",
+      "expect": ["R1b"]
     }
   }
 }

@@ -16,12 +16,29 @@
     "M1_the_refusal_is_dropped": {
       "from": "        if (!options.allowInbox) {",
       "to": "        if (false && !options.allowInbox) {",
-      "expect": ["R1", "R13", "R13b", "R14", "R15", "R2", "R4", "R8", "R9"]
+      "expect": [
+        "R1",
+        "R13",
+        "R13b",
+        "R14",
+        "R15",
+        "R16",
+        "R17",
+        "R18",
+        "R19",
+        "R1b",
+        "R2",
+        "R21",
+        "R4",
+        "R8",
+        "R9"
+      ],
+      "_note": "R21 too: its item withdraws the batch consent and must be refused; without the refusal it is written."
     },
     "M2_refused_whenever_the_place_is_the_inbox": {
       "from": "      if (homes.length > 0) {",
       "to": "      if (homes.length >= 0) {",
-      "expect": ["R5", "R9"]
+      "expect": ["R20", "R5", "R9"]
     },
     "M3_anchors_of_a_home_listed_least_used_first": {
       "from": "          b[1] - a[1] ||\n          (formatAnchor(a[0])",
@@ -47,6 +64,31 @@
       "from": "    ? \"exo__Asset_isDefinedBy is absent\"",
       "to": "    ? \"exo__Asset_isDefinedBy is empty\"",
       "expect": ["R1"]
+    },
+    "M15_an_empty_anchor_is_not_refused": {
+      "from": "        if (!options.allowInbox) {",
+      "to": "        if (!options.allowInbox && isDefinedBy !== \"\") {",
+      "expect": ["R16"]
+    },
+    "M16_a_uid_anchor_without_a_file_is_not_refused": {
+      "from": "        if (!options.allowInbox) {",
+      "to": "        if (!options.allowInbox && !/^\\[\\[[0-9a-f]{8}-/.test(String(isDefinedBy ?? \"\"))) {",
+      "expect": ["R17"]
+    },
+    "M17_a_bracketless_anchor_is_not_refused": {
+      "from": "        if (!options.allowInbox) {",
+      "to": "        if (!options.allowInbox && (isDefinedBy == null || String(isDefinedBy) === \"\" || String(isDefinedBy).includes(\"[[\"))) {",
+      "expect": ["R18"]
+    },
+    "M18_an_inbox_subfolder_counts_as_a_home": {
+      "from": "            !folder.startsWith(`${DEFAULT_INBOX_FOLDER}/`),",
+      "to": "            folder.length >= 0,",
+      "expect": ["R20"]
+    },
+    "M19_an_empty_anchor_described_as_absent": {
+      "from": "      ? \"exo__Asset_isDefinedBy is empty\"",
+      "to": "      ? \"exo__Asset_isDefinedBy is absent\"",
+      "expect": ["R16b"]
     }
   }
 }

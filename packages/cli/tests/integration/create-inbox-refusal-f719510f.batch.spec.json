@@ -14,13 +14,13 @@
   "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/create-inbox-refusal-f719510f.integration.test.ts --verbose 2>&1",
   "mutants": {
     "M8_the_item_consent_is_ignored": {
-      "from": "      allowInbox: (item.allowInbox as boolean | undefined) === true || batch.allowInbox === true,",
-      "to": "      allowInbox: false || batch.allowInbox === true,",
-      "expect": ["R10"]
+      "from": "      allowInbox: (item.allowInbox as boolean | undefined) ?? batch.allowInbox === true,",
+      "to": "      allowInbox: undefined ?? batch.allowInbox === true,",
+      "expect": ["R10", "R21"]
     },
     "M9_the_batch_consent_is_ignored": {
-      "from": "      allowInbox: (item.allowInbox as boolean | undefined) === true || batch.allowInbox === true,",
-      "to": "      allowInbox: (item.allowInbox as boolean | undefined) === true || false,",
+      "from": "      allowInbox: (item.allowInbox as boolean | undefined) ?? batch.allowInbox === true,",
+      "to": "      allowInbox: (item.allowInbox as boolean | undefined) ?? false,",
       "expect": ["R11"]
     },
     "M10_a_non_boolean_allowInbox_is_accepted": {
@@ -36,7 +36,12 @@
     "M12_allowInbox_is_not_an_item_key": {
       "from": "  \"createdBy\",\n  \"allowInbox\",\n] as const;\n\n/** Canonical",
       "to": "  \"createdBy\",\n] as const;\n\n/** Canonical",
-      "expect": ["R10", "R12"]
+      "expect": ["R10", "R12", "R21"]
+    },
+    "M21_an_item_cannot_withdraw_the_batch_consent": {
+      "from": "      allowInbox: (item.allowInbox as boolean | undefined) ?? batch.allowInbox === true,",
+      "to": "      allowInbox: (item.allowInbox as boolean | undefined) === true || batch.allowInbox === true,",
+      "expect": ["R21"]
     }
   }
 }

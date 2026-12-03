@@ -1011,8 +1011,14 @@ export async function planCreate(
       // the condition is derived from the same scan that made the
       // placement decision, not authored beside it.
       const homes = Array.from(scan.anyAnchor.entries())
+        // A subfolder of the inbox is the inbox too (review of PR #4668):
+        // naming `01 Inbox/sub` a home would refuse a write the class's own
+        // siblings already live next to.
         .filter(
-          ([folder]) => folder !== "" && folder !== DEFAULT_INBOX_FOLDER,
+          ([folder]) =>
+            folder !== "" &&
+            folder !== DEFAULT_INBOX_FOLDER &&
+            !folder.startsWith(`${DEFAULT_INBOX_FOLDER}/`),
         )
         .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
       if (homes.length > 0) {

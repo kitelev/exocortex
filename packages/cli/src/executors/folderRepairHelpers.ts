@@ -258,6 +258,14 @@ export async function scanClassNeighbours(
   const anyAnchorCounts = new Map<string, number>();
   const anchorsByFolder = new Map<string, Map<string | null, number>>();
 
+  // req f719510f (review of PR #4668): a sibling may reference its class by
+  // LABEL (`[[probe__Thing]]`) while the caller passed the class by UID — then
+  // neither target above names it and the class looked homeless. The class's
+  // own label comes from its definition file, which this very pass reads, so
+  // the files are collected first and matched after the pass: still ONE read
+  // of the vault.
+  const seen: Array<{ folder: string; refs: string[]; anchor: string | null }> =
+    [];
   for (const file of allFiles) {
     let metadata: Record<string, unknown>;
     try {
@@ -265,20 +273,35 @@ export async function scanClassNeighbours(
     } catch {
       continue;
     }
-    // 1. class matches (any wikilink form, list-aware).
+    if (
+      classUid &&
+      metadata["exo__Asset_uid"] === classUid &&
+      typeof metadata["exo__Asset_label"] === "string" &&
+      metadata["exo__Asset_label"] !== ""
+    ) {
+      targets.add(metadata["exo__Asset_label"]);
+    }
     const rawClass = metadata["exo__Instance_class"];
-    const refs = Array.isArray(rawClass) ? rawClass : [rawClass];
-    const isSibling = refs.some((ref) => {
-      const target = wikilinkTarget(ref);
-      return target !== null && targets.has(target);
-    });
-    if (!isSibling) {
+    const refs = (Array.isArray(rawClass) ? rawClass : [rawClass])
+      .map((ref) => wikilinkTarget(ref))
+      .filter((target): target is string => target !== null);
+    if (refs.length === 0) {
       continue;
     }
     const dir = path.dirname(file);
-    const folder = dir === "." ? "" : dir;
+    seen.push({
+      folder: dir === "." ? "" : dir,
+      refs,
+      anchor: wikilinkTarget(metadata["exo__Asset_isDefinedBy"]),
+    });
+  }
+
+  for (const { folder, refs, anchor: siblingAnchor } of seen) {
+    // 1. class matches (any wikilink form, list-aware).
+    if (!refs.some((target) => targets.has(target))) {
+      continue;
+    }
     anyAnchorCounts.set(folder, (anyAnchorCounts.get(folder) ?? 0) + 1);
-    const siblingAnchor = wikilinkTarget(metadata["exo__Asset_isDefinedBy"]);
     let anchors = anchorsByFolder.get(folder);
     if (!anchors) {
       anchors = new Map();

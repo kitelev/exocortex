@@ -306,7 +306,9 @@ function toBatchItem(
       status,
       timezone: batch.timezone,
       skipWikilinkValidation: batch.skipWikilinkValidation,
-      allowInbox: (item.allowInbox as boolean | undefined) === true || batch.allowInbox === true,
+      // The item's own boolean wins over the batch-wide flag, so one item can
+      // withdraw the consent the batch gives (review of PR #4668).
+      allowInbox: (item.allowInbox as boolean | undefined) ?? batch.allowInbox === true,
     },
   };
 }
@@ -574,7 +576,7 @@ export function createBatchCommand(): Command {
     )
     .option(
       "--allow-inbox",
-      "As create --allow-inbox, for every item: write into 01 Inbox/ even when the class has a home elsewhere and no anchor leads there (per item: \"allowInbox\": true)",
+      "As create --allow-inbox, for every item: write into 01 Inbox/ even when the class has a home elsewhere and no anchor leads there (an item's own \"allowInbox\" boolean wins over it)",
     )
     .option(
       "--yes",
