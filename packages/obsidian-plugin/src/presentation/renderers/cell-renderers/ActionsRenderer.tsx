@@ -12,6 +12,13 @@
  */
 import React, { useState, useEffect, useCallback } from "react";
 import type { CommandRef, LayoutActions } from "../../../domain/layout";
+import { LoggerFactory } from "@plugin/adapters/logging/LoggerFactory";
+
+// Console traces of this cell renderer. Plugin warn/error raise a Notice by default
+// (DEFAULT_LOG_CHANNELS), and the user-facing text already goes through `onError`,
+// so the traces use the console-only levels: info where it is the only trace,
+// debug where `onError` carries the same message.
+const logger = LoggerFactory.create("ActionsRenderer");
 
 /**
  * Icon mapping from Lucide icon names to emoji or Unicode symbols.
@@ -237,7 +244,7 @@ export const ActionsRenderer: React.FC<ActionsRendererProps> = ({
             [cmd.uid]: { ...prev[cmd.uid], visible: result, loading: false },
           }));
         } catch (error) {
-          console.error(`Precondition check failed for ${cmd.label}:`, error);
+          logger.info(`Precondition check failed for ${cmd.label}:`, error);
           // Hide on error
           setCommandStates((prev) => ({
             ...prev,
@@ -263,13 +270,13 @@ export const ActionsRenderer: React.FC<ActionsRendererProps> = ({
       // button.
       if (!hasExecutor(cmd)) {
         const message = `No action is configured for "${cmd.label}".`;
-        console.warn(message);
+        logger.debug(message);
         onError?.(message);
         return;
       }
       if (!onExecuteCommand) {
         const message = `Cannot run "${cmd.label}": no command executor is available for layout actions.`;
-        console.warn(message);
+        logger.debug(message);
         onError?.(message);
         return;
       }
@@ -300,7 +307,7 @@ export const ActionsRenderer: React.FC<ActionsRendererProps> = ({
         }
       } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
-        console.error(`Command execution failed for ${cmd.label}:`, error);
+        logger.debug(`Command execution failed for ${cmd.label}:`, error);
         onError?.(`Failed to run "${cmd.label}": ${detail}`);
       } finally {
         setCommandStates((prev) => ({
@@ -341,7 +348,9 @@ export const ActionsRenderer: React.FC<ActionsRendererProps> = ({
       <button
         key={cmd.uid}
         className={`exo-action-button ${state.executing ? "exo-action-button-executing" : ""} ${isDisabled ? "exo-action-button-disabled" : ""}`}
-        onClick={(e) => handleClick(cmd, e)}
+        onClick={(e) => {
+          void handleClick(cmd, e);
+        }}
         disabled={isDisabled}
         title={cmd.label}
         aria-label={cmd.label}
