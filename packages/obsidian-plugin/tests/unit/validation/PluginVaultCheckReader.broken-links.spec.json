@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link source of PluginVaultCheckReader.ts against axes P2–P3 (PluginVaultCheckReader.test.ts). Replace the path placeholders and run with mutant-driver.py.",
+  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link source of PluginVaultCheckReader.ts against axes P4–P5 (PluginVaultCheckReader.test.ts). Replace the path placeholders and run with mutant-driver.py.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/PluginVaultCheckReader.ts",
   "symlink_node_modules": [
@@ -18,13 +18,13 @@
       "_note": "The plugin reader never builds the link source: broken-links errors. Expect measured by mutant-driver 03.12.2026.",
       "from": "      listAllPaths !== undefined && readMarkdown !== undefined",
       "to": "      listAllPaths !== undefined && readMarkdown !== undefined && listAllPaths.length < 0",
-      "expect": ["P2"]
+      "expect": ["P4"]
     },
     "PM2_empty_source_when_absent": {
       "_note": "Without getFiles the reader invents an empty link source: broken-links passes instead of erroring. Expect measured by mutant-driver 03.12.2026.",
       "from": "        : undefined;\n    return { assets, runShacl: this.shaclRunner, links };",
       "to": "        : { listFiles: () => [], readMarkdown: async () => \"\" };\n    return { assets, runShacl: this.shaclRunner, links };",
-      "expect": ["P3"]
+      "expect": ["P5"]
     }
   }
 }

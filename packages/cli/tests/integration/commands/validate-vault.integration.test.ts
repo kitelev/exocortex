@@ -18,7 +18,7 @@ const BROKEN_LINKS_KEY = "1be5789d-a8aa-4a09-afa5-2c1abb7c6790";
 const GONE_UID = "9999fedc-8888-4777-8666-4444444bbbbb";
 
 /**
- * The broken-links fixture (req 58d05ded) — the same notes the plugin axis P2
+ * The broken-links fixture (req 58d05ded) — the same notes the plugin axis P4
  * (PluginVaultCheckReader.test.ts) reads, so both surfaces must name the same
  * findings.
  */

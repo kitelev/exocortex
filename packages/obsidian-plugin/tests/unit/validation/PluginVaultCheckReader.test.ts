@@ -101,7 +101,7 @@ describe("broken-links through the warm plugin reader (RFC dc99ef69 step 2 parit
     "notes/src.md": { exo__Asset_relates: `[[${ONTO_UID}]]` },
   };
 
-  it("P2 @req:58d05ded-cc00-4a2f-b32a-6869d0902b06 the plugin context (getFiles + cachedRead) names the same findings as the CLI axis L1", async () => {
+  it("P4 @req:58d05ded-cc00-4a2f-b32a-6869d0902b06 the plugin context (getFiles + cachedRead) names the same findings as the CLI axis L1", async () => {
     const reader = new PluginVaultCheckReader({
       listMarkdownPaths: () => Object.keys(texts),
       frontmatterOf: (p) => frontmatter[p],
@@ -119,7 +119,7 @@ describe("broken-links through the warm plugin reader (RFC dc99ef69 step 2 parit
     ]);
   });
 
-  it("P3 @req:58d05ded-cc00-4a2f-b32a-6869d0902b06 a source without the file listing gives no link source — broken-links errors instead of passing", async () => {
+  it("P5 @req:58d05ded-cc00-4a2f-b32a-6869d0902b06 a source without the file listing gives no link source — broken-links errors instead of passing", async () => {
     const ctx = await new PluginVaultCheckReader(source({ "a/x.md": {} })).read();
     expect(ctx.links).toBeUndefined();
     const report = await new VaultCheckRunner(createDefaultCheckRegistry()).runWithContext(ctx, [

@@ -1,0 +1,24 @@
+{
+  "_doc": "Revert-verify mutant for req 58d05ded: broken-links is in KNOWN_CHECK_IDS (checkIds.ts), so `validate vault --all` runs it. Axis B13 of brokenLinksCheck.test.ts. Replace the path placeholders and run with mutant-driver.py.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/checkIds.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../../\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/services/validation/brokenLinksCheck.test.ts --verbose 2>&1",
+  "mutants": {
+    "KM3_broken_links_not_known": {
+      "_note": "The check-id is missing from KNOWN_CHECK_IDS. Measured by mutant-driver 03.12.2026.",
+      "from": "  CHECK_ID_FILENAME_UID,\n  CHECK_ID_BROKEN_LINKS,\n]);",
+      "to": "  CHECK_ID_FILENAME_UID,\n]);",
+      "expect": ["B13"]
+    }
+  }
+}
