@@ -13,7 +13,8 @@
     "M2_replaceWikilinks_returns_the_original_link": {
       "from": "    return `[[${newBasename}${anchor}]]`;",
       "to": "    return _match;",
-      "expect": ["L1", "D6"]
+      "expect": ["L1", "D6", "L3"],
+      "_note": "L3 (ems__Bug 5b4de3bf, added later) reddens too: it asserts the renamed file's self-links AND an inbound link are rewritten, and this mutant disables the rewrite as a whole. Re-measured by mutant-driver after L3 was added."
     }
   }
 }

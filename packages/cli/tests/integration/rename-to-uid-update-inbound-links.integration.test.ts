@@ -203,6 +203,64 @@ describe("Issue #3113: rename-to-uid updates inbound wikilinks", () => {
     expect(fs.readFileSync(unrelated, "utf-8")).toContain("[[Banana]]");
   });
 
+  it("L3 rewrites the renamed file's OWN self-links (ontology isDefinedBy, anchor, alias) — ems__Bug 5b4de3bf", async () => {
+    // An ontology defines itself: `exo__Asset_isDefinedBy: "[[<own name>]]"`.
+    // Before the fix `updateLinks` skipped the renamed file
+    // (`excludeRelPath: oldPath`), so after the rename that link pointed at a
+    // basename no file has any more (vault-my, 04.12.2026, CLI v17.29.0).
+    // The `$` in the name also pins that the substitution is literal.
+    const ontoRel = "onto/$x-concepts.md";
+    write(
+      ontoRel,
+      [
+        "---",
+        `exo__Asset_uid: ${ASSET_UID}`,
+        `exo__Asset_isDefinedBy: "[[$x-concepts]]"`,
+        `exo__Instance_class:`,
+        `  - "[[exo__Ontology]]"`,
+        "---",
+        "",
+        "Self anchor [[$x-concepts#Раздел]] and alias [[$x-concepts|Себя]].",
+        "",
+        "```",
+        "Fenced self-link [[$x-concepts]] stays.",
+        "```",
+        "",
+        "## Раздел",
+        "",
+      ].join("\n"),
+    );
+    // Inbound links keep being rewritten exactly as before.
+    const inbound = write(
+      "onto/member.md",
+      `---\nexo__Asset_isDefinedBy: "[[$x-concepts]]"\n---\nSee [[$x-concepts#Раздел]].\n`,
+    );
+
+    await runApply(ontoRel, ["--yes"]);
+
+    const renamed = path.join(vaultRoot, "onto", `${ASSET_UID}.md`);
+    expect(fs.existsSync(renamed)).toBe(true);
+    expect(fs.existsSync(path.join(vaultRoot, ontoRel))).toBe(false);
+    const self = fs.readFileSync(renamed, "utf-8");
+
+    // The self-link in frontmatter now resolves to the file's new name.
+    expect(self).toContain(`exo__Asset_isDefinedBy: "[[${ASSET_UID}]]"`);
+    // Body self-links: anchor preserved, alias dropped (same policy as inbound).
+    expect(self).toContain(`Self anchor [[${ASSET_UID}#Раздел]]`);
+    expect(self).toContain(`alias [[${ASSET_UID}]].`);
+    // Fenced code is still skipped inside the renamed file too.
+    expect(self).toContain("Fenced self-link [[$x-concepts]] stays.");
+    // Exactly one stale `[[$x-concepts` remains: the fenced one.
+    expect(self.split("[[$x-concepts").length - 1).toBe(1);
+    // The old basename is kept as a plain label/alias — not a wikilink.
+    expect(self).toMatch(/^exo__Asset_label: \$x-concepts$/m);
+    expect(self).toMatch(/^aliases:\n {2}- \$x-concepts$/m);
+
+    const member = fs.readFileSync(inbound, "utf-8");
+    expect(member).toContain(`exo__Asset_isDefinedBy: "[[${ASSET_UID}]]"`);
+    expect(member).toContain(`See [[${ASSET_UID}#Раздел]].`);
+  });
+
   it("L2 dry-run leaves inbound links and the target untouched", async () => {
     // The dead CommandExecutor path also PRINTED a link-count preview
     // ("[dry-run] Would update links in N file(s)"); `apply --dry-run` has one
