@@ -1,0 +1,313 @@
+/**
+ * req d30bb1c0 — `cli create --uid <uuid>` / `--uid-v5 <name>`: the caller
+ * chooses the new asset's uid, and `create` is idempotent on it (an asset that
+ * already carries the uid is reported with `existed: true` and nothing is
+ * written).
+ *
+ * Drives the REAL `createCommand().parseAsync` against a temp vault (commander
+ * → flag resolution → existence lookup through the planning fs adapter → core
+ * `GenericAssetCreationService` → on-disk file), mirroring
+ * `create-aliases-list-bb855bb2.integration.test.ts`.
+ *
+ * Axes (one per scenario of the requirement, plus U12 for the ordering the
+ * requirement's Context states): U1 exact uid · U2 lower-casing · U3/U3b UUIDv5
+ * reference value and namespace · U4 repeated call · U5 lookup by declared uid ·
+ * U6/U6b dry-run · U7 --validate · U8/U8b/U8c/U9/U10 refusals · U11 unchanged default
+ * output · U12 the existence check runs before planning.
+ *
+ * Revert-verify: mutants in create-uid-d30bb1c0.spec.json (create.ts) and
+ * create-uid-d30bb1c0.core.spec.json (the namespace constant in core).
+ */
+import {
+  jest,
+  describe,
+  it,
+  expect,
+  beforeEach,
+  afterEach,
+} from "@jest/globals";
+import * as fs from "fs";
+import * as path from "path";
+import * as os from "os";
+import { v5 as uuidv5 } from "uuid";
+
+const { createCommand } = await import("../../src/commands/create.js");
+const { ExitCodes } = await import("../../src/utils/ExitCodes.js");
+const { EXOCORTEX_NAME_UID_NAMESPACE, nameBasedUid } = await import(
+  "@kitelev/exocortex-core"
+);
+
+const CLASS_UID = "65b58c34-7451-4b89-bea3-483f7c65fe73"; // pass-through (ztlk:Note)
+const REQ = "@req:d30bb1c0-6f5b-4a5e-aac8-037996a7c0d8";
+const U = "1a2b3c4d-0000-4000-8000-00000000abcd";
+/** RFC 4122 URL namespace. */
+const URL_NAMESPACE = "6ba7b811-9dad-11d1-80b4-00c04fd430c8";
+
+describe("req d30bb1c0: cli create takes a caller-chosen uid and is idempotent on it", () => {
+  let vault: string;
+  let exitSpy: jest.SpiedFunction<typeof process.exit>;
+  let stdoutSpy: jest.SpiedFunction<typeof process.stdout.write>;
+  let stderrSpy: jest.SpiedFunction<typeof process.stderr.write>;
+  let consoleErrSpy: jest.SpiedFunction<typeof console.error>;
+  let stdoutChunks: string[];
+  let stderrChunks: string[];
+  let errChunks: string[];
+
+  beforeEach(() => {
+    vault = fs.mkdtempSync(path.join(os.tmpdir(), "cli-d30bb1c0-"));
+    fs.mkdirSync(path.join(vault, "01 Inbox"), { recursive: true });
+    stdoutChunks = [];
+    stderrChunks = [];
+    errChunks = [];
+    consoleErrSpy = jest
+      .spyOn(console, "error")
+      .mockImplementation(((...a: unknown[]) => {
+        errChunks.push(a.map(String).join(" "));
+      }) as never);
+    exitSpy = jest.spyOn(process, "exit").mockImplementation(((
+      code?: number,
+    ) => {
+      throw new Error(`__process_exit_${code ?? 0}__`);
+    }) as never);
+    stdoutSpy = jest
+      .spyOn(process.stdout, "write")
+      .mockImplementation(((chunk: string | Uint8Array) => {
+        stdoutChunks.push(String(chunk));
+        return true;
+      }) as never);
+    stderrSpy = jest
+      .spyOn(process.stderr, "write")
+      .mockImplementation(((chunk: string | Uint8Array) => {
+        stderrChunks.push(String(chunk));
+        return true;
+      }) as never);
+  });
+
+  afterEach(() => {
+    exitSpy.mockRestore();
+    stdoutSpy.mockRestore();
+    stderrSpy.mockRestore();
+    consoleErrSpy.mockRestore();
+    fs.rmSync(vault, { recursive: true, force: true });
+  });
+
+  /** Run the real `create`; never throws. Resets the captured output first. */
+  const run = async (extraArgs: string[], label = "L"): Promise<void> => {
+    stdoutChunks = [];
+    stderrChunks = [];
+    errChunks = [];
+    exitSpy.mockClear();
+    const argv = [
+      "node",
+      "exocortex",
+      "--vault",
+      vault,
+      "--class",
+      CLASS_UID,
+      "--label",
+      label,
+      "--skip-wikilink-validation",
+      ...extraArgs,
+    ];
+    try {
+      await createCommand().parseAsync(argv);
+    } catch (e) {
+      const msg = String((e as Error)?.message);
+      if (!/^__process_exit_\d+__$/.test(msg)) throw e;
+    }
+  };
+
+  /** The single JSON document `create` printed on stdout. */
+  const json = (): Record<string, unknown> => {
+    const lines = stdoutChunks
+      .join("")
+      .split("\n")
+      .filter((l) => l.trim().startsWith("{"));
+    expect(lines).toHaveLength(1);
+    return JSON.parse(lines[0]) as Record<string, unknown>;
+  };
+
+  /** Every markdown file in the vault, vault-relative, sorted. */
+  const files = (): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.endsWith(".md")) out.push(path.relative(vault, full));
+      }
+    };
+    walk(vault);
+    return out.sort();
+  };
+
+  const uidLine = (rel: string): string | undefined =>
+    fs
+      .readFileSync(path.join(vault, rel), "utf-8")
+      .split("\n")
+      .find((l) => l.startsWith("exo__Asset_uid:"));
+
+  const seed = (rel: string, uid: string, label: string): void => {
+    fs.mkdirSync(path.dirname(path.join(vault, rel)), { recursive: true });
+    fs.writeFileSync(
+      path.join(vault, rel),
+      `---\nexo__Asset_uid: ${uid}\nexo__Asset_label: ${label}\n---\n`,
+    );
+  };
+
+  it(`U1 ${REQ} --uid writes the asset with exactly that uid`, async () => {
+    await run(["--uid", U]);
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(files()).toEqual([`01 Inbox/${U}.md`]);
+    expect(uidLine(`01 Inbox/${U}.md`)).toBe(`exo__Asset_uid: ${U}`);
+    expect(json()).toEqual({
+      uuid: U,
+      path: `01 Inbox/${U}.md`,
+      label: "L",
+      existed: false,
+    });
+  });
+
+  it(`U2 ${REQ} an upper-case --uid is written in lower case`, async () => {
+    await run(["--uid", U.toUpperCase()]);
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(files()).toEqual([`01 Inbox/${U}.md`]);
+    expect(uidLine(`01 Inbox/${U}.md`)).toBe(`exo__Asset_uid: ${U}`);
+  });
+
+  it(`U3 ${REQ} --uid-v5 derives the documented reference value`, async () => {
+    await run(["--uid-v5", "exocortex"]);
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(files()).toEqual([
+      "01 Inbox/382f2e13-13d3-5850-99d4-680d29d0b68e.md",
+    ]);
+    expect(json().uuid).toBe("382f2e13-13d3-5850-99d4-680d29d0b68e");
+  });
+
+  it(`U3b ${REQ} the namespace is UUIDv5 of https://exocortex.my/ in the URL namespace`, () => {
+    // What the requirement promises to callers that compute the uid themselves.
+    expect(EXOCORTEX_NAME_UID_NAMESPACE).toBe(
+      uuidv5("https://exocortex.my/", URL_NAMESPACE),
+    );
+    expect(nameBasedUid("session-a|start|2026-12-03T09:30:00.000Z")).toBe(
+      "7eb99340-eb50-5650-b36b-4b0dd4644ccc",
+    );
+  });
+
+  it(`U4 ${REQ} a repeated call writes nothing and reports the existing asset`, async () => {
+    await run(["--uid-v5", "N"], "First label");
+    expect(exitSpy).not.toHaveBeenCalled();
+    const [written] = files();
+    const before = fs.readFileSync(path.join(vault, written));
+
+    await run(["--uid-v5", "N"], "Second label");
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(files()).toEqual([written]);
+    expect(fs.readFileSync(path.join(vault, written)).equals(before)).toBe(true);
+    // The existing asset's path AND label, not the ones of the second request.
+    expect(json()).toEqual({
+      uuid: nameBasedUid("N"),
+      path: written,
+      label: "First label",
+      existed: true,
+    });
+    expect(stderrChunks.join("")).toContain("nothing was written");
+  });
+
+  it(`U5 ${REQ} the existing asset is found by exo__Asset_uid when its file name differs`, async () => {
+    seed("journal/2026-12-03.md", U, "Daily");
+    await run(["--uid", U]);
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(files()).toEqual(["journal/2026-12-03.md"]);
+    expect(json()).toEqual({
+      uuid: U,
+      path: "journal/2026-12-03.md",
+      label: "Daily",
+      existed: true,
+    });
+  });
+
+  it(`U6 ${REQ} an existing uid under --dry-run prints no preview`, async () => {
+    seed(`01 Inbox/${U}.md`, U, "Seeded");
+    await run(["--uid", U, "--dry-run"]);
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(stderrChunks.join("")).not.toContain("DRY RUN PREVIEW");
+    expect(json()).toMatchObject({ uuid: U, existed: true, label: "Seeded" });
+    expect(files()).toEqual([`01 Inbox/${U}.md`]);
+  });
+
+  it(`U6b ${REQ} a new uid under --dry-run previews that uid and writes nothing`, async () => {
+    await run(["--uid", U, "--dry-run"]);
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(stderrChunks.join("")).toContain(`exo__Asset_uid: ${U}`);
+    expect(json()).toMatchObject({ uuid: U, existed: false });
+    expect(files()).toEqual([]);
+  });
+
+  it(`U7 ${REQ} --validate writes the asset with the chosen uid`, async () => {
+    await run(["--uid", U, "--validate"]);
+    expect(errChunks.join(" || ")).toBe("");
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(files()).toEqual([`01 Inbox/${U}.md`]);
+    expect(uidLine(`01 Inbox/${U}.md`)).toBe(`exo__Asset_uid: ${U}`);
+  });
+
+  it(`U8 ${REQ} a malformed --uid is refused with exit 2 and nothing written`, async () => {
+    await run(["--uid", "not-a-uuid"]);
+    expect(exitSpy).toHaveBeenCalledWith(ExitCodes.INVALID_ARGUMENTS);
+    expect(stderrChunks.join("")).toContain("is not a UUID");
+    expect(files()).toEqual([]);
+  });
+
+  it(`U8b ${REQ} a --uid with characters after a UUID is refused`, async () => {
+    // Locks the END anchor of the shape check.
+    await run(["--uid", `${U}0`]);
+    expect(exitSpy).toHaveBeenCalledWith(ExitCodes.INVALID_ARGUMENTS);
+    expect(files()).toEqual([]);
+  });
+
+  it(`U8c ${REQ} a --uid with characters before a UUID is refused`, async () => {
+    // Locks the START anchor of the shape check.
+    await run(["--uid", `x${U}`]);
+    expect(exitSpy).toHaveBeenCalledWith(ExitCodes.INVALID_ARGUMENTS);
+    expect(files()).toEqual([]);
+  });
+
+  it(`U9 ${REQ} an empty --uid-v5 name is refused with exit 2 and nothing written`, async () => {
+    await run(["--uid-v5", ""]);
+    expect(exitSpy).toHaveBeenCalledWith(ExitCodes.INVALID_ARGUMENTS);
+    expect(stderrChunks.join("")).toContain("--uid-v5 needs a non-empty name");
+    expect(files()).toEqual([]);
+  });
+
+  it(`U10 ${REQ} --uid and --uid-v5 together are refused with exit 2 and nothing written`, async () => {
+    await run(["--uid", U, "--uid-v5", "N"]);
+    expect(exitSpy).toHaveBeenCalledWith(ExitCodes.INVALID_ARGUMENTS);
+    expect(stderrChunks.join("")).toContain("mutually exclusive");
+    expect(files()).toEqual([]);
+  });
+
+  it(`U11 ${REQ} without either flag the JSON keeps exactly uuid, path and label`, async () => {
+    await run([]);
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(Object.keys(json()).sort()).toEqual(["label", "path", "uuid"]);
+    expect(files()).toHaveLength(1);
+  });
+
+  it(`U12 ${REQ} the existence check runs before planning: a repeat that planning would refuse still reports the existing asset`, async () => {
+    // Control: on its own, this flag combination is refused by planning
+    // (a status on a class that carries none).
+    await run(["--uid-v5", "other", "--status", "Done"]);
+    expect(exitSpy).toHaveBeenCalled();
+    expect(files()).toEqual([]);
+
+    await run(["--uid-v5", "N"]);
+    expect(exitSpy).not.toHaveBeenCalled();
+    const [written] = files();
+
+    await run(["--uid-v5", "N", "--status", "Done"]);
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(files()).toEqual([written]);
+    expect(json()).toMatchObject({ uuid: nameBasedUid("N"), existed: true });
+  });
+});

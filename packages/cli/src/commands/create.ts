@@ -8,6 +8,7 @@ import {
   GenericAssetCreationService,
   liveClock,
   liveUidGenerator,
+  nameBasedUid,
   canonicalYamlKey,
   type GenericAssetCreationConfig,
 } from "@kitelev/exocortex-core";
@@ -136,6 +137,74 @@ export interface CreateCommandOptions {
    * Refused without `--use-cache`.
    */
   writeThrough?: boolean;
+  /**
+   * req d30bb1c0 — the new asset gets exactly this uid (lower-cased). With it
+   * `create` is idempotent: an asset that already carries the uid is reported
+   * (`existed: true`) and nothing is written. Mutually exclusive with `uidV5`.
+   */
+  uid?: string;
+  /**
+   * req d30bb1c0 — derive the uid as UUIDv5 of this name in the documented
+   * namespace (`nameBasedUid`). Same idempotency as `uid`.
+   */
+  uidV5?: string;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * req d30bb1c0 — the uid the caller chose, or why the choice is refused.
+ * Pure: decided from the flags alone, before anything is read or written.
+ * `{}` ⇒ neither flag was given and `create` mints a random uid as before.
+ */
+export function resolveRequestedUid(
+  options: Pick<CreateCommandOptions, "uid" | "uidV5">,
+): { uid?: string; error?: string } {
+  const hasUid = options.uid !== undefined;
+  const hasV5 = options.uidV5 !== undefined;
+  if (hasUid && hasV5) {
+    return { error: "--uid and --uid-v5 are mutually exclusive" };
+  }
+  if (hasUid) {
+    const value = String(options.uid).trim();
+    if (!UUID_RE.test(value)) {
+      return {
+        error: `--uid "${options.uid}" is not a UUID (expected 8-4-4-4-12 hex digits)`,
+      };
+    }
+    return { uid: value.toLowerCase() };
+  }
+  if (hasV5) {
+    if (String(options.uidV5).length === 0) {
+      return { error: "--uid-v5 needs a non-empty name" };
+    }
+    return { uid: nameBasedUid(String(options.uidV5)) };
+  }
+  return {};
+}
+
+/**
+ * req d30bb1c0 — the asset that already carries `uid`, looked up the way a
+ * UUID wikilink is validated: by file name first (no file is read), then by
+ * the declared `exo__Asset_uid` (covers assets whose file name is not their
+ * uid, e.g. a daily note). `label` is the existing asset's own label.
+ */
+async function findExistingAsset(
+  fsAdapter: NodeFsAdapter,
+  uid: string,
+): Promise<{ path: string; label?: string } | null> {
+  const path =
+    (await fsAdapter.findFileByUidFilename(uid)) ??
+    (await fsAdapter.findFileByUID(uid));
+  if (!path) return null;
+  let label: string | undefined;
+  try {
+    const raw = (await fsAdapter.getFileMetadata(path))?.exo__Asset_label;
+    if (typeof raw === "string" && raw.trim().length > 0) label = raw.trim();
+  } catch {
+    // An unreadable frontmatter still identifies the asset by its file name.
+  }
+  return { path, label };
 }
 
 /**
@@ -1159,6 +1228,14 @@ export function createCommand(): Command {
       "--write-through",
       "With --use-cache: fold the created asset into an existing persistent cache in this process, so the next --use-cache process is a plain hit. Refused without --use-cache",
     )
+    .option(
+      "--uid <uuid>",
+      "Give the new asset exactly this uid (lower-cased). If an asset with this uid already exists, nothing is written, the exit code is 0 and the JSON reports existed: true (req d30bb1c0)",
+    )
+    .option(
+      "--uid-v5 <name>",
+      "Derive the uid as UUIDv5 of <name> in namespace b0583179-2f68-5e4b-815d-6cfa990d9b04 (= UUIDv5 of https://exocortex.my/ in the URL namespace); same idempotency as --uid. Mutually exclusive with --uid (req d30bb1c0)",
+    )
     .action(async (options: CreateCommandOptions) => {
       // ⛔ FIRST statement, and the paired half of dropping process.exit(0) at the
       // end of the success path (#4444) — see the comment at that removal. Without
@@ -1177,6 +1254,15 @@ export function createCommand(): Command {
         process.exit(ExitCodes.INVALID_ARGUMENTS);
         return;
       }
+      // req d30bb1c0 — the caller-chosen uid is decided from the flags alone;
+      // a malformed one is refused before anything is read or written.
+      const requested = resolveRequestedUid(options);
+      if (requested.error !== undefined) {
+        process.stderr.write(`❌ ${requested.error}; nothing was created\n`);
+        process.exit(ExitCodes.INVALID_ARGUMENTS);
+        return;
+      }
+      const requestedUid = requested.uid;
       try {
         const vaultPath = resolve(options.vault);
 
@@ -1189,11 +1275,43 @@ export function createCommand(): Command {
         // co-location that yield the config — is `planCreate`: the SAME
         // function `create-batch` runs for each of its items.
         const ctx = new CreateContext(vaultPath);
+
+        // req d30bb1c0 — idempotency on the caller-chosen uid. Checked BEFORE
+        // planning so a repeated call reports the asset it wrote earlier even
+        // when the vault around it has changed since (a guard or a class that
+        // would now refuse). The existing asset is NOT compared with the
+        // request: the uid is the caller's identity key.
+        if (requestedUid !== undefined) {
+          const existing = await findExistingAsset(ctx.fsAdapter, requestedUid);
+          if (existing) {
+            process.stderr.write(
+              `ℹ an asset with uid ${requestedUid} already exists at ${existing.path} — nothing was written\n`,
+            );
+            process.stdout.write(
+              JSON.stringify({
+                uuid: requestedUid,
+                path: existing.path,
+                label: existing.label ?? options.label.trim(),
+                existed: true,
+              }) + "\n",
+            );
+            return;
+          }
+        }
+
         const { config, label: trimmedLabel } = await planCreate(options, ctx);
 
         // The write half: build, optionally validate, then preview or write.
         const vaultAdapter = new FileSystemVaultAdapter(vaultPath);
         const creationService = new GenericAssetCreationService(vaultAdapter);
+        // req d30bb1c0 — every build of this invocation (gate candidate,
+        // --validate candidate, dry-run preview, the write) carries the uid
+        // the caller chose.
+        if (requestedUid !== undefined) {
+          creationService.withDeterminism({
+            uidGenerator: { next: () => requestedUid },
+          });
+        }
 
         // req f5b79260 (ticket 316dd2be) — the creation gate. A vault-declared
         // `exocmd__CreationGate` rule judges the ASSEMBLED file — every class
@@ -1258,7 +1376,7 @@ export function createCommand(): Command {
         // this invocation, and only when `--validate` is passed (the default
         // path is untouched and byte-identical).
         if (options.validate) {
-          const pinnedUid = liveUidGenerator().next();
+          const pinnedUid = requestedUid ?? liveUidGenerator().next();
           const pinnedNow = liveClock().now();
           creationService.withDeterminism({
             uidGenerator: { next: () => pinnedUid },
@@ -1331,7 +1449,12 @@ export function createCommand(): Command {
         }
 
         // Always output JSON to stdout on success
-        const output = { uuid, path, label: trimmedLabel };
+        // req d30bb1c0 — `existed` only when the caller chose the uid; without
+        // --uid / --uid-v5 the JSON keeps exactly its previous shape.
+        const output =
+          requestedUid !== undefined
+            ? { uuid, path, label: trimmedLabel, existed: false }
+            : { uuid, path, label: trimmedLabel };
         process.stdout.write(JSON.stringify(output) + "\n");
 
         // ⛔ NO process.exit(0) here — the process must end naturally so stderr

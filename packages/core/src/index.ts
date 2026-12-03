@@ -546,6 +546,8 @@ export {
 export {
   liveUidGenerator,
   seededUidGenerator,
+  nameBasedUid,
+  EXOCORTEX_NAME_UID_NAMESPACE,
   type IUidGenerator,
 } from "./services/IUidGenerator";
 export type { ILogger } from "./interfaces/ILogger";

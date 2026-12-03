@@ -1,0 +1,23 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) @req",
+  "_doc": "Revert-verify mutant for the namespace constant of req d30bb1c0, in core. Same harness as create-uid-d30bb1c0.spec.json: cli jest reads core/src through moduleNameMapper, so no rebuild is needed.",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/IUidGenerator.ts",
+  "harness": "cd \"$(dirname {subject})/../../../cli\" && CI=true NODE_OPTIONS=--experimental-vm-modules node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/create-uid-d30bb1c0.integration.test.ts 2>&1",
+  "mutants": {
+    "MC1_namespace_constant_off_by_one": {
+      "from": "export const EXOCORTEX_NAME_UID_NAMESPACE = \"b0583179-2f68-5e4b-815d-6cfa990d9b04\";",
+      "to": "export const EXOCORTEX_NAME_UID_NAMESPACE = \"b0583179-2f68-5e4b-815d-6cfa990d9b05\";",
+      "expect": ["U3", "U3b"],
+      "_note": "Every caller that computes the uid itself would disagree with the CLI. U4/U12 stay green: they derive the expected uid through the same constant."
+    }
+  }
+}

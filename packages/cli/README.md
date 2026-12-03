@@ -424,6 +424,21 @@ npx @kitelev/exocortex-cli create --class ztlk__PermanentNote --label "My Note" 
 | `--use-cache`                | off           | Cached vault load for `--validate`; the next `--use-cache` process picks the new asset up as a delta (#4264)                                  |
 | `--write-through`            | off           | With `--use-cache`: fold the created asset into an existing cache in this process (next process = hit); refused without `--use-cache` (#4264) |
 | `--allow-inbox`              | off           | Write into `01 Inbox/` even when the class has a home elsewhere and no anchor leads there; without it that case is refused with exit `2`      |
+| `--uid <uuid>`               | random v4     | Give the new asset exactly this uid (lower-cased); idempotent — see below (req d30bb1c0)                                                      |
+| `--uid-v5 <name>`            | —             | Derive the uid as UUIDv5 of `<name>` (namespace below); idempotent; mutually exclusive with `--uid` (req d30bb1c0)                            |
+
+**Caller-chosen uid and idempotent create (req d30bb1c0).** `--uid` and `--uid-v5` let a caller
+that records a fact with a natural identity (e.g. "this session started at that moment") derive the
+asset's uid from that identity, so that a retry finds the asset instead of writing a duplicate.
+`--uid-v5 <name>` computes UUIDv5 of `<name>` in the namespace `b0583179-2f68-5e4b-815d-6cfa990d9b04`
+(itself UUIDv5 of `https://exocortex.my/` in the RFC 4122 URL namespace), so the same uid can be
+computed without the CLI — in Python:
+`uuid.uuid5(uuid.uuid5(uuid.NAMESPACE_URL, "https://exocortex.my/"), name)`. When an asset with that
+uid already exists (by file name or by `exo__Asset_uid`) nothing is written, the exit code is `0` and
+the JSON is `{uuid, path, label, existed: true}` with the existing asset's path and label; on a write
+the JSON carries `existed: false`. The existing asset is not compared with the request. A malformed
+`--uid`, an empty `--uid-v5` name or both flags together are refused with exit `2`. Without either
+flag the output is `{uuid, path, label}` as before.
 
 `--use-cache` governs the two places `create` touches the triple graph: the vault context
 `--validate` loads (through the shared loader — hit / delta / rebuild instead of a full
