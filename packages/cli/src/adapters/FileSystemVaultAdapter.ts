@@ -78,7 +78,21 @@ export class FileSystemVaultAdapter implements IVaultAdapter {
       throw new Error(`File already exists: ${filePath}`);
     }
     await fs.ensureDir(path.dirname(fullPath));
-    await fs.writeFile(fullPath, content, "utf-8");
+    // req d30bb1c0 — exclusive create (`wx`): the check above and the write
+    // are two steps, and a caller-chosen uid (`create --uid`) makes two calls
+    // aim at the same path. Without the flag the later write silently replaced
+    // the earlier one. The refusal keeps the message of the check above byte
+    // for byte (callers classify it by text) and carries `code: "EEXIST"`.
+    try {
+      await fs.writeFile(fullPath, content, { encoding: "utf-8", flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "EEXIST") {
+        const refusal = new Error(`File already exists: ${filePath}`);
+        (refusal as NodeJS.ErrnoException).code = "EEXIST";
+        throw refusal;
+      }
+      throw error;
+    }
     this.forgetFrontmatter(fullPath);
     return this.createFileObject(filePath);
   }

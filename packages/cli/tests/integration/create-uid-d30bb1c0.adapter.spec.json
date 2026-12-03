@@ -1,0 +1,23 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) @req",
+  "_doc": "Revert-verify mutant for the exclusive write of req d30bb1c0 (FileSystemVaultAdapter.create, flag wx). Same harness as create-uid-d30bb1c0.spec.json. ⚠ The axis it reddens is a race (two in-process calls); without the flag the reviewer measured both calls writing 5 of 5 rounds.",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/adapters/FileSystemVaultAdapter.ts",
+  "harness": "cd \"$(dirname {subject})/../../../cli\" && CI=true NODE_OPTIONS=--experimental-vm-modules node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/create-uid-d30bb1c0.integration.test.ts 2>&1",
+  "mutants": {
+    "MA1_write_not_exclusive": {
+      "from": "await fs.writeFile(fullPath, content, { encoding: \"utf-8\", flag: \"wx\" });",
+      "to": "await fs.writeFile(fullPath, content, { encoding: \"utf-8\" });",
+      "expect": ["U20", "U20b"],
+      "_note": "Both racing calls pass the existence check and the pathExists check, both write, the later silently replaces the earlier: two existed:false (U20, and U20b which expects one existed:true)."
+    }
+  }
+}

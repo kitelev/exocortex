@@ -430,15 +430,19 @@ npx @kitelev/exocortex-cli create --class ztlk__PermanentNote --label "My Note" 
 **Caller-chosen uid and idempotent create (req d30bb1c0).** `--uid` and `--uid-v5` let a caller
 that records a fact with a natural identity (e.g. "this session started at that moment") derive the
 asset's uid from that identity, so that a retry finds the asset instead of writing a duplicate.
-`--uid-v5 <name>` computes UUIDv5 of `<name>` in the namespace `b0583179-2f68-5e4b-815d-6cfa990d9b04`
-(itself UUIDv5 of `https://exocortex.my/` in the RFC 4122 URL namespace), so the same uid can be
-computed without the CLI — in Python:
-`uuid.uuid5(uuid.uuid5(uuid.NAMESPACE_URL, "https://exocortex.my/"), name)`. When an asset with that
-uid already exists (by file name or by `exo__Asset_uid`) nothing is written, the exit code is `0` and
-the JSON is `{uuid, path, label, existed: true}` with the existing asset's path and label; on a write
-the JSON carries `existed: false`. The existing asset is not compared with the request. A malformed
-`--uid`, an empty `--uid-v5` name or both flags together are refused with exit `2`. Without either
-flag the output is `{uuid, path, label}` as before.
+`--uid-v5 <name>` computes UUIDv5 of `<name>` (exactly as given, not trimmed) in the namespace
+`b0583179-2f68-5e4b-815d-6cfa990d9b04` (itself UUIDv5 of `https://exocortex.my/` in the RFC 4122
+URL namespace), so the same uid can be computed without the CLI — in Python:
+`uuid.uuid5(uuid.uuid5(uuid.NAMESPACE_URL, "https://exocortex.my/"), name)`.
+
+The existing asset is looked up by the exact file name `<uid>.md`, then by `exo__Asset_uid` — not
+by a file name that merely starts with the uid. When one exists, nothing is written, the exit code is
+`0` and the JSON is `{uuid, path, label, existed: true}` with the existing asset's path and label
+(`label` is `null` when it has none). Otherwise the JSON carries `existed: false` (under `--dry-run`
+nothing is written either). The write is exclusive: of two calls racing with the same uid, one
+writes and the other reports it. The existing asset is not compared with the request. A malformed
+`--uid`, the nil or max UUID, a blank or unencodable `--uid-v5` name and both flags together are
+refused with exit `2`. Without either flag the output is `{uuid, path, label}` as before.
 
 `--use-cache` governs the two places `create` touches the triple graph: the vault context
 `--validate` loads (through the shared loader — hit / delta / rebuild instead of a full

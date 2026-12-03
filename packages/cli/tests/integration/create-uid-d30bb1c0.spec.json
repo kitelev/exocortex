@@ -9,93 +9,165 @@
     "packages/req-audit/node_modules"
   ],
   "red_re": "› ([A-Z]\\d+[a-z]?) @req",
-  "_doc": "Revert-verify mutants for req d30bb1c0 (create --uid / --uid-v5, idempotent create). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (both absolute). One mutant per guard of the diff in create.ts: flag resolution (M5-M8, M11), the existence lookup (M1, M2, M10, M12), the uid pin on the write and on --validate (M3, M4) and the unchanged default output (M9). The namespace constant lives in core — its mutant is in create-uid-d30bb1c0.core.spec.json. Expectations were written into this file BEFORE the run.",
+  "_doc": "Revert-verify mutants for req d30bb1c0 (create --uid / --uid-v5, idempotent create). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (both absolute). One mutant per guard of the diff in create.ts: flag resolution (M5-M8b, M11, M17, M19, M20, M23), the existence lookup (M1, M2, M12-M16), the uid pin on the write and on --validate (M3, M4), the race report (M22) and the unchanged default output (M9). The exclusive write itself lives in FileSystemVaultAdapter.ts — its mutant is in create-uid-d30bb1c0.adapter.spec.json. The namespace constant lives in core — its mutant is in create-uid-d30bb1c0.core.spec.json. Expectations were written into this file BEFORE the run.",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/create.ts",
   "harness": "cd \"$(dirname {subject})/../../../cli\" && CI=true NODE_OPTIONS=--experimental-vm-modules node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/create-uid-d30bb1c0.integration.test.ts 2>&1",
   "mutants": {
     "M1_existence_check_finds_nothing": {
       "from": "const existing = await findExistingAsset(ctx.fsAdapter, requestedUid);",
       "to": "const existing = await findExistingAsset(ctx.fsAdapter, \"00000000-0000-0000-0000-000000000000\");",
-      "expect": ["U4", "U5", "U6", "U12"],
-      "_note": "Type-preserving: the lookup still runs (the helper stays used) but for a uid nothing carries, so idempotency is gone on every path that relies on it — a repeat (U4), the declared-uid lookup (U5), dry-run (U6) and the before-planning ordering (U12). Predicted before the run."
+      "expect": ["U5", "U6", "U12", "U14", "U15", "U18"],
+      "_note": "Type-preserving: the early lookup runs for a uid nothing carries. Red wherever the existing asset sits at ANOTHER path than the write would take (declared-uid lookup U5/U18, other folders U14/U15), under --dry-run (U6) and where planning would refuse (U12). ⛤ U4/U16/U17/U20 stay GREEN by design: the write lands on the same path, the exclusive write refuses it and the EEXIST fallback reports the asset — two layers, measured."
     },
-    "M2_no_declared_uid_fallback": {
-      "from": "    (await fsAdapter.findFileByUidFilename(uid)) ??\n    (await fsAdapter.findFileByUID(uid));",
-      "to": "    await fsAdapter.findFileByUidFilename(uid);",
-      "expect": ["U5"],
-      "_note": "Only the file-name lookup is left: an asset whose file name is not its uid (a daily note) is no longer recognised. Reddens U5 alone — every other axis puts the uid in the file name."
+    "M2_no_declared_uid_lookup": {
+      "from": "const path = byName ?? (await fsAdapter.findFileByUID(uid));",
+      "to": "const path = byName;",
+      "expect": ["U5", "U18"],
+      "_note": "Only the exact file name is looked up: an asset whose file name is not its uid (a daily note) is no longer recognised."
     },
     "M3_uid_not_pinned_on_the_service": {
       "from": "uidGenerator: { next: () => requestedUid },",
       "to": "uidGenerator: { next: () => liveUidGenerator().next() },",
-      "expect": ["U1", "U2", "U3", "U4", "U6b", "U12"],
-      "_note": "The flags are parsed and checked but the write mints a random uid. U7 stays GREEN because --validate pins the uid on its own line (M4 locks that one); U5/U6/U8-U11 never reach the write with a chosen uid."
+      "expect": [
+        "U1",
+        "U2",
+        "U3",
+        "U4",
+        "U6b",
+        "U9c",
+        "U12",
+        "U13",
+        "U19",
+        "U20",
+        "U20b"
+      ],
+      "_note": "Flags are parsed and checked, the write mints a random uid. U7 stays GREEN: --validate pins the uid on its own line (M4). Axes whose asset already exists stay green — the early lookup still uses the requested uid."
     },
     "M4_validate_ignores_the_chosen_uid": {
       "from": "const pinnedUid = requestedUid ?? liveUidGenerator().next();",
       "to": "const pinnedUid = liveUidGenerator().next();",
       "expect": ["U7"],
-      "_note": "--validate re-pins the generator for determinism; without the chosen uid there it overrides the pin of M3 and the asset is written under a random uid."
+      "_note": "--validate re-pins the generator; without the chosen uid there it overrides M3's pin."
     },
     "M5_no_lower_casing": {
-      "from": "return { uid: value.toLowerCase() };",
-      "to": "return { uid: value };",
-      "expect": ["U2"],
-      "_note": "An upper-case --uid is written as given."
+      "from": "const uid = value.toLowerCase();",
+      "to": "const uid = value;",
+      "expect": ["U2", "U8e", "U18"],
+      "_note": "Upper-case --uid is written as given (U2), is not found against a lower-case declared uid (U18), and slips past the reserved-uid set, which holds lower-case values (U8e: upper-case max UUID)."
     },
     "M6_no_mutual_exclusion": {
       "from": "if (hasUid && hasV5) {",
       "to": "if (hasUid && hasV5 && options.uid === \"\\u0000\") {",
       "expect": ["U10"],
-      "_note": "Type-preserving, never true: both flags pass, --uid wins silently."
+      "_note": "Never true: both flags pass, --uid wins silently."
     },
     "M7_no_uuid_shape_check": {
       "from": "if (!UUID_RE.test(value)) {",
       "to": "if (!UUID_RE.test(value) && value === \"\\u0000\") {",
-      "expect": ["U8", "U8b", "U8c"],
-      "_note": "A malformed --uid becomes the file name. Reddens every axis that feeds a non-UUID value: U8 (no UUID at all) and U8b/U8c (a UUID with extra characters) — measured, the anchors' own mutants M7b/M7c redden only their own axis."
-    },
-    "M8_empty_v5_name_accepted": {
-      "from": "if (String(options.uidV5).length === 0) {",
-      "to": "if (String(options.uidV5).length === 0 && options.uid === \"\\u0000\") {",
-      "expect": ["U9"],
-      "_note": "UUIDv5 of the empty name is a valid uid, so only the explicit check refuses it."
-    },
-    "M9_default_output_gains_existed": {
-      "from": "            : { uuid, path, label: trimmedLabel };",
-      "to": "            : { uuid, path, label: trimmedLabel, existed: false };",
-      "expect": ["U11"],
-      "_note": "The output without the flags must keep its previous shape — consumers that compare keys would break."
-    },
-    "M10_existed_reports_the_requested_label": {
-      "from": "label: existing.label ?? options.label.trim(),",
-      "to": "label: options.label.trim(),",
-      "expect": ["U4", "U5", "U6"],
-      "_note": "The existed report must describe the asset that exists, not the request."
-    },
-    "M11_refusal_exit_code_not_2": {
-      "from": "nothing was created\\n`);\n        process.exit(ExitCodes.INVALID_ARGUMENTS);",
-      "to": "nothing was created\\n`);\n        process.exit(ExitCodes.GENERAL_ERROR);",
-      "expect": ["U8", "U8b", "U8c", "U9", "U10"],
-      "_note": "Anchored on the message line so the --write-through refusal above (same exit call) is not touched. Reddens every refusal axis — all five assert exit code 2 (U8b/U8c were added after the first prediction, measured)."
-    },
-    "M12_existence_check_after_planning": {
-      "from": "        // req d30bb1c0 — idempotency on the caller-chosen uid. Checked BEFORE\n        // planning so a repeated call reports the asset it wrote earlier even\n        // when the vault around it has changed since (a guard or a class that\n        // would now refuse). The existing asset is NOT compared with the\n        // request: the uid is the caller's identity key.\n        if (requestedUid !== undefined) {\n          const existing = await findExistingAsset(ctx.fsAdapter, requestedUid);\n          if (existing) {\n            process.stderr.write(\n              `ℹ an asset with uid ${requestedUid} already exists at ${existing.path} — nothing was written\\n`,\n            );\n            process.stdout.write(\n              JSON.stringify({\n                uuid: requestedUid,\n                path: existing.path,\n                label: existing.label ?? options.label.trim(),\n                existed: true,\n              }) + \"\\n\",\n            );\n            return;\n          }\n        }\n\n        const { config, label: trimmedLabel } = await planCreate(options, ctx);\n",
-      "to": "        const { config, label: trimmedLabel } = await planCreate(options, ctx);\n        // req d30bb1c0 — idempotency on the caller-chosen uid. Checked BEFORE\n        // planning so a repeated call reports the asset it wrote earlier even\n        // when the vault around it has changed since (a guard or a class that\n        // would now refuse). The existing asset is NOT compared with the\n        // request: the uid is the caller's identity key.\n        if (requestedUid !== undefined) {\n          const existing = await findExistingAsset(ctx.fsAdapter, requestedUid);\n          if (existing) {\n            process.stderr.write(\n              `ℹ an asset with uid ${requestedUid} already exists at ${existing.path} — nothing was written\\n`,\n            );\n            process.stdout.write(\n              JSON.stringify({\n                uuid: requestedUid,\n                path: existing.path,\n                label: existing.label ?? options.label.trim(),\n                existed: true,\n              }) + \"\\n\",\n            );\n            return;\n          }\n        }\n\n",
-      "expect": ["U12"],
-      "_note": "Same check, one step later: a repeat that planning would now refuse fails instead of reporting the asset it wrote earlier. Only U12 builds that case."
+      "expect": ["U8", "U8b", "U8c", "U8d"],
+      "_note": "Every axis feeding a non-UUID value goes red."
     },
     "M7b_shape_check_without_end_anchor": {
       "from": "const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;",
       "to": "const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;",
       "expect": ["U8b"],
-      "_note": "A UUID followed by more characters passes. Only U8b feeds such a value."
+      "_note": "A UUID followed by more characters passes."
     },
     "M7c_shape_check_without_start_anchor": {
       "from": "const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;",
       "to": "const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;",
       "expect": ["U8c"],
-      "_note": "A UUID preceded by more characters passes. Only U8c feeds such a value (U8b is split from it so M7b and M7c do not share one set — feature-sdd §A147)."
+      "_note": "A UUID preceded by more characters passes (split from U8b — feature-sdd §A147)."
+    },
+    "M7d_shape_check_accepts_any_letter": {
+      "from": "const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;",
+      "to": "const UUID_RE = /^[0-9a-z]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;",
+      "expect": ["U8d"],
+      "_note": "Non-hex letters in UUID shape pass (reviewer survivor W5)."
+    },
+    "M8_empty_v5_name_accepted": {
+      "from": "if (name.trim().length === 0) {",
+      "to": "if (name.trim().length === 0 && name === \"\\u0000\") {",
+      "expect": ["U9", "U9b"],
+      "_note": "The empty and the whitespace-only name are both hashed and written."
+    },
+    "M8b_only_empty_name_refused": {
+      "from": "if (name.trim().length === 0) {",
+      "to": "if (name.length === 0) {",
+      "expect": ["U9b"],
+      "_note": "Only the literally empty name is refused; a whitespace-only one is written."
+    },
+    "M9_default_output_gains_existed": {
+      "from": "            : { uuid, path, label: trimmedLabel };",
+      "to": "            : { uuid, path, label: trimmedLabel, existed: false };",
+      "expect": ["U11"],
+      "_note": "The output without the flags must keep its previous shape."
+    },
+    "M11_refusal_exit_code_not_2": {
+      "from": "nothing was created\\n`);\n        process.exit(ExitCodes.INVALID_ARGUMENTS);",
+      "to": "nothing was created\\n`);\n        process.exit(ExitCodes.GENERAL_ERROR);",
+      "expect": ["U8", "U8b", "U8c", "U8d", "U8e", "U9", "U9b", "U9d", "U10"],
+      "_note": "Anchored on the message line so the --write-through refusal above is not touched. Every refusal axis asserts exit 2."
+    },
+    "M12_existence_check_after_planning": {
+      "from": "        // req d30bb1c0 — idempotency on the caller-chosen uid. Checked BEFORE\n        // planning so a repeated call reports the asset it wrote earlier even\n        // when the vault around it has changed since (a guard or a class that\n        // would now refuse). The existing asset is NOT compared with the\n        // request: the uid is the caller's identity key.\n        if (requestedUid !== undefined) {\n          const existing = await findExistingAsset(ctx.fsAdapter, requestedUid);\n          if (existing) {\n            reportExisting(requestedUid, existing);\n            return;\n          }\n        }\n\n        const { config, label: trimmedLabel } = await planCreate(options, ctx);\n",
+      "to": "        const { config, label: trimmedLabel } = await planCreate(options, ctx);\n        // req d30bb1c0 — idempotency on the caller-chosen uid. Checked BEFORE\n        // planning so a repeated call reports the asset it wrote earlier even\n        // when the vault around it has changed since (a guard or a class that\n        // would now refuse). The existing asset is NOT compared with the\n        // request: the uid is the caller's identity key.\n        if (requestedUid !== undefined) {\n          const existing = await findExistingAsset(ctx.fsAdapter, requestedUid);\n          if (existing) {\n            reportExisting(requestedUid, existing);\n            return;\n          }\n        }\n\n",
+      "expect": ["U12"],
+      "_note": "Same check one step later: a repeat that planning would refuse fails instead of reporting the asset."
+    },
+    "M13_prefix_name_lookup": {
+      "from": "  const byName = (await fsAdapter.getMarkdownFiles()).find(\n    (file) => basename(file).toLowerCase() === wanted,\n  );",
+      "to": "  const byName =\n    (await fsAdapter.findFileByUidFilename(wanted.slice(0, -3))) ?? undefined;",
+      "expect": ["U13", "U14"],
+      "_note": "The wikilink-validation walk (prefix match) instead of the exact name: a file whose name only STARTS with the uid is reported as the existing asset (reviewer HIGH-1, probes P4b/P13)."
+    },
+    "M14_declared_uid_before_name": {
+      "from": "const path = byName ?? (await fsAdapter.findFileByUID(uid));",
+      "to": "const path = (await fsAdapter.findFileByUID(uid)) ?? byName;",
+      "expect": ["U15"],
+      "_note": "Reverses the documented order (reviewer survivor W2)."
+    },
+    "M15_no_name_lookup": {
+      "from": "(file) => basename(file).toLowerCase() === wanted,",
+      "to": "(file) => basename(file).toLowerCase() === wanted + \"\\u0000\",",
+      "expect": ["U15", "U16"],
+      "_note": "Only the declared uid is looked up: a <uid>.md with unreadable frontmatter is missed (reviewer survivor W1); U16 goes red through the fallback too, which also cannot find it by name."
+    },
+    "M16_missing_label_reported_as_empty": {
+      "from": "let label: string | null = null;",
+      "to": "let label: string | null = \"\";",
+      "expect": ["U16", "U17"],
+      "_note": "An existing asset without a readable label must be reported with label null, not with a stand-in (reviewer survivor W6)."
+    },
+    "M17_reserved_uids_accepted": {
+      "from": "if (RESERVED_UIDS.has(uid)) {",
+      "to": "if (RESERVED_UIDS.has(uid) && uid === \"\\u0000\") {",
+      "expect": ["U8e"],
+      "_note": "The nil and max UUIDs pass."
+    },
+    "M19_v5_name_trimmed_before_hashing": {
+      "from": "return { uid: nameBasedUid(name) };",
+      "to": "return { uid: nameBasedUid(name.trim()) };",
+      "expect": ["U9c"],
+      "_note": "The CLI would disagree with a caller computing the documented formula (reviewer survivor W3)."
+    },
+    "M20_unencodable_name_not_refused": {
+      "from": "return { error: \"--uid-v5 name is not valid text (it cannot be encoded as UTF-8)\" };",
+      "to": "return { uid: nameBasedUid(\"x\") };",
+      "expect": ["U9d"],
+      "_note": "Type-preserving stand-in for a missing refusal: the unencodable name would be written under some uid."
+    },
+    "M22_no_report_after_exclusive_write_refusal": {
+      "from": "requestedUid !== undefined &&\n              (code === \"EEXIST\"",
+      "to": "requestedUid === \"\\u0000\" &&\n              (code === \"EEXIST\"",
+      "expect": ["U20b"],
+      "_note": "The loser of a race fails with 'File already exists' instead of reporting the winner. U20 stays green: nothing is overwritten (the exclusive write still refuses). ⛤ Retrying with the PLANNING adapter instead of a fresh one fails the same way (its listing predates the winner's write) — same observable, so not a separate mutant."
+    },
+    "M23_trim_of_uid_dropped": {
+      "from": "const value = String(options.uid).trim();",
+      "to": "const value = String(options.uid);",
+      "expect": ["U19"],
+      "_note": "Surrounding spaces of --uid make it fail the shape check (reviewer survivor W8)."
     }
   }
 }

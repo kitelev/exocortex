@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { resolve, relative as relativePath } from "path";
+import { basename, resolve, relative as relativePath } from "path";
 import { existsSync } from "fs";
 import { readFileSync } from "fs";
 import {
@@ -151,6 +151,15 @@ export interface CreateCommandOptions {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * The nil and max UUIDs are the values a caller gets from a default-initialised
+ * variable; accepting them would collapse every record of that caller into one
+ * asset (each later call answering `existed: true`).
+ */
+const RESERVED_UIDS = new Set([
+  "00000000-0000-0000-0000-000000000000",
+  "ffffffff-ffff-ffff-ffff-ffffffffffff",
+]);
 
 /**
  * req d30bb1c0 — the uid the caller chose, or why the choice is refused.
@@ -172,32 +181,53 @@ export function resolveRequestedUid(
         error: `--uid "${options.uid}" is not a UUID (expected 8-4-4-4-12 hex digits)`,
       };
     }
-    return { uid: value.toLowerCase() };
+    const uid = value.toLowerCase();
+    if (RESERVED_UIDS.has(uid)) {
+      return {
+        error: `--uid ${uid} is the nil or max UUID, which identifies nothing`,
+      };
+    }
+    return { uid };
   }
   if (hasV5) {
-    if (String(options.uidV5).length === 0) {
+    const name = String(options.uidV5);
+    // Refused when it holds nothing but whitespace; otherwise hashed exactly
+    // as given (not trimmed) — the documented formula has no trimming, so a
+    // caller computing the uid itself must get the same value.
+    if (name.trim().length === 0) {
       return { error: "--uid-v5 needs a non-empty name" };
     }
-    return { uid: nameBasedUid(String(options.uidV5)) };
+    try {
+      return { uid: nameBasedUid(name) };
+    } catch {
+      // UUIDv5 hashes the UTF-8 bytes; a lone surrogate has none.
+      return { error: "--uid-v5 name is not valid text (it cannot be encoded as UTF-8)" };
+    }
   }
   return {};
 }
 
 /**
- * req d30bb1c0 — the asset that already carries `uid`, looked up the way a
- * UUID wikilink is validated: by file name first (no file is read), then by
- * the declared `exo__Asset_uid` (covers assets whose file name is not their
- * uid, e.g. a daily note). `label` is the existing asset's own label.
+ * req d30bb1c0 — the asset that already carries `uid`: a file named exactly
+ * `<uid>.md` (no file is read, so a malformed frontmatter does not hide it),
+ * then a file whose `exo__Asset_uid` is the uid (covers assets whose file name
+ * is not their uid, e.g. a daily note). ⛔ Not the prefix walk that validates a
+ * UUID wikilink (`<uid> …`, `<uid>-…`): for idempotency a file whose name only
+ * STARTS with the uid may be a different asset, and reporting it would skip
+ * the caller's write. `label` is the existing asset's own label, `null` when it
+ * has none or its frontmatter is unreadable.
  */
 async function findExistingAsset(
   fsAdapter: NodeFsAdapter,
   uid: string,
-): Promise<{ path: string; label?: string } | null> {
-  const path =
-    (await fsAdapter.findFileByUidFilename(uid)) ??
-    (await fsAdapter.findFileByUID(uid));
+): Promise<{ path: string; label: string | null } | null> {
+  const wanted = `${uid}.md`;
+  const byName = (await fsAdapter.getMarkdownFiles()).find(
+    (file) => basename(file).toLowerCase() === wanted,
+  );
+  const path = byName ?? (await fsAdapter.findFileByUID(uid));
   if (!path) return null;
-  let label: string | undefined;
+  let label: string | null = null;
   try {
     const raw = (await fsAdapter.getFileMetadata(path))?.exo__Asset_label;
     if (typeof raw === "string" && raw.trim().length > 0) label = raw.trim();
@@ -205,6 +235,24 @@ async function findExistingAsset(
     // An unreadable frontmatter still identifies the asset by its file name.
   }
   return { path, label };
+}
+
+/** req d30bb1c0 — the `existed: true` report (stdout JSON + a stderr note). */
+function reportExisting(
+  uid: string,
+  existing: { path: string; label: string | null },
+): void {
+  process.stderr.write(
+    `ℹ an asset with uid ${uid} already exists at ${existing.path} — nothing was written\n`,
+  );
+  process.stdout.write(
+    JSON.stringify({
+      uuid: uid,
+      path: existing.path,
+      label: existing.label,
+      existed: true,
+    }) + "\n",
+  );
 }
 
 /**
@@ -1284,17 +1332,7 @@ export function createCommand(): Command {
         if (requestedUid !== undefined) {
           const existing = await findExistingAsset(ctx.fsAdapter, requestedUid);
           if (existing) {
-            process.stderr.write(
-              `ℹ an asset with uid ${requestedUid} already exists at ${existing.path} — nothing was written\n`,
-            );
-            process.stdout.write(
-              JSON.stringify({
-                uuid: requestedUid,
-                path: existing.path,
-                label: existing.label ?? options.label.trim(),
-                existed: true,
-              }) + "\n",
-            );
+            reportExisting(requestedUid, existing);
             return;
           }
         }
@@ -1428,7 +1466,31 @@ export function createCommand(): Command {
             `--- DRY RUN PREVIEW ---\n${built.content}--- END PREVIEW ---\n`,
           );
         } else {
-          const file = await creationService.createAsset(config);
+          let file;
+          try {
+            file = await creationService.createAsset(config);
+          } catch (error) {
+            // req d30bb1c0 — a concurrent call with the same uid wrote the file
+            // between our check and our (exclusive) write. Look again with a
+            // FRESH adapter (the planning one memoises the listing it took
+            // before that write) and report the asset that won.
+            const code = (error as NodeJS.ErrnoException)?.code;
+            const message = String((error as Error)?.message ?? "");
+            if (
+              requestedUid !== undefined &&
+              (code === "EEXIST" || message.startsWith("File already exists: "))
+            ) {
+              const winner = await findExistingAsset(
+                new NodeFsAdapter(vaultPath),
+                requestedUid,
+              );
+              if (winner) {
+                reportExisting(requestedUid, winner);
+                return;
+              }
+            }
+            throw error;
+          }
           uuid = file.basename;
           path = file.path;
 
