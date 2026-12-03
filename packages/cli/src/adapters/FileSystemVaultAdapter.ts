@@ -37,6 +37,19 @@ function isWithinPath(child: string, parent: string): boolean {
   );
 }
 
+/**
+ * req d30bb1c0 — the refusal of `create` when the target already exists, from
+ * EITHER of its two checks (the pre-check, and the exclusive write that closes
+ * the gap after it). Same message as ever, byte for byte (callers classify it
+ * by text), plus `code: "EEXIST"` on both, so a caller can tell "someone else
+ * wrote this path" from every other failure without parsing the message.
+ */
+function fileAlreadyExists(filePath: string): Error {
+  const refusal = new Error(`File already exists: ${filePath}`);
+  (refusal as NodeJS.ErrnoException).code = "EEXIST";
+  return refusal;
+}
+
 export class FileSystemVaultAdapter implements IVaultAdapter {
   /** UUID (lowercase) → relative filepath mapping for O(1) lookups */
   private uuidIndex: Map<string, string> | null = null;
@@ -75,10 +88,21 @@ export class FileSystemVaultAdapter implements IVaultAdapter {
   async create(filePath: string, content: string): Promise<IFile> {
     const fullPath = this.resolvePath(filePath);
     if (await fs.pathExists(fullPath)) {
-      throw new Error(`File already exists: ${filePath}`);
+      throw fileAlreadyExists(filePath);
     }
     await fs.ensureDir(path.dirname(fullPath));
-    await fs.writeFile(fullPath, content, "utf-8");
+    // req d30bb1c0 — exclusive create (`wx`): the check above and the write
+    // are two steps, and a caller-chosen uid (`create --uid`) makes two calls
+    // aim at the same path. Without the flag the later write silently replaced
+    // the earlier one.
+    try {
+      await fs.writeFile(fullPath, content, { encoding: "utf-8", flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === "EEXIST") {
+        throw fileAlreadyExists(filePath);
+      }
+      throw error;
+    }
     this.forgetFrontmatter(fullPath);
     return this.createFileObject(filePath);
   }
