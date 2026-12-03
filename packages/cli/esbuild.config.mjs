@@ -1,5 +1,11 @@
 import esbuild from "esbuild";
-import { readFileSync } from "fs";
+import { readFileSync, writeFileSync } from "fs";
+import { dirname, resolve } from "path";
+import { fileURLToPath } from "url";
+import { deriveBundledPackages } from "../../scripts/lib/cli-bundled-packages.mjs";
+
+const CLI_DIR = dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = resolve(CLI_DIR, "../..");
 
 const packageJson = JSON.parse(readFileSync("./package.json", "utf-8"));
 
@@ -10,7 +16,11 @@ const banner = `// ${packageJson.name} v${packageJson.version}
 
 const prod = process.argv[2] === "production";
 
-await esbuild.build({
+const result = await esbuild.build({
+  absWorkingDir: CLI_DIR,
+  // The metafile is how dist/bundled-packages.json is DERIVED (RFC f4218cfc): the CLI declares
+  // no runtime dependencies, so the build itself is the only honest record of what ships.
+  metafile: true,
   entryPoints: ["src/index.ts"],
   bundle: true,
   platform: "node",
@@ -62,4 +72,32 @@ await esbuild.build({
   logLevel: "info",
 });
 
-console.log(`✅ CLI built successfully (${prod ? "production" : "development"})`);
+// What the published bundle actually contains, with versions and lockfile paths. It ships in the
+// tarball (`files` includes dist), so "which version of X does this CLI run" is answered by one
+// file of the INSTALLED package — not by a node_modules tree that never matched the bundle.
+// ⛔ deriveBundledPackages throws on an empty metafile: an empty list must not be written as
+// "nothing bundled", the release gate's bundled-package audit would read it as clean.
+const bundled = deriveBundledPackages(result.metafile, {
+  workingDir: CLI_DIR,
+  repoRoot: REPO_ROOT,
+  selfPath: "packages/cli",
+});
+writeFileSync(
+  resolve(CLI_DIR, "dist/bundled-packages.json"),
+  JSON.stringify(
+    {
+      $comment:
+        "Packages bundled into dist/index.js, derived from the esbuild metafile at build time. " +
+        "The CLI declares no runtime dependencies: these are the versions it runs.",
+      cli: { name: packageJson.name, version: packageJson.version },
+      packages: bundled,
+    },
+    null,
+    2,
+  ) + "\n",
+);
+
+console.log(
+  `✅ CLI built successfully (${prod ? "production" : "development"}); ` +
+    `${bundled.length} bundled package(s) → dist/bundled-packages.json`,
+);
