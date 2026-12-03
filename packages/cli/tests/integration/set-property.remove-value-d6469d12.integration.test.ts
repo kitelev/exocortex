@@ -38,6 +38,19 @@ const OLD_MTIME = new Date("2019-06-01T00:00:00Z");
 
 const REL = `${DIR}/${ASSET}.md`;
 
+/** An ordinary asset (a class that is not an ontology) in ANOTHER folder. */
+const OTHER_DIR = "assetspaces/kitelev/exoas-other/stuff";
+const NON = "e1e1e1e1-0000-4000-8000-0000000000e1";
+
+function writeNonOntology(vault: string): void {
+  const dir = path.join(vault, OTHER_DIR);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, `${NON}.md`),
+    `---\nexo__Asset_uid: ${NON}\nexo__Instance_class: "[[${L3}]]"\nexo__Asset_label: "Not an ontology"\n---\n`,
+  );
+}
+
 /** An asset whose frontmatter lines are given RAW (lists included). */
 function assetText(extraLines: string[], eol = "\n"): string {
   return [
@@ -252,19 +265,24 @@ describe(`req d6469d12: set-property --remove-value removes one value from a lis
     expect(other.message).toContain("1 value on disk");
   });
 
-  it(`V8 comment lines and blank lines inside the list are kept — only the removed item's line goes ${REQ}`, async () => {
+  it(`V8 comment lines and blank lines inside the list are kept — only the removed item's line goes, even when a comment follows it ${REQ}`, async () => {
     const before = seed([
       "aliases:",
       "  # Русские",
       '  - "Alpha"',
       "  # second group",
-      "",
       '  - "Beta"',
+      "",
       '  - "Gamma"',
     ]).toString("utf-8");
-    const out = await run(removeArgs("exo__Asset_aliases", "Beta"));
+    // Alpha is followed by a comment line — it is not Alpha's and must stay;
+    // the blank line between Beta and Gamma stays too.
+    // ⛔ No blank line between the comments and the first item: the core line
+    // reader reads \`key:\` + comment + blank + item as an EMPTY list, so the
+    // checked edit would fall back to a whole-list write (comments dropped).
+    const out = await run(removeArgs("exo__Asset_aliases", "Alpha"));
     expectNaturalExit(out.exit);
-    expect(out.content).toBe(stamped(before.replace('  - "Beta"\n', "")));
+    expect(out.content).toBe(stamped(before.replace('  - "Alpha"\n', "")));
   });
 
   it(`V9 a FLOW list [Alpha, Beta, Gamma] loses Beta, the rest kept in order ${REQ}`, async () => {
@@ -448,6 +466,66 @@ describe(`req d6469d12: set-property --remove-value removes one value from a lis
     const out = await run(removeArgs("exo__Asset_relates", `[[${L1}]]`));
     expectRefusedUntouched(out, before);
     expect(out.message).toContain("--input");
+  });
+
+  it(`V26 a block-scalar item WITH a blank line inside is removed whole — the blank line goes with it ${REQ}`, async () => {
+    // The item stands BETWEEN two others: a stray blank line left by a partial
+    // removal would then still read as the same list, so only the bytes tell.
+    const before = seed([
+      "exo__Asset_note:",
+      "  - keep first",
+      "  - |-",
+      "    first line",
+      "",
+      "    after a blank",
+      "  - keep me",
+    ]).toString("utf-8");
+    const out = await run(removeArgs("exo__Asset_note", "first line\n\nafter a blank"));
+    expectNaturalExit(out.exit);
+    expect(out.content).toBe(
+      stamped(before.replace("  - |-\n    first line\n\n    after a blank\n", "")),
+    );
+  });
+
+  it(`V27 a block-scalar item whose body holds a "#" line is removed whole — that line is text, not a comment ${REQ}`, async () => {
+    const before = seed([
+      "exo__Asset_note:",
+      "  - |-",
+      "    first line",
+      "    # not a comment",
+      "  - keep me",
+    ]).toString("utf-8");
+    const out = await run(removeArgs("exo__Asset_note", "first line\n# not a comment"));
+    expectNaturalExit(out.exit);
+    expect(out.content).toBe(
+      stamped(before.replace("  - |-\n    first line\n    # not a comment\n", "")),
+    );
+  });
+
+  it(`V28 exo__Asset_isDefinedBy: removing a value is not judged by the ontology range guard ${REQ}`, async () => {
+    seedRaw(
+      assetText([]).replace(
+        `exo__Asset_isDefinedBy: "[[${ANCHOR}]]"`,
+        `exo__Asset_isDefinedBy:\n  - "[[${ANCHOR}]]"\n  - "[[${NON}]]"`,
+      ),
+    );
+    writeNonOntology(vault);
+    const out = await run(removeArgs("exo__Asset_isDefinedBy", `[[${NON}]]`));
+    expectNaturalExit(out.exit);
+    expect(out.content).toContain(`exo__Asset_isDefinedBy:\n  - "[[${ANCHOR}]]"\nexo__Asset_label`);
+  });
+
+  it(`V29 exo__Asset_isDefinedBy: removing a value raises no co-location warning about the removed value ${REQ}`, async () => {
+    seedRaw(
+      assetText([]).replace(
+        `exo__Asset_isDefinedBy: "[[${ANCHOR}]]"`,
+        `exo__Asset_isDefinedBy:\n  - "[[${ANCHOR}]]"\n  - "[[${NON}]]"`,
+      ),
+    );
+    writeNonOntology(vault);
+    const out = await run(removeArgs("exo__Asset_isDefinedBy", `[[${NON}]]`));
+    expect(out.message).not.toContain("co-location");
+    expect(out.echo.coLocationWarning).toBeUndefined();
   });
 
   it(`V25 without --remove-value the same call is the plain set-property (control: scalar over a list is refused, not a removal) ${REQ}`, async () => {

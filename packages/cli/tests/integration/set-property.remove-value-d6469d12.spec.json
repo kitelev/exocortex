@@ -1,0 +1,143 @@
+{
+  "_doc": "Revert-verify mutants for req d6469d12-35af-4ec7-ac96-a8f9c56614ea (RFC c9ba1882 step 2): set-property --remove-value removes ONE value from a list. The harness drives the REAL setPropertyCommand() with command-line arguments against a temp vault and judges the bytes on disk. M7 and M8 share their red set (V8): both break the same guarantee (comments inside the list survive) through two different lines — M7 drops the checked line edit, M8 its comment ownership; one axis pins the bytes both protect. cli-jest maps @kitelev/exocortex-core onto core/src, so no core rebuild is needed between mutants.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([V]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/set-property.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true NODE_OPTIONS=--experimental-vm-modules node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/set-property.remove-value-d6469d12.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "M1_absent_value_not_refused": {
+      "from": "  if (drop.size === 0) refuseValueNotPresent(property, value, items);",
+      "to": "  if (drop.size < 0) refuseValueNotPresent(property, value, items);",
+      "expect": ["V15", "V18", "V2", "V23", "V4"],
+      "_note": "The refusal of a value that is not in the list is gone: a list without the value is written back unchanged (exit 0), an empty list loses its key. Type-preserving (constant-false condition)."
+    },
+    "M2_absent_property_not_refused": {
+      "from": "  if (onDisk === undefined || onDisk === \"\") {",
+      "to": "  if (onDisk === \"\") {",
+      "expect": ["V3"],
+      "_note": "An absent property falls to the scalar branch as the string \"undefined\": still refused, but with \"1 value on disk\" instead of 0 — the count the requirement locks."
+    },
+    "M3_different_scalar_removed": {
+      "from": "    if (identityOf(asItem) !== target) {",
+      "to": "    if (identityOf(asItem) === \"\\u0000\") {",
+      "expect": ["V7"],
+      "_note": "A scalar that is NOT the value is removed anyway — the key disappears."
+    },
+    "M4_raw_identity": {
+      "from": "  const identityOf = (raw: string): string =>\n    listItemIdentity(decodeYamlSequenceItem(raw));\n\n  if (onDisk === undefined",
+      "to": "  const identityOf = (raw: string): string =>\n    decodeYamlSequenceItem(raw);\n\n  if (onDisk === undefined",
+      "expect": ["V16", "V5"],
+      "_note": "Items compared by decoded text instead of the list-item identity: an aliased link is no longer the same value as the bare link."
+    },
+    "M5_first_match_only": {
+      "from": "    if (identityOf(raw) === target) drop.add(i);",
+      "to": "    if (identityOf(raw) === target && drop.size === 0) drop.add(i);",
+      "expect": ["V16"],
+      "_note": "Only the first item with the value's identity is removed; a second form of the same link stays."
+    },
+    "M6_empty_list_kept": {
+      "from": "  if (kept.length === 0) {",
+      "to": "  if (kept.length < 0) {",
+      "expect": ["V6"],
+      "_note": "The last value removed leaves a bare key instead of removing the property."
+    },
+    "M7_no_surgical_edit": {
+      "from": "    removeBlockListItems(original, fm, yamlKey, drop, kept) ??",
+      "to": "    (null as string | null) ??",
+      "expect": ["V8"],
+      "_note": "Every removal rewrites the list whole: comment lines inside the list are dropped. Other layouts are re-serialised to the same bytes, so only V8 reddens."
+    },
+    "M8_comment_owned_by_item": {
+      "from": "    if (!blockScalarItem && /^[ \\t]+#/.test(t)) {",
+      "to": "    if (!blockScalarItem && /^[ \\t]+#/.test(t) && yamlKey === \"\\u0000\") {",
+      "expect": ["V8"],
+      "_note": "A comment line after an item is taken as part of that item and removed with it. Shares V8 with M7 — distinct lines of V8's expectation, same axis; see _doc."
+    },
+    "M9_blank_not_owned": {
+      "from": "      for (const b of pending) owner.set(b, item);",
+      "to": "      for (const b of pending) owner.set(b, -1);",
+      "expect": ["V26"],
+      "_note": "A blank line inside a block-scalar item is not part of the item: removing the item leaves the blank line behind."
+    },
+    "M10_hash_line_is_comment": {
+      "from": "      blockScalarItem = BLOCK_SCALAR_HEADER_RE.test(dash[1].trim());",
+      "to": "      blockScalarItem = BLOCK_SCALAR_HEADER_RE.test(\"\\u0000\");",
+      "expect": ["V27"],
+      "_note": "Inside a block-scalar item a `#` line is taken as a comment: removing the item leaves that line behind."
+    },
+    "M11_eol_not_fixed": {
+      "from": "  if (out.length > 0 && out[out.length - 1] !== lines[last]) {",
+      "to": "  if (out.length < 0 && out[out.length - 1] !== lines[last]) {",
+      "expect": ["V22"],
+      "_note": "The line-ending fix-up for a dropped LAST body line: the body of matchFrontmatterBlock can end on an item line (a list that ends the frontmatter), and dropping it leaves the previous line's break behind — an extra blank line before the closing fence (V22). An earlier draft declared this guard a zero; the driver refuted it."
+    },
+    "M12_no_dup_key_refusal": {
+      "from": "        if (removeValue) {\n          assertKeyNotDuplicated(",
+      "to": "        if (removeValue && property === \"\\u0000\") {\n          assertKeyNotDuplicated(",
+      "expect": ["V17"],
+      "_note": "A key that stands twice is no longer refused up front; the call still fails on the value, but without naming the duplicate."
+    },
+    "M13_no_yaml_crosscheck": {
+      "from": "          assertYamlAgreesWithReader(property, original, yamlKey, onDisk);",
+      "to": "          if (!removeValue) assertYamlAgreesWithReader(property, original, yamlKey, onDisk);",
+      "expect": ["V24"],
+      "_note": "--remove-value skips the YAML cross-check: a list the line reader cannot see is reported as empty instead of refused as a layout."
+    },
+    "M14_append_and_remove_allowed": {
+      "from": "  if (removeValue && resolved.append) {",
+      "to": "  if (removeValue && resolved.append && resolved.property === \"\\u0000\") {",
+      "expect": ["V11"],
+      "_note": "--append and --remove-value together run as --append (here a no-op on a value already present, exit 0)."
+    },
+    "M15_array_not_refused": {
+      "from": "          if (Array.isArray(value)) {\n            throw new SetPropertyListRefusal(\n              `--remove-value removes ONE value",
+      "to": "          if (Array.isArray(value) && property === \"\\u0000\") {\n            throw new SetPropertyListRefusal(\n              `--remove-value removes ONE value",
+      "expect": ["V12"],
+      "_note": "An array value is stringified and removed as if it were one value."
+    },
+    "M16_wikilink_validated": {
+      "from": "        if (!options.skipWikilinkValidation && !removeValue) {",
+      "to": "        if (!options.skipWikilinkValidation) {",
+      "expect": ["V14"],
+      "_note": "The wikilink existence check runs on --remove-value: a broken link can no longer be removed."
+    },
+    "M17_name_validated": {
+      "from": "        if (!removeValue) {\n          await propertyNameValidator.validate([property]);",
+      "to": "        if (removeValue || !removeValue) {\n          await propertyNameValidator.validate([property]);",
+      "expect": ["V19"],
+      "_note": "The TBox name check runs on --remove-value: a value can no longer be removed from an undeclared property."
+    },
+    "M18_no_link_hint": {
+      "from": "      ? ` It is there as a link: use --value \"[[${value}]]\".`",
+      "to": "      ? \"\"",
+      "expect": ["V18"],
+      "_note": "The hint for a bare id that stands in the list as a link is gone."
+    },
+    "M19_untyped_refusal": {
+      "from": "  throw new SetPropertyListRefusal(\n    `Refusing to remove a value that is not there",
+      "to": "  throw new Error(\n    `Refusing to remove a value that is not there",
+      "expect": ["V23"],
+      "_note": "The not-there refusal is a plain Error: ErrorHandler picks the exit code by substring of the message, which embeds the property name."
+    },
+    "M20_isdefinedby_range_guard": {
+      "from": "        if (property === ISDEFINEDBY_KEY && !removeValue) {\n          await assertIsDefinedByIsOntology(",
+      "to": "        if (property === ISDEFINEDBY_KEY) {\n          await assertIsDefinedByIsOntology(",
+      "expect": ["V28"],
+      "_note": "The ontology range guard judges the REMOVED value: removing a value that points at a non-ontology asset from isDefinedBy is refused (V28). V29 asserts only that no co-location warning appears, which a refusal also satisfies."
+    },
+    "M21_colocation_warning": {
+      "from": "        if (property === ISDEFINEDBY_KEY && !removeValue) {\n          const anchorRef",
+      "to": "        if (property === ISDEFINEDBY_KEY) {\n          const anchorRef",
+      "expect": ["V29"],
+      "_note": "The co-location warning is computed from the REMOVED value (an asset in another folder), as if it were the new anchor."
+    }
+  }
+}
