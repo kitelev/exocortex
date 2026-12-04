@@ -332,6 +332,9 @@ export {
   leadingBomLength,
 } from "./utilities/frontmatterBlock";
 export type { FrontmatterBlockMatch } from "./utilities/frontmatterBlock";
+// rename-to-uid wikilink rewrite — ONE carrier for CLI and plugin `updateLinks`
+// (ems__Bug 7688ef23): anchors kept, alias dropped, code/embeds skipped.
+export { rewriteWikilinksInContent } from "./utilities/wikilinkRewrite";
 export { DateFormatter } from "./utilities/DateFormatter";
 export { WikiLinkHelpers } from "./utilities/WikiLinkHelpers";
 // Class subsumption over frontmatter `exo__Class_superClass` edges (req

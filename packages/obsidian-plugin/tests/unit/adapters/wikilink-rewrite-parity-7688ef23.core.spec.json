@@ -1,0 +1,29 @@
+{
+  "_doc": "Revert-verify mutants for ems__Bug 7688ef23 — the CORE carrier rewriteWikilinksInContent, judged through the plugin parity suite (the same literal table as the CLI half). Run: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting tree/subject to YOUR checkout. The plugin-side mutants live in wikilink-rewrite-parity-7688ef23.spec.json (one subject per spec).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/services/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/utilities/wikilinkRewrite.ts",
+  "harness": "cd \"$(dirname {subject})/../../../obsidian-plugin\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/adapters/wikilink-rewrite-parity-7688ef23.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([PW]\\d+) ",
+  "mutants": {
+    "C1_escaped_pipe_glued_to_the_anchor": {
+      "from": "    /(!?)\\[\\[((?:[^[\\]\\n|#^\\\\]|\\\\(?!\\|))+)((?:[#^](?:[^[\\]\\n|\\\\]|\\\\(?!\\|))*)?)(?:\\\\?\\|[^[\\]\\n]*)?\\]\\]/g;\n",
+      "to": "    /(!?)\\[\\[([^[\\]\\n|#^]+)((?:[#^][^[\\]\\n|]*)?)(?:\\|[^[\\]\\n]*)?\\]\\]/g;\n",
+      "expect": ["P14", "P15"],
+      "_note": "The pre-review regex: `\\` before an escaped table pipe is read into the anchor (P14 becomes [[uid#Раздел\\]]) or the target (P15 is not matched, the embed dangles)."
+    },
+    "C2_note_embed_loses_its_bang": {
+      "from": "    return `${bang}[[${newBasename}${anchor}]]`;\n",
+      "to": "    return `[[${newBasename}${anchor}]]`;\n",
+      "expect": ["P6", "P11", "P13", "P15"],
+      "_note": "A rewritten note embed turns into a plain link — still resolves, but the note is no longer embedded."
+    }
+  }
+}

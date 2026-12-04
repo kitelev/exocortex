@@ -1259,7 +1259,9 @@ nested:
       );
     });
 
-    it("should collapse heading links to [[uid]]", async () => {
+    // ems__Bug 7688ef23: anchors are KEPT (CLI parity, req 8dc90308) — the
+    // old plugin regex dropped them. Full table: adapters/wikilink-rewrite-parity-7688ef23.test.ts
+    it("should rewrite heading links to [[uid#heading]] (anchor kept)", async () => {
       const sourceFile = Object.create(TFile.prototype);
       Object.assign(sourceFile, {
         path: "source.md",
@@ -1281,11 +1283,11 @@ nested:
 
       expect(mockVault.modify).toHaveBeenCalledWith(
         sourceFile,
-        "Link to [[uid-123]]"
+        "Link to [[uid-123#section]]"
       );
     });
 
-    it("should collapse block links to [[uid]]", async () => {
+    it("should rewrite block links to [[uid^block]] (anchor kept)", async () => {
       const sourceFile = Object.create(TFile.prototype);
       Object.assign(sourceFile, {
         path: "source.md",
@@ -1307,7 +1309,7 @@ nested:
 
       expect(mockVault.modify).toHaveBeenCalledWith(
         sourceFile,
-        "Link to [[uid-123]]"
+        "Link to [[uid-123^block-id]]"
       );
     });
 
@@ -1335,7 +1337,7 @@ nested:
 
       expect(mockVault.modify).toHaveBeenCalledWith(
         sourceFile,
-        "Links: [[uid-123]] and [[uid-123]]"
+        "Links: [[uid-123]] and [[uid-123#section]]"
       );
     });
 
@@ -1390,7 +1392,9 @@ nested:
 
       await adapter.updateLinks("asset1.md", "uid-123.md", "asset1");
 
-      expect(mockVault.getAbstractFileByPath).not.toHaveBeenCalled();
+      // Only the renamed file itself is looked up (its own self-links are
+      // rewritten too — ems__Bug 7688ef23 / 5b4de3bf); here it is absent.
+      expect(mockVault.getAbstractFileByPath.mock.calls).toEqual([["asset1.md"]]);
       expect(mockVault.read).not.toHaveBeenCalled();
       expect(mockVault.modify).not.toHaveBeenCalled();
     });
@@ -1410,7 +1414,11 @@ nested:
       expect(mockVault.modify).not.toHaveBeenCalled();
     });
 
-    it("should handle special characters in basename", async () => {
+    // ems__Bug 7688ef23: a link target cannot contain `[`/`]` (Obsidian ends the
+    // link at the first `]]`), so neither the CLI nor — now — the plugin
+    // rewrites this shape; regex metacharacters (`(`, `)`) are covered by
+    // "should handle regex metacharacters in basename" below.
+    it("should leave a link whose target holds brackets untouched (CLI parity)", async () => {
       const sourceFile = Object.create(TFile.prototype);
       Object.assign(sourceFile, {
         path: "source.md",
@@ -1436,9 +1444,40 @@ nested:
         "asset (with) [special]"
       );
 
+      expect(mockVault.modify).not.toHaveBeenCalled();
+    });
+
+    it("should handle regex metacharacters in basename", async () => {
+      const sourceFile = Object.create(TFile.prototype);
+      Object.assign(sourceFile, {
+        path: "source.md",
+        basename: "source",
+        name: "source.md",
+        parent: null,
+      });
+
+      mockApp.metadataCache.resolvedLinks = {
+        "source.md": {
+          "asset (v1.2) $1+.md": 1,
+        },
+      };
+
+      mockVault.getAbstractFileByPath.mockImplementation((p: string) =>
+        p === "source.md" ? sourceFile : null
+      );
+      mockVault.read.mockResolvedValue(
+        "Link to [[asset (v1.2) $1+#h]] and [[asset (v1x2) $1+]]"
+      );
+
+      await adapter.updateLinks(
+        "asset (v1.2) $1+.md",
+        "uid-123.md",
+        "asset (v1.2) $1+"
+      );
+
       expect(mockVault.modify).toHaveBeenCalledWith(
         sourceFile,
-        "Link to [[uid-123]]"
+        "Link to [[uid-123#h]] and [[asset (v1x2) $1+]]"
       );
     });
 
@@ -1466,7 +1505,7 @@ nested:
 
       expect(mockVault.modify).toHaveBeenCalledWith(
         sourceFile,
-        "Links: [[uid-123]], [[uid-123]], [[uid-123]]"
+        "Links: [[uid-123]], [[uid-123#heading]], [[uid-123]]"
       );
     });
   });

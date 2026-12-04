@@ -43,8 +43,12 @@ import {
   frontmatterBlockBody,
   leadingBomLength,
 } from "../../../../core/src/utilities/frontmatterBlock.js";
+// ems__Bug 7688ef23: `wikilinkRewriter.ts` (loaded via FileSystemVaultAdapter)
+// takes the rename-to-uid rewrite from core — the REAL function, not a mirror.
+import { rewriteWikilinksInContent } from "../../../../core/src/utilities/wikilinkRewrite.js";
 
 jest.unstable_mockModule("@kitelev/exocortex-core", () => ({
+  rewriteWikilinksInContent,
   matchFrontmatterBlock,
   frontmatterBlockBody,
   leadingBomLength,
