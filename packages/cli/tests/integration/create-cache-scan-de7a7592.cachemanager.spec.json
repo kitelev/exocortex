@@ -29,11 +29,12 @@
         "D27",
         "D3",
         "D33",
+        "D36",
         "D7",
         "D8",
         "D9"
       ],
-      "_note": "Measured. Every listed file looks absent from the cache and is read by both scans."
+      "_note": "Measured. Every listed file looks absent from the cache and is read by both scans; and the names the uid lookup takes from the cache walk are gone, so the file below a directory link is missed (D36)."
     },
     "C4_stale_cache_trusted": {
       "from": "    const data = await this.verifiedSnapshot();\n    if (!data) {\n      return null;\n    }\n    const paths = new Set<string>();\n    const classValues = new Map<string, ClassValue[]>();",

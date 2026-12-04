@@ -59,12 +59,13 @@
  *   D28 `[[<UPPER-CASE UID>]]` cached as a file IRI (lower-case path) still counts under `--class <UPPER-CASE UID>`
  *   D29 a definition whose own frontmatter writes its uid in UPPER case is still found by that uid
  *   D30 `[[uid]]` resolved by FILE NAME to a file declaring another uid: that file's label still admits the sibling
- *   (D31 is not used: the review's second form of D30 — a `<uid>.old.md` backup next to the
- *    declaring file — depends on which file the walk reaches last, and Linux does not sort it)
+ *   D31 a `<uid>.old.md` backup next to the declaring file — the walk is sorted per directory, so
+ *       the backup is reached last and gives the cached label: that label still admits the sibling
  *   D32 a vault changed after the cache was written: the sibling scan stops trusting the cache (PR #4684 review r2)
  *   D33 a class defined through the `ims__Class` metaclass resolves narrowed, reading no ABox
  *   D34 a LABEL-named definition (found only by its declared uid): its label still admits a label-form sibling
  *   D35 the same, the definition skipped by the converter (reached as an unvouched file)
+ *   D36 a file named by the uid BELOW a directory link (the cache walk follows it, the glob does not)
  *
  * Revert-verify: mutants in `create-cache-scan-de7a7592.{create,helpers,resolver}.spec.json`.
  */
@@ -121,6 +122,10 @@ const SIB_NAMED = "de7a0000-0000-4000-8000-000000000113"; // labelled-home/, [[z
 const CLASS_SKIPNAMED = "de7a0000-0000-4000-8000-00000000001c"; // tbox/zz__SkipNamed.md, skipped, label zz__SkipLabel
 const SIB_SKIPNAMED = "de7a0000-0000-4000-8000-000000000114"; // skiplabel-home/, [[zz__SkipLabel]]
 const SKIPLABEL_NAMESAKE = "de7a0000-0000-4000-8000-000000000115"; // misc/, NOT a class, labelled zz__SkipLabel
+const CLASS_BAK = "de7a0000-0000-4000-8000-00000000001d"; // tbox/<uid>.md zz__Bnew + tbox/<uid>.old.md zz__Bold
+const SIB_BAK = "de7a0000-0000-4000-8000-000000000116"; // bhome/, [[CLASS_BAK]]
+const CLASS_DEEP = "de7a0000-0000-4000-8000-00000000001e"; // ext/deep/<uid>.md (behind a directory link)
+const SIB_DEEP = "de7a0000-0000-4000-8000-000000000117"; // xhome/, [[CLASS_DEEP]]
 const SIB_LONE = "de7a0000-0000-4000-8000-00000000010f"; // lone-home/, skipped by the converter
 const SIB_HUMAN = "de7a0000-0000-4000-8000-00000000010e"; // human-home/, [[CLASS_HUMAN_ARG]]
 const OTHER_LITERAL = "other-forms/de7a0000-0000-4000-8000-000000000401.md";
@@ -349,6 +354,24 @@ describe("ems__Bug de7a7592 create narrows the class index and the sibling scan 
     asset(root, "skiplabel-home", SIB_SKIPNAMED, `${cls("zz__SkipLabel")}exo__Asset_label: skiplabel sibling\n`);
     asset(root, "misc", SKIPLABEL_NAMESAKE, `${cls(CLASS_EFFORT)}exo__Asset_label: zz__SkipLabel\n`);
 
+    // D31: a backup of zz__Bnew's definition, named `<uid>.old.md`, declaring
+    // another uid. The walk sorts each directory, so the backup comes after
+    // `<uid>.md`, wins the uid index, and its label is what the cache holds.
+    asset(root, "tbox", CLASS_BAK, `${cls(CLASS_CLASS)}exo__Asset_label: zz__Bnew\nexo__Asset_isDefinedBy: "[[${ONTO}]]"\n`);
+    write(root, `tbox/${CLASS_BAK}.old.md`, `---\nexo__Asset_uid: de7a0000-0000-4000-8000-00000000001f\n${cls(CLASS_CLASS)}exo__Asset_label: zz__Bold\nexo__Asset_isDefinedBy: "[[${ONTO}]]"\n---\n`);
+    asset(root, "bhome", SIB_BAK, `${cls(CLASS_BAK)}exo__Asset_label: backup-class sibling\n`);
+
+    // D36: the file named by CLASS_DEEP sits two levels below a directory
+    // link (`ext -> <outside>`); the cache walk follows the link to any depth,
+    // the glob one level only. It declares another uid; a visible label-named
+    // file declares CLASS_DEEP so the class is found at all.
+    const outsideDeep = fs.mkdtempSync(path.join(realpathSync(os.tmpdir()), "exo-de7a7592-deep-"));
+    roots.push(outsideDeep);
+    write(outsideDeep, `deep/${CLASS_DEEP}.md`, `---\nexo__Asset_uid: de7a0000-0000-4000-8000-000000000020\n${cls(CLASS_CLASS)}exo__Asset_label: zz__Px\nexo__Asset_isDefinedBy: "[[${ONTO}]]"\n---\n`);
+    fs.symlinkSync(outsideDeep, path.join(root, "ext"));
+    write(root, "tbox/zz__Xdecl.md", `---\nexo__Asset_uid: ${CLASS_DEEP}\n${cls(CLASS_CLASS)}exo__Asset_label: Deep class declared here\nexo__Asset_isDefinedBy: "[[${ONTO}]]"\n---\n`);
+    asset(root, "xhome", SIB_DEEP, `${cls(CLASS_DEEP)}exo__Asset_label: deep-class sibling\n`);
+
     // Noise: what a real vault is mostly made of — instances of OTHER classes.
     for (let i = 0; i < NOISE_COUNT; i++) {
       asset(root, "noise", noiseUid(i), `${cls(CLASS_NOTE)}exo__Asset_label: noise ${i}\nexo__Asset_isDefinedBy: "[[${ONTO}]]"\n`);
@@ -405,7 +428,7 @@ describe("ems__Bug de7a7592 create narrows the class index and the sibling scan 
 
   /** Where the dry run would put the asset, read off its own preview. */
   const placedIn = (r: Run): string | undefined =>
-    output(r).match(/\b(skiplabel-home|labelled-home|snoise|shome|p2-home|upper2-home|lone-home|human-home|skipped-home|legacy-home|upper-home|spaced-home|home|decoy|01 Inbox|tbox)\/<UID>\.md/)?.[1];
+    output(r).match(/\b(xhome|bhome|skiplabel-home|labelled-home|snoise|shome|p2-home|upper2-home|lone-home|human-home|skipped-home|legacy-home|upper-home|spaced-home|home|decoy|01 Inbox|tbox)\/<UID>\.md/)?.[1];
 
   /** Cold (no cache) and warm (valid cache) runs of the same create. */
   async function coldWarm(createArgs: string[]): Promise<{ a: Run; b: Run; warm: string }> {
@@ -753,6 +776,29 @@ describe("ems__Bug de7a7592 create narrows the class index and the sibling scan 
     expect(scan!.byUid.has(CLASS_SKIPNAMED)).toBe(false);
     expect(scan!.labels.has("zz__SkipLabel")).toBe(true);
     expect(placedIn(a)).toBe("skiplabel-home");
+    expect(output(b)).toBe(output(a));
+  });
+
+  it("D31 a <uid>.old.md backup reached last by the walk gives the cached label, which still admits the sibling", async () => {
+    const { a, b, warm } = await coldWarm(args(CLASS_BAK));
+    expect(await cachedClass(warm, `bhome/${SIB_BAK}.md`)).toEqual([
+      "IRI:https://exocortex.my/ontology/zz#Bold",
+    ]);
+    // Its only sibling decides the home; lose it and the asset falls to the inbox.
+    expect(placedIn(a)).toBe("bhome");
+    expect(output(b)).toBe(output(a));
+  });
+
+  it("D36 a file named by the uid below a directory link still gives its label", async () => {
+    const { a, b, warm } = await coldWarm(args(CLASS_DEEP));
+    const scan = await new CacheManager(warm).classScanIndex();
+    expect(scan!.paths.has(`ext/deep/${CLASS_DEEP}.md`)).toBe(true); // the walk sees it
+    const glob = await new PlanningFsAdapter(warm).getMarkdownFiles();
+    expect(glob).not.toContain(`ext/deep/${CLASS_DEEP}.md`); // the glob does not
+    expect(await cachedClass(warm, `xhome/${SIB_DEEP}.md`)).toEqual([
+      "IRI:https://exocortex.my/ontology/zz#Px",
+    ]);
+    expect(placedIn(a)).toBe("xhome");
     expect(output(b)).toBe(output(a));
   });
 

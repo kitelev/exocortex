@@ -55,8 +55,8 @@
     "K6_definition_label_not_a_target": {
       "from": "        targets.add(label);",
       "to": "        void label;",
-      "expect": ["D21", "D26", "D29", "D30", "D34", "D35", "D5"],
-      "_note": "Measured. Every sibling cached as `…#<Name>` from a definition's label is lost: D5, D21, D26, D29, D30, D34, D35. D2 stays green: the decoy siblings use the same form and are lost too, so home still wins."
+      "expect": ["D21", "D26", "D29", "D30", "D31", "D34", "D35", "D36", "D5"],
+      "_note": "Measured. Every sibling cached as `…#<Name>` from a definition's label is lost: D5, D21, D26, D29, D30, D31, D34, D35, D36. D2 stays green: the decoy siblings use the same form and are lost too, so home still wins."
     },
     "K7_unvouched_not_sibling_candidates": {
       "from": "      ...files,\n    ];",
@@ -67,8 +67,19 @@
     "K8_symbolic_tails_dropped": {
       "from": "      if (tails.some((tail) => value.endsWith(tail))) return true;",
       "to": "      if (tails.length < 0) return true;",
-      "expect": ["D12", "D21", "D26", "D29", "D30", "D34", "D35", "D5"],
-      "_note": "Measured. Same loss as K6 by the other half of the match (D5 D21 D26 D29 D30 D34 D35), plus D12: zz__Note's homes are found only through the tail."
+      "expect": [
+        "D12",
+        "D21",
+        "D26",
+        "D29",
+        "D30",
+        "D31",
+        "D34",
+        "D35",
+        "D36",
+        "D5"
+      ],
+      "_note": "Measured. Same loss as K6 by the other half of the match (D5 D21 D26 D29 D30 D31 D34 D35 D36), plus D12: zz__Note's homes are found only through the tail."
     },
     "K9_targets_not_matched": {
       "from": "      if (needles.some((needle) => lower.includes(needle))) return true;",
@@ -86,7 +97,7 @@
       "from": "          (file.split(\"/\").pop() ?? file).toLowerCase().startsWith(uidLower),",
       "to": "          (file.split(\"/\").pop() ?? file).startsWith(uidLower === \"\" ? uidLower : classUid),",
       "expect": ["D21", "D26"],
-      "_note": "Measured. `--class <UPPER-UID>` misses the lower-case file name: D21, and D26 (a skipped definition, so no declared-uid lookup to fall back on). D29 stays green — its frontmatter declares the upper-case uid, so the exact lookup finds it."
+      "_note": "Measured. `--class <UPPER-UID>` misses the lower-case file name, and the exact declared-uid lookup cannot help, because the definition declares the uid in lower case: D21 and D26. D29 stays green — its frontmatter declares the upper-case uid, so the exact lookup finds it. (Reviewed: the skip in D26 is not what matters here, the case of the declared uid is.)"
     },
     "K12_declared_uid_not_matched": {
       "from": "      const declaresUid = uid === classUid;",
@@ -127,14 +138,20 @@
     "K18_files_named_by_the_uid_not_read": {
       "from": "      ...namedByUid,\n",
       "to": "",
-      "expect": ["D21", "D30"],
-      "_note": "Measured. D30: the only file named by the uid declares another uid, and the converter took its label. D21: an upper-case `--class` finds its lower-case definition only by name. D26 stays green — its skipped definition is still read as an unvouched file, and it is named by the uid."
+      "expect": ["D21", "D30", "D31", "D36"],
+      "_note": "Measured. D30, D31 and D36: the converter took the label of a file named by the uid that declares another uid (the only such file; a backup reached last; a file below a directory link). D21: an upper-case `--class` finds its lower-case definition only by name. D26 stays green — its skipped definition is still read as an unvouched file, and it is named by the uid."
     },
     "K19_ims_metaclass_defs_not_candidates": {
       "from": "    for (const label of [name, \"exo__Class\", \"ims__Class\"]) {",
       "to": "    for (const label of [name, \"exo__Class\"]) {",
       "expect": ["D33"],
       "_note": "Measured. A class typed by the `ims__Class` metaclass is not recognised by the narrowed index; the full index answers it after reading the ABox (D33)."
+    },
+    "K20_names_from_the_glob_only": {
+      "from": "      ...scan.paths,\n      ...(await this.fsAdapter.getMarkdownFiles()),",
+      "to": "      ...(await this.fsAdapter.getMarkdownFiles()),",
+      "expect": ["D36"],
+      "_note": "Measured. Only a file below a directory link is seen by the cache walk and not by the glob (D36)."
     }
   }
 }

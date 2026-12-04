@@ -757,10 +757,16 @@ export class CreateContext {
     // (`FileSystemVaultAdapter.buildUuidIndex`) — and takes that file's label,
     // whatever uid the file itself declares (a `<uid>.old.md` backup). So every
     // such file's label is a target too, next to the label of the file that
-    // declares the uid.
+    // declares the uid. The names come from the cache's own walk as well as
+    // the glob: the walk follows a directory link to any depth, the glob one
+    // level only, and the converter resolved over the walk.
     const uidLower = classUid.toLowerCase();
+    const listed = new Set<string>([
+      ...scan.paths,
+      ...(await this.fsAdapter.getMarkdownFiles()),
+    ]);
     const namedByUid = classUid
-      ? (await this.fsAdapter.getMarkdownFiles()).filter((file) =>
+      ? [...listed].filter((file) =>
           (file.split("/").pop() ?? file).toLowerCase().startsWith(uidLower),
         )
       : [];
