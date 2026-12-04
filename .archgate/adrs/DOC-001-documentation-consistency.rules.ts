@@ -8,10 +8,16 @@
  */
 
 // Key documentation files to scan
+// The architecture and vision texts moved to docs/explanation/ when the repository
+// adopted Open Specification (2026-12-04); the root files are now pointers.
 const DOC_FILES = [
   "README.md",
-  "ARCHITECTURE.md",
-  "VISION.md",
+  "spec/PRODUCT.md",
+  "spec/ARCHITECTURE.md",
+  "spec/SPECIFICATION.md",
+  "spec/ROADMAP.md",
+  "docs/explanation/architecture.md",
+  "docs/explanation/vision.md",
 ];
 
 // Paths that are intentionally external or planned

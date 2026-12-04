@@ -1500,7 +1500,7 @@ aliases:
 
 ## 🔗 Related Documentation
 
-- [ARCHITECTURE.md](../../ARCHITECTURE.md) - System architecture overview
+- [ARCHITECTURE.md](../../spec/ARCHITECTURE.md) - System architecture overview
 - [PreconditionEvaluator.ts](../../packages/core/src/services/PreconditionEvaluator.ts) - Command visibility (vault-declared `exocmd__Precondition` evaluation; the former hardcoded `CommandVisibility` layer was removed in #3384)
 
 ---
