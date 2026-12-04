@@ -212,8 +212,8 @@ export class FakeGitLabRepo {
         });
       else if (h !== undefined) for (const [k, v] of Object.entries(h)) headers[k.toLowerCase()] = v as string;
     };
-    if (request !== undefined) addHeaders(request.headers);
-    addHeaders(init?.headers);
+    // As in `new Request(request, init)`: headers given in init REPLACE the request's.
+    addHeaders(init?.headers !== undefined ? init.headers : request?.headers);
     const raw =
       init?.body !== undefined
         ? init.body
@@ -489,29 +489,36 @@ export class FakeGitLabRepo {
     }
     const bad = (reason: string): HttpFailure => message(400, badRequestText(reason));
     // lib/api/commits.rb — validation order of POST repository/commits.
-    const branch = attrs.branch;
-    if (typeof branch !== "string" || branch === "") throw bad("branch is required");
+    // Ruby `blank?`: whitespace-only counts as missing.
+    const blank = (v: unknown): boolean => typeof v !== "string" || v.trim() === "";
+    if (blank(attrs.branch)) throw bad("branch is required");
+    const branch = attrs.branch as string;
     // commits.rb:511 — authorize_push_to_branch! runs before the attribute validation.
     if (this.protectedBranches.has(branch)) throw message(403, PROTECTED_BRANCH_TEXT);
-    if (typeof attrs.commit_message !== "string" || attrs.commit_message === "") {
-      throw bad("commit_message is required");
-    }
-    if (!Array.isArray(attrs.actions) || attrs.actions.length === 0) {
+    if (blank(attrs.commit_message)) throw bad("commit_message is required");
+    if (attrs.actions === undefined || (Array.isArray(attrs.actions) && attrs.actions.length === 0)) {
+      if (attrs.allow_empty === true) throw message(400, "FakeGitLabRepo: allow_empty commits are not modelled");
       throw bad("Provide at least one action, or set allow_empty to true");
     }
+    if (!Array.isArray(attrs.actions)) throw bad("actions must be an array");
     if ("start_sha" in attrs && "start_branch" in attrs) throw bad("start_branch, start_sha are mutually exclusive");
     const actions = attrs.actions as CommitAction[];
     actions.forEach((a, i) => {
-      if (!a.action) throw bad(`actions[${i}][action] is required`);
-      if (!a.file_path) throw bad(`actions[${i}][file_path] is required`);
-      if (!["create", "update", "move", "delete", "chmod"].includes(a.action)) {
+      for (const key of ["file_path", "previous_path", "last_commit_id"] as const) {
+        if (a[key] !== undefined && typeof a[key] !== "string") {
+          throw message(400, `FakeGitLabRepo: actions[${i}][${key}] must be a string (GitLab's text not modelled)`);
+        }
+      }
+      if (blank(a.action)) throw bad(`actions[${i}][action] is required`);
+      if (blank(a.file_path)) throw bad(`actions[${i}][file_path] is required`);
+      if (!["create", "update", "move", "delete", "chmod"].includes(a.action!)) {
         throw bad(`actions[${i}][action] must be one of: create, update, move, delete, chmod`);
       }
       if (a.encoding !== undefined && !["text", "base64"].includes(a.encoding)) {
         throw bad(`actions[${i}][encoding] must be text or base64`);
       }
       if (a.action === "update" && !("content" in a)) throw bad(`actions[${i}][content] is required for update action`);
-      if (a.action === "move" && !a.previous_path) throw bad(`actions[${i}][previous_path] is required for move action`);
+      if (a.action === "move" && blank(a.previous_path)) throw bad(`actions[${i}][previous_path] is required for move action`);
       if (a.action === "chmod") throw message(400, "FakeGitLabRepo: chmod actions are not modelled");
     });
     const startSha = typeof attrs.start_sha === "string" ? attrs.start_sha : undefined;
@@ -643,9 +650,8 @@ export class FakeGitLabRepo {
 export function lineStats(before: Buffer | undefined, after: Buffer | undefined): { additions: number; deletions: number } {
   const split = (b: Buffer | undefined): string[] => {
     if (b === undefined || b.byteLength === 0) return [];
-    const lines = b.toString("utf-8").split("\n");
-    if (lines[lines.length - 1] === "") lines.pop();
-    return lines;
+    // Lines WITH their terminator: "a" and "a\n" differ, as in git ("\ No newline at end of file").
+    return b.toString("utf-8").match(/[^\n]*\n|[^\n]+$/g) ?? [];
   };
   const x = split(before);
   const y = split(after);

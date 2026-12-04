@@ -1,5 +1,5 @@
 /**
- * Axes P1-P26 of the process-level HTTP spy (RFC abf58840 Ф1t, AC1 control).
+ * Axes P1-P41 of the process-level HTTP spy (RFC abf58840 Ф1t, AC1 control).
  * Mutants: httpSpy.spec.json. Nothing here touches the network: a blocked
  * request never leaves the process, and `gh` is never executed.
  */
@@ -244,5 +244,125 @@ describe("HttpSpy", () => {
     spy = new HttpSpy().install();
     await fetch(new Request("https://api.github.com/x", { method: "POST" })).catch(() => undefined);
     expect(spy.requests.map((r) => `${r.method} ${r.host}`)).toEqual(["POST api.github.com"]);
+  });
+  it(`P27 ${REQ} quoted text is data: commands that only MENTION gh run normally`, () => {
+    spy = new HttpSpy().install();
+    expect(childProcess.execSync('echo "fix; gh issue"').toString()).toBe("fix; gh issue\n");
+    expect(childProcess.execSync("echo 'a|gh'").toString()).toBe("a|gh\n");
+    expect(childProcess.execFileSync("bash", ["-c", "echo '$(gh)'"]).toString()).toBe("$(gh)\n");
+    expect(childProcess.execFileSync("sh", ["-c", "printf '%s' '(gh)'"]).toString()).toBe("(gh)");
+    expect(spy.ghCalls).toEqual([]);
+  });
+
+  it(`P28 ${REQ} command -v gh is a lookup, not a run`, () => {
+    spy = new HttpSpy().install();
+    childProcess.execSync("command -v gh || true");
+    expect(spy.ghCalls).toEqual([]);
+  });
+
+  it(`P29 ${REQ} \${…} is data, not a command separator`, () => {
+    spy = new HttpSpy().install();
+    expect(childProcess.execSync("echo ${HOME:+x} gh").toString()).toBe("x gh\n");
+    expect(spy.ghCalls).toEqual([]);
+  });
+
+  it(`P30 ${REQ} gh after shell keywords (if/then, !) is caught`, () => {
+    spy = new HttpSpy().install();
+    for (const cmd of ["if true; then gh --version; fi", "! gh --version"]) {
+      expect(() => childProcess.execSync(cmd)).toThrow(SpyBlockedError);
+    }
+    expect(spy.ghCalls).toHaveLength(2);
+  });
+
+  it(`P31 ${REQ} gh after a single & or inside { } is caught`, () => {
+    spy = new HttpSpy().install();
+    for (const cmd of ["true & gh --version", "{ gh --version; }"]) {
+      expect(() => childProcess.execSync(cmd)).toThrow(SpyBlockedError);
+    }
+    expect(spy.ghCalls).toHaveLength(2);
+  });
+
+  it(`P32 ${REQ} gh on the next line of a shell string is caught`, () => {
+    spy = new HttpSpy().install();
+    expect(() => childProcess.execSync("true\ngh --version")).toThrow(SpyBlockedError);
+    expect(spy.ghCalls).toHaveLength(1);
+  });
+
+  it(`P33 ${REQ} gh in a command substitution inside double quotes is caught`, () => {
+    spy = new HttpSpy().install();
+    expect(() => childProcess.execSync('echo "$(gh --version)"')).toThrow(SpyBlockedError);
+    expect(spy.ghCalls).toHaveLength(1);
+  });
+
+  it(`P34 ${REQ} shell flag bundles (-lc, -ec) are looked into`, () => {
+    spy = new HttpSpy().install();
+    expect(childProcess.spawnSync("bash", ["-lc", "gh --version"]).error).toBeInstanceOf(SpyBlockedError);
+    expect(childProcess.spawnSync("sh", ["-ec", "gh --version"]).error).toBeInstanceOf(SpyBlockedError);
+    expect(spy.ghCalls).toHaveLength(2);
+  });
+
+  it(`P35 ${REQ} env options that take an argument are skipped (env -u FOO gh)`, () => {
+    spy = new HttpSpy().install();
+    expect(() => childProcess.execFileSync("env", ["-u", "FOO", "gh", "--version"])).toThrow(SpyBlockedError);
+    expect(spy.ghCalls).toHaveLength(1);
+  });
+
+  it(`P36 ${REQ} gh behind command / exec / nohup / time / sudo is caught`, () => {
+    spy = new HttpSpy().install();
+    for (const cmd of ["command gh --version", "exec gh --version", "nohup gh --version", "time gh --version", "sudo -n gh --version"]) {
+      expect(() => childProcess.execSync(cmd)).toThrow(SpyBlockedError);
+    }
+    expect(spy.ghCalls).toHaveLength(5);
+  });
+
+  it(`P37 ${REQ} spawn with shell:true reads the command as a shell string`, () => {
+    spy = new HttpSpy().install();
+    expect(childProcess.spawnSync("cd / && gh --version", { shell: true }).error).toBeInstanceOf(SpyBlockedError);
+    expect(spy.ghCalls).toHaveLength(1);
+  });
+
+  it(`P38 ${REQ} a raw new net.Socket().connect(port, host) is counted and blocked`, async () => {
+    spy = new HttpSpy().install();
+    expect(await errorOf(new net.Socket().connect(443, "raw.example.invalid"))).toBeInstanceOf(SpyBlockedError);
+    expect(spy.requests.map((r) => `${r.via} ${r.host}`)).toEqual(["net raw.example.invalid"]);
+  });
+
+  it(`P39 ${REQ} Socket().connect(path) to a unix socket still connects`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "spy-"));
+    const path = join(dir, "s.sock");
+    const server = net.createServer((sock) => sock.end("yo"));
+    await new Promise<void>((resolve) => server.listen(path, resolve));
+    try {
+      spy = new HttpSpy().install();
+      const got = await new Promise<string>((resolve, reject) => {
+        const c = new net.Socket().connect(path);
+        let data = "";
+        c.on("data", (d: Buffer) => (data += d.toString()));
+        c.on("end", () => resolve(data));
+        c.on("error", reject);
+      });
+      expect(got).toBe("yo");
+      expect(spy.requests).toEqual([]);
+    } finally {
+      server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it(`P40 ${REQ} an IPv6 host is recorded without brackets`, async () => {
+    spy = new HttpSpy().install();
+    await errorOf(new net.Socket().connect(443, "::1"));
+    expect(spy.requests.map((r) => r.host)).toEqual(["::1"]);
+  });
+
+  it(`P41 ${REQ} a spy installed by ANOTHER module instance (another test file) blocks a second install`, () => {
+    const slot = Symbol.for("exocortex.tests.httpSpy.active");
+    const slots = process as unknown as Record<symbol, unknown>;
+    slots[slot] = [];
+    try {
+      expect(() => new HttpSpy().install()).toThrow(/another HttpSpy/);
+    } finally {
+      delete slots[slot];
+    }
   });
 });

@@ -650,4 +650,57 @@ describe("FakeGitLabRepo", () => {
     const body = (await (await commit(repo, { actions: [{ action: "update", file_path: "a.md", content: "a\nc\n" }] })).json()) as Record<string, unknown>;
     expect(body.stats).toEqual({ additions: 1, deletions: 1, total: 2 });
   });
+  it(`G63 ${REQ} a path with a "." segment is «invalid path»`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const resp = await commit(repo, { actions: [{ action: "create", file_path: "./x.md", content: "x" }] });
+    expect(await resp.json()).toEqual({ message: invalidPathText("./x.md") });
+  });
+
+  it(`G64 ${REQ} moving a file onto a directory name is «A directory with this name already exists»`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a", "d/x.md": "x" });
+    const resp = await commit(repo, { actions: [{ action: "move", previous_path: "a.md", file_path: "d" }] });
+    expect(await resp.json()).toEqual({ message: DIRECTORY_EXISTS_TEXT });
+  });
+
+  it(`G65 ${REQ} stats see a missing final newline: "a" → "a\\n" is 1 addition and 1 deletion`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const body = (await (await commit(repo, { actions: [{ action: "update", file_path: "a.md", content: "a\n" }] })).json()) as Record<string, unknown>;
+    expect(body.stats).toEqual({ additions: 1, deletions: 1, total: 2 });
+  });
+
+  it(`G66 ${REQ} headers in init REPLACE the headers of a Request (as fetch does)`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const req = new Request(`${repo.projectUrl}/repository/branches/main`, { headers: { "PRIVATE-TOKEN": TOKEN } });
+    expect((await repo.fetch(req)).status).toBe(200);
+    expect((await repo.fetch(req, { headers: { Accept: "application/json" } })).status).toBe(401);
+  });
+
+  it(`G67 ${REQ} whitespace-only branch, commit message or file path count as missing (Ruby blank?)`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const create = [{ action: "create", file_path: "b.md", content: "b" }];
+    expect(await (await commit(repo, { branch: "  ", actions: create })).json()).toEqual({ message: badRequestText("branch is required") });
+    expect(await (await commit(repo, { commit_message: "   ", actions: create })).json()).toEqual({ message: badRequestText("commit_message is required") });
+    expect(await (await commit(repo, { actions: [{ action: "create", file_path: "  ", content: "x" }] })).json()).toEqual({
+      message: badRequestText("actions[0][file_path] is required"),
+    });
+  });
+
+  it(`G68 ${REQ} actions that are not an array are «actions must be an array»`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const resp = await commit(repo, { actions: { action: "create" } });
+    expect(await resp.json()).toEqual({ message: badRequestText("actions must be an array") });
+  });
+
+  it(`G69 ${REQ} allow_empty is refused loudly as not modelled`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const resp = await commit(repo, { allow_empty: true, actions: [] });
+    expect(((await resp.json()) as { message: string }).message).toMatch(/^FakeGitLabRepo: allow_empty/);
+  });
+
+  it(`G70 ${REQ} a non-string file_path is a 400 of the stand, not a crash`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const resp = await commit(repo, { actions: [{ action: "create", file_path: 5, content: "x" }] });
+    expect(resp.status).toBe(400);
+    expect(((await resp.json()) as { message: string }).message).toMatch(/^FakeGitLabRepo: actions\[0\]\[file_path\] must be a string/);
+  });
 });

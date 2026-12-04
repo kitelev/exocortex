@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify of the process-level HTTP spy (RFC abf58840 Ф1t), axes P1-P26 in httpSpy.test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
+  "_doc": "Revert-verify of the process-level HTTP spy (RFC abf58840 Ф1t), axes P1-P41 in httpSpy.test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/tests/unit/services/sync/httpSpy.ts",
   "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
@@ -37,10 +37,10 @@
       "expect": ["P5"]
     },
     "M6_execFileSync_returns": {
-      "_note": "execFileSync of gh returns instead of throwing.",
+      "_note": "execFileSync of gh returns instead of throwing; P15, P16 and P35 call execFileSync too (measured).",
       "from": "if (api === \"execFileSync\" || api === \"execSync\") throw err;",
       "to": "if (api === \"execSync\") throw err;",
-      "expect": ["P6", "P15", "P16"]
+      "expect": ["P6", "P15", "P16", "P35"]
     },
     "M7_callback_gets_no_error": {
       "_note": "The execFile callback is told gh succeeded; exec (P20) goes through the same callback branch (measured).",
@@ -49,10 +49,10 @@
       "expect": ["P7", "P20"]
     },
     "M8_blanket_block": {
-      "_note": "Every child process is refused, not only gh. P11 stays green ON PURPOSE (measured): util.promisify(execFile) goes through the promisify.custom function, which calls the promisified ORIGINAL directly and never enters `wrapped`, where this mutation sits; the promisify path is locked by M9. P21 DOES red: Node's real exec calls `module.exports.execFile`, i.e. the spy's execFile wrapper (measured).",
+      "_note": "Every child process is refused, not only gh. P11 stays green ON PURPOSE (measured): util.promisify(execFile) goes through the promisify.custom function, which calls the promisified ORIGINAL directly and never enters `wrapped`, where this mutation sits; the promisify path is locked by M9. P21 DOES red: Node's real exec calls `module.exports.execFile`, i.e. the spy's execFile wrapper. P27-P29 run harmless commands that MENTION gh, which the blanket block refuses (measured).",
       "from": "if (argv === undefined) return original(...args);",
       "to": "if (argv === undefined) throw new SpyBlockedError(String(args[0]));",
-      "expect": ["P8", "P21"]
+      "expect": ["P8", "P21", "P27", "P28", "P29"]
     },
     "M9_promisify_shape_lost": {
       "_note": "Without the custom promisify, util.promisify(execFile) resolves the bare stdout string.",
@@ -67,52 +67,52 @@
       "expect": ["P21"]
     },
     "M12_single_segment": {
-      "_note": "A shell string is one segment: gh after &&, ; or | (also inside bash -c) is missed.",
-      "from": ".split(/&&|\\|\\||[;|\\n`]|\\$\\(|\\(|\\)/)",
-      "to": ".split(/\\n/)",
-      "expect": ["P12", "P15"]
+      "_note": "No separators at all: gh after ; & | newline ( { is missed everywhere.",
+      "from": "const SEPARATORS = new Set([\";\", \"&\", \"|\", \"\\n\", \"(\", \")\", \"{\", \"}\", \"`\"]);",
+      "to": "const SEPARATORS = new Set<string>([]);",
+      "expect": ["P12", "P15", "P30", "P31", "P32", "P37"]
     },
     "M13_assignments_not_skipped": {
       "_note": "VAR=value words are taken for the program.",
-      "from": "if (ASSIGN_RE.test(w) || PREFIX_RE.test(w)",
-      "to": "if (PREFIX_RE.test(w)",
+      "from": "if (KEYWORDS.has(w) || ASSIGN_RE.test(w)) {",
+      "to": "if (KEYWORDS.has(w)) {",
       "expect": ["P13"]
     },
     "M14_quotes_kept": {
-      "_note": "Quotes stay on the word: \"gh\" is not gh.",
-      "from": ".map((w) => w.replace(/^[\"']|[\"']$/g, \"\"))",
-      "to": ".map((w) => w)",
-      "expect": ["P14"]
+      "_note": "Quotes are ordinary characters: a quoted gh is missed (P14), quoted text splits into commands (P27), while P33 stays green ON PURPOSE (measured): with quotes as plain characters the `(` of a double-quoted `$(gh …)` still ends a segment and gh is found; P33 is locked by M32. Form-preserving (`&& c === …`) so the literal narrowing of `c` survives — the earlier `c === \"\\0\"` form did not compile (TS2322).",
+      "from": "if (c === \"'\" || c === '\"') {",
+      "to": "if ((c === \"'\" || c === '\"') && c === (\"\\0\" as string)) {",
+      "expect": ["P14", "P27"]
     },
     "M15_shell_c_ignored": {
-      "_note": "sh -c / bash -c scripts are not looked into.",
+      "_note": "sh -c / bash -c scripts are not looked into (P15, and the -lc/-ec bundles P34).",
       "from": "if (SHELL_RE.test(run.program)) {",
       "to": "if (SHELL_RE.test(\"\\0\")) {",
-      "expect": ["P15"]
+      "expect": ["P15", "P34"]
     },
     "M16_env_prefix_ignored": {
-      "_note": "env is taken for the program.",
+      "_note": "env is taken for the program (P16, and env with an option argument P35).",
       "from": "const PREFIX_RE = /^(?:\\S*\\/)?(?:env|command|exec|nohup|time|sudo)$/;",
       "to": "const PREFIX_RE = /^(?:\\S*\\/)?(?:command|exec|nohup|time|sudo)$/;",
-      "expect": ["P16"]
+      "expect": ["P16", "P35"]
     },
     "M17_socket_host_arg_ignored": {
-      "_note": "net.connect(port, host) is counted under localhost.",
+      "_note": "Socket#connect(port, host) is counted under localhost (P38; P40 uses the same form). net.connect passes normalised options and is not affected.",
       "from": "(typeof args[1] === \"string\" ? args[1] : undefined)",
       "to": "(typeof args[1] === (\"\\0\" as string) ? String(args[1]) : undefined)",
-      "expect": ["P17"]
+      "expect": ["P38", "P40"]
     },
     "M18_unix_socket_blocked": {
-      "_note": "A unix-domain socket is blocked like a network socket.",
-      "from": "if (typeof opts.path === \"string\" || (typeof args[0] === \"string\" && !/^\\d+$/.test(args[0]))) {",
-      "to": "if (typeof opts.path === (\"\\0\" as string)) {",
+      "_note": "A unix-domain socket given as {path} is blocked like a network socket.",
+      "from": "if (typeof opts.path === \"string\" || (typeof first === \"string\"",
+      "to": "if (typeof opts.path === (\"\\0\" as string) || (typeof first === \"string\"",
       "expect": ["P18"]
     },
     "M19_socket_not_recorded": {
-      "_note": "Blocked sockets are not counted: a raw connect and a fetch captured before install leave no trace.",
-      "from": "this.record(via, \"CONNECT\", url);",
+      "_note": "Blocked sockets are not counted: raw connects and a fetch captured before install leave no trace.",
+      "from": "record(via, \"CONNECT\", url);",
       "to": "",
-      "expect": ["P17", "P19"]
+      "expect": ["P17", "P19", "P38", "P40"]
     },
     "M20_exec_not_patched": {
       "_note": "exec is left unpatched (runs the harmless `gh --version`).",
@@ -133,10 +133,10 @@
       "expect": ["P23"]
     },
     "M24_concurrent_allowed": {
-      "_note": "A second spy installs over an active one.",
-      "from": "if (HttpSpy.active !== undefined) throw new Error(\"another HttpSpy is installed — uninstall it first\");",
-      "to": "if (HttpSpy.active === (\"\\0\" as unknown)) throw new Error(\"another HttpSpy is installed — uninstall it first\");",
-      "expect": ["P24"]
+      "_note": "A second spy installs over an active one (same file P24, another module instance P41).",
+      "from": "if (processSlots[ACTIVE] !== undefined) throw new Error(\"another HttpSpy is installed — uninstall it first\");",
+      "to": "if (processSlots[ACTIVE] === (\"\\0\" as unknown)) throw new Error(\"another HttpSpy is installed — uninstall it first\");",
+      "expect": ["P24", "P41"]
     },
     "M25_no_close_event": {
       "_note": "A refused spawn never emits close (a waiter on close hangs).",
@@ -161,6 +161,84 @@
       "from": "const GH_RE = /^(?:\\S*\\/)?gh(?:\\.exe)?$/;",
       "to": "const GH_RE = /^(?:\\S*\\/)?gh/;",
       "expect": ["P10"]
+    },
+    "M27_string_unix_path_blocked": {
+      "_note": "Socket#connect(path) with a unix path string is blocked.",
+      "from": "(typeof first === \"string\" && !/^\\d+$/.test(first))",
+      "to": "(typeof first === (\"\\0\" as string) && !/^\\d+$/.test(String(first)))",
+      "expect": ["P39"]
+    },
+    "M28_active_flag_not_shared": {
+      "_note": "The process-wide flag uses a different key, so another module instance's spy is not seen.",
+      "from": "const ACTIVE = Symbol.for(\"exocortex.tests.httpSpy.active\");",
+      "to": "const ACTIVE = Symbol.for(\"exocortex.tests.httpSpy.active.other\");",
+      "expect": ["P41"]
+    },
+    "M29_no_keywords": {
+      "_note": "Shell keywords are taken for the program.",
+      "from": "const KEYWORDS = new Set([\"if\", \"then\", \"else\", \"elif\", \"do\", \"while\", \"until\", \"!\"]);",
+      "to": "const KEYWORDS = new Set<string>([]);",
+      "expect": ["P30"]
+    },
+    "M30_ampersand_not_separator": {
+      "_note": "A single & does not end a command — and `&&` is split only because each & is a separator, so `cd / && gh` (P12, P15, P37) is missed too (measured).",
+      "from": "const SEPARATORS = new Set([\";\", \"&\", \"|\", \"\\n\", \"(\", \")\", \"{\", \"}\", \"`\"]);",
+      "to": "const SEPARATORS = new Set([\";\", \"|\", \"\\n\", \"(\", \")\", \"{\", \"}\", \"`\"]);",
+      "expect": ["P12", "P15", "P31", "P37"]
+    },
+    "M31_newline_not_separator": {
+      "_note": "A newline does not end a command.",
+      "from": "const SEPARATORS = new Set([\";\", \"&\", \"|\", \"\\n\", \"(\", \")\", \"{\", \"}\", \"`\"]);",
+      "to": "const SEPARATORS = new Set([\";\", \"&\", \"|\", \"(\", \")\", \"{\", \"}\", \"`\"]);",
+      "expect": ["P32"]
+    },
+    "M32_double_quote_substitution_ignored": {
+      "_note": "$(…) inside double quotes is not looked into.",
+      "from": "nested.push(command.slice(i + 2, end));",
+      "to": "",
+      "expect": ["P33"]
+    },
+    "M33_command_v_runs": {
+      "_note": "command -v gh is taken for a run of gh.",
+      "from": "if (/(?:^|\\/)command$/.test(w) && /^-[vV]$/.test(words[i + 1] ?? \"\")) return undefined;",
+      "to": "",
+      "expect": ["P28"]
+    },
+    "M34_parameter_expansion_splits": {
+      "_note": "${…} is not kept as one word: its braces split the command.",
+      "from": "} else if (c === \"$\" && command[i + 1] === \"{\") {",
+      "to": "} else if (c === \"$\" && command[i + 1] === (\"\\0\" as string)) {",
+      "expect": ["P29"]
+    },
+    "M35_only_plain_c_flag": {
+      "_note": "Only a bare -c is looked into, not -lc / -ec.",
+      "from": "/^-[a-zA-Z]*c[a-zA-Z]*$/",
+      "to": "/^-c$/",
+      "expect": ["P34"]
+    },
+    "M36_env_option_arguments_ignored": {
+      "_note": "env -u FOO gh: the option argument is taken for the program.",
+      "from": "const PREFIX_ARG_OPTIONS = new Set([\"-u\", \"-C\", \"-S\", \"--unset\", \"--chdir\", \"--split-string\", \"-g\", \"-p\", \"-D\", \"-U\"]);",
+      "to": "const PREFIX_ARG_OPTIONS = new Set<string>([]);",
+      "expect": ["P35"]
+    },
+    "M37_only_env_prefix": {
+      "_note": "command / exec / nohup / time / sudo are taken for the program.",
+      "from": "const PREFIX_RE = /^(?:\\S*\\/)?(?:env|command|exec|nohup|time|sudo)$/;",
+      "to": "const PREFIX_RE = /^(?:\\S*\\/)?(?:env)$/;",
+      "expect": ["P36"]
+    },
+    "M38_shell_option_ignored": {
+      "_note": "spawn(cmd, {shell: true}) is read as argv, not as a shell string.",
+      "from": "const runsGh = opts?.shell !== undefined && opts.shell !== false ? isGhCommand(argv.join(\" \")) : wordsRunGh(argv);",
+      "to": "const runsGh = wordsRunGh(argv);",
+      "expect": ["P37"]
+    },
+    "M39_ipv6_brackets_kept": {
+      "_note": "An IPv6 host is recorded with its URL brackets.",
+      "from": "const host = url.hostname.toLowerCase().replace(/^\\[|\\]$/g, \"\");",
+      "to": "const host = url.hostname.toLowerCase();",
+      "expect": ["P40"]
     }
   }
 }

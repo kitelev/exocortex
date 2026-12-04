@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify of FakeGitLabRepo (RFC abf58840 Ф1t), axes G1-G62 in fakeGitLab.test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
+  "_doc": "Revert-verify of FakeGitLabRepo (RFC abf58840 Ф1t), axes G1-G70 in fakeGitLab.test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/tests/unit/services/sync/fakeGitLab.ts",
   "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
@@ -265,10 +265,10 @@
       "expect": ["G44"]
     },
     "M44_headers_object_ignored": {
-      "_note": "A Headers instance is read as a plain object (and loses every header) — also the headers of a Request.",
+      "_note": "A Headers instance is read as a plain object (and loses every header) — also the headers of a Request (G46, G66).",
       "from": "else if (h !== undefined && typeof (h as { forEach?: unknown }).forEach === \"function\")",
-      "to": "else if (h !== undefined && typeof (h as { forEach?: unknown }).forEach === (\"\u0000\" as string))",
-      "expect": ["G45", "G46"]
+      "to": "else if (h !== undefined && typeof (h as { forEach?: unknown }).forEach === (\"\\0\" as string))",
+      "expect": ["G45", "G46", "G66"]
     },
     "M45_request_method_ignored": {
       "_note": "The method of a Request object is ignored (a POST becomes a GET).",
@@ -289,16 +289,16 @@
       "expect": ["G47", "G48"]
     },
     "M48_empty_actions_allowed": {
-      "_note": "An empty actions list makes an empty commit.",
-      "from": "if (!Array.isArray(attrs.actions) || attrs.actions.length === 0) {",
-      "to": "if (!Array.isArray(attrs.actions)) {",
-      "expect": ["G49"]
+      "_note": "An empty actions list makes an empty commit; with allow_empty (G69) the refusal goes too (measured).",
+      "from": "if (attrs.actions === undefined || (Array.isArray(attrs.actions) && attrs.actions.length === 0)) {",
+      "to": "if (attrs.actions === undefined) {",
+      "expect": ["G49", "G69"]
     },
     "M49_message_optional": {
-      "_note": "An empty commit message is accepted.",
-      "from": "if (typeof attrs.commit_message !== \"string\" || attrs.commit_message === \"\") {",
-      "to": "if (typeof attrs.commit_message !== \"string\") {",
-      "expect": ["G50"]
+      "_note": "An empty or whitespace-only commit message is accepted (G50, G67).",
+      "from": "if (blank(attrs.commit_message)) throw bad(\"commit_message is required\");",
+      "to": "if (attrs.commit_message === undefined) throw bad(\"commit_message is required\");",
+      "expect": ["G50", "G67"]
     },
     "M50_update_without_content_ok": {
       "_note": "update without content empties the file.",
@@ -314,14 +314,14 @@
     },
     "M52_rename_accepted": {
       "_note": "An unknown action passes validation.",
-      "from": "if (![\"create\", \"update\", \"move\", \"delete\", \"chmod\"].includes(a.action)) {",
-      "to": "if (![\"create\", \"update\", \"move\", \"delete\", \"chmod\", \"rename\"].includes(a.action)) {",
+      "from": "if (![\"create\", \"update\", \"move\", \"delete\", \"chmod\"].includes(a.action!)) {",
+      "to": "if (![\"create\", \"update\", \"move\", \"delete\", \"chmod\", \"rename\"].includes(a.action!)) {",
       "expect": ["G53"]
     },
     "M53_move_previous_optional": {
       "_note": "move without previous_path is not refused up front.",
-      "from": "if (a.action === \"move\" && !a.previous_path) throw",
-      "to": "if (a.action === (\"\u0000\" as string) && !a.previous_path) throw",
+      "from": "if (a.action === \"move\" && blank(a.previous_path)) throw",
+      "to": "if (a.action === (\"\\0\" as string) && blank(a.previous_path)) throw",
       "expect": ["G54"]
     },
     "M54_both_starts_allowed": {
@@ -349,16 +349,16 @@
       "expect": ["G58"]
     },
     "M58_empty_segment_allowed": {
-      "_note": "Empty path segments are accepted.",
+      "_note": "Empty and \".\" path segments are accepted (G59, G63).",
       "from": "if (parts.some((p) => p === \"\" || p === \".\")) throw",
-      "to": "if (parts.some((p) => p === \"\u0000\")) throw",
-      "expect": ["G59"]
+      "to": "if (parts.some((p) => p === \"\\0\")) throw",
+      "expect": ["G59", "G63"]
     },
     "M59_file_over_directory": {
-      "_note": "A file may replace a directory of the same name.",
+      "_note": "A file may replace a directory of the same name — by create (G60) and by move (G64, same checkTarget; measured).",
       "from": "if ([...flat.keys()].some((k) => k.startsWith(`${path}/`))) throw message(400, DIRECTORY_EXISTS_TEXT);",
       "to": "",
-      "expect": ["G60"]
+      "expect": ["G60", "G64"]
     },
     "M60_file_under_file": {
       "_note": "A file may be created under an existing file (a broken tree).",
@@ -371,6 +371,54 @@
       "from": "const common = row[y.length];",
       "to": "const common = 0;",
       "expect": ["G62"]
+    },
+    "M62_blank_is_only_empty": {
+      "_note": "Whitespace-only strings are not blank (Ruby blank? is).",
+      "from": "const blank = (v: unknown): boolean => typeof v !== \"string\" || v.trim() === \"\";",
+      "to": "const blank = (v: unknown): boolean => typeof v !== \"string\" || v === \"\";",
+      "expect": ["G67"]
+    },
+    "M63_actions_object_accepted": {
+      "_note": "A non-array actions value is not refused (and crashes the stand).",
+      "from": "if (!Array.isArray(attrs.actions)) throw bad(\"actions must be an array\");",
+      "to": "",
+      "expect": ["G68"]
+    },
+    "M64_allow_empty_unnamed": {
+      "_note": "allow_empty: true gets GitLab's generic text instead of the stand's named refusal.",
+      "from": "if (attrs.allow_empty === true) throw message(400, \"FakeGitLabRepo: allow_empty commits are not modelled\");",
+      "to": "",
+      "expect": ["G69"]
+    },
+    "M65_non_string_path_crashes": {
+      "_note": "A non-string file_path is not refused by the stand's own guard.",
+      "from": "if (a[key] !== undefined && typeof a[key] !== \"string\") {",
+      "to": "if (a[key] === (\"\\0\" as unknown)) {",
+      "expect": ["G70"]
+    },
+    "M66_dot_segment_allowed": {
+      "_note": "A \".\" path segment is accepted.",
+      "from": "if (parts.some((p) => p === \"\" || p === \".\")) throw",
+      "to": "if (parts.some((p) => p === \"\")) throw",
+      "expect": ["G63"]
+    },
+    "M67_move_target_unchecked": {
+      "_note": "move does not check its target path (directory clash, traversal).",
+      "from": "          flat.delete(from);\n          checkTarget(path);\n",
+      "to": "          flat.delete(from);\n",
+      "expect": ["G64"]
+    },
+    "M68_lines_without_terminator": {
+      "_note": "Lines are compared without their terminator: a missing final newline is invisible.",
+      "from": "return b.toString(\"utf-8\").match(/[^\\n]*\\n|[^\\n]+$/g) ?? [];",
+      "to": "return b.toString(\"utf-8\").match(/[^\\n]+/g) ?? [];",
+      "expect": ["G65"]
+    },
+    "M69_init_headers_merged": {
+      "_note": "Request headers and init headers are merged instead of init replacing them.",
+      "from": "addHeaders(init?.headers !== undefined ? init.headers : request?.headers);",
+      "to": "addHeaders(request?.headers);\n    addHeaders(init?.headers);",
+      "expect": ["G66"]
     }
   }
 }
