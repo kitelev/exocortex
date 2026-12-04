@@ -874,7 +874,6 @@ functionHandlers.set("format_date", (args, ctx) => {
 functionHandlers.set("exo:eval", () => {
   // Imported lazily to avoid a circular dependency between
   // `infrastructure/sparql/filters` and `exoql/`.
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy require breaks the filters ↔ exoql import cycle (see above)
   const { ExoQLEvalDisabledError } = require("../../../exoql/eval-errors") as {
     ExoQLEvalDisabledError: new () => Error;
   };

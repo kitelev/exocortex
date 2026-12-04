@@ -2067,7 +2067,7 @@ export default class ExocortexPlugin extends Plugin {
     }
   }
 
-  override async onunload(): Promise<void> {
+  override onunload(): void {
     // #3540 follow-up — drop the module-level toast→activity-log recorder so a
     // reloaded plugin's notifications don't fan into this (now-stale) buffer.
     setDefaultNotificationActivityRecorder(undefined);
@@ -2090,8 +2090,15 @@ export default class ExocortexPlugin extends Plugin {
       this.layoutProcessor.cleanup();
     }
 
+    // Obsidian calls `onunload()` synchronously and never awaits it. While it was
+    // `async` with `await this.sparql.dispose()` here, every cleanup below ran in a
+    // later microtask — and a rejected dispose skipped all of them (patches, API,
+    // renderers, log channels) and surfaced as an unhandled rejection. The dispose
+    // is now started, its failure is logged, and the rest runs synchronously.
     if (this.sparql) {
-      await this.sparql.dispose();
+      void this.sparql.dispose().catch((error: unknown) => {
+        this.logger?.error("Failed to dispose the SPARQL API on unload", error);
+      });
     }
 
     // Cleanup public API
@@ -2626,13 +2633,10 @@ export default class ExocortexPlugin extends Plugin {
     }
 
     // Create layout container
+    // Spacing and the separator line come from `.exocortex-auto-layout` in styles.css
+    // (eslint-plugin-obsidianmd no-static-styles-assignment).
     const layoutContainer = createDiv();
     layoutContainer.className = "exocortex-auto-layout";
-    layoutContainer.style.cssText = `
-      margin-top: 16px;
-      padding-top: 16px;
-      border-top: 1px solid var(--background-modifier-border);
-    `;
 
     // Insert after metadata container using insertAdjacentElement
     // This ensures it always goes right after the metadata, not before
@@ -2733,13 +2737,9 @@ export default class ExocortexPlugin extends Plugin {
           isReRendering = true;
 
           // Create new layout container
+          // Styles: `.exocortex-auto-layout` in styles.css (no-static-styles-assignment).
           const newLayoutContainer = createDiv();
           newLayoutContainer.className = "exocortex-auto-layout";
-          newLayoutContainer.style.cssText = `
-            margin-top: 16px;
-            padding-top: 16px;
-            border-top: 1px solid var(--background-modifier-border);
-          `;
 
           // Insert after metadata container
           metadataStillExists.insertAdjacentElement(
@@ -3106,7 +3106,10 @@ export default class ExocortexPlugin extends Plugin {
   }
 
   private removeAutoRenderedLayouts(): void {
-    document
+    // `window.document` on purpose (obsidianmd prefer-active-doc): the main window's
+    // document is exactly what the bare `document` meant here. `activeDocument` would
+    // change which window gets cleaned once a popout is focused — a separate decision.
+    window.document
       .querySelectorAll(".exocortex-auto-layout")
       .forEach((el) => el.remove());
   }
@@ -4452,6 +4455,14 @@ export default class ExocortexPlugin extends Plugin {
               | Record<string, unknown>
               | undefined) ?? undefined
           );
+        },
+        // broken-links (RFC dc99ef69 step 2): every file of the vault + the
+        // note text through the vault API — desktop and mobile alike.
+        listAllPaths: () => this.app.vault.getFiles().map((f) => f.path),
+        readMarkdown: async (path) => {
+          const file = byPath.get(path);
+          if (!file) throw new Error(`broken-links: no markdown file at ${path}`);
+          return this.app.vault.cachedRead(file);
         },
       };
     };

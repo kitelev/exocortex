@@ -15,9 +15,9 @@
   "harness": "cd \"$(dirname {subject})/../../../../../packages/cli\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/commands/validate-vault.integration.test.ts --verbose 2>&1",
   "mutants": {
     "KM2_not_a_known_check_id_cli": {
-      "_note": "The id is missing from KNOWN_CHECK_IDS: an enabled filename-uid setting is ignored and --all skips the check.",
-      "from": "  CHECK_ID_DAG_ONTOLOGY_IMPORTS,\n  CHECK_ID_FILENAME_UID,\n]);",
-      "to": "  CHECK_ID_DAG_ONTOLOGY_IMPORTS,\n]);",
+      "_note": "The id is missing from KNOWN_CHECK_IDS: an enabled filename-uid setting is ignored and --all skips the check. Re-anchored 03.12.2026 (broken-links, req 58d05ded): the set and the registry chain gained a sixth entry.",
+      "from": "  CHECK_ID_FILENAME_UID,\n  CHECK_ID_BROKEN_LINKS,\n]);",
+      "to": "  CHECK_ID_BROKEN_LINKS,\n]);",
       "expect": ["V1", "V2", "V4"]
     }
   }

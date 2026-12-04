@@ -120,7 +120,7 @@ describe("Issue #3113: rename-to-uid updates inbound wikilinks", () => {
     return full;
   }
 
-  it("L1 @req:8dc90308-e3e8-4f46-918a-c7757dd4b675 collapses all wikilink shapes to bare [[uid]]; skips code/embeds/already-UID-form", async () => {
+  it("L1 @req:8dc90308-e3e8-4f46-918a-c7757dd4b675 collapses all wikilink shapes to bare [[uid]]; rewrites note embeds; skips code/file-embeds/already-UID-form", async () => {
     const inbox = "01 Inbox/Choco.md";
     write(inbox, targetFile({ uid: ASSET_UID, label: "Choco" }));
 
@@ -141,7 +141,8 @@ describe("Issue #3113: rename-to-uid updates inbound wikilinks", () => {
       "Check [[Choco#Ingredients|See Ingredients]] section.\n",
     );
 
-    // Should NOT be touched: fenced code, inline code, embed, already-UID-form, unrelated link
+    // Should NOT be touched: fenced code, inline code, file embed, already-UID-form, unrelated link.
+    // A NOTE embed IS rewritten (ems__Bug 7688ef23, req 8dc90308 amended 2026-12-04).
     const codeBlock = write(
       "03 Knowledge/code.md",
       "```\nDo not rewrite [[Choco]] here\n```\n\nAfter code [[Choco]] should rewrite.\n",
@@ -156,7 +157,7 @@ describe("Issue #3113: rename-to-uid updates inbound wikilinks", () => {
     );
     const embed = write(
       "03 Knowledge/embed.md",
-      "Embed ![[Choco]] should remain untouched.\n",
+      "Embed ![[Choco]] is rewritten; image ![[Choco.png]] is not.\n",
     );
     const unrelated = write(
       "03 Knowledge/unrelated.md",
@@ -196,11 +197,101 @@ describe("Issue #3113: rename-to-uid updates inbound wikilinks", () => {
       `[[${OTHER_UID}|Choco]]`,
     );
 
-    // Embed unchanged
-    expect(fs.readFileSync(embed, "utf-8")).toContain("![[Choco]]");
+    // Note embed rewritten (stays an embed); file embed untouched
+    expect(fs.readFileSync(embed, "utf-8")).toBe(
+      `Embed ![[${ASSET_UID}]] is rewritten; image ![[Choco.png]] is not.\n`,
+    );
 
     // Unrelated link unchanged
     expect(fs.readFileSync(unrelated, "utf-8")).toContain("[[Banana]]");
+  });
+
+  it("L3 rewrites the renamed file's OWN self-links (ontology isDefinedBy, anchor, alias) — ems__Bug 5b4de3bf", async () => {
+    // An ontology defines itself: `exo__Asset_isDefinedBy: "[[<own name>]]"`.
+    // Before the fix `updateLinks` skipped the renamed file
+    // (`excludeRelPath: oldPath`), so after the rename that link pointed at a
+    // basename no file has any more (vault-my, 04.12.2026, CLI v17.29.0).
+    // `$&` in the name: a STRING replacement would expand it to the matched
+    // text, so the label/alias assertions below also pin that every write of
+    // the old name is literal (review LOW-2 — a plain `$x` pins nothing).
+    const OLD = "$&x-concepts";
+    const ontoRel = `onto/${OLD}.md`;
+    write(
+      ontoRel,
+      [
+        "---",
+        `exo__Asset_uid: ${ASSET_UID}`,
+        `exo__Asset_isDefinedBy: "[[${OLD}]]"`,
+        `exo__Instance_class:`,
+        `  - "[[exo__Ontology]]"`,
+        "---",
+        "",
+        `Self anchor [[${OLD}#Раздел]] and alias [[${OLD}|Себя]].`,
+        "",
+        "```",
+        `Fenced self-link [[${OLD}]] stays.`,
+        "```",
+        "",
+        "## Раздел",
+        "",
+      ].join("\n"),
+    );
+    // Inbound links keep being rewritten exactly as before.
+    const inbound = write(
+      "onto/member.md",
+      `---\nexo__Asset_isDefinedBy: "[[${OLD}]]"\n---\nSee [[${OLD}#Раздел]].\n`,
+    );
+
+    await runApply(ontoRel, ["--yes"]);
+
+    const renamed = path.join(vaultRoot, "onto", `${ASSET_UID}.md`);
+    expect(fs.existsSync(renamed)).toBe(true);
+    expect(fs.existsSync(path.join(vaultRoot, ontoRel))).toBe(false);
+    const self = fs.readFileSync(renamed, "utf-8");
+
+    // The self-link in frontmatter now resolves to the file's new name.
+    expect(self).toContain(`exo__Asset_isDefinedBy: "[[${ASSET_UID}]]"`);
+    // Body self-links: anchor preserved, alias dropped (same policy as inbound).
+    expect(self).toContain(`Self anchor [[${ASSET_UID}#Раздел]]`);
+    expect(self).toContain(`alias [[${ASSET_UID}]].`);
+    // Fenced code is still skipped inside the renamed file too.
+    expect(self).toContain(`Fenced self-link [[${OLD}]] stays.`);
+    // Exactly one stale `[[<old>` remains: the fenced one.
+    expect(self.split(`[[${OLD}`).length - 1).toBe(1);
+    // The old basename is kept as a plain, literal label/alias — not a wikilink.
+    const lines = self.split("\n");
+    expect(lines).toContain(`exo__Asset_label: ${OLD}`);
+    expect(lines[lines.indexOf("aliases:") + 1]).toBe(`  - ${OLD}`);
+
+    const member = fs.readFileSync(inbound, "utf-8");
+    expect(member).toContain(`exo__Asset_isDefinedBy: "[[${ASSET_UID}]]"`);
+    expect(member).toContain(`See [[${ASSET_UID}#Раздел]].`);
+  });
+
+  it("L4 a taken uid-named target refuses BEFORE any write — no link, label or alias touched (review LOW-1, ems__Bug 5b4de3bf)", async () => {
+    // `rename` fails when `<folder>/<uid>.md` already holds another asset. The
+    // label/alias and every link to the old name used to be written FIRST, so
+    // a failed rename left them pointing at the squatter — with the 5b4de3bf
+    // fix that would include the file's own self-links.
+    const fooRel = "a/Foo.md";
+    const foo = write(
+      fooRel,
+      `---\nexo__Asset_uid: ${ASSET_UID}\nexo__Asset_isDefinedBy: "[[Foo]]"\n---\nSelf [[Foo]].\n`,
+    );
+    const squatter = write(
+      `a/${ASSET_UID}.md`,
+      `---\nexo__Asset_uid: ${OTHER_UID}\nexo__Asset_label: Squatter\n---\n`,
+    );
+    const ref = write("c/ref.md", "Refers to [[Foo]].\n");
+    const before = [foo, squatter, ref].map((f) => fs.readFileSync(f, "utf-8"));
+
+    await runApply(fooRel, ["--yes"]);
+
+    expect([foo, squatter, ref].map((f) => fs.readFileSync(f, "utf-8"))).toEqual(
+      before,
+    );
+    const err = consoleErrorSpy.mock.calls.flat().join("\n");
+    expect(err).toContain("Target file already exists");
   });
 
   it("L2 dry-run leaves inbound links and the target untouched", async () => {

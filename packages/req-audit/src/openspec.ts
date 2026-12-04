@@ -375,9 +375,27 @@ function pushStep(st: BlockState, step: Step): void {
   st.lastStep = step;
 }
 
-function tableCells(line: string): string[] {
+/**
+ * Cells of one Gherkin table row. A `|` preceded by a backslash belongs to the cell.
+ * Exported for its tests only.
+ *
+ * The split used to be `inner.split(/(?<!\\)\|/)`. eslint-plugin-obsidianmd 0.6
+ * (regex-lookbehind) refuses lookbehinds repo-wide and forbids disabling its rules
+ * inline, so the same split is written as a scan: a `|` splits unless the character
+ * right before it is `\` — exactly the lookbehind's condition.
+ */
+export function tableCells(line: string): string[] {
   const inner = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-  return inner.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+  const parts: string[] = [];
+  let start = 0;
+  for (let i = 0; i < inner.length; i++) {
+    if (inner[i] === "|" && inner[i - 1] !== "\\") {
+      parts.push(inner.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(inner.slice(start));
+  return parts.map((c) => c.trim().replace(/\\\|/g, "|"));
 }
 
 function substitute(text: string, header: string[], row: string[]): string {

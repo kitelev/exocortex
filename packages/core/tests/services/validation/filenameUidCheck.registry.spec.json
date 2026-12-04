@@ -15,9 +15,9 @@
   "harness": "cd \"$(dirname {subject})/../../../../../\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/services/validation/filenameUidCheck.test.ts --verbose 2>&1",
   "mutants": {
     "RM1_not_registered": {
-      "_note": "Gate 1 mutant: the check is not registered under its check-id in the default registry — the runner reports the enabled id as unregistered.",
-      "from": "    .register({\n      id: CHECK_ID_FILENAME_UID,\n      label: \"filename-uid\",\n      run: filenameUidCheck,\n    });",
-      "to": "    .register({\n      id: `unregistered-${CHECK_ID_FILENAME_UID}`,\n      label: \"filename-uid\",\n      run: filenameUidCheck,\n    });",
+      "_note": "Gate 1 mutant: the check is not registered under its check-id in the default registry — the runner reports the enabled id as unregistered. Re-anchored 03.12.2026 (broken-links, req 58d05ded): the set and the registry chain gained a sixth entry.",
+      "from": "    .register({\n      id: CHECK_ID_FILENAME_UID,\n      label: \"filename-uid\",\n      run: filenameUidCheck,\n    })",
+      "to": "    .register({\n      id: `unregistered-${CHECK_ID_FILENAME_UID}`,\n      label: \"filename-uid\",\n      run: filenameUidCheck,\n    })",
       "expect": ["F5"]
     }
   }

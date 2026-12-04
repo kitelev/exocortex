@@ -14,8 +14,12 @@ import {
   frontmatterBlockBody,
   leadingBomLength,
 } from "../../../../core/src/utilities/frontmatterBlock.js";
+// ems__Bug 7688ef23: `wikilinkRewriter.ts` (loaded via FileSystemVaultAdapter)
+// takes the rename-to-uid rewrite from core — the REAL function, not a mirror.
+import { rewriteWikilinksInContent } from "../../../../core/src/utilities/wikilinkRewrite.js";
 
 jest.unstable_mockModule("@kitelev/exocortex-core", () => ({
+  rewriteWikilinksInContent,
   matchFrontmatterBlock,
   frontmatterBlockBody,
   leadingBomLength,
@@ -31,6 +35,10 @@ jest.unstable_mockModule("@kitelev/exocortex-core", () => ({
   ShapeLoader: { loadFromVaultFS: jest.fn().mockResolvedValue({ getAll: jest.fn().mockReturnValue([]) }) },
   ShaclShapeRegistry: jest.fn().mockImplementation(() => ({})),
   shaclValidate: jest.fn().mockReturnValue({ conforms: true, violations: [] }),
+  // ems__Bug ffa387eb — validate-schema imports it for the focus-scoped shapes
+  // run (`focusedTriples`); the factory enumerates named exports, so the ESM
+  // link fails without it. Shape stub: no fixture here runs a focused run.
+  shaclExtractUidFromIRI: jest.fn().mockReturnValue(null),
   // req 00e8079e — termIriCollisions (reached via validate-schema) resolves the
   // label predicate through Namespace rather than hardcoding the IRI, so the ESM
   // link needs this export too (see the note above about named exports).

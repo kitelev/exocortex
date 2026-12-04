@@ -378,6 +378,18 @@ npx @kitelev/exocortex-cli validate schema --shapes-mode --vault ~/vault
 npx @kitelev/exocortex-cli validate schema --staged --vault ~/vault
 ```
 
+#### validate vault
+
+Run the vault-integrity checks enabled by validation-check `setting__Setting` instances (`scaffold validation-settings` creates them); `--all` runs every known check. Exits `1` if any enabled check fails or errors.
+
+Checks: `uid-uniqueness`, `co-location`, `filename-uid`, `broken-links`, and `shacl` / `dag-ontology-imports` (not wired in the CLI yet — enabling them reports an error, never a silent pass).
+
+`broken-links` (RFC dc99ef69) — a wikilink of a note (body, or a frontmatter value that is a link as a whole) that opens no file of THIS vault by the Obsidian rule: file name or path suffix, case-insensitive, anchor and alias cut off. Links in code and comments are not links; `[[#heading]]` of the same note and a `prefix__Name` equal to an asset label are not findings. Each finding names the note, the link text (`link`) and its kind (`kind`: `uuid`, `named-differently`, `uuid-prefix`, `label`, `prefix-name`, `bang`, `path`, `attachment`, `empty`, `text`); `--output json` adds a count by kind (`byKind`). The check is not scaffolded: it is red while any link is broken.
+
+```bash
+npx @kitelev/exocortex-cli validate vault --vault ~/vault --all --output json
+```
+
 ---
 
 ## Auxiliary Commands
@@ -401,7 +413,7 @@ npx @kitelev/exocortex-cli classes ems__Task --vault ~/vault
 
 ### create
 
-Create a new vault asset with auto-generated UUID, timestamps, and frontmatter. Resolves class short names to UUIDs and validates wikilinks in property values. New assets are written to the vault's `01 Inbox/` folder as `<uuid>.md`. On success a JSON object `{uuid, path, label}` is printed to stdout.
+Create a new vault asset with auto-generated UUID, timestamps, and frontmatter. Resolves class short names to UUIDs and validates wikilinks in property values. The new asset is written as `<uuid>.md` into the folder of the ontology its `exo__Asset_isDefinedBy` names; failing that, next to the most siblings of the same class that share its anchor; failing that, into `01 Inbox/` — but only when the class has no home elsewhere. When it has one, `create` refuses (exit `2`, nothing written) and lists the homes with their anchors; `--allow-inbox` writes into `01 Inbox/` anyway and prints a warning. On success a JSON object `{uuid, path, label}` is printed to stdout.
 
 ```bash
 npx @kitelev/exocortex-cli create --class ztlk__PermanentNote --label "My Note" --vault ~/vault
@@ -423,6 +435,29 @@ npx @kitelev/exocortex-cli create --class ztlk__PermanentNote --label "My Note" 
 | `--validate`                 | off           | SHACL-lite conformance gate BEFORE writing (refuses a non-conformant asset)                                                                   |
 | `--use-cache`                | off           | Cached vault load for `--validate`; the next `--use-cache` process picks the new asset up as a delta (#4264)                                  |
 | `--write-through`            | off           | With `--use-cache`: fold the created asset into an existing cache in this process (next process = hit); refused without `--use-cache` (#4264) |
+| `--allow-inbox`              | off           | Write into `01 Inbox/` even when the class has a home elsewhere and no anchor leads there; without it that case is refused with exit `2`      |
+| `--uid <uuid>`               | random v4     | Give the new asset exactly this uid (lower-cased); idempotent — see below (req d30bb1c0)                                                      |
+| `--uid-v5 <name>`            | —             | Derive the uid as UUIDv5 of `<name>` (namespace below); idempotent; mutually exclusive with `--uid` (req d30bb1c0)                            |
+
+**Caller-chosen uid and idempotent create (req d30bb1c0).** `--uid` and `--uid-v5` let a caller
+that records a fact with a natural identity (e.g. "this session started at that moment") derive the
+asset's uid from that identity, so that a retry finds the asset instead of writing a duplicate.
+`--uid-v5 <name>` computes UUIDv5 of `<name>` (exactly as given, not trimmed) in the namespace
+`b0583179-2f68-5e4b-815d-6cfa990d9b04` (itself UUIDv5 of `https://exocortex.my/` in the RFC 4122
+URL namespace), so the same uid can be computed without the CLI — in Python:
+`uuid.uuid5(uuid.uuid5(uuid.NAMESPACE_URL, "https://exocortex.my/"), name)`.
+
+The existing asset is looked up by the exact file name `<uid>.md`, then by `exo__Asset_uid` — not
+by a file name that merely starts or ends with the uid; the lookup sees what the vault listing sees
+(hidden folders skipped, `node_modules` included, a `<uid>.md` that is itself a link — even a dangling
+one — and one directly inside a linked folder seen; the name comparison ignores case, so `<uid>.MD`
+matches where the listing returns it: macOS and Windows). When one exists, nothing is written, the exit code is
+`0` and the JSON is `{uuid, path, label, existed: true}` with the existing asset's path and label
+(`label` is `null` when it has none). Otherwise the JSON carries `existed: false` (under `--dry-run`
+nothing is written either). The write is exclusive: of two calls racing with the same uid, one
+writes and the other reports it. The existing asset is not compared with the request. A malformed
+`--uid`, the nil or max UUID, a blank or unencodable `--uid-v5` name and both flags together are
+refused with exit `2`. Without either flag the output is `{uuid, path, label}` as before.
 
 `--use-cache` governs the two places `create` touches the triple graph: the vault context
 `--validate` loads (through the shared loader — hit / delta / rebuild instead of a full
@@ -485,6 +520,7 @@ generate-items | npx @kitelev/exocortex-cli create-batch - --vault ~/vault --dry
 | `body`       | `--body-file`       | Taken verbatim — no `\n` escape expansion                                                                                                                                                                                     |
 | `status`     | `--status <name>`   | `false` ⇔ `--no-status`                                                                                                                                                                                                       |
 | `createdBy`  | `--created-by`      | Falls back to the batch-wide `--created-by`, then to the `create` default                                                                                                                                                     |
+| `allowInbox` | `--allow-inbox`     | Boolean; any other type is refused. Wins over the batch-wide `--allow-inbox` (`false` withdraws it)                                                                                                                           |
 
 | Option                       | Default       | Description                                                                             |
 | ---------------------------- | ------------- | --------------------------------------------------------------------------------------- |
@@ -494,6 +530,7 @@ generate-items | npx @kitelev/exocortex-cli create-batch - --vault ~/vault --dry
 | `--created-by <uuid>`        | —             | Creator for items that set no `createdBy`; must exist (#4448)                           |
 | `--timezone <tz>`            | `Asia/Almaty` | Timezone for timestamps                                                                 |
 | `--skip-wikilink-validation` | off           | Skip wikilink existence validation                                                      |
+| `--allow-inbox`              | off           | As `create --allow-inbox`, for every item (per item: `"allowInbox": true`)              |
 | `--yes`                      | —             | Accepted for symmetry (no-op)                                                           |
 
 - **All-or-nothing.** Every item is planned and validated before the first write. If any item fails, **nothing** is written, stderr lists every failing item (`✗ item[<index>] "<label>": <reason>` — an item's first shape problem, or else its uid / anchor problems and its first planning failure) and the exit code is `2`. Messages from `create`'s own guards name the equivalent `create` flag. The filesystem is not transactional: an I/O error during the write phase stops the remaining writes, names the items already written and exits `5`.

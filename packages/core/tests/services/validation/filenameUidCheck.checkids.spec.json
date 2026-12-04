@@ -15,9 +15,9 @@
   "harness": "cd \"$(dirname {subject})/../../../../../\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/services/validation/filenameUidCheck.test.ts --verbose 2>&1",
   "mutants": {
     "KM1_not_a_known_check_id": {
-      "_note": "The id is missing from KNOWN_CHECK_IDS: --all skips it and an enabled setting is ignored.",
-      "from": "  CHECK_ID_DAG_ONTOLOGY_IMPORTS,\n  CHECK_ID_FILENAME_UID,\n]);",
-      "to": "  CHECK_ID_DAG_ONTOLOGY_IMPORTS,\n]);",
+      "_note": "The id is missing from KNOWN_CHECK_IDS: --all skips it and an enabled setting is ignored. Re-anchored 03.12.2026 (broken-links, req 58d05ded): the set and the registry chain gained a sixth entry.",
+      "from": "  CHECK_ID_FILENAME_UID,\n  CHECK_ID_BROKEN_LINKS,\n]);",
+      "to": "  CHECK_ID_BROKEN_LINKS,\n]);",
       "expect": ["F11"]
     }
   }

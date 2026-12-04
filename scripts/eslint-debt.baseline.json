@@ -163,11 +163,6 @@
       "count": 1
     },
     {
-      "file": "packages/obsidian-plugin/src/presentation/renderers/cell-renderers/ActionsRenderer.tsx",
-      "rule": "no-console",
-      "count": 4
-    },
-    {
       "file": "packages/obsidian-plugin/src/presentation/tab-titles/InlineTitlePatch.ts",
       "rule": "eslint-comments/no-restricted-disable",
       "count": 1
@@ -196,16 +191,6 @@
       "file": "packages/test-utils/src/helpers/obsidian.helpers.ts",
       "rule": "eslint-comments/require-description",
       "count": 1
-    },
-    {
-      "file": "packages/test-utils/src/reporters/flaky-reporter.ts",
-      "rule": "obsidianmd/rule-custom-message",
-      "count": 11
-    },
-    {
-      "file": "packages/test-utils/src/reporters/quarantine.ts",
-      "rule": "obsidianmd/rule-custom-message",
-      "count": 13
     }
   ]
 }

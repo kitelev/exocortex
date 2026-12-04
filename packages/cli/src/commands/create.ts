@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { resolve, relative as relativePath } from "path";
+import { basename, resolve, relative as relativePath } from "path";
 import { existsSync } from "fs";
 import { readFileSync } from "fs";
 import {
@@ -8,6 +8,7 @@ import {
   GenericAssetCreationService,
   liveClock,
   liveUidGenerator,
+  nameBasedUid,
   canonicalYamlKey,
   type GenericAssetCreationConfig,
 } from "@kitelev/exocortex-core";
@@ -28,6 +29,7 @@ import { ErrorHandler } from "../utils/ErrorHandler.js";
 import { guardStdioAgainstClosedReader } from "../utils/stdioClosedReader.js";
 import { ExitCodes } from "../utils/ExitCodes.js";
 import {
+  InboxFailOpenRefusedError,
   ShaclConformanceError,
   VaultNotFoundError,
 } from "../utils/errors/index.js";
@@ -103,6 +105,14 @@ export interface CreateCommandOptions {
   timezone?: string;
   skipWikilinkValidation?: boolean;
   /**
+   * req f719510f — explicit consent to the `01 Inbox/` fail-open when the
+   * class demonstrably has a home elsewhere. Without it that case is refused
+   * (exit 2, nothing written); with it `create` writes into the inbox, exits 0
+   * and prints the req ec3e7b15 warning, as before the refusal existed. A no-op
+   * on every other path.
+   */
+  allowInbox?: boolean;
+  /**
    * Opt-in SHACL-lite conformance gate (project 38800c80 W3). Default OFF —
    * without it `create` is byte-identical (no vault load, no extra output).
    */
@@ -127,6 +137,122 @@ export interface CreateCommandOptions {
    * Refused without `--use-cache`.
    */
   writeThrough?: boolean;
+  /**
+   * req d30bb1c0 — the new asset gets exactly this uid (lower-cased). With it
+   * `create` is idempotent: an asset that already carries the uid is reported
+   * (`existed: true`) and nothing is written. Mutually exclusive with `uidV5`.
+   */
+  uid?: string;
+  /**
+   * req d30bb1c0 — derive the uid as UUIDv5 of this name in the documented
+   * namespace (`nameBasedUid`). Same idempotency as `uid`.
+   */
+  uidV5?: string;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * The nil and max UUIDs are the values a caller gets from a default-initialised
+ * variable; accepting them would collapse every record of that caller into one
+ * asset (each later call answering `existed: true`).
+ */
+const RESERVED_UIDS = new Set([
+  "00000000-0000-0000-0000-000000000000",
+  "ffffffff-ffff-ffff-ffff-ffffffffffff",
+]);
+
+/**
+ * req d30bb1c0 — the uid the caller chose, or why the choice is refused.
+ * Pure: decided from the flags alone, before anything is read or written.
+ * `{}` ⇒ neither flag was given and `create` mints a random uid as before.
+ */
+export function resolveRequestedUid(
+  options: Pick<CreateCommandOptions, "uid" | "uidV5">,
+): { uid?: string; error?: string } {
+  const hasUid = options.uid !== undefined;
+  const hasV5 = options.uidV5 !== undefined;
+  if (hasUid && hasV5) {
+    return { error: "--uid and --uid-v5 are mutually exclusive" };
+  }
+  if (hasUid) {
+    const value = String(options.uid).trim();
+    if (!UUID_RE.test(value)) {
+      return {
+        error: `--uid "${options.uid}" is not a UUID (expected 8-4-4-4-12 hex digits)`,
+      };
+    }
+    const uid = value.toLowerCase();
+    if (RESERVED_UIDS.has(uid)) {
+      return {
+        error: `--uid ${uid} is the nil or max UUID, which identifies nothing`,
+      };
+    }
+    return { uid };
+  }
+  if (hasV5) {
+    const name = String(options.uidV5);
+    // Refused when it holds nothing but whitespace; otherwise hashed exactly
+    // as given (not trimmed) — the documented formula has no trimming, so a
+    // caller computing the uid itself must get the same value.
+    if (name.trim().length === 0) {
+      return { error: "--uid-v5 needs a non-empty name" };
+    }
+    try {
+      return { uid: nameBasedUid(name) };
+    } catch {
+      // UUIDv5 hashes the UTF-8 bytes; a lone surrogate has none.
+      return { error: "--uid-v5 name is not valid text (it cannot be encoded as UTF-8)" };
+    }
+  }
+  return {};
+}
+
+/**
+ * req d30bb1c0 — the asset that already carries `uid`: a file named exactly
+ * `<uid>.md` (no file is read, so a malformed frontmatter does not hide it),
+ * then a file whose `exo__Asset_uid` is the uid (covers assets whose file name
+ * is not their uid, e.g. a daily note). ⛔ Not the prefix walk that validates a
+ * UUID wikilink (`<uid> …`, `<uid>-…`): for idempotency a file whose name only
+ * STARTS with the uid may be a different asset, and reporting it would skip
+ * the caller's write. `label` is the existing asset's own label, `null` when it
+ * has none or its frontmatter is unreadable.
+ */
+async function findExistingAsset(
+  fsAdapter: NodeFsAdapter,
+  uid: string,
+): Promise<{ path: string; label: string | null } | null> {
+  const wanted = `${uid}.md`;
+  const byName = (await fsAdapter.getMarkdownFiles()).find(
+    (file) => basename(file).toLowerCase() === wanted,
+  );
+  const path = byName ?? (await fsAdapter.findFileByUID(uid));
+  if (!path) return null;
+  let label: string | null = null;
+  try {
+    const raw = (await fsAdapter.getFileMetadata(path))?.exo__Asset_label;
+    if (typeof raw === "string" && raw.trim().length > 0) label = raw.trim();
+  } catch {
+    // An unreadable frontmatter still identifies the asset by its file name.
+  }
+  return { path, label };
+}
+
+/** req d30bb1c0 — the `existed: true` report (stdout JSON + a stderr note). */
+function reportExisting(
+  uid: string,
+  existing: { path: string; label: string | null },
+): void {
+  process.stderr.write(
+    `ℹ an asset with uid ${uid} already exists at ${existing.path} — nothing was written\n`,
+  );
+  process.stdout.write(
+    JSON.stringify({
+      uuid: uid,
+      path: existing.path,
+      label: existing.label,
+      existed: true,
+    }) + "\n",
+  );
 }
 
 /**
@@ -607,6 +733,65 @@ export class CreateContext {
 }
 
 /**
+ * The anchor state named by the fail-open warning (req ec3e7b15) and the
+ * refusal (req f719510f) — one wording for both. `absent` and `empty` are
+ * distinguished on purpose: `--property exo__Asset_isDefinedBy=` writes the key
+ * with an empty value, so "is absent" would be a false statement about the
+ * asset that is being created.
+ */
+function describeAnchorState(isDefinedBy: unknown): string {
+  return isDefinedBy === undefined || isDefinedBy === null
+    ? "exo__Asset_isDefinedBy is absent"
+    : String(isDefinedBy).length === 0
+      ? "exo__Asset_isDefinedBy is empty"
+      : `exo__Asset_isDefinedBy=${String(isDefinedBy)} resolved no folder and no sibling shares that anchor`;
+}
+
+/** How a sibling anchor (a wikilink target, or null for none) is printed. */
+function formatAnchor(anchor: string | null): string {
+  return anchor === null ? "no anchor" : `[[${anchor}]]`;
+}
+
+/**
+ * The req f719510f refusal text: the stable prefix, the anchor state, every
+ * home (top 3 by sibling count) with the anchors its siblings carry — so the
+ * caller can copy the anchor of the intended home instead of guessing — and the
+ * `--allow-inbox` escape. Built from the same neighbour scan that decided the
+ * placement, so its numbers are the decision's numbers.
+ */
+function formatInboxRefusal(
+  classArg: string,
+  isDefinedBy: unknown,
+  homes: Array<[string, number]>,
+  anchorsByFolder: Map<string, Map<string | null, number>>,
+): string {
+  const anchorState = describeAnchorState(isDefinedBy);
+  const lines = homes.slice(0, 3).map(([folder, count]) => {
+    const anchors = Array.from(
+      (anchorsByFolder.get(folder) ?? new Map<string | null, number>()).entries(),
+    )
+      .sort(
+        (a, b) =>
+          b[1] - a[1] ||
+          (formatAnchor(a[0]) < formatAnchor(b[0]) ? -1 : 1),
+      )
+      .map(([anchor, n]) => `${formatAnchor(anchor)} (${n})`)
+      .join(", ");
+    return `  - ${folder} (${count}) — anchor ${anchors}`;
+  });
+  const more =
+    homes.length > 3 ? [`  - … +${homes.length - 3} more home(s)`] : [];
+  return [
+    `CO_LOCATION_FAIL_OPEN_REFUSED: this asset of class ${classArg} would land in \`${DEFAULT_INBOX_FOLDER}/\` — ${anchorState} — while the class has homes elsewhere; nothing was written.`,
+    `  Homes of the class (sibling count, anchors their siblings carry):`,
+    ...lines,
+    ...more,
+    `  Set exo__Asset_isDefinedBy to the anchor of the intended home (a \`!\`-prefixed anchor needs --skip-wikilink-validation),`,
+    `  or pass --allow-inbox to write into \`${DEFAULT_INBOX_FOLDER}/\` anyway.`,
+  ].join("\n");
+}
+
+/**
  * Everything `create` decides BEFORE it writes — as ONE function that both
  * `create` and `create-batch` call (req 1848dff9-bb2e-43a9-95e7-d917d6cef552):
  * the label / alias / property-key / body guards, class resolution, the
@@ -930,9 +1115,11 @@ export async function planCreate(
       // BOTH priorities declined, so the asset lands in `01 Inbox/` — a
       // folder that need not even exist and that `audit co-location`
       // skips by design (an empty isDefinedBy is a documented skip
-      // reason). rc stays 0 and the JSON stays a single stdout document;
-      // the only thing that changes is that the divergence stops being
-      // silent.
+      // reason). ⛔ SUPERSEDED (req f719510f, 2026-12-03): when the class
+      // has a home elsewhere this is now a REFUSAL (exit 2, nothing
+      // written) unless `--allow-inbox` is given; only with that flag does
+      // the original contract hold — rc 0, a single JSON document on
+      // stdout, and this warning on stderr.
       //
       // The warning is emitted ONLY when the class demonstrably HAS a
       // home elsewhere (`anyAnchor` holds a folder other than the inbox
@@ -941,27 +1128,40 @@ export async function planCreate(
       // the condition is derived from the same scan that made the
       // placement decision, not authored beside it.
       const homes = Array.from(scan.anyAnchor.entries())
+        // A subfolder of the inbox is the inbox too (review of PR #4668):
+        // naming `01 Inbox/sub` a home would refuse a write the class's own
+        // siblings already live next to.
         .filter(
-          ([folder]) => folder !== "" && folder !== DEFAULT_INBOX_FOLDER,
+          ([folder]) =>
+            folder !== "" &&
+            folder !== DEFAULT_INBOX_FOLDER &&
+            !folder.startsWith(`${DEFAULT_INBOX_FOLDER}/`),
         )
         .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
       if (homes.length > 0) {
+        // req f719510f — the warning condition above IS the proof that the
+        // place is wrong (the class has a home, the caller gave no anchor that
+        // leads there), so without explicit consent it is a refusal: thrown
+        // here, before the build, the `--dry-run` preview and the write, so it
+        // is the same on every path and `create-batch` reports it per item.
+        if (!options.allowInbox) {
+          throw new InboxFailOpenRefusedError(
+            formatInboxRefusal(
+              options.class,
+              isDefinedBy,
+              homes,
+              scan.anyAnchorAnchors,
+            ),
+            { class: options.class },
+          );
+        }
         const shown = homes
           .slice(0, 3)
           .map(([folder, count]) => `${folder} (${count})`)
           .join(", ");
         const more =
           homes.length > 3 ? `, +${homes.length - 3} more` : "";
-        // `absent` and `empty` are distinguished on purpose: an
-        // `--property exo__Asset_isDefinedBy=` writes the key with an
-        // empty value, so "is absent" would be a false statement about
-        // the asset that is being created.
-        const anchorState =
-          isDefinedBy === undefined || isDefinedBy === null
-            ? "exo__Asset_isDefinedBy is absent"
-            : String(isDefinedBy).length === 0
-              ? "exo__Asset_isDefinedBy is empty"
-              : `exo__Asset_isDefinedBy=${String(isDefinedBy)} resolved no folder and no sibling shares that anchor`;
+        const anchorState = describeAnchorState(isDefinedBy);
         // "would land" rather than "lands": the write happens ~150 lines
         // below and `--validate` can still refuse it, while `--dry-run`
         // never writes at all — the placement is decided here, the file
@@ -1061,6 +1261,10 @@ export function createCommand(): Command {
       "Skip wikilink existence validation — for --property VALUES, for the --class reference written as exo__Instance_class (issue #4438) and for an explicit --created-by written as exo__Asset_createdBy (issue #4448)",
     )
     .option(
+      "--allow-inbox",
+      "Write into 01 Inbox/ even when the class has a home elsewhere and no anchor leads there (without it that case is refused with exit 2 and nothing is written — req f719510f)",
+    )
+    .option(
       "--validate",
       "Run SHACL-lite conformance validation on the new asset BEFORE writing it; a non-conformant asset is refused and no file is created (same shapes as `validate schema --shapes-mode`). Opt-in: omit the flag and create behaves exactly as before.",
     )
@@ -1071,6 +1275,14 @@ export function createCommand(): Command {
     .option(
       "--write-through",
       "With --use-cache: fold the created asset into an existing persistent cache in this process, so the next --use-cache process is a plain hit. Refused without --use-cache",
+    )
+    .option(
+      "--uid <uuid>",
+      "Give the new asset exactly this uid (lower-cased). If an asset with this uid already exists, nothing is written, the exit code is 0 and the JSON reports existed: true (req d30bb1c0)",
+    )
+    .option(
+      "--uid-v5 <name>",
+      "Derive the uid as UUIDv5 of <name> in namespace b0583179-2f68-5e4b-815d-6cfa990d9b04 (= UUIDv5 of https://exocortex.my/ in the URL namespace); same idempotency as --uid. Mutually exclusive with --uid (req d30bb1c0)",
     )
     .action(async (options: CreateCommandOptions) => {
       // ⛔ FIRST statement, and the paired half of dropping process.exit(0) at the
@@ -1090,6 +1302,15 @@ export function createCommand(): Command {
         process.exit(ExitCodes.INVALID_ARGUMENTS);
         return;
       }
+      // req d30bb1c0 — the caller-chosen uid is decided from the flags alone;
+      // a malformed one is refused before anything is read or written.
+      const requested = resolveRequestedUid(options);
+      if (requested.error !== undefined) {
+        process.stderr.write(`❌ ${requested.error}; nothing was created\n`);
+        process.exit(ExitCodes.INVALID_ARGUMENTS);
+        return;
+      }
+      const requestedUid = requested.uid;
       try {
         const vaultPath = resolve(options.vault);
 
@@ -1102,11 +1323,33 @@ export function createCommand(): Command {
         // co-location that yield the config — is `planCreate`: the SAME
         // function `create-batch` runs for each of its items.
         const ctx = new CreateContext(vaultPath);
+
+        // req d30bb1c0 — idempotency on the caller-chosen uid. Checked BEFORE
+        // planning so a repeated call reports the asset it wrote earlier even
+        // when the vault around it has changed since (a guard or a class that
+        // would now refuse). The existing asset is NOT compared with the
+        // request: the uid is the caller's identity key.
+        if (requestedUid !== undefined) {
+          const existing = await findExistingAsset(ctx.fsAdapter, requestedUid);
+          if (existing) {
+            reportExisting(requestedUid, existing);
+            return;
+          }
+        }
+
         const { config, label: trimmedLabel } = await planCreate(options, ctx);
 
         // The write half: build, optionally validate, then preview or write.
         const vaultAdapter = new FileSystemVaultAdapter(vaultPath);
         const creationService = new GenericAssetCreationService(vaultAdapter);
+        // req d30bb1c0 — every build of this invocation (gate candidate,
+        // --validate candidate, dry-run preview, the write) carries the uid
+        // the caller chose.
+        if (requestedUid !== undefined) {
+          creationService.withDeterminism({
+            uidGenerator: { next: () => requestedUid },
+          });
+        }
 
         // req f5b79260 (ticket 316dd2be) — the creation gate. A vault-declared
         // `exocmd__CreationGate` rule judges the ASSEMBLED file — every class
@@ -1171,7 +1414,7 @@ export function createCommand(): Command {
         // this invocation, and only when `--validate` is passed (the default
         // path is untouched and byte-identical).
         if (options.validate) {
-          const pinnedUid = liveUidGenerator().next();
+          const pinnedUid = requestedUid ?? liveUidGenerator().next();
           const pinnedNow = liveClock().now();
           creationService.withDeterminism({
             uidGenerator: { next: () => pinnedUid },
@@ -1223,7 +1466,30 @@ export function createCommand(): Command {
             `--- DRY RUN PREVIEW ---\n${built.content}--- END PREVIEW ---\n`,
           );
         } else {
-          const file = await creationService.createAsset(config);
+          let file;
+          try {
+            file = await creationService.createAsset(config);
+          } catch (error) {
+            // req d30bb1c0 — a concurrent call with the same uid wrote the file
+            // between our check and our (exclusive) write. Look again with a
+            // FRESH adapter (the planning one memoises the listing it took
+            // before that write) and report the asset that won.
+            // Both refusals of the adapter (its pre-check, typical across
+            // processes, and its exclusive write) carry `code: "EEXIST"`; every
+            // other failure is re-thrown.
+            const code = (error as NodeJS.ErrnoException)?.code;
+            if (requestedUid !== undefined && code === "EEXIST") {
+              const winner = await findExistingAsset(
+                new NodeFsAdapter(vaultPath),
+                requestedUid,
+              );
+              if (winner) {
+                reportExisting(requestedUid, winner);
+                return;
+              }
+            }
+            throw error;
+          }
           uuid = file.basename;
           path = file.path;
 
@@ -1244,7 +1510,12 @@ export function createCommand(): Command {
         }
 
         // Always output JSON to stdout on success
-        const output = { uuid, path, label: trimmedLabel };
+        // req d30bb1c0 — `existed` only when the caller chose the uid; without
+        // --uid / --uid-v5 the JSON keeps exactly its previous shape.
+        const output =
+          requestedUid !== undefined
+            ? { uuid, path, label: trimmedLabel, existed: false }
+            : { uuid, path, label: trimmedLabel };
         process.stdout.write(JSON.stringify(output) + "\n");
 
         // ⛔ NO process.exit(0) here — the process must end naturally so stderr

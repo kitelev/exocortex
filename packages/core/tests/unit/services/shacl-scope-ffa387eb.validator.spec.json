@@ -1,0 +1,29 @@
+{
+  "_doc": "Revert-verify mutants for ems__Bug ffa387eb (create --validate OOM), subject packages/core/src/services/ShaclLiteValidator.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py packages/core/tests/unit/services/shacl-scope-ffa387eb.validator.spec.json after setting `tree` and `subject` to YOUR checkout (both absolute). Axis keys are the F<N> prefixes of the it() titles in packages/core/tests/unit/services/shacl-scope-ffa387eb.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/ShaclLiteValidator.ts",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/unit/services/shacl-scope-ffa387eb.test.ts packages/core/tests/services/ShapeLoader.test.ts packages/core/tests/services/ShaclLiteValidator.test.ts packages/core/tests/services/ShaclLiteValidator.issue3488.test.ts 2>&1",
+  "red_re": "› (F\\d+) ",
+  "mutants": {
+    "V1_every_subject_judged_again": {
+      "_note": "The focus set no longer limits the judged subjects: every typed subject is iterated (its values are not collected, so a non-focus Task also earns a phantom minCount) — F4 and F5. F7 reddens too, measured in round 2: its canary asserts the domainless minCount shape hits ONLY the focus, and V1 iterates every present subject.",
+      "from": "          [...focusNodes].filter((s) => subjectClasses.has(s) || subjectProps.has(s)),",
+      "to": "          [...focusNodes, ...subjectClasses.keys(), ...subjectProps.keys()].filter((s) => subjectClasses.has(s) || subjectProps.has(s)),",
+      "expect": ["F4", "F5", "F7"]
+    },
+    "V2_non_focus_values_collected": {
+      "_note": "DECLARED ZERO. Values of non-focus subjects are collected again but never judged (allSubjects is still the focus): the verdict cannot change, only memory does. Defensive for the CLI path, where focusedTriples already hands the validator only focus triples and type triples (type triples never reach this branch); real for any other caller passing a whole graph with a focus. Canary of the same spec: V1. Type-preserving form: the condition is made never-true by a conjunct that no IRI satisfies (a `false &&` prefix gave BROKEN).",
+      "from": "      if (focusNodes !== undefined && !focusNodes.has(subjectIRI)) continue;",
+      "to": "      if (focusNodes !== undefined && !focusNodes.has(subjectIRI) && subjectIRI === \"#never\") continue;",
+      "expect": [],
+      "_canary": "V1_every_subject_judged_again"
+    },
+    "X1_absent_focus_judged": {
+      "_note": "The presence filter of the focus set is dropped: an absent focus node is iterated with no classes and no values, and a DOMAINLESS minCount shape gives it a phantom violation — F7 (review #4683, PX1). Every shape of F4/F5 has a domain, so they stay green.",
+      "from": "          [...focusNodes].filter((s) => subjectClasses.has(s) || subjectProps.has(s)),",
+      "to": "          [...focusNodes].filter((s) => s === s),",
+      "expect": ["F7"]
+    }
+  }
+}

@@ -1,0 +1,162 @@
+{
+  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link extraction of wikilinks.ts against axes B1–B46 (brokenLinksCheck.test.ts). Replace the path placeholders and run with mutant-driver.py.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/wikilinks.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../../\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/services/validation/brokenLinksCheck.test.ts --verbose 2>&1",
+  "mutants": {
+    "WM1_fence_not_code": {
+      "_note": "A fenced block is not treated as code. Expect measured by mutant-driver 03.12.2026.",
+      "from": "      if (open !== null) {\n        inFence = open[1];",
+      "to": "      if (open !== null && open.length < 0) {\n        inFence = open[1];",
+      "expect": ["B16", "B28", "B29", "B33", "B4"]
+    },
+    "WM2_quote_prefix_not_stripped": {
+      "_note": "A fence inside a quote (> ~~~) is not recognised. Expect measured by mutant-driver 03.12.2026.",
+      "from": "      const bare = lstripChars(line, \" \\t>\");",
+      "to": "      const bare = lstripChars(line, \" \\t\");",
+      "expect": ["B16"]
+    },
+    "WM3_inline_code_not_code": {
+      "_note": "An inline code span is not skipped: neither its links nor its comment markers are text. Expect measured by mutant-driver 04.12.2026.",
+      "from": "      if (line[i] === \"`\") {",
+      "to": "      if (line[i] === \"`\" && i < 0) {",
+      "expect": ["B17", "B34", "B38"]
+    },
+    "WM4_html_comment_not_comment": {
+      "_note": "An HTML comment is not treated as a comment. Expect measured by mutant-driver 03.12.2026.",
+      "from": "      if (line.startsWith(\"<!--\", i)) {",
+      "to": "      if (line.startsWith(\"<!--\", i) && i < 0) {",
+      "expect": ["B18", "B23", "B35", "B36"]
+    },
+    "WM5_pct_comment_not_comment": {
+      "_note": "An Obsidian %% comment is not treated as a comment. Expect measured by mutant-driver 03.12.2026.",
+      "from": "      if (line.startsWith(\"%%\", i)) {\n        inPct = true;",
+      "to": "      if (line.startsWith(\"%%\", i) && i < 0) {\n        inPct = true;",
+      "expect": ["B19", "B35", "B36", "B40", "B41"]
+    },
+    "WM6_frontmatter_not_stripped": {
+      "_note": "The frontmatter block is read as body too. Expect measured by mutant-driver 03.12.2026.",
+      "from": "    body: text.slice(block.blockEnd),",
+      "to": "    body: text,",
+      "expect": ["B11", "B14", "B37", "B43", "B6"]
+    },
+    "WM7_unquoted_form_ignored": {
+      "_note": "The unquoted [[x]] frontmatter form (YAML [[\"x\"]]) is not a link. Expect measured by mutant-driver 03.12.2026.",
+      "from": "    value.length === 1 &&\n    Array.isArray(value[0]) &&",
+      "to": "    value.length === -1 &&\n    Array.isArray(value[0]) &&",
+      "expect": ["B24", "B6"]
+    },
+    "WM8_prose_link_counted": {
+      "_note": "A link inside property prose counts as a frontmatter link. Expect measured by mutant-driver 03.12.2026.",
+      "from": "const WHOLE_LINK_RE = /^\\[\\[([^\\]]+)\\]\\]$/;",
+      "to": "const WHOLE_LINK_RE = /\\[\\[([^\\]]+)\\]\\]/;",
+      "expect": ["B37", "B6"]
+    },
+    "WM9_list_items_ignored": {
+      "_note": "Items of a frontmatter list are not checked. Expect measured by mutant-driver 03.12.2026.",
+      "from": "    for (const item of value) {\n      const link = wholeLink(item);",
+      "to": "    for (const item of value.slice(value.length)) {\n      const link = wholeLink(item);",
+      "expect": ["B15", "B6"]
+    },
+    "WM10_comment_not_carried": {
+      "_note": "A comment open at the end of a line is forgotten on the next line. Expect measured by mutant-driver 03.12.2026.",
+      "from": "  for (const line of body.split(\"\\n\")) {\n    if (!inHtml && !inPct) {",
+      "to": "  for (const line of body.split(\"\\n\")) {\n    inHtml = false;\n    if (!inHtml && !inPct) {",
+      "expect": ["B23", "B35"]
+    },
+    "WM11_fence_char_not_compared": {
+      "_note": "Any fence closes a block, whatever its character. Expect measured by mutant-driver 03.12.2026.",
+      "from": "        if (close !== null && close[1][0] === inFence[0] && close[1].length >= inFence.length) {",
+      "to": "        if (close !== null && close[1].length >= inFence.length) {",
+      "expect": ["B28"]
+    },
+    "WM12_fence_length_not_compared": {
+      "_note": "A shorter fence closes a longer one. Expect measured by mutant-driver 03.12.2026.",
+      "from": "        if (close !== null && close[1][0] === inFence[0] && close[1].length >= inFence.length) {",
+      "to": "        if (close !== null && close[1][0] === inFence[0]) {",
+      "expect": ["B29"]
+    },
+    "WM13_two_backticks_open_a_fence": {
+      "_note": "Two backticks open a fence. Expect measured by mutant-driver 03.12.2026.",
+      "from": "const FENCE_OPEN_RE = /^(`{3,}|~{3,})/;",
+      "to": "const FENCE_OPEN_RE = /^(`{2,}|~{3,})/;",
+      "expect": ["B30", "B39"]
+    },
+    "WM14_info_string_closes": {
+      "_note": "A fence with an info string closes an open block. Expect measured by mutant-driver 03.12.2026.",
+      "from": "const FENCE_CLOSE_RE = /^(`{3,}|~{3,})[ \\t]*$/;",
+      "to": "const FENCE_CLOSE_RE = /^(`{3,}|~{3,})/;",
+      "expect": ["B33"]
+    },
+    "WM15_rest_of_closing_line_dropped": {
+      "_note": "The rest of the line after a closing --> is dropped. Expect measured by mutant-driver 03.12.2026.",
+      "from": "          inHtml = false;\n          i += 3;",
+      "to": "          inHtml = false;\n          i = line.length;",
+      "expect": ["B15", "B35", "B36"]
+    },
+    "WM16_code_span_closes_on_longer_run": {
+      "_note": "A code span closes on a run at least as long, not exactly as long. Expect measured by mutant-driver 04.12.2026.",
+      "from": "      if (m === n) return j + m;",
+      "to": "      if (m >= n) return j + m;",
+      "expect": ["B38"]
+    },
+    "WM17_unclosed_run_swallows_line": {
+      "_note": "An unclosed backtick run swallows the rest of the line. Expect measured by mutant-driver 04.12.2026.",
+      "from": "        i = end === -1 ? i + n : end;",
+      "to": "        i = end === -1 ? line.length : end;",
+      "expect": ["B39"]
+    },
+    "WM18_fence_inside_comment": {
+      "_note": "A fence is recognised inside an open comment. Expect measured by mutant-driver 04.12.2026.",
+      "from": "    if (!inHtml && !inPct) {\n      const bare",
+      "to": "    if ((!inHtml && !inPct) || line.length >= 0) {\n      const bare",
+      "expect": ["B40"]
+    },
+    "WM19_single_percent_closes": {
+      "_note": "A single % closes a %% comment. Expect measured by mutant-driver 04.12.2026.",
+      "from": "        if (line.startsWith(\"%%\", i)) {\n          inPct = false;",
+      "to": "        if (line.startsWith(\"%\", i)) {\n          inPct = false;",
+      "expect": ["B41"]
+    },
+    "WM20_closing_percent_step_one": {
+      "_note": "After a closing %% only one character is consumed, so %%% reopens the comment. Expect measured by mutant-driver 04.12.2026.",
+      "from": "          inPct = false;\n          i += 2;",
+      "to": "          inPct = false;\n          i += 1;",
+      "expect": ["B42"]
+    },
+    "WM21_no_json_fallback": {
+      "_note": "Frontmatter with a duplicated key is not re-read in JSON-compat mode: it becomes {} and its links are lost. Expect measured by mutant-driver 04.12.2026.",
+      "from": "      parsed = yaml.load(block, { json: true, schema: yaml.YAML11_SCHEMA });",
+      "to": "      parsed = undefined;",
+      "expect": ["B43"]
+    },
+    "WM22_run_length_collapsed": {
+      "_note": "Every backtick run is taken as one backtick (review round 3, P6: hides 3 live links). Expect measured by mutant-driver 04.12.2026.",
+      "from": "        const n = backtickRun(line, i);",
+      "to": "        const n = Math.min(1, backtickRun(line, i));",
+      "expect": ["B44"]
+    },
+    "WM23_escaped_backtick_opens_code": {
+      "_note": "An escaped backtick opens inline code. Expect measured by mutant-driver 04.12.2026.",
+      "from": "      if (line[i] === \"\\\\\" && (line[i + 1] === \"`\" || line[i + 1] === \"\\\\\")) {",
+      "to": "      if (line[i] === \"\\\\\" && line[i + 1] === \"\\\\\") {",
+      "expect": ["B45"]
+    },
+    "WM24_only_backtick_escaped": {
+      "_note": "Only a backtick is escaped: a literal backslash then a backtick reads as an escaped backtick (review round 4, E3). Expect measured by mutant-driver 04.12.2026.",
+      "from": "      if (line[i] === \"\\\\\" && (line[i + 1] === \"`\" || line[i + 1] === \"\\\\\")) {",
+      "to": "      if (line[i] === \"\\\\\" && line[i + 1] === \"`\") {",
+      "expect": ["B46"]
+    }
+  }
+}

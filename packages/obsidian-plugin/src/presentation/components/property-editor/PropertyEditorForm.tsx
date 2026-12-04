@@ -91,7 +91,7 @@ export function seedArchivedFlag(
 export interface PropertyEditorFormProps {
   instanceClass: string;
   frontmatter: Record<string, unknown>;
-  onSave: (updatedFrontmatter: Record<string, unknown>) => void;
+  onSave: (updatedFrontmatter: Record<string, unknown>) => void | Promise<void>;
   onCancel: () => void;
   /** RFC `93a0b2ee` Task 3.1 — when present, render the Relations section. */
   relations?: RelationsFormDeps;

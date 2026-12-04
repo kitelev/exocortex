@@ -129,10 +129,10 @@ const ActionButtonView: React.FC<{ button: ActionButton }> = ({ button }) => {
       className={`exocortex-action-button exocortex-action-button--${button.variant || "secondary"}`}
       {...ariaLabelProp}
       {...titleProp}
-      onClick={async (e) => {
+      onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        await button.onClick();
+        void button.onClick();
       }}
     >
       {button.icon ? (

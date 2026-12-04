@@ -1,0 +1,35 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) @req",
+  "_doc": "Revert-verify mutants for the adapter half of req d30bb1c0 (FileSystemVaultAdapter.create): the exclusive write (MA1) and the EEXIST code on each of its two refusals (MA2 pre-check, MA3 exclusive write). Same harness as create-uid-d30bb1c0.spec.json.",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/adapters/FileSystemVaultAdapter.ts",
+  "harness": "cd \"$(dirname {subject})/../../../cli\" && CI=true NODE_OPTIONS=--experimental-vm-modules node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/create-uid-d30bb1c0.integration.test.ts 2>&1",
+  "mutants": {
+    "MA1_write_not_exclusive": {
+      "from": "await fs.writeFile(fullPath, content, { encoding: \"utf-8\", flag: \"wx\" });",
+      "to": "await fs.writeFile(fullPath, content, { encoding: \"utf-8\" });",
+      "expect": ["U20", "U20b", "U23", "U23b"],
+      "_note": "Both racing calls write and the later silently replaces the earlier (U20, U20b — deterministic through the barrier at the adapter); the plain write also follows a dangling link and creates the file outside, without a refusal (U23, U23b)."
+    },
+    "MA2_precheck_refusal_without_code": {
+      "from": "if (await fs.pathExists(fullPath)) {\n      throw fileAlreadyExists(filePath);",
+      "to": "if (await fs.pathExists(fullPath)) {\n      throw new Error(`File already exists: ${filePath}`);",
+      "expect": ["U21"],
+      "_note": "The pre-check refusal (the typical cross-process ordering: the winner's file is already there when the loser reaches the adapter) loses its code, so create re-throws it instead of reporting the winner (review round 2, HIGH). U20b and U21b stay green: the barrier sends the racing loser to the exclusive write's refusal, and U21b throws the coded refusal from the adapter itself."
+    },
+    "MA3_exclusive_write_refusal_without_code": {
+      "from": "        throw fileAlreadyExists(filePath);\n      }\n      throw error;",
+      "to": "        throw new Error(`File already exists: ${filePath}`);\n      }\n      throw error;",
+      "expect": ["U20b", "U23b"],
+      "_note": "The exclusive-write refusal loses its code: the racing loser (sent to it by the barrier) errors instead of reporting (U20b), and the refusal over a dangling link carries no code (U23b). U20 stays green: nothing is overwritten. ⛤ Before the barrier this mutant reddened U20b in one run and not in another — measured, the reason the barrier exists. A mutant dropping the code line inside fileAlreadyExists would hit both call sites at once — mutated separately instead (feature-sdd §A147)."
+    }
+  }
+}

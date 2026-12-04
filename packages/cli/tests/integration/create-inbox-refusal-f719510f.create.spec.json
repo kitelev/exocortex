@@ -1,0 +1,100 @@
+{
+  "_doc": "Revert-verify mutants for req f719510f-021b-49ef-82dc-f763bb624b31 (create / create-batch refuse the inbox fail-open when the class has a home; --allow-inbox restores it). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (both absolute).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/create.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/create-inbox-refusal-f719510f.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "M1_the_refusal_is_dropped": {
+      "from": "        if (!options.allowInbox) {",
+      "to": "        if (false && !options.allowInbox) {",
+      "expect": [
+        "R1",
+        "R13",
+        "R13b",
+        "R14",
+        "R15",
+        "R16",
+        "R17",
+        "R18",
+        "R19",
+        "R1b",
+        "R2",
+        "R21",
+        "R24",
+        "R4",
+        "R8",
+        "R9"
+      ],
+      "_note": "R21 too: its item withdraws the batch consent and must be refused; without the refusal it is written."
+    },
+    "M2_refused_whenever_the_place_is_the_inbox": {
+      "from": "      if (homes.length > 0) {",
+      "to": "      if (homes.length >= 0) {",
+      "expect": ["R20", "R23", "R5", "R9"]
+    },
+    "M3_anchors_of_a_home_listed_least_used_first": {
+      "from": "          b[1] - a[1] ||\n          (formatAnchor(a[0])",
+      "to": "          a[1] - b[1] ||\n          (formatAnchor(a[0])",
+      "expect": ["R8"]
+    },
+    "M4_every_home_listed": {
+      "from": "  const lines = homes.slice(0, 3).map(",
+      "to": "  const lines = homes.slice(0, 4).map(",
+      "expect": ["R13"]
+    },
+    "M5_the_rest_not_counted": {
+      "from": "    homes.length > 3 ? [`  - … +${homes.length - 3} more home(s)`] : [];",
+      "to": "    homes.length > 4 ? [`  - … +${homes.length - 3} more home(s)`] : [];",
+      "expect": ["R13b"]
+    },
+    "M6_an_anchorless_home_printed_as_a_link": {
+      "from": "  return anchor === null ? \"no anchor\" : `[[${anchor}]]`;",
+      "to": "  return anchor === null ? \"[[null]]\" : `[[${anchor}]]`;",
+      "expect": ["R14"]
+    },
+    "M7_an_absent_anchor_described_as_empty": {
+      "from": "    ? \"exo__Asset_isDefinedBy is absent\"",
+      "to": "    ? \"exo__Asset_isDefinedBy is empty\"",
+      "expect": ["R1"]
+    },
+    "M15_an_empty_anchor_is_not_refused": {
+      "from": "        if (!options.allowInbox) {",
+      "to": "        if (!options.allowInbox && isDefinedBy !== \"\") {",
+      "expect": ["R16"]
+    },
+    "M16_a_uid_anchor_without_a_file_is_not_refused": {
+      "from": "        if (!options.allowInbox) {",
+      "to": "        if (!options.allowInbox && !/^\\[\\[[0-9a-f]{8}-/.test(String(isDefinedBy ?? \"\"))) {",
+      "expect": ["R17"]
+    },
+    "M17_a_bracketless_anchor_is_not_refused": {
+      "from": "        if (!options.allowInbox) {",
+      "to": "        if (!options.allowInbox && (isDefinedBy == null || String(isDefinedBy) === \"\" || String(isDefinedBy).includes(\"[[\"))) {",
+      "expect": ["R18"]
+    },
+    "M18_an_inbox_subfolder_counts_as_a_home": {
+      "from": "            !folder.startsWith(`${DEFAULT_INBOX_FOLDER}/`),",
+      "to": "            folder.length >= 0,",
+      "expect": ["R20"]
+    },
+    "M19_an_empty_anchor_described_as_absent": {
+      "from": "      ? \"exo__Asset_isDefinedBy is empty\"",
+      "to": "      ? \"exo__Asset_isDefinedBy is absent\"",
+      "expect": ["R16b"]
+    },
+    "M25_a_folder_starting_with_the_inbox_name_is_not_a_home": {
+      "from": "            !folder.startsWith(`${DEFAULT_INBOX_FOLDER}/`),",
+      "to": "            !folder.startsWith(DEFAULT_INBOX_FOLDER),",
+      "expect": ["R24"]
+    }
+  }
+}

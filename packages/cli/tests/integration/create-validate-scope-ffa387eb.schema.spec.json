@@ -1,0 +1,44 @@
+{
+  "_doc": "Revert-verify mutants for ems__Bug ffa387eb (create --validate OOM), subject packages/cli/src/commands/validate-schema.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py packages/cli/tests/integration/create-validate-scope-ffa387eb.schema.spec.json after setting `tree` and `subject` to YOUR checkout (both absolute). Axis keys are the C<N> prefixes of the it() titles in packages/cli/tests/integration/create-validate-scope-ffa387eb.integration.test.ts; the harness also runs the existing create --validate suite (its titles carry no C<N> key).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/validate-schema.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../packages/cli\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/create-validate-scope-ffa387eb.integration.test.ts tests/integration/create-validate-shacl.integration.test.ts 2>&1",
+  "red_re": "› (C\\d+) ",
+  "mutants": {
+    "K2_whole_graph_judged_again": {
+      "_note": "The validator is handed every vault triple again (the pre-fix algebra copy): C2.",
+      "from": "      : focusedTriples(triples, focusNodes, registry.typePredicateIRI);",
+      "to": "      : triples;",
+      "expect": ["C2"]
+    },
+    "K3_whole_graph_indexed_again": {
+      "_note": "The shapes store indexes every vault triple again (the pre-fix +1.69 GB on vault-exodev): C1.",
+      "from": "  const shapeGraph = await ShapeLoader.shapeGraphTriples(\n    triples as unknown as Triple[],\n  );",
+      "to": "  const shapeGraph = triples as unknown as Triple[];",
+      "expect": ["C1"]
+    },
+    "K4_referenced_values_not_kept": {
+      "_note": "The classes of the candidate's references are no longer handed over: a wrong-class reference degrades to an unresolvable-ref warning — C5; C6 loses the twin's type triple too. C4 reddens too, measured: its conformant control asserts `warnings` empty, and the conformant candidate's owner reference (a typed Person) loses its type triple, so the right-class reference degrades into an unresolvable-ref WARNING. C7 reddens too, measured in round 2: its target is reached only as a referenced value, so its rdf:type triple is no longer kept.",
+      "from": "      addLookup(t.object.value);",
+      "to": "      void t;",
+      "expect": ["C4", "C5", "C6", "C7"]
+    },
+    "K5_uid_twin_lookup_dropped": {
+      "_note": "A value reached only through the uid twin of a directory-less synth IRI loses its type triple — C6. The create path resolves wikilinks to full-path IRIs, so only the unit axis sees it.",
+      "from": "    return uid !== null && classLookupUids.has(uid);",
+      "to": "    return false;",
+      "expect": ["C6"]
+    },
+    "X3_rdf_type_not_kept": {
+      "_note": "rdf:type dropped from the type predicates focusedTriples keeps: a value typed only by rdf:type loses its class — C7 (review #4683). The converter emits rdf:type next to exo:Instance_class, so the create-path axes stay green.",
+      "from": "  const typePredicates = new Set([typePredicateIRI, RDF_TYPE_IRI]);",
+      "to": "  const typePredicates = new Set([typePredicateIRI]);",
+      "expect": ["C7"]
+    }
+  }
+}

@@ -6,6 +6,7 @@ import {
   IFrontmatter,
   FrontmatterService,
   frontmatterBlockBody,
+  rewriteWikilinksInContent,
 } from "@kitelev/exocortex-core";
 
 /** A linkpath body that is exactly a uuid — the `uid-bare` wikilink form. */
@@ -397,6 +398,20 @@ export class ObsidianVaultAdapter implements IVaultAdapter {
     return this.toObsidianFile(file);
   }
 
+  /**
+   * Rewrites every link to `oldBasename` so it targets the new uid basename —
+   * through core `rewriteWikilinksInContent`, the SAME function the CLI's
+   * `FileSystemVaultAdapter.updateLinks` runs (ems__Bug 7688ef23: this adapter
+   * had its own regex that dropped `#Heading` / `^block` anchors and rewrote
+   * links inside fenced and inline code). Pure string logic — no
+   * Node API, so the mobile plugin runs the same path.
+   *
+   * Candidates are the files `resolvedLinks` says link to `oldPath`, PLUS the
+   * renamed file itself: `RenameToUidService` calls this BEFORE `rename`, so
+   * its own self-links (`[[Old#Heading]]`) are rewritten in place like the
+   * CLI does (ems__Bug 5b4de3bf), whether or not Obsidian recorded them. A
+   * file is written only when something was replaced.
+   */
   async updateLinks(
     oldPath: string,
     newPath: string,
@@ -413,29 +428,23 @@ export class ObsidianVaultAdapter implements IVaultAdapter {
         filesToUpdate.push(sourcePath);
       }
     }
+    if (!filesToUpdate.includes(oldPath)) {
+      filesToUpdate.push(oldPath);
+    }
 
     for (const sourcePath of filesToUpdate) {
       const sourceFile = this.vault.getAbstractFileByPath(sourcePath);
       if (!(sourceFile instanceof TFile)) continue;
 
-      let content = await this.vault.read(sourceFile);
-
-      const escapedOldBasename = oldBasename.replace(
-        /[.*+?^${}()|[\]\\]/g,
-        "\\$&",
+      const content = await this.vault.read(sourceFile);
+      const { updated, replacements } = rewriteWikilinksInContent(
+        content,
+        oldBasename,
+        newBasename,
       );
+      if (replacements === 0) continue;
 
-      // Collapse all wikilink shapes to bare [[newBasename]]:
-      //   [[Old]] / [[Old|*]] / [[Old#h]] / [[Old#h|*]] / [[Old^b]] / [[Old^b|*]]
-      // Display label resolved at render time from target's exo__Asset_label;
-      // old basename preserved in target frontmatter `aliases:` by service.
-      const collapseRegex = new RegExp(
-        `\\[\\[${escapedOldBasename}(?:[#^][^\\]|]*)?(?:\\|[^\\]]*)?\\]\\]`,
-        "g",
-      );
-      content = content.replace(collapseRegex, `[[${newBasename}]]`);
-
-      await this.vault.modify(sourceFile, content);
+      await this.vault.modify(sourceFile, updated);
     }
   }
 }

@@ -30,16 +30,19 @@ by earlier ones.
 Give every asset of yours `exo__Asset_isDefinedBy` pointing to an ontology note
 of your own: `create` then puts the file into the folder of that note
 ([co-location](../explanation/Concepts.md#co-location)). Without it, `create`
-puts the file into `01 Inbox/` and prints a co-location warning.
+refuses (exit code 2, nothing written) when assets of the same class already
+live in a home elsewhere, and lists those homes with their anchors; for a class
+with no home yet it puts the file into `01 Inbox/`.
 
-The ontology note itself has no such anchor yet, so it lands in `01 Inbox/`;
-move it into a folder of its own:
+The ontology note itself has no such anchor yet, and other ontologies already
+have homes, so ask for `01 Inbox/` explicitly with `--allow-inbox` and then
+move the note into a folder of its own:
 
 ```bash
 exo() { npx -y @kitelev/exocortex-cli "$@"; }
 uid() { sed -n 's/.*"uuid":"\([^"]*\)".*/\1/p'; }
 
-ONTO=$(exo create --class exo__Ontology --label garden --vault . | uid)
+ONTO=$(exo create --class exo__Ontology --label garden --vault . --allow-inbox | uid)
 mkdir -p garden && mv "01 Inbox/$ONTO.md" garden/
 ```
 
