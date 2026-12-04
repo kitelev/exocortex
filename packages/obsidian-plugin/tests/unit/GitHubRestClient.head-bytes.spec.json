@@ -1,0 +1,34 @@
+{
+  "_doc": "Revert-verify for req 3649cd23-c286-4588-87d8-9c85c48851fe — the plugin requestUrl transport: a HEAD touches neither the json nor the text getter, a byte request is handed back from arrayBuffer, `responseType` never reaches requestUrl. Axes U1-U5 in GitHubRestClient.head-bytes.test.ts. Expectations written before the run.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/GitHubRestClient.ts",
+  "harness": "cd \"$(dirname {subject})/../../../\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/GitHubRestClient.head-bytes.test.ts --verbose 2>&1",
+  "red_re": "● .*› (U\\d+) ",
+  "mutants": {
+    "MU1_head_reads_body": {
+      "_note": "HEAD falls through to the JSON path: the json getter parses a non-JSON body and throws.",
+      "from": "    if (req.method === \"HEAD\") return { status: resp.status, headers };\n",
+      "to": "    if (req.method === \"HEAD\" && false) return { status: resp.status, headers };\n",
+      "expect": ["U1"]
+    },
+    "MU2_bytes_parsed_as_json": {
+      "_note": "A byte request goes down the JSON path.",
+      "from": "    if (responseType === \"bytes\") {\n",
+      "to": "    if (responseType === \"bytes\" && false) {\n",
+      "expect": ["U2"]
+    },
+    "MU3_response_type_leaks_to_requestUrl": {
+      "_note": "responseType is passed on to requestUrl — the platform call changes shape. Shares its anchor line with GitHubRestClient.conditional-af002ec4 M1: the line is kept verbatim on purpose (the destructured rest is named `req`), the driver applies each mutant to the untouched subject (§A94).",
+      "from": "    const resp = await this.request(req, req.acceptNotModified === true);\n",
+      "to": "    const resp = await this.request(Object.assign({}, req, responseType === undefined ? {} : { responseType }), req.acceptNotModified === true);\n",
+      "expect": ["U3"]
+    }
+  }
+}

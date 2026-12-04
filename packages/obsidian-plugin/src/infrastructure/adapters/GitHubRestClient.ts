@@ -330,11 +330,27 @@ export class GitHubRestClient {
    * (req af002ec4, #3975).
    */
   private async restRequest(
-    req: RestCommitRequest,
+    request: RestCommitRequest,
   ): Promise<RestCommitResponse> {
+    // `responseType` is this contract's own field, not a `requestUrl` option —
+    // it is stripped so the platform call stays exactly what it was before
+    // req 3649cd23 for every request that does not set it.
+    const { responseType, ...req } = request;
     const resp = await this.request(req, req.acceptNotModified === true);
     const headers = caseInsensitiveHeaderGetter(resp.headers);
     if (resp.status === 304) return { status: 304, headers };
+    // req 3649cd23 — a HEAD carries no body to read (Obsidian's `json`/`text`
+    // getters are not touched); a byte response is handed back raw from
+    // `arrayBuffer`. `request()` already threw on a non-2xx answer, with the
+    // same message shape and rate-limit fields as any other request.
+    if (req.method === "HEAD") return { status: resp.status, headers };
+    if (responseType === "bytes") {
+      return {
+        status: resp.status,
+        bytes: new Uint8Array(resp.arrayBuffer),
+        headers,
+      };
+    }
     return {
       status: resp.status,
       json: resp.json,

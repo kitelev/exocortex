@@ -19,7 +19,9 @@
  *   - The transport MUST throw on any non-2xx HTTP status (the plugin's
  *     `requestUrl` wrapper and the CLI's `fetch` wrapper both do). This core
  *     only ever observes successful responses and validates their JSON shape.
- *   - The transport returns `{ status?, json?, text? }`; only `json` is read.
+ *   - The transport returns `{ status?, json?, text?, bytes? }`; this core
+ *     only reads `json`. `HEAD` and `responseType: "bytes"` (req 3649cd23)
+ *     are for read-side providers, never for this write chain.
  *   - PAT handling (Authorization header) + redaction of leaked tokens in
  *     HTTP-error bodies is the transport's responsibility. The optional
  *     `redact` param below is a defence-in-depth pass over this core's own
@@ -48,9 +50,27 @@
 
 import type { HeaderGetter } from "./rateLimitHeaders";
 
+/**
+ * How the transport hands back a successful response body (req 3649cd23).
+ *
+ *  - `"json"` (the default — an absent field means this): the body is read as
+ *    text and parsed; the response carries `json` and `text`. Every request
+ *    issued before this field existed takes this path, byte for byte.
+ *  - `"bytes"`: the raw body is handed back as {@link RestCommitResponse.bytes}
+ *    — no JSON parse, no text decode, so a payload that is not valid UTF-8
+ *    (a blob, an archive) survives byte for byte.
+ *
+ * A `HEAD` request reads no body at all, whatever this field says.
+ */
+export type RestResponseType = "json" | "bytes";
+
 /** Minimal HTTP request descriptor — transport-agnostic. */
 export interface RestCommitRequest {
-  method: "GET" | "POST" | "PATCH";
+  /**
+   * `HEAD` (req 3649cd23) returns status + headers only — the read side of a
+   * provider that answers through a response header (e.g. a blob id).
+   */
+  method: "GET" | "HEAD" | "POST" | "PATCH";
   url: string;
   /** Set for POST/PATCH bodies. Adapter maps to `Content-Type` header. */
   contentType?: string;
@@ -72,6 +92,8 @@ export interface RestCommitRequest {
    * response. Only a caller that SENT `If-None-Match` can interpret one.
    */
   acceptNotModified?: boolean;
+  /** Response body mode — see {@link RestResponseType}. Absent ⇒ `"json"`. */
+  responseType?: RestResponseType;
 }
 
 /**
@@ -89,6 +111,11 @@ export interface RestCommitResponse {
    * unconditional ones (fail-open).
    */
   headers?: HeaderGetter;
+  /**
+   * Raw response body, present only when the request asked for
+   * `responseType: "bytes"` (req 3649cd23). `json` and `text` are then absent.
+   */
+  bytes?: Uint8Array;
 }
 
 /**

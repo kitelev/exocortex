@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req f54823ff-90d2-43be-9a8a-c6c8878509a0 — the core golden recording catches a changed write body. Every scenario that pushes ends with PATCH refs.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/github/restCommit.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/githubRequestSequence.golden.test.ts --verbose 2>&1",
+  "red_re": "● .*› (G\\d+) ",
+  "mutants": {
+    "MG2_patch_body_key_order": {
+      "_note": "Same JSON value, different bytes: the PATCH body keys swapped.",
+      "from": "body: JSON.stringify({ sha: commitSha, force: false }),",
+      "to": "body: JSON.stringify({ force: false, sha: commitSha }),",
+      "expect": ["G0", "G2", "G3", "G4", "G5", "G8", "G9", "G11", "G14"]
+    }
+  }
+}

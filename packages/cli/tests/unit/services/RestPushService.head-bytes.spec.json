@@ -1,0 +1,34 @@
+{
+  "_doc": "Revert-verify for req 3649cd23-c286-4588-87d8-9c85c48851fe — the CLI fetch transport: a successful HEAD reads no body, a byte request hands back the raw body, a non-2xx answer to either throws the shared error. Axes T1-T6 in RestPushService.head-bytes.test.ts. Expectations written before the run.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/RestPushService.ts",
+  "harness": "cd \"$(dirname {subject})/../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/unit/services/RestPushService.head-bytes.test.ts --verbose 2>&1",
+  "red_re": "● .*› (T\\d+) ",
+  "mutants": {
+    "MT1_head_reads_body": {
+      "_note": "HEAD falls through to the JSON path (text read, json/text keys present).",
+      "from": "        if (req.method === \"HEAD\") {\n",
+      "to": "        if (req.method === \"HEAD\" && false) {\n",
+      "expect": ["T1", "T6"]
+    },
+    "MT2_bytes_parsed_as_json": {
+      "_note": "A byte request goes down the JSON path: no bytes, text read.",
+      "from": "        if (req.responseType === \"bytes\") {\n",
+      "to": "        if (req.responseType === \"bytes\" && false) {\n",
+      "expect": ["T2"]
+    },
+    "MT3_new_branches_ignore_status": {
+      "_note": "The new branches run for any status < 600: a non-2xx HEAD or byte answer returns instead of throwing the shared error.",
+      "from": "      if (resp.status >= 200 && resp.status < 300) {\n        if (req.method === \"HEAD\") {\n",
+      "to": "      if (resp.status >= 200 && resp.status < 600) {\n        if (req.method === \"HEAD\") {\n",
+      "expect": ["T3", "T4"]
+    }
+  }
+}

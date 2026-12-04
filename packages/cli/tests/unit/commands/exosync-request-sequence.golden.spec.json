@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req f54823ff-90d2-43be-9a8a-c6c8878509a0 — the CLI golden recording catches a changed request header. Axes C0-C8 in exosync-request-sequence.golden.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/RestPushService.ts",
+  "harness": "cd \"$(dirname {subject})/../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/unit/commands/exosync-request-sequence.golden.test.ts --verbose 2>&1",
+  "red_re": "● .*› (C\\d+) ",
+  "mutants": {
+    "MC1_user_agent": {
+      "_note": "The User-Agent of the fetch transport changes; the bootstrap tarball request sets its own headers and stays, but its scenario's sync requests change.",
+      "from": "        \"User-Agent\": \"exocortex-cli\",\n      };",
+      "to": "        \"User-Agent\": \"exocortex-cli/2\",\n      };",
+      "expect": ["C0", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"]
+    }
+  }
+}
