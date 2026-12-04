@@ -522,6 +522,9 @@ export function withImmutableObjectCache(
     // READ optimisation — and it is what an axis can pin (a POST at a
     // cacheable-looking URL must still go out).
     if (req.method !== "GET") return inner(req);
+    // req 3649cd23 — the cache stores the JSON (base64) shape of an object; a
+    // byte response would be stored in, and replayed from, the wrong shape.
+    if (req.responseType === "bytes") return inner(req);
     const ref = parseImmutableObjectUrl(req.url);
     if (ref === null) return inner(req);
     const hit = await cache.get(ref);

@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req 3649cd23-c286-4588-87d8-9c85c48851fe — the immutable-object cache never answers a byte request. Axes K3-K4 in transportCaches.head-bytes.test.ts. ⛤ K3 stays green under MK2 by design: `put` already refuses a response without `json`, so storing is closed twice; K4 is the axis that tells — a JSON entry cached first must not answer a later byte read.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/immutableObjectCache.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/transportCaches.head-bytes.test.ts --verbose 2>&1",
+  "red_re": "● .*› (K\\d+) ",
+  "mutants": {
+    "MK2_bytes_served_from_object_cache": {
+      "_note": "A byte GET of an immutable object is looked up in the cache: a JSON entry answers it.",
+      "from": "    if (req.responseType === \"bytes\") return inner(req);\n",
+      "to": "    if (req.responseType === \"bytes\" && false) return inner(req);\n",
+      "expect": ["K4"]
+    }
+  }
+}

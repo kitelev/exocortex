@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req f54823ff-90d2-43be-9a8a-c6c8878509a0 — the plugin golden recording catches a changed request header. Axes P0-P4 in ExoSyncRequestSequence.golden.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/GitHubRestClient.ts",
+  "harness": "cd \"$(dirname {subject})/../../../\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/sync/ExoSyncRequestSequence.golden.test.ts --verbose 2>&1",
+  "red_re": "● .*› (P\\d+) ",
+  "mutants": {
+    "MP1_user_agent": {
+      "_note": "The User-Agent of the requestUrl transport changes.",
+      "from": "      \"User-Agent\": \"exocortex-plugin\",\n",
+      "to": "      \"User-Agent\": \"exocortex-plugin/2\",\n",
+      "expect": ["P0", "P1", "P2", "P3", "P4", "P5", "P6"]
+    }
+  }
+}

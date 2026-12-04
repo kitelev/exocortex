@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req f54823ff-90d2-43be-9a8a-c6c8878509a0 — the core golden recording catches a changed read request. Axes G0-G15 in githubRequestSequence.golden.test.ts; G0 compares the whole fixture, so it reddens with any scenario.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/githubRepoReader.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/githubRequestSequence.golden.test.ts --verbose 2>&1",
+  "red_re": "● .*› (G\\d+) ",
+  "mutants": {
+    "MG1_history_page_size": {
+      "_note": "per_page+1 on the path-history read: only the history-base scenario issues it.",
+      "from": "&per_page=${limit}`",
+      "to": "&per_page=${limit + 1}`",
+      "expect": ["G0", "G12"]
+    }
+  }
+}
