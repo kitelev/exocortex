@@ -1,0 +1,29 @@
+{
+  "_doc": "Revert-verify mutants for ems__Bug 75d0867d on the WIRING in set-body.ts: the command must ask validateBody (code is not a link), and must still validate. Companion of WikilinkValidator.bodyCode-75d0867d.spec.json. Run after replacing the path placeholders: python3 -I ~/.claude/bin/mutant-driver.py <this file>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/set-body.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/unit/services/WikilinkValidator.bodyCode-75d0867d.test.ts tests/integration/set-body-code-links-75d0867d.integration.test.ts --verbose 2>&1",
+  "red_re": "›\\s+([KS]\\d+)\\s",
+  "mutants": {
+    "SM1_whole_string_rule": {
+      "_note": "set-body validates the body with the property-value rule again (the reported defect). Expect measured by mutant-driver 05.12.2026.",
+      "from": "          await validator.validateBody(newBody);",
+      "to": "          await validator.validateValue(newBody);",
+      "expect": ["S1", "S3"]
+    },
+    "SM2_no_validation": {
+      "_note": "The fix degenerates into a blanket skip: a real dangling link is written. Expect measured by mutant-driver 05.12.2026.",
+      "from": "          await validator.validateBody(newBody);",
+      "to": "          void validator;",
+      "expect": ["S2"]
+    }
+  }
+}
