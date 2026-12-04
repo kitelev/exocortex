@@ -3,7 +3,7 @@
 > **Audience:** contributors and technical users trying to understand _why the vault is
 > split across many git repositories_ and _what gets mounted when_.
 > **Position:** conceptual orientation. For the runtime mechanics of mounting see
-> [ARCHITECTURE.md → Profiles & AssetSpace Mounting](../../ARCHITECTURE.md#profiles--assetspace-mounting);
+> [ARCHITECTURE.md → Profiles & AssetSpace Mounting](architecture.md#profiles--assetspace-mounting);
 > for the full Profile model see [profile.md](profile.md); for syncing see
 > [how-to/exosync.md](../how-to/exosync.md).
 
@@ -15,7 +15,7 @@ Exocortex deliberately separates **the engine** from **the data it operates on**
   machinery. It ships as code (the plugin + the `@kitelev/exocortex-cli`) and as a small core
   of class/property/command _definitions_. It knows nothing about _your_ domain.
 - **The vault is the data** — your notes, projects, people, ontologies. The product is the
-  vault _plus_ the SDK, and [every client must be able to drive the full system](../../VISION.md)
+  vault _plus_ the SDK, and [every client must be able to drive the full system](vision.md)
   (the no-lock-in north star, enforced by the UI/CLI Parity Invariant).
 
 Borrowing from the JVM ecosystem, the rest of this doc uses one analogy throughout:
@@ -114,6 +114,6 @@ from the mount state.
 ## Where to go next
 
 - [profile.md](profile.md) — the complete Profile model (apply semantics, atomicity, recovery).
-- [ARCHITECTURE.md → Profiles & AssetSpace Mounting](../../ARCHITECTURE.md#profiles--assetspace-mounting) — the runtime components (`ProfileApplyManager`, `TsFloorGuard`, transports).
+- [ARCHITECTURE.md → Profiles & AssetSpace Mounting](architecture.md#profiles--assetspace-mounting) — the runtime components (`ProfileApplyManager`, `TsFloorGuard`, transports).
 - [how-to/exosync.md](../how-to/exosync.md) — how mounted AssetSpaces sync with their GitHub remotes.
-- [VISION.md](../../VISION.md) — the no-lock-in / vault-is-the-product rationale behind the SDK split.
+- [VISION.md](vision.md) — the no-lock-in / vault-is-the-product rationale behind the SDK split.

@@ -92,4 +92,4 @@ Current sizes:
 
 **See also:**
 
-- [Architecture](../../ARCHITECTURE.md)
+- [Architecture](../../spec/ARCHITECTURE.md)

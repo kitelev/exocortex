@@ -13,3 +13,8 @@
 # The CI `format:check` script only covers `*.{ts,tsx}`, so nothing else in the
 # pipeline wants these files formatted.
 **/tests/fixtures/
+
+# OPENSPEC.md is the Open Specification standard's runtime document, copied unmodified
+# (davidgibsonp/open-specification@cad8fe50, CC BY 4.0). The standard forbids editing it,
+# and `lint-staged` would reformat it on commit.
+OPENSPEC.md

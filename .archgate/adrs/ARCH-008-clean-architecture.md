@@ -48,4 +48,4 @@ The Dependency Rule states: **inner layers NEVER depend on outer layers**.
 
 ## References
 
-- [ARCHITECTURE.md](../../ARCHITECTURE.md)
+- [ARCHITECTURE.md](../../spec/ARCHITECTURE.md)
