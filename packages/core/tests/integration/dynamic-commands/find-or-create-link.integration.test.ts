@@ -230,10 +230,14 @@ const G_CREATE_BARE = "f6f6f6f6-0000-4000-8000-000000000010"; // PD ← the bare
 const G_CREATE_NP = "f6f6f6f6-0000-4000-8000-000000000012"; // PD ← a TokenInvocation with no parameter line
 const PD_NP = "b7b7b7b7-0000-4000-8000-000000000008";
 const TI_NP = "b9b9b9b9-0000-4000-8000-000000000006";
-const G_CREATE_EV = "f6f6f6f6-0000-4000-8000-000000000011"; // PD ← a query computing ""
+const G_CREATE_EV = "f6f6f6f6-0000-4000-8000-000000000011"; // PD ← a query computing " " (whitespace only)
+const G_CREATE_ES = "f6f6f6f6-0000-4000-8000-000000000013"; // PD ← a query computing "" (empty)
+const Q_EMPTYSTR = "c4c4c4c4-0000-4000-8000-000000000007"; // computes ""
+const PD_ES = "b7b7b7b7-0000-4000-8000-000000000009";
+const TI_ES = "b9b9b9b9-0000-4000-8000-000000000007";
 const Q_MISSING = "c4c4c4c4-0000-4000-8000-000000000003"; // no body anywhere — the runner throws
 const Q_NONE = "c4c4c4c4-0000-4000-8000-000000000004"; //    matches nothing
-const Q_EMPTYVAL = "c4c4c4c4-0000-4000-8000-000000000005"; // computes ""
+const Q_EMPTYVAL = "c4c4c4c4-0000-4000-8000-000000000005"; // computes " "
 const Q_ORDER = "c4c4c4c4-0000-4000-8000-000000000006"; //   SELECT ?z ?a — ?a bound first and first alphabetically
 const PD_WS = "b7b7b7b7-0000-4000-8000-000000000004";
 const PD_BARE = "b7b7b7b7-0000-4000-8000-000000000006";
@@ -262,6 +266,7 @@ const Q_NONE_BODY = [
   "SELECT ?x WHERE { ?x sample:Never ?y }",
 ].join("\n");
 const Q_EMPTYVAL_BODY = 'SELECT ?x WHERE { BIND(" " AS ?x) }';
+const Q_EMPTYSTR_BODY = 'SELECT ?x WHERE { BIND("" AS ?x) }';
 const Q_ORDER_BODY = [
   "PREFIX sample: <https://exocortex.my/ontology/sample#>",
   'SELECT ?z ?a WHERE { BIND("lit" AS ?a) ?z sample:Day_date ?dd }',
@@ -418,6 +423,7 @@ async function seedVault(fs: InMemoryFileSystem): Promise<void> {
   await createWith(G_CREATE_BARE, [PD_BARE]);
   await createWith(G_CREATE_NP, [PD_NP]);
   await createWith(G_CREATE_EV, [PD_EV]);
+  await createWith(G_CREATE_ES, [PD_ES]);
   await put(`${CMD_DIR}/${G_COMPOSITE}.md`, grounding(G_COMPOSITE, COMPOSITE_TYPE, [
     "exocmd__Grounding_steps:",
     `  - "[[${G_LINK}]]"`,
@@ -437,6 +443,7 @@ async function seedVault(fs: InMemoryFileSystem): Promise<void> {
   await pd(PD_BARE, PROP_DATE, TOKEN_NQ);
   await pd(PD_NP, PROP_DATE, TI_NP);
   await pd(PD_EV, PROP_DATE, TI_EV);
+  await pd(PD_ES, PROP_DATE, TI_ES);
   const prop = (uid: string, label: string) =>
     put(`${CMD_DIR}/${uid}.md`, ["---", `exo__Asset_uid: ${uid}`, `exo__Asset_label: ${label}`,
       "exo__Instance_class:", '  - "[[exo__Property]]"', "---"].join("\n"));
@@ -452,6 +459,7 @@ async function seedVault(fs: InMemoryFileSystem): Promise<void> {
   await ti(TI_DAY, Q_DAY);
   await ti(TI_WS, `" ${Q_DATE} "`);
   await ti(TI_EV, Q_EMPTYVAL);
+  await ti(TI_ES, Q_EMPTYSTR);
   await put(`${CMD_DIR}/${TI_NP}.md`, asset(TI_NP, "TokenInvocation namedQuery()", TI_CLASS, [
     `exocmd__TokenInvocation_token: "[[${TOKEN_NQ}]]"`,
   ]));
@@ -483,6 +491,7 @@ describe("req 67f4d6b7 — find-or-create link and namedQuery values (integratio
         [Q_DAY]: Q_DAY_BODY,
         [Q_NONE]: Q_NONE_BODY,
         [Q_EMPTYVAL]: Q_EMPTYVAL_BODY,
+        [Q_EMPTYSTR]: Q_EMPTYSTR_BODY,
         [Q_ORDER]: Q_ORDER_BODY,
       }),
       store,
@@ -748,7 +757,7 @@ describe("req 67f4d6b7 — find-or-create link and namedQuery values (integratio
     onlyExistingDay();
   });
 
-  it("FC24 @req:67f4d6b7-c7a3-4491-8f9c-30251070c018 a query that computes an empty string is no value — the creation is refused", async () => {
+  it("FC24 @req:67f4d6b7-c7a3-4491-8f9c-30251070c018 a query that computes a whitespace-only string is no value — the creation is refused", async () => {
     const g = await load(G_CREATE_EV);
     const r = await executor.execute(g, iri(P_NEW), P_NEW);
     expect(r.success).toBe(false);
@@ -786,5 +795,25 @@ describe("req 67f4d6b7 — find-or-create link and namedQuery values (integratio
     const created = daysFiles(fs).filter((p) => !before.includes(p));
     expect(created).toHaveLength(1);
     expect(fs.getContent(created[0])).toMatch(/^sample__Day_date: "?2026-12-04"?$/m);
+  });
+
+  it("FC28 @req:67f4d6b7-c7a3-4491-8f9c-30251070c018 a query that computes an empty string is no value — the creation is refused", async () => {
+    const g = await load(G_CREATE_ES);
+    const r = await executor.execute(g, iri(P_NEW), P_NEW);
+    expect(r.success).toBe(false);
+    expect(r.error).toContain(`NamedQuery '${Q_EMPTYSTR}' returned no value`);
+    onlyExistingDay();
+  });
+
+  it("FC29 @req:67f4d6b7-c7a3-4491-8f9c-30251070c018 an empty-string user value is a supplied value — its query is not run", async () => {
+    // The same predicate as the input write loop: "" is written, so the query is moot.
+    const g = await load(G_CREATE);
+    const before = daysFiles(fs);
+    const r = await executor.execute(g, iri(P_NODATE), P_NODATE, {
+      exo__Asset_label: "2026-12-09",
+      sample__Day_date: "",
+    });
+    expect(r.success).toBe(true);
+    expect(daysFiles(fs).filter((p) => !before.includes(p))).toHaveLength(1);
   });
 });

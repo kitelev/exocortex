@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 67f4d6b7-c7a3-4491-8f9c-30251070c018 (find-or-create link: property_set exocmd__Grounding_createWhenEmpty; namedQuery PropertyDefault values; NamedQueryRunner.runScalar computed literals). Axes FC1-FC26 in find-or-create-link.integration.test.ts. One spec per subject (the driver takes one subject).",
+  "_doc": "Revert-verify mutants for req 67f4d6b7-c7a3-4491-8f9c-30251070c018 (find-or-create link: property_set exocmd__Grounding_createWhenEmpty; namedQuery PropertyDefault values; NamedQueryRunner.runScalar computed literals). Axes FC1-FC29 in find-or-create-link.integration.test.ts. One spec per subject (the driver takes one subject).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/GroundingExecutor.ts",
   "symlink_node_modules": [
@@ -50,8 +50,8 @@
     "E7_missing_named_query_value_not_refused": {
       "from": "      if (scalar === null || scalar.value.trim().length === 0) {\n        return {\n          success: false,\n          error: `create_instance namedQuery value:",
       "to": "      if (scalar === null || scalar.value.trim().length === 0) {\n        continue;\n        return {\n          success: false,\n          error: `create_instance namedQuery value:",
-      "expect": ["FC5", "FC24"],
-      "_note": "the missing value is skipped instead of refused: the PropertyDefault is dropped and the day is created without label or date; FC24 (a computed empty string) is the same refusal — skipped the same way. Anchor moved with the empty-string fix"
+      "expect": ["FC5", "FC24", "FC28"],
+      "_note": "the missing value is skipped instead of refused: the PropertyDefault is dropped and the day is created without label or date; FC24 (a computed empty string) is the same refusal — skipped the same way. Anchor moved with the empty-string fix; FC28 is the same refusal for \"\" (FC24 — whitespace)"
     },
     "E8_asset_value_not_wrapped": {
       "from": "      values[uid] = scalar.kind === \"iri\" ? `\"[[${scalar.value}]]\"` : scalar.value;",
@@ -68,8 +68,8 @@
     "E10_pre_resolve_refusal_ignored": {
       "from": "    if (!namedQueries.success) {\n      return { success: false, error: namedQueries.error };",
       "to": "    if (false && !namedQueries.success) {\n      return { success: false, error: namedQueries.error };",
-      "expect": ["FC5", "FC17", "FC22", "FC23", "FC24"],
-      "_note": "any pre-resolve refusal is ignored: the missing value (FC5) and the missing runner (FC17) both let the day be created without its values; FC22/FC23/FC24 are the newer pre-resolve refusals (empty parameter, bare token, empty value) — ignored the same way"
+      "expect": ["FC5", "FC17", "FC22", "FC23", "FC24", "FC28"],
+      "_note": "any pre-resolve refusal is ignored: the missing value (FC5) and the missing runner (FC17) both let the day be created without its values; FC22/FC23/FC24 are the newer pre-resolve refusals (empty parameter, bare token, empty value) — ignored the same way; FC28 is the same refusal for \"\" (FC24 — whitespace)"
     },
     "E11_runner_check_removed": {
       "from": "Nothing was written.`,\n      };\n    }\n    if (!this.namedQueryRunner) {\n      return {\n        success: false,\n        error:\n          \"property_set targetValueQuery requires NamedQueryRunner injection (options.namedQueryRunner). Wire the plugin/CLI before using this value-source.\",\n      };\n    }\n    let scalar;\n    try {\n      scalar = await this.namedQueryRunner.runScalar(queryUid, {",
@@ -102,8 +102,8 @@
     "E18_user_supplied_property_still_computed": {
       "from": "      if (userInput !== undefined && userInput[propertyName] != null) continue;\n",
       "to": "      void userInput;\n",
-      "expect": ["FC20"],
-      "_note": "the user value is ignored by the pre-resolve: the empty query of a user-supplied property stops the creation"
+      "expect": ["FC20", "FC29"],
+      "_note": "the user value is ignored by the pre-resolve: the empty query of a user-supplied property stops the creation; FC29: the user gave \"\" — without the skip its empty query runs and refuses"
     },
     "E19_empty_parameter_not_refused": {
       "from": "      if (uid.length === 0) {\n        return {",
@@ -120,8 +120,8 @@
     "E21_empty_string_value_accepted": {
       "from": "      if (scalar === null || scalar.value.trim().length === 0) {",
       "to": "      if (scalar === null) {",
-      "expect": ["FC24"],
-      "_note": "\"\" is written as the value"
+      "expect": ["FC24", "FC28"],
+      "_note": "\"\" is written as the value; FC28 — the \"\" variant of FC24"
     },
     "E22_failing_find_query_read_as_empty": {
       "from": "    } catch (error) {\n      return {\n        success: false,\n        error: `property_set targetValueQuery: NamedQuery '${queryUid}' failed — ${error instanceof Error ? error.message : String(error)}`,\n      };\n    }\n    const linkOnly",
@@ -164,6 +164,24 @@
       "to": "      if (scalar === null || scalar.value.length === 0) {",
       "expect": ["FC24"],
       "_note": "a computed whitespace-only value is written (review round 2, X3)"
+    },
+    "E29_pre_resolve_uid_not_trimmed": {
+      "from": "      const uid = GroundingExecutor.decodeBase64UrlSafe(m[2]).trim();",
+      "to": "      const uid = GroundingExecutor.decodeBase64UrlSafe(m[2]);",
+      "expect": ["FC21", "FC27"],
+      "_note": "the pre-resolve key keeps the whitespace, the resolver trims — the keys differ and the value is silently skipped (review round 2, X4)"
+    },
+    "E30_only_whitespace_counts_as_empty": {
+      "from": "      if (scalar === null || scalar.value.trim().length === 0) {",
+      "to": "      if (scalar === null || /^\\s+$/.test(scalar.value)) {",
+      "expect": ["FC28"],
+      "_note": "\"\" passes as a value (review round 2, X5)"
+    },
+    "E31_truthiness_user_value": {
+      "from": "      if (userInput !== undefined && userInput[propertyName] != null) continue;\n",
+      "to": "      if (userInput !== undefined && userInput[propertyName]) continue;\n",
+      "expect": ["FC29"],
+      "_note": "\"\" from the user counts as missing — its empty query refuses the creation (review round 2, X1)"
     }
   }
 }
