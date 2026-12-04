@@ -13,15 +13,15 @@
       "expect": ["F1", "F2"]
     },
     "L2_label_cut_off": {
-      "_note": "Every label kept, human ones included: shapes stay equal, but the cut graph grows with the ABox — only F3 sees it. Type-preserving form (a `false &&` prefix broke the Literal narrowing of t.object inside the block — BROKEN, §A36).",
-      "from": "      if (labelPredicates.has(predicate.value) && t.object instanceof Literal) {",
-      "to": "      if (labelPredicates.has(predicate.value + \"#never\") && t.object instanceof Literal) {",
+      "_note": "Every label pair kept, human ones included: shapes stay equal, but the cut graph grows with the ABox — only F3 sees it. Type-preserving: the predicate test is made never-true (a `false &&` prefix gave BROKEN in round 1, §A36).",
+      "from": "      if (labelPredicates.has(predicate.value) && !resolvablePairs.has(pairKey(t))) {",
+      "to": "      if (labelPredicates.has(predicate.value + \"#never\") && !resolvablePairs.has(pairKey(t))) {",
       "expect": ["F3"]
     },
     "L3_trimmed_label_not_kept": {
       "_note": "A whitespace-padded class label is dropped although buildUidClassIndex trims and resolves it: the subclass-metaclass chain breaks in the cut graph, the TimestampProperty-typed shape disappears — F2.",
-      "from": "          ShapeLoader.labelToIRI(value) === null &&\n          ShapeLoader.labelToIRI(value.trim()) === null",
-      "to": "          ShapeLoader.labelToIRI(value) === null",
+      "from": "        ShapeLoader.labelToIRI(value) !== null ||\n        ShapeLoader.labelToIRI(value.trim()) !== null",
+      "to": "        ShapeLoader.labelToIRI(value) !== null",
       "expect": ["F2"]
     },
     "L4_all_type_triples_kept": {
@@ -31,10 +31,16 @@
       "expect": ["F3"]
     },
     "L5_no_type_triples_kept": {
-      "_note": "No property definition is found by match(?, rdf:type, <propertyClass>) in the cut graph: no shapes — F2.",
+      "_note": "No property definition is found by match(?, rdf:type, <propertyClass>) in the cut graph: no shapes — F2. F6 reddens too, measured in round 2: its property is found by the same rdf:type match, so its shape vanishes from the cut graph as well.",
       "from": "      if (propertyClassIRIs.has((t.object as IRI).value)) kept.push(t);",
       "to": "      if (propertyClassIRIs.has((t.object as IRI).value)) void t;",
-      "expect": ["F2"]
+      "expect": ["F2", "F6"]
+    },
+    "L6_per_triple_label_cut": {
+      "_note": "Back to the round-1 per-TRIPLE cut (the pair key also carries the literal, so each label is judged alone): a subject's leading human label is dropped, the subject moves behind another one with the same uid and the first-wins uid label changes — F6 (review #4683, probe PA1). F2's fixture has no shared uid, so it stays green.",
+      "from": "      `${(t.predicate as IRI).value} ${",
+      "to": "      `${(t.predicate as IRI).value} ${String((t.object as Literal).value)} ${",
+      "expect": ["F6"]
     }
   }
 }

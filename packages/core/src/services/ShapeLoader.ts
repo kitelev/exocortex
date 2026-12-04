@@ -182,15 +182,21 @@ export class ShapeLoader {
    * Two cuts, both exact for the loader's answers:
    *  1. the predicate is in {@link SHAPE_GRAPH_PREDICATES} (every `match` the
    *     loader issues binds one of them);
-   *  2. a LABEL literal is kept only if it can resolve to a term IRI
-   *     (`labelToIRI` of the value or of its trimmed value is non-null). Both
-   *     label consumers ignore any other label: `resolveClassIRI` returns on the
-   *     first label whose `labelToIRI` is non-null, `buildUidClassIndex` trims,
-   *     skips whitespace and requires a non-null `labelToIRI` before `set`, and
-   *     the property loop breaks on the first non-null one — so a label that
-   *     resolves to nothing never changes an answer, and the relative order of
-   *     the kept ones is preserved. Human labels of ordinary assets ("Купить
-   *     молоко") are exactly the ones dropped.
+   *  2. LABEL triples are kept or dropped per (label predicate, subject) PAIR:
+   *     a pair is kept WHOLE when at least one of its labels is a literal that
+   *     can resolve to a term IRI (`labelToIRI` of the value or of its trimmed
+   *     value is non-null), and dropped whole otherwise. Every label consumer
+   *     reads only resolvable literals (`resolveClassIRI` returns on the first
+   *     one, `buildUidClassIndex` trims, skips whitespace and needs a non-null
+   *     `labelToIRI` before `set`, the property loop breaks on the first one),
+   *     so a dropped pair contributed nothing. Keeping a kept pair WHOLE is what
+   *     makes this exact rather than nearly so: the store answers
+   *     `match(?, label, ?)` in the order subjects were first inserted under
+   *     that predicate, and `buildUidClassIndex` is first-wins per uid — cutting
+   *     a subject's leading human label would move that subject behind another
+   *     one with the same uid and change which label wins (review of #4683,
+   *     probe PA1; axis F6). Human labels of ordinary assets ("Купить молоко")
+   *     are exactly the pairs dropped.
    *  3. an `rdf:type` triple is kept only if its object IRI is one of the
    *     property classes. The loader asks `rdf:type` ONLY as
    *     `match(?, rdf:type, <propertyClass>)` for the classes
@@ -212,6 +218,25 @@ export class ShapeLoader {
       Namespace.RDFS.term("label").value,
       Namespace.EXO.term("Asset_label").value,
     ]);
+    const pairKey = (t: T): string =>
+      `${(t.predicate as IRI).value} ${
+        t.subject instanceof IRI ? `i:${t.subject.value}` : `n:${String(t.subject)}`
+      }`;
+    // Pass 1: the (label predicate, subject) pairs carrying a resolvable label.
+    const resolvablePairs = new Set<string>();
+    for (const t of triples) {
+      const predicate = t.predicate;
+      if (!(predicate instanceof IRI) || !labelPredicates.has(predicate.value)) continue;
+      if (!(t.object instanceof Literal)) continue;
+      const value = t.object.value;
+      if (
+        ShapeLoader.labelToIRI(value) !== null ||
+        ShapeLoader.labelToIRI(value.trim()) !== null
+      ) {
+        resolvablePairs.add(pairKey(t));
+      }
+    }
+    // Pass 2: the cut, in the input order.
     const kept: T[] = [];
     const typeTriples: T[] = [];
     for (const t of triples) {
@@ -223,14 +248,8 @@ export class ShapeLoader {
         if (t.object instanceof IRI) typeTriples.push(t);
         continue;
       }
-      if (labelPredicates.has(predicate.value) && t.object instanceof Literal) {
-        const value = t.object.value;
-        if (
-          ShapeLoader.labelToIRI(value) === null &&
-          ShapeLoader.labelToIRI(value.trim()) === null
-        ) {
-          continue;
-        }
+      if (labelPredicates.has(predicate.value) && !resolvablePairs.has(pairKey(t))) {
+        continue;
       }
       kept.push(t);
     }

@@ -214,4 +214,24 @@ describe("ems__Bug ffa387eb — candidate-scoped shapes run on a generated vault
       `${focus} https://exocortex.my/ontology/ems#Task_owner`,
     ]);
   });
+
+  it("C7 focusedTriples keeps rdf:type of a referenced value, not only exo:Instance_class (review #4683, X3)", () => {
+    const TYPE = "https://exocortex.my/ontology/exo#Instance_class";
+    const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+    const focus = "obsidian://vault/new/f1f1f1f1-0000-4000-8000-f1f1f1f1f1f1.md";
+    const target = "obsidian://vault/people/a1a1a1a1-0000-4000-8000-a1a1a1a1a1a1.md";
+    const t = (s: string, p: string, o: string) =>
+      new DomainTriple(new DomainIRI(s), new DomainIRI(p), new DomainIRI(o));
+    const triples = [
+      t(target, RDF_TYPE, "https://exocortex.my/ontology/ems#Person"),
+      t(focus, "https://exocortex.my/ontology/ems#Task_owner", target),
+    ];
+    const kept = focusedTriples(triples, new Set([focus]), TYPE).map(
+      (x: DomainTriple) => `${(x.subject as DomainIRI).value} ${(x.predicate as DomainIRI).value}`,
+    );
+    expect(kept).toEqual([
+      `${target} ${RDF_TYPE}`,
+      `${focus} https://exocortex.my/ontology/ems#Task_owner`,
+    ]);
+  });
 });

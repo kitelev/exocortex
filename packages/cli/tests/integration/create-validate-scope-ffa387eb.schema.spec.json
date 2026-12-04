@@ -23,16 +23,22 @@
       "expect": ["C1"]
     },
     "K4_referenced_values_not_kept": {
-      "_note": "The classes of the candidate's references are no longer handed over: a wrong-class reference degrades to an unresolvable-ref warning — C5; C6 loses the twin's type triple too. C4 reddens too, measured: its conformant control asserts `warnings` empty, and the conformant candidate's owner reference (a typed Person) loses its type triple, so the right-class reference degrades into an unresolvable-ref WARNING.",
+      "_note": "The classes of the candidate's references are no longer handed over: a wrong-class reference degrades to an unresolvable-ref warning — C5; C6 loses the twin's type triple too. C4 reddens too, measured: its conformant control asserts `warnings` empty, and the conformant candidate's owner reference (a typed Person) loses its type triple, so the right-class reference degrades into an unresolvable-ref WARNING. C7 reddens too, measured in round 2: its target is reached only as a referenced value, so its rdf:type triple is no longer kept.",
       "from": "      addLookup(t.object.value);",
       "to": "      void t;",
-      "expect": ["C4", "C5", "C6"]
+      "expect": ["C4", "C5", "C6", "C7"]
     },
     "K5_uid_twin_lookup_dropped": {
       "_note": "A value reached only through the uid twin of a directory-less synth IRI loses its type triple — C6. The create path resolves wikilinks to full-path IRIs, so only the unit axis sees it.",
       "from": "    return uid !== null && classLookupUids.has(uid);",
       "to": "    return false;",
       "expect": ["C6"]
+    },
+    "X3_rdf_type_not_kept": {
+      "_note": "rdf:type dropped from the type predicates focusedTriples keeps: a value typed only by rdf:type loses its class — C7 (review #4683). The converter emits rdf:type next to exo:Instance_class, so the create-path axes stay green.",
+      "from": "  const typePredicates = new Set([typePredicateIRI, RDF_TYPE_IRI]);",
+      "to": "  const typePredicates = new Set([typePredicateIRI]);",
+      "expect": ["C7"]
     }
   }
 }

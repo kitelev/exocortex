@@ -160,6 +160,28 @@ describe("ems__Bug ffa387eb — ShapeLoader.shapeGraphTriples", () => {
     expect(shapesJson(cut)).toBe(shapesJson(full));
   });
 
+  it("F6 two subjects sharing a uid keep their order: the first-wins uid label is unchanged (review #4683, probe PA1)", async () => {
+    const U = "abcdef01-2345-4678-89ab-cdef01234567";
+    const A = f(`a/${U}.md`);
+    const B = f(`b/${U}.md`);
+    const PROP = f("tbox/0f0f0f0f-0000-4000-8000-0f0f0f0f0f0f.md");
+    const graph = [
+      lit(A, RDFS_LABEL, "Человек номер"), // A is first under rdfs:label …
+      lit(B, RDFS_LABEL, "ems__Y"),
+      lit(A, RDFS_LABEL, "ems__X"), // … so A's resolvable label wins the uid
+      iri(PROP, RDF_TYPE, `${EXO}Property`),
+      lit(PROP, EXO_LABEL, "ems__Thing_prop"),
+      iri(PROP, P_DOMAIN, `obsidian://vault/${U}.md`),
+    ];
+    const full = await ShapeLoader.loadFromRDFGraph(await storeOf(graph));
+    const cut = await ShapeLoader.loadFromRDFGraph(
+      await storeOf(await ShapeLoader.shapeGraphTriples(graph)),
+    );
+    // Canary: the full graph resolves the uid-synth domain through A's label.
+    expect(full.get(`${EMS}Thing_prop`)?.domain).toEqual([`${EMS}X`]);
+    expect(shapesJson(cut)).toBe(shapesJson(full));
+  });
+
   it("F3 the cut graph does not grow with the number of ordinary assets", async () => {
     const small = await ShapeLoader.shapeGraphTriples([...tbox(), ...abox(10)]);
     const large = await ShapeLoader.shapeGraphTriples([...tbox(), ...abox(1000)]);
@@ -238,5 +260,20 @@ describe("ems__Bug ffa387eb — validate() with focusNodes", () => {
     expect(focused.violations.filter((v) => v.focusNode !== FOCUS)).toEqual([]);
     const none = validate(graph, registry, flat, { focusNodes: new Set(["obsidian://vault/absent.md"]) });
     expect(none.violations).toEqual([]);
+  });
+
+  it("F7 a focus node absent from the graph is not judged, even by a domainless shape (review #4683, PX1)", () => {
+    const domainless = new ShapeRegistry([
+      { propertyIRI: `${EMS}anything`, domain: [], severity: "sh:Violation", minCount: 1 },
+    ]);
+    // Canary: the domainless minCount shape applies to every PRESENT subject.
+    const present = validate(graph, domainless, flat, { focusNodes: new Set([FOCUS]) });
+    expect(present.violations.map((v) => `${v.focusNode} ${v.constraint}`)).toEqual([
+      `${FOCUS} minCount`,
+    ]);
+    const absent = validate(graph, domainless, flat, {
+      focusNodes: new Set(["obsidian://vault/absent.md"]),
+    });
+    expect(absent.violations).toEqual([]);
   });
 });
