@@ -1,0 +1,44 @@
+{
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../packages/cli\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/create-cache-scan-de7a7592.integration.test.ts 2>&1",
+  "red_re": "› (D\\d+) ",
+  "_doc": "Revert-verify mutants for ems__Bug de7a7592, subject CacheManager.ts (classScanIndex — what the cache can vouch for). Run like create-cache-scan-de7a7592.create.spec.json.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/cache/CacheManager.ts",
+  "mutants": {
+    "C1_rdfs_label_ignored": {
+      "from": "    const labelSuffixes = [RDFS_LABEL_IRI_SUFFIX, ASSET_LABEL_IRI_SUFFIX];",
+      "to": "    const labelSuffixes = [ASSET_LABEL_IRI_SUFFIX];",
+      "expect": ["D13", "D2", "D24", "D26", "D3"],
+      "_note": "Measured. A TBox-form label reaches `exo__Asset_label` as an IRI, so without `rdfs:label` such entries have no label literal: they count as unvouched and are all read (D2, D3, D13, D24, D26 assert no ABox read)."
+    },
+    "C2_cached_paths_not_recorded": {
+      "from": "      paths.add(entry.path);\n      const ownSubject = vaultPathToIRI(entry.path);\n      let hasUid = false;",
+      "to": "      void entry.path;\n      const ownSubject = vaultPathToIRI(entry.path);\n      let hasUid = false;",
+      "expect": [
+        "D1",
+        "D13",
+        "D2",
+        "D24",
+        "D25",
+        "D26",
+        "D27",
+        "D3",
+        "D7",
+        "D8",
+        "D9"
+      ],
+      "_note": "Measured. Every listed file looks absent from the cache and is read by both scans."
+    },
+    "C3_uid_key_not_lower_cased": {
+      "from": "          const key = t.object.value.toLowerCase();",
+      "to": "          const key = t.object.value;",
+      "expect": ["D29"],
+      "_note": "Measured. Only a definition whose frontmatter writes its uid in upper case is affected (D29)."
+    }
+  }
+}

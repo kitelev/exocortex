@@ -79,6 +79,12 @@ export interface ClassResolverOptions {
 export class ClassResolverService {
   /** In-memory cache: vaultPath -> Map<shortName, uuid> */
   private cache: Map<string, Map<string, string>> = new Map();
+  /**
+   * ems__Bug de7a7592 — the narrowed answer per name: `create-batch` resolves
+   * the same class for every item, and without this each item re-filtered the
+   * whole file list (measured on review: 15.8 ms per item on a 75 964-file vault).
+   */
+  private readonly narrowedByName = new Map<string, Promise<string | undefined>>();
 
   constructor(
     private readonly fsAdapter: NodeFsAdapter,
@@ -182,9 +188,19 @@ export class ClassResolverService {
    * contract of {@link ClassResolverOptions.narrow} — and filtering the full
    * walk keeps their relative order.
    *
-   * Not stored in {@link cache}: it is complete for one name only.
+   * Not stored in {@link cache}: it is complete for one name only. Memoised
+   * per name in {@link narrowedByName}.
    */
-  private async resolveNarrowed(name: string): Promise<string | undefined> {
+  private resolveNarrowed(name: string): Promise<string | undefined> {
+    let pending = this.narrowedByName.get(name);
+    if (!pending) {
+      pending = this.computeNarrowed(name);
+      this.narrowedByName.set(name, pending);
+    }
+    return pending;
+  }
+
+  private async computeNarrowed(name: string): Promise<string | undefined> {
     const narrow = this.options.narrow;
     if (!narrow) {
       return undefined;

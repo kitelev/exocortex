@@ -13,7 +13,8 @@
     "H1_candidates_ignored": {
       "from": "    (file) => candidates === undefined || candidates.has(file),",
       "to": "    (file) => candidates === undefined || file !== \"\",",
-      "expect": ["D2", "D3", "D13"]
+      "expect": ["D13", "D15", "D2", "D24", "D25", "D26", "D27", "D3"],
+      "_note": "Measured. Same reads as K2 (the full sibling scan), plus D15, which calls scanClassNeighbours with explicit candidates — that is what separates H1 from K2."
     }
   }
 }
