@@ -6,8 +6,11 @@
  * `ObsidianVaultAdapter.updateLinks` over the Obsidian test double.
  *
  * Before the fix the plugin ran its own `collapseRegex`: every `#Heading` /
- * `^block` anchor was dropped (P2, P3, P5, P10) and links inside fenced code,
- * inline code and embeds were rewritten (P6, P7, P8), which the CLI skips.
+ * `^block` anchor was dropped (P2, P3, P5, P10) and links inside fenced and
+ * inline code were rewritten (P7, P8), which the CLI skips. Note embeds are
+ * rewritten in BOTH paths (P6, P11, P13 — req 8dc90308 amended 2026-12-04),
+ * file embeds with an extension are not (P12), and a table link's escaped
+ * alias pipe `\|` is not glued to the anchor (P14, P15).
  *
  * W1 pins the write policy: a file the rewrite does not change is not written
  * (the CLI writes only files with replacements; the old plugin wrote every

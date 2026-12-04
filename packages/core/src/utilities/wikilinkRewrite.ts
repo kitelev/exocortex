@@ -25,8 +25,10 @@
  * Embeds of the renamed NOTE are rewritten like links (ems__Bug 7688ef23,
  * req 8dc90308 amended 2026-12-04): skipping them left `![[Old]]` dangling
  * after the rename — the skip was a scope cut in #3113, not a design. A file
- * embed (`![[Old.png]]`, `![[Old.pdf]]`) is never touched: its target keeps
- * the extension, so it never equals the note's basename.
+ * embed (`![[Old.png]]`, `![[Old.pdf]]`) is not touched: its target keeps the
+ * extension, so it does not equal the note's basename — UNLESS the note's own
+ * basename ends in `.ext` (`Report.pdf.md` ⇒ basename `Report.pdf`): then
+ * `![[Report.pdf]]` is rewritten like any link to that basename.
  *
  * Skips fenced code blocks (``` … ```) and inline code (` … `).
  */
@@ -79,12 +81,15 @@ function replaceWikilinks(
   //          note embed stays an embed. No lookbehind anywhere: the plugin runs
   //          this on mobile and iOS < 16.4 rejects lookbehinds at parse time
   //          (eslint obsidianmd/regex-lookbehind).
-  // Group 2: link target (no |, #, ^, ], [, newline)
+  // Group 2: link target (no |, #, ^, ], [, newline; no `\` right before `|`)
   // Group 3: optional anchor (#heading or ^block) including the leading
   //          sigil; PRESERVED in the output per RFC 1ce2a226 Phase 3c.
-  // Optional non-capturing |alias — dropped (strip-canon policy).
+  // Optional non-capturing |alias — dropped (strip-canon policy). Inside a
+  // markdown table Obsidian writes the alias pipe escaped, `[[Old#H\|a]]`:
+  // the `\` belongs to the pipe, not to the target or the anchor, otherwise
+  // the rewrite leaves a broken `[[uid#H\]]` (ems__Bug 7688ef23, review).
   const regex =
-    /(!?)\[\[([^[\]\n|#^]+)((?:[#^][^[\]\n|]*)?)(?:\|[^[\]\n]*)?\]\]/g;
+    /(!?)\[\[((?:[^[\]\n|#^\\]|\\(?!\|))+)((?:[#^](?:[^[\]\n|\\]|\\(?!\|))*)?)(?:\\?\|[^[\]\n]*)?\]\]/g;
   let replacements = 0;
 
   // Function replacer: `newBasename` may hold `$&` / `$1`, which a string

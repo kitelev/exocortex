@@ -101,7 +101,7 @@ export const WIKILINK_PARITY_ROWS: WikilinkParityRow[] = [
   },
   {
     axis: "P12",
-    title: "file embeds with an extension are never touched",
+    title: "file embeds with an extension are not touched",
     input: "Pic ![[Old Note.png]], doc ![[Old Note.pdf|300]], link [[Old Note.png]].\n",
     expected:
       "Pic ![[Old Note.png]], doc ![[Old Note.pdf|300]], link [[Old Note.png]].\n",
@@ -112,6 +112,20 @@ export const WIKILINK_PARITY_ROWS: WikilinkParityRow[] = [
     title: "note embed inside code is left alone",
     input: "Code `![[Old Note]]` and ![[Old Note]].\n",
     expected: `Code \`![[Old Note]]\` and ![[${PARITY_NEW}]].\n`,
+    where: "inbound",
+  },
+  {
+    axis: "P14",
+    title: "table link with an escaped alias pipe keeps its anchor",
+    input: "| [[Old Note#Раздел\\|a]] | x |\n",
+    expected: `| [[${PARITY_NEW}#Раздел]] | x |\n`,
+    where: "inbound",
+  },
+  {
+    axis: "P15",
+    title: "table embed with an escaped size pipe is rewritten",
+    input: "| ![[Old Note\\|300]] |\n",
+    expected: `| ![[${PARITY_NEW}]] |\n`,
     where: "inbound",
   },
   {
