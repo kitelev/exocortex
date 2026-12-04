@@ -10,6 +10,12 @@ import {
   FILE_NOT_FOUND_TEXT,
   INSUFFICIENT_SCOPE_DESCRIPTION,
   NOT_ON_BRANCH_TEXT,
+  DIRECTORY_EXISTS_TEXT,
+  DIRECTORY_TRAVERSAL_TEXT,
+  badRequestText,
+  cannotFindStartShaText,
+  invalidPathText,
+  invalidStartShaText,
   PROTECTED_BRANCH_TEXT,
   branchExistsText,
   readTarGz,
@@ -43,9 +49,9 @@ async function commit(repo: FakeGitLabRepo, body: Record<string, unknown>, token
   });
 }
 
-async function listAll(repo: FakeGitLabRepo, ref: string): Promise<{ pages: number; entries: Array<Record<string, unknown>> }> {
+async function listAll(repo: FakeGitLabRepo, ref: string, perPage = 100): Promise<{ pages: number; entries: Array<Record<string, unknown>> }> {
   let next: string | undefined =
-    `${repo.projectUrl}/repository/tree?ref=${ref}&recursive=true&per_page=100&pagination=keyset`;
+    `${repo.projectUrl}/repository/tree?ref=${ref}&recursive=true&per_page=${perPage}&pagination=keyset`;
   const entries: Array<Record<string, unknown>> = [];
   let pages = 0;
   while (next !== undefined) {
@@ -409,5 +415,239 @@ describe("FakeGitLabRepo", () => {
       { method: "GET", path: "/api/v4/projects/4242/repository/branches/main" },
       { method: "GET", path: "/api/v4/projects/4242/repository/tree?ref=main&pagination=keyset" },
     ]);
+  });
+  it(`G33 ${REQ} delete of a path changed after last_commit_id is refused too`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const examined = repo.headSha()!;
+    repo.commitDirect({ "a.md": "theirs" });
+    const resp = await commit(repo, { actions: [{ action: "delete", file_path: "a.md", last_commit_id: examined }] });
+    expect(resp.status).toBe(400);
+    expect(await resp.json()).toEqual({ message: `${FILE_CHANGED_TEXT}: a.md` });
+  });
+
+  it(`G34 ${REQ} move onto an existing path is 400 «already exists» and changes nothing`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a", "b.md": "b" });
+    const head = repo.headSha();
+    const resp = await commit(repo, { actions: [{ action: "move", previous_path: "a.md", file_path: "b.md" }] });
+    expect(await resp.json()).toEqual({ message: FILE_EXISTS_TEXT });
+    expect(repo.headSha()).toBe(head);
+  });
+
+  it(`G35 ${REQ} last_commit_id for a path absent on the branch passes the check; the update then fails «doesn't exist»`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const examined = repo.headSha()!;
+    const resp = await commit(repo, {
+      actions: [{ action: "update", file_path: "gone.md", content: "x", last_commit_id: examined }],
+    });
+    expect(await resp.json()).toEqual({ message: FILE_NOT_FOUND_TEXT });
+  });
+
+  it(`G36 ${REQ} exactly 200 entries at per_page=100 are two pages, the second without next`, async () => {
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 200; i++) files[`f${String(i).padStart(3, "0")}.md`] = `n${i}`;
+    const { pages, entries } = await listAll(new FakeGitLabRepo(files), "main");
+    expect(pages).toBe(2);
+    expect(entries).toHaveLength(200);
+  });
+
+  it(`G37 ${REQ} the next link keeps recursive=true: a nested tree is listed whole across pages`, async () => {
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 150; i++) files[`d/f${String(i).padStart(3, "0")}.md`] = `n${i}`;
+    const { entries } = await listAll(new FakeGitLabRepo(files), "main");
+    expect(entries.map((e) => e.path)).toEqual(["d", ...Object.keys(files)]);
+  });
+
+  it(`G38 ${REQ} the next link keeps the ref: an older revision is listed whole across pages`, async () => {
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 150; i++) files[`f${String(i).padStart(3, "0")}.md`] = `n${i}`;
+    const repo = new FakeGitLabRepo(files);
+    const old = repo.headSha()!;
+    repo.commitDirect({}, "drop", Object.keys(files).slice(100));
+    const { entries } = await listAll(repo, old);
+    expect(entries.map((e) => e.path)).toEqual(Object.keys(files));
+  });
+
+  it(`G39 ${REQ} the default page size is 20`, async () => {
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 30; i++) files[`f${String(i).padStart(2, "0")}.md`] = `n${i}`;
+    const resp = await call(new FakeGitLabRepo(files), "/repository/tree?ref=main&pagination=keyset");
+    expect(((await resp.json()) as unknown[]).length).toBe(20);
+  });
+
+  it(`G40 ${REQ} without recursive=true only the top level is listed`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a", "d/x.md": "x" });
+    const body = (await (await call(repo, "/repository/tree?ref=main&per_page=100&pagination=keyset")).json()) as Array<{ path: string }>;
+    expect(body.map((e) => e.path)).toEqual(["a.md", "d"]);
+  });
+
+  it(`G41 ${REQ} HEAD files X-Gitlab-Last-Commit-Id is the last commit of the path, not the ref's commit`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const changed = repo.headSha()!;
+    repo.commitDirect({ "b.md": "b" });
+    const resp = await call(repo, "/repository/files/a.md?ref=main", { method: "HEAD" });
+    expect(resp.headers.get("x-gitlab-last-commit-id")).toBe(changed);
+    expect(resp.headers.get("x-gitlab-commit-id")).toBe(repo.headSha());
+  });
+
+  it(`G42 ${REQ} HEAD files without ref is 400 «ref is missing»`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const resp = await call(repo, "/repository/files/a.md", { method: "HEAD" });
+    expect(resp.status).toBe(400);
+  });
+
+  it(`G43 ${REQ} the archive of an older sha holds that revision's files`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const old = repo.headSha()!;
+    repo.commitDirect({ "b.md": "b" });
+    const tar = readTarGz(new Uint8Array(await (await call(repo, `/repository/archive.tar.gz?sha=${old}`)).arrayBuffer()));
+    expect(tar.entries.filter((e) => e.type === "file").map((e) => e.path)).toEqual([`repo-${old}-${old}/a.md`]);
+  });
+
+  it(`G44 ${REQ} move with content null keeps the contents, with content replaces them`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "A", "b.md": "B" });
+    const resp = await commit(repo, {
+      actions: [
+        { action: "move", previous_path: "a.md", file_path: "a2.md", content: null },
+        { action: "move", previous_path: "b.md", file_path: "b2.md", content: "B2" },
+      ],
+    });
+    expect(resp.status).toBe(201);
+    expect([repo.headText("a2.md"), repo.headText("b2.md")]).toEqual(["A", "B2"]);
+  });
+
+  it(`G45 ${REQ} headers given as a Headers object or as pairs are read`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const url = `${repo.projectUrl}/repository/branches/main`;
+    expect((await repo.fetch(url, { headers: new Headers({ "PRIVATE-TOKEN": TOKEN }) })).status).toBe(200);
+    expect((await repo.fetch(url, { headers: [["PRIVATE-TOKEN", TOKEN]] })).status).toBe(200);
+  });
+
+  it(`G46 ${REQ} a Request object carries its own method, headers and body`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const req = new Request(`${repo.projectUrl}/repository/commits`, {
+      method: "POST",
+      headers: { "PRIVATE-TOKEN": TOKEN, "Content-Type": "application/json" },
+      body: JSON.stringify({ branch: "main", commit_message: "m", actions: [{ action: "create", file_path: "r.md", content: "r" }] }),
+    });
+    const resp = await repo.fetch(req);
+    expect(resp.status).toBe(201);
+    expect(repo.requests.at(-1)?.method).toBe("POST");
+  });
+
+  it(`G47 ${REQ} force with start_sha rewrites the branch onto start_sha`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const base = repo.headSha()!;
+    repo.commitDirect({ "b.md": "b" });
+    const resp = await commit(repo, { start_sha: base, force: true, actions: [{ action: "create", file_path: "c.md", content: "c" }] });
+    expect(resp.status).toBe(201);
+    expect(((await resp.json()) as { parent_ids: string[] }).parent_ids).toEqual([base]);
+    expect(repo.headText("b.md")).toBeUndefined();
+  });
+
+  it(`G48 ${REQ} a new branch from start_branch is created on that branch's head`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const main = repo.headSha()!;
+    const resp = await commit(repo, { branch: "dev", start_branch: "main", actions: [{ action: "create", file_path: "d.md", content: "d" }] });
+    expect(resp.status).toBe(201);
+    const body = (await resp.json()) as { id: string; parent_ids: string[] };
+    expect(body.parent_ids).toEqual([main]);
+    expect(repo.store.refs.get("dev")).toBe(body.id);
+    expect(repo.headSha()).toBe(main);
+  });
+
+  it(`G49 ${REQ} no actions is 400 «Provide at least one action…»`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const resp = await commit(repo, { actions: [] });
+    expect(await resp.json()).toEqual({ message: badRequestText("Provide at least one action, or set allow_empty to true") });
+  });
+
+  it(`G50 ${REQ} no commit message is 400 «commit_message is required»`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const resp = await commit(repo, { commit_message: "", actions: [{ action: "create", file_path: "b.md", content: "b" }] });
+    expect(await resp.json()).toEqual({ message: badRequestText("commit_message is required") });
+  });
+
+  it(`G51 ${REQ} update without content is 400, not an emptied file`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const resp = await commit(repo, { actions: [{ action: "update", file_path: "a.md" }] });
+    expect(await resp.json()).toEqual({ message: badRequestText("actions[0][content] is required for update action") });
+    expect(repo.headText("a.md")).toBe("a");
+  });
+
+  it(`G52 ${REQ} an unknown encoding is 400`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const resp = await commit(repo, { actions: [{ action: "create", file_path: "b.md", content: "b", encoding: "hex" }] });
+    expect(await resp.json()).toEqual({ message: badRequestText("actions[0][encoding] must be text or base64") });
+  });
+
+  it(`G53 ${REQ} an unknown action is 400 «must be one of…»`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const resp = await commit(repo, { actions: [{ action: "rename", file_path: "b.md" }] });
+    expect(await resp.json()).toEqual({
+      message: badRequestText("actions[0][action] must be one of: create, update, move, delete, chmod"),
+    });
+  });
+
+  it(`G54 ${REQ} move without previous_path is 400 «previous_path is required»`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const resp = await commit(repo, { actions: [{ action: "move", file_path: "b.md" }] });
+    expect(await resp.json()).toEqual({ message: badRequestText("actions[0][previous_path] is required for move action") });
+  });
+
+  it(`G55 ${REQ} start_sha together with start_branch is 400 «mutually exclusive»`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const resp = await commit(repo, {
+      start_sha: repo.headSha(),
+      start_branch: "main",
+      actions: [{ action: "create", file_path: "b.md", content: "b" }],
+    });
+    expect(await resp.json()).toEqual({ message: badRequestText("start_branch, start_sha are mutually exclusive") });
+  });
+
+  it(`G56 ${REQ} a malformed start_sha is «Invalid start_sha»`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const resp = await commit(repo, { start_sha: "zz", actions: [{ action: "create", file_path: "b.md", content: "b" }] });
+    expect(await resp.json()).toEqual({ message: invalidStartShaText("zz") });
+  });
+
+  it(`G57 ${REQ} an unknown start_sha is «Cannot find start_sha»`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const sha = "1".repeat(40);
+    const resp = await commit(repo, { start_sha: sha, actions: [{ action: "create", file_path: "b.md", content: "b" }] });
+    expect(await resp.json()).toEqual({ message: cannotFindStartShaText(sha) });
+  });
+
+  it(`G58 ${REQ} a path with .. is «Path cannot include directory traversal»`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    const resp = await commit(repo, { actions: [{ action: "create", file_path: "d/../up.md", content: "x" }] });
+    expect(await resp.json()).toEqual({ message: DIRECTORY_TRAVERSAL_TEXT });
+  });
+
+  it(`G59 ${REQ} a path with an empty segment is «invalid path»`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" });
+    for (const path of ["/lead.md", "d//e.md"]) {
+      const resp = await commit(repo, { actions: [{ action: "create", file_path: path, content: "x" }] });
+      expect(await resp.json()).toEqual({ message: invalidPathText(path) });
+    }
+  });
+
+  it(`G60 ${REQ} creating a file where a directory exists is «A directory with this name already exists»`, async () => {
+    const repo = new FakeGitLabRepo({ "a/b.md": "b" });
+    const resp = await commit(repo, { actions: [{ action: "create", file_path: "a", content: "x" }] });
+    expect(await resp.json()).toEqual({ message: DIRECTORY_EXISTS_TEXT });
+  });
+
+  it(`G61 ${REQ} creating a file under an existing file is refused (never a broken tree)`, async () => {
+    const repo = new FakeGitLabRepo({ a: "file" });
+    const head = repo.headSha();
+    const resp = await commit(repo, { actions: [{ action: "create", file_path: "a/x.md", content: "x" }] });
+    expect(resp.status).toBe(400);
+    expect(repo.headSha()).toBe(head);
+  });
+
+  it(`G62 ${REQ} stats count changed lines like git: one line replaced is 1 addition and 1 deletion`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a\nb\n" });
+    const body = (await (await commit(repo, { actions: [{ action: "update", file_path: "a.md", content: "a\nc\n" }] })).json()) as Record<string, unknown>;
+    expect(body.stats).toEqual({ additions: 1, deletions: 1, total: 2 });
   });
 });

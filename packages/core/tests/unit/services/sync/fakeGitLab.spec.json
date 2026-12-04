@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify of FakeGitLabRepo (RFC abf58840 Ф1t), axes G1-G32 in fakeGitLab.test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
+  "_doc": "Revert-verify of FakeGitLabRepo (RFC abf58840 Ф1t), axes G1-G62 in fakeGitLab.test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/tests/unit/services/sync/fakeGitLab.ts",
   "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
@@ -46,7 +46,7 @@
       "_note": "The next link points at another host; following it (G5) fails at the stand's host guard.",
       "from": "headers.link = `<${this.projectUrl}/repository/tree?",
       "to": "headers.link = `<https://other.test/api/v4/projects/${this.projectId}/repository/tree?",
-      "expect": ["G5", "G7"]
+      "expect": ["G5", "G7", "G36", "G37", "G38"]
     },
     "M8_offset_pagination_accepted": {
       "_note": "A tree request without pagination=keyset is served instead of refused.",
@@ -73,10 +73,10 @@
       "expect": ["G11"]
     },
     "M12_archive_root_plain": {
-      "_note": "The archive root becomes the plain repo name (a consumer assuming it would pass).",
+      "_note": "The archive root becomes the plain repo name (a consumer assuming it would pass). G43 asserts the archived path with its root too (measured).",
       "from": "const root = `${this.projectPath.split(\"/\").pop()}-${sha}-${sha}`;",
       "to": "const root = `${this.projectPath.split(\"/\").pop()}`;",
-      "expect": ["G12"]
+      "expect": ["G12", "G43"]
     },
     "M13_move_keeps_source": {
       "_note": "move copies instead of moving.",
@@ -91,10 +91,10 @@
       "expect": ["G14"]
     },
     "M15_last_commit_check_off": {
-      "_note": "The last-commit-of-path comparison never refuses (G15, and the move form G18).",
+      "_note": "The last-commit-of-path comparison never refuses (G15, the move form G18 and the delete form G33).",
       "from": "return fromBranch !== fromCommit;",
       "to": "return fromBranch === (\"\\0\" as string);",
-      "expect": ["G15", "G18"]
+      "expect": ["G15", "G18", "G33"]
     },
     "M16_check_compares_heads_not_paths": {
       "_note": "Compares the branch HEAD instead of the path's last commit: a change to ANOTHER file refuses the commit.",
@@ -116,15 +116,15 @@
     },
     "M19_create_overwrites": {
       "_note": "create of an existing path overwrites (G19 and the race-window form G22).",
-      "from": "          if (flat.has(path)) throw message(400, FILE_EXISTS_TEXT);\n          const sha = this.store.putBlob(decodeContent(a));",
-      "to": "          const sha = this.store.putBlob(decodeContent(a));",
+      "from": "          if (flat.has(path)) throw message(400, FILE_EXISTS_TEXT);\n          checkTarget(path);\n          const sha = this.store.putBlob(decodeContent(a));",
+      "to": "          checkTarget(path);\n          const sha = this.store.putBlob(decodeContent(a));",
       "expect": ["G19", "G22"]
     },
     "M20_update_creates": {
-      "_note": "update of a missing path creates it.",
+      "_note": "update of a missing path creates it. G35 ends in the same «doesn't exist» refusal of update (measured).",
       "from": "case \"update\": {\n          if (!flat.has(path)) throw message(400, FILE_NOT_FOUND_TEXT);",
       "to": "case \"update\": {\n          if (flat.has(\"\\0\")) throw message(400, FILE_NOT_FOUND_TEXT);",
-      "expect": ["G20"]
+      "expect": ["G20", "G35"]
     },
     "M21_no_race_window": {
       "_note": "The hook between check and commit never fires: neither race lands (G21, G22).",
@@ -187,10 +187,190 @@
       "expect": ["G31"]
     },
     "M31_requests_not_logged": {
-      "_note": "Answered requests are not logged.",
+      "_note": "Answered requests are not logged. G46 reads the method from the same log (measured).",
       "from": "this.requests.push({ method, path: url.href.slice(url.origin.length) });",
       "to": "",
-      "expect": ["G32"]
+      "expect": ["G32", "G46"]
+    },
+    "M32_delete_not_checked": {
+      "_note": "last_commit_id is not checked for delete.",
+      "from": "if (![\"update\", \"move\", \"delete\"].includes(a.action!)) continue;",
+      "to": "if (![\"update\", \"move\"].includes(a.action!)) continue;",
+      "expect": ["G33"]
+    },
+    "M33_move_overwrites_target": {
+      "_note": "move silently replaces an existing target.",
+      "from": "          if (flat.has(path)) throw message(400, FILE_EXISTS_TEXT);\n          const old = flat.get(from)!;",
+      "to": "          const old = flat.get(from)!;",
+      "expect": ["G34"]
+    },
+    "M34_absent_path_counts_as_changed": {
+      "_note": "A path absent on the branch is reported as changed instead of passing the check.",
+      "from": "if (fromBranch === undefined) return false;",
+      "to": "if (fromBranch === undefined) return true;",
+      "expect": ["G35"]
+    },
+    "M35_extra_empty_page": {
+      "_note": "A full last page still links to an empty next page.",
+      "from": "if (start + perPage < entries.length) {",
+      "to": "if (start + perPage <= entries.length) {",
+      "expect": ["G36"]
+    },
+    "M36_next_link_drops_recursive": {
+      "_note": "The next link loses recursive=true.",
+      "from": "recursive: query.get(\"recursive\") ?? \"false\",",
+      "to": "recursive: \"false\",",
+      "expect": ["G37"]
+    },
+    "M37_next_link_drops_ref": {
+      "_note": "The next link reads the branch head instead of the requested revision.",
+      "from": "ref: query.get(\"ref\") ?? this.branch,\n      });",
+      "to": "ref: this.branch,\n      });",
+      "expect": ["G38"]
+    },
+    "M38_default_page_100": {
+      "_note": "Default page size 100 instead of GitLab's 20.",
+      "from": "?? \"20\") || 20",
+      "to": "?? \"100\") || 100",
+      "expect": ["G39"]
+    },
+    "M39_tree_always_recursive": {
+      "_note": "recursive=false still lists the whole tree.",
+      "from": "const entries = query.get(\"recursive\") === \"true\" ? all : all.filter((e) => !e.path.includes(\"/\"));",
+      "to": "const entries = all;",
+      "expect": ["G40"]
+    },
+    "M40_last_commit_header_is_ref": {
+      "_note": "X-Gitlab-Last-Commit-Id is the ref's commit, not the path's last commit.",
+      "from": "\"x-gitlab-last-commit-id\": this.store.lastCommitForPath(commitSha, filePath) ?? commitSha,",
+      "to": "\"x-gitlab-last-commit-id\": commitSha,",
+      "expect": ["G41"]
+    },
+    "M41_ref_defaults_to_branch": {
+      "_note": "HEAD files without ref answers for the branch instead of 400.",
+      "from": "const ref = query.get(\"ref\");\n    if (ref === null) throw new HttpFailure(400, { error: \"ref is missing\" });",
+      "to": "const ref = query.get(\"ref\") ?? this.branch;",
+      "expect": ["G42"]
+    },
+    "M42_archive_ignores_sha": {
+      "_note": "The archive is always of the branch head.",
+      "from": "const sha = this.store.resolve(query.get(\"sha\") ?? this.branch);",
+      "to": "const sha = this.store.resolve(this.branch);",
+      "expect": ["G43"]
+    },
+    "M43_move_null_content_empties": {
+      "_note": "move with content: null writes an empty file.",
+      "from": "a.content === undefined || a.content === null ? old :",
+      "to": "a.content === undefined ? old :",
+      "expect": ["G44"]
+    },
+    "M44_headers_object_ignored": {
+      "_note": "A Headers instance is read as a plain object (and loses every header) — also the headers of a Request.",
+      "from": "else if (h !== undefined && typeof (h as { forEach?: unknown }).forEach === \"function\")",
+      "to": "else if (h !== undefined && typeof (h as { forEach?: unknown }).forEach === (\"\u0000\" as string))",
+      "expect": ["G45", "G46"]
+    },
+    "M45_request_method_ignored": {
+      "_note": "The method of a Request object is ignored (a POST becomes a GET).",
+      "from": "const method = (init?.method ?? request?.method ?? \"GET\").toUpperCase();",
+      "to": "const method = (init?.method ?? \"GET\").toUpperCase();",
+      "expect": ["G46"]
+    },
+    "M46_force_ignored": {
+      "_note": "force: true does not lift the branch-exists refusal.",
+      "from": "&& attrs.force !== true) {",
+      "to": ") {",
+      "expect": ["G47"]
+    },
+    "M47_cas_against_parent": {
+      "_note": "The ref update expects the commit's parent instead of the branch value at build time: a forced rewrite and a new branch both fail.",
+      "from": "if (!this.store.compareAndSetRef(branch, branchAtBuild, sha)) {",
+      "to": "if (!this.store.compareAndSetRef(branch, parent, sha)) {",
+      "expect": ["G47", "G48"]
+    },
+    "M48_empty_actions_allowed": {
+      "_note": "An empty actions list makes an empty commit.",
+      "from": "if (!Array.isArray(attrs.actions) || attrs.actions.length === 0) {",
+      "to": "if (!Array.isArray(attrs.actions)) {",
+      "expect": ["G49"]
+    },
+    "M49_message_optional": {
+      "_note": "An empty commit message is accepted.",
+      "from": "if (typeof attrs.commit_message !== \"string\" || attrs.commit_message === \"\") {",
+      "to": "if (typeof attrs.commit_message !== \"string\") {",
+      "expect": ["G50"]
+    },
+    "M50_update_without_content_ok": {
+      "_note": "update without content empties the file.",
+      "from": "if (a.action === \"update\" && !(\"content\" in a)) throw",
+      "to": "if (a.action === (\"\u0000\" as string) && !(\"content\" in a)) throw",
+      "expect": ["G51"]
+    },
+    "M51_any_encoding": {
+      "_note": "An unknown encoding is treated as text.",
+      "from": "if (a.encoding !== undefined && ![\"text\", \"base64\"].includes(a.encoding)) {",
+      "to": "if (a.encoding === (\"\u0000\" as string)) {",
+      "expect": ["G52"]
+    },
+    "M52_rename_accepted": {
+      "_note": "An unknown action passes validation.",
+      "from": "if (![\"create\", \"update\", \"move\", \"delete\", \"chmod\"].includes(a.action)) {",
+      "to": "if (![\"create\", \"update\", \"move\", \"delete\", \"chmod\", \"rename\"].includes(a.action)) {",
+      "expect": ["G53"]
+    },
+    "M53_move_previous_optional": {
+      "_note": "move without previous_path is not refused up front.",
+      "from": "if (a.action === \"move\" && !a.previous_path) throw",
+      "to": "if (a.action === (\"\u0000\" as string) && !a.previous_path) throw",
+      "expect": ["G54"]
+    },
+    "M54_both_starts_allowed": {
+      "_note": "start_sha and start_branch together are accepted.",
+      "from": "if (\"start_sha\" in attrs && \"start_branch\" in attrs) throw",
+      "to": "if (\"\u0000\" in attrs && \"start_branch\" in attrs) throw",
+      "expect": ["G55"]
+    },
+    "M55_malformed_sha_accepted": {
+      "_note": "A non-hex start_sha is not recognised as malformed.",
+      "from": "if (startSha !== undefined && !/^[0-9a-f]{40}$/.test(startSha)) throw",
+      "to": "if (startSha === (\"\\0\" as string)) throw",
+      "expect": ["G56"]
+    },
+    "M56_unknown_start_sha_ok": {
+      "_note": "An unknown start_sha is not looked up.",
+      "from": "if (startSha !== undefined && this.store.commit(startSha) === undefined) {",
+      "to": "if (startSha === (\"\\0\" as string)) {",
+      "expect": ["G57"]
+    },
+    "M57_traversal_allowed": {
+      "_note": "A path with .. is accepted.",
+      "from": "if (parts.includes(\"..\")) throw message(400, DIRECTORY_TRAVERSAL_TEXT);",
+      "to": "if (parts.includes(\"\u0000\")) throw message(400, DIRECTORY_TRAVERSAL_TEXT);",
+      "expect": ["G58"]
+    },
+    "M58_empty_segment_allowed": {
+      "_note": "Empty path segments are accepted.",
+      "from": "if (parts.some((p) => p === \"\" || p === \".\")) throw",
+      "to": "if (parts.some((p) => p === \"\u0000\")) throw",
+      "expect": ["G59"]
+    },
+    "M59_file_over_directory": {
+      "_note": "A file may replace a directory of the same name.",
+      "from": "if ([...flat.keys()].some((k) => k.startsWith(`${path}/`))) throw message(400, DIRECTORY_EXISTS_TEXT);",
+      "to": "",
+      "expect": ["G60"]
+    },
+    "M60_file_under_file": {
+      "_note": "A file may be created under an existing file (a broken tree).",
+      "from": "if (flat.has(parts.slice(0, i).join(\"/\"))) {",
+      "to": "if (flat.has(\"\u0000\")) {",
+      "expect": ["G61"]
+    },
+    "M61_stats_without_lcs": {
+      "_note": "Stats count whole files instead of changed lines.",
+      "from": "const common = row[y.length];",
+      "to": "const common = 0;",
+      "expect": ["G62"]
     }
   }
 }

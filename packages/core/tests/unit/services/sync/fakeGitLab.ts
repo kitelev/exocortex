@@ -9,9 +9,12 @@
  * engine's transport type: the port of Ф1 is being written in parallel.
  *
  * Semantics follow RFC abf58840 §«что установлено по документации и исходникам
- * GitLab». Texts of refusals are verbatim from the GitLab sources at
- * gitlab-org/gitlab master @ 2afeaf111077c5ce7a34d951b461841976de123d
- * (fetched 2026-12-04) — each constant below names its file and line.
+ * GitLab». Every refusal text EXPORTED below is verbatim from the GitLab sources
+ * at gitlab-org/gitlab master @ 2afeaf111077c5ce7a34d951b461841976de123d
+ * (fetched 2026-12-04) and names its file and line. Other 404 bodies follow the
+ * `not_found!` shape ("404 <Thing> Not Found", lib/api/helpers.rb) without a
+ * per-endpoint check, and refusals starting with "FakeGitLabRepo:" are the
+ * stand's own (a feature it does not model).
  *
  * Deliberately NOT modelled (a request using them gets HTTP 400 naming the
  * stand, so a provider relying on them fails loud instead of silently passing):
@@ -37,11 +40,20 @@ export const refUpdateText = (ref: string): string =>
   `Could not update ${ref}. Please refresh and try again.`;
 /** lib/api/commits.rb:82 (`authorize_push_to_branch!` → `forbidden!`, lib/api/helpers.rb:642). */
 export const PROTECTED_BRANCH_TEXT = "403 Forbidden - You are not allowed to push into this branch";
-/** app/services/commits/create_service.rb:98 (`validate_on_branch!`). */
+/** app/services/commits/create_service.rb:101 (`validate_on_branch!`). */
 export const NOT_ON_BRANCH_TEXT = "You can only create or edit files when you are on a branch";
 /** app/services/commits/create_service.rb:111 (`validate_branch_existence!`). */
 export const branchExistsText = (branch: string): string =>
   `A branch called '${branch}' already exists. Switch to that branch in order to make changes`;
+/** app/services/commits/create_service.rb:91 / :93 (`validate_start_sha!`). */
+export const invalidStartShaText = (sha: string): string => `Invalid start_sha '${sha}'`;
+export const cannotFindStartShaText = (sha: string): string => `Cannot find start_sha '${sha}'`;
+/** lib/gitlab/gitaly_client/operation_service.rb:740-744 (index errors of a commit). */
+export const invalidPathText = (path: string): string => `invalid path: '${path}'`;
+export const DIRECTORY_EXISTS_TEXT = "A directory with this name already exists";
+export const DIRECTORY_TRAVERSAL_TEXT = "Path cannot include directory traversal";
+/** lib/api/commits.rb:138-144, :194, :199-214 (`validate_commits_attrs!` / `validate_commit_action!`), rendered by `bad_request!` (lib/api/helpers.rb:646). */
+export const badRequestText = (reason: string): string => `400 Bad request - ${reason}`;
 /** rack-oauth2 DEFAULT_DESCRIPTION[:insufficient_scope] (lib/api/api_guard.rb:252 falls back to it). */
 export const INSUFFICIENT_SCOPE_DESCRIPTION =
   "The request requires higher privileges than provided by the access token.";
@@ -188,16 +200,26 @@ export class FakeGitLabRepo {
 
   /** `fetch`-shaped entry point (real `Response` objects, never throws on non-2xx). */
   fetch: StandFetch = async (input, init) => {
+    // A `Request` object carries method, headers and body itself; `init` overrides it (as in fetch).
+    const request = input instanceof Request ? input : undefined;
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const headers: Record<string, string> = {};
-    const h = init?.headers;
-    if (Array.isArray(h)) for (const [k, v] of h) headers[k.toLowerCase()] = v;
-    else if (h !== undefined && typeof (h as { forEach?: unknown }).forEach === "function")
-      (h as { forEach: (cb: (v: string, k: string) => void) => void }).forEach((v, k) => {
-        headers[k.toLowerCase()] = v;
-      });
-    else if (h !== undefined) for (const [k, v] of Object.entries(h)) headers[k.toLowerCase()] = v as string;
-    const raw = init?.body;
+    const addHeaders = (h: StandFetchInit["headers"]): void => {
+      if (Array.isArray(h)) for (const [k, v] of h) headers[k.toLowerCase()] = v;
+      else if (h !== undefined && typeof (h as { forEach?: unknown }).forEach === "function")
+        (h as { forEach: (cb: (v: string, k: string) => void) => void }).forEach((v, k) => {
+          headers[k.toLowerCase()] = v;
+        });
+      else if (h !== undefined) for (const [k, v] of Object.entries(h)) headers[k.toLowerCase()] = v as string;
+    };
+    if (request !== undefined) addHeaders(request.headers);
+    addHeaders(init?.headers);
+    const raw =
+      init?.body !== undefined
+        ? init.body
+        : request !== undefined && request.body !== null
+          ? new Uint8Array(await request.clone().arrayBuffer())
+          : undefined;
     const body =
       raw === undefined || raw === null
         ? undefined
@@ -206,7 +228,7 @@ export class FakeGitLabRepo {
           : raw instanceof ArrayBuffer
             ? new Uint8Array(raw)
             : raw;
-    const method = (init?.method ?? "GET").toUpperCase();
+    const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
     const resp = await this.handle({ method, url, headers, body });
     const noBody = method === "HEAD" || resp.status === 204;
     return new Response(noBody ? null : Buffer.from(resp.body), { status: resp.status, headers: resp.headers });
@@ -463,25 +485,34 @@ export class FakeGitLabRepo {
     try {
       attrs = JSON.parse(text === "" ? "{}" : text) as Record<string, unknown>;
     } catch {
-      throw message(400, "400 Bad request - body is not JSON");
+      throw message(400, "FakeGitLabRepo: the body is not JSON (form bodies are not modelled)");
     }
+    const bad = (reason: string): HttpFailure => message(400, badRequestText(reason));
+    // lib/api/commits.rb — validation order of POST repository/commits.
     const branch = attrs.branch;
-    if (typeof branch !== "string" || branch === "") throw message(400, "400 Bad request - branch is required");
+    if (typeof branch !== "string" || branch === "") throw bad("branch is required");
+    // commits.rb:511 — authorize_push_to_branch! runs before the attribute validation.
     if (this.protectedBranches.has(branch)) throw message(403, PROTECTED_BRANCH_TEXT);
     if (typeof attrs.commit_message !== "string" || attrs.commit_message === "") {
-      throw message(400, "400 Bad request - commit_message is required");
+      throw bad("commit_message is required");
     }
     if (!Array.isArray(attrs.actions) || attrs.actions.length === 0) {
-      throw message(400, "400 Bad request - Provide at least one action, or set allow_empty to true");
+      throw bad("Provide at least one action, or set allow_empty to true");
     }
+    if ("start_sha" in attrs && "start_branch" in attrs) throw bad("start_branch, start_sha are mutually exclusive");
     const actions = attrs.actions as CommitAction[];
     actions.forEach((a, i) => {
-      if (!a.action) throw message(400, `400 Bad request - actions[${i}][action] is required`);
-      if (!a.file_path) throw message(400, `400 Bad request - actions[${i}][file_path] is required`);
-      if (a.action === "chmod") throw message(400, "FakeGitLabRepo: chmod actions are not modelled");
-      if (!["create", "update", "delete", "move"].includes(a.action)) {
-        throw message(400, `400 Bad request - actions[${i}][action] does not have a valid value`);
+      if (!a.action) throw bad(`actions[${i}][action] is required`);
+      if (!a.file_path) throw bad(`actions[${i}][file_path] is required`);
+      if (!["create", "update", "move", "delete", "chmod"].includes(a.action)) {
+        throw bad(`actions[${i}][action] must be one of: create, update, move, delete, chmod`);
       }
+      if (a.encoding !== undefined && !["text", "base64"].includes(a.encoding)) {
+        throw bad(`actions[${i}][encoding] must be text or base64`);
+      }
+      if (a.action === "update" && !("content" in a)) throw bad(`actions[${i}][content] is required for update action`);
+      if (a.action === "move" && !a.previous_path) throw bad(`actions[${i}][previous_path] is required for move action`);
+      if (a.action === "chmod") throw message(400, "FakeGitLabRepo: chmod actions are not modelled");
     });
     const startSha = typeof attrs.start_sha === "string" ? attrs.start_sha : undefined;
     const startBranch =
@@ -489,8 +520,9 @@ export class FakeGitLabRepo {
     const emptyRepo = this.store.refs.size === 0;
 
     // Commits::CreateService#validate! — order as in create_service.rb:70-77.
+    if (startSha !== undefined && !/^[0-9a-f]{40}$/.test(startSha)) throw message(400, invalidStartShaText(startSha));
     if (startSha !== undefined && this.store.commit(startSha) === undefined) {
-      throw message(400, `Cannot find start_sha '${startSha}'`);
+      throw message(400, cannotFindStartShaText(startSha));
     }
     if (startBranch !== undefined && !emptyRepo && !this.store.refs.has(startBranch)) {
       throw message(400, NOT_ON_BRANCH_TEXT);
@@ -519,39 +551,57 @@ export class FakeGitLabRepo {
     const flat = parent === undefined ? new Map<string, string>() : this.store.filesAt(parent);
     let additions = 0;
     let deletions = 0;
-    const lines = (sha: string | undefined): number =>
-      sha === undefined ? 0 : this.store.blob(sha)!.toString("utf-8").split("\n").length;
+    const count = (before: string | undefined, after: string | undefined): void => {
+      const d = lineStats(before === undefined ? undefined : this.store.blob(before), after === undefined ? undefined : this.store.blob(after));
+      additions += d.additions;
+      deletions += d.deletions;
+    };
+    // Gitaly index errors (operation_service.rb:736-748) for a path being written.
+    const checkTarget = (path: string): void => {
+      const parts = path.split("/");
+      if (parts.includes("..")) throw message(400, DIRECTORY_TRAVERSAL_TEXT);
+      if (parts.some((p) => p === "" || p === ".")) throw message(400, invalidPathText(path));
+      if ([...flat.keys()].some((k) => k.startsWith(`${path}/`))) throw message(400, DIRECTORY_EXISTS_TEXT);
+      for (let i = 1; i < parts.length; i++) {
+        if (flat.has(parts.slice(0, i).join("/"))) {
+          throw message(400, "FakeGitLabRepo: a parent component of the path is a file (Gitaly's text not modelled)");
+        }
+      }
+    };
     for (const a of actions) {
       const path = a.file_path!;
       switch (a.action) {
         case "create": {
           if (flat.has(path)) throw message(400, FILE_EXISTS_TEXT);
+          checkTarget(path);
           const sha = this.store.putBlob(decodeContent(a));
           flat.set(path, sha);
-          additions += lines(sha);
+          count(undefined, sha);
           break;
         }
         case "update": {
           if (!flat.has(path)) throw message(400, FILE_NOT_FOUND_TEXT);
-          deletions += lines(flat.get(path));
           const sha = this.store.putBlob(decodeContent(a));
+          count(flat.get(path), sha);
           flat.set(path, sha);
-          additions += lines(sha);
           break;
         }
         case "delete": {
           if (!flat.has(path)) throw message(400, FILE_NOT_FOUND_TEXT);
-          deletions += lines(flat.get(path));
+          count(flat.get(path), undefined);
           flat.delete(path);
           break;
         }
         case "move": {
-          const from = a.previous_path;
-          if (from === undefined || !flat.has(from)) throw message(400, FILE_NOT_FOUND_TEXT);
+          const from = a.previous_path!;
+          if (!flat.has(from)) throw message(400, FILE_NOT_FOUND_TEXT);
           if (flat.has(path)) throw message(400, FILE_EXISTS_TEXT);
-          // multi_service.rb:33-35 — `content: nil` keeps the previous file's contents.
-          const sha = a.content === undefined || a.content === null ? flat.get(from)! : this.store.putBlob(decodeContent(a));
+          const old = flat.get(from)!;
           flat.delete(from);
+          checkTarget(path);
+          // multi_service.rb:33-35 — `content: nil` keeps the previous file's contents.
+          const sha = a.content === undefined || a.content === null ? old : this.store.putBlob(decodeContent(a));
+          count(old, sha);
           flat.set(path, sha);
           break;
         }
@@ -587,6 +637,29 @@ export class FakeGitLabRepo {
     if (fromCommit === undefined) return false;
     return fromBranch !== fromCommit;
   }
+}
+
+/** Line additions/deletions between two file versions, as git's diff stats (LCS of lines). */
+export function lineStats(before: Buffer | undefined, after: Buffer | undefined): { additions: number; deletions: number } {
+  const split = (b: Buffer | undefined): string[] => {
+    if (b === undefined || b.byteLength === 0) return [];
+    const lines = b.toString("utf-8").split("\n");
+    if (lines[lines.length - 1] === "") lines.pop();
+    return lines;
+  };
+  const x = split(before);
+  const y = split(after);
+  const row = new Array<number>(y.length + 1).fill(0);
+  for (let i = 1; i <= x.length; i++) {
+    let diag = 0;
+    for (let j = 1; j <= y.length; j++) {
+      const up = row[j];
+      row[j] = x[i - 1] === y[j - 1] ? diag + 1 : Math.max(row[j], row[j - 1]);
+      diag = up;
+    }
+  }
+  const common = row[y.length];
+  return { additions: y.length - common, deletions: x.length - common };
 }
 
 function decodeContent(a: CommitAction): Buffer {

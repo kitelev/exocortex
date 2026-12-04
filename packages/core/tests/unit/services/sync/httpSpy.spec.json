@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify of the process-level HTTP spy (RFC abf58840 Ф1t), axes P1-P11 in httpSpy.test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
+  "_doc": "Revert-verify of the process-level HTTP spy (RFC abf58840 Ф1t), axes P1-P26 in httpSpy.test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/tests/unit/services/sync/httpSpy.ts",
   "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
@@ -25,10 +25,10 @@
       "expect": ["P3"]
     },
     "M4_string_url_ignored": {
-      "_note": "request/get with a URL string is counted under localhost.",
+      "_note": "request/get with a URL string is counted under localhost — https.get in P4 and http.get in P22 both pass a string (measured).",
       "from": "if (typeof a === \"string\") url = new URL(a);",
       "to": "if (typeof a === (\"\\0\" as string)) url = new URL(String(a));",
-      "expect": ["P4"]
+      "expect": ["P4", "P22"]
     },
     "M5_domain_suffix_without_dot": {
       "_note": "countDomain counts notgithub.com as github.com.",
@@ -40,31 +40,121 @@
       "_note": "execFileSync of gh returns instead of throwing.",
       "from": "if (api === \"execFileSync\" || api === \"execSync\") throw err;",
       "to": "if (api === \"execSync\") throw err;",
-      "expect": ["P6"]
+      "expect": ["P6", "P15", "P16"]
     },
     "M7_callback_gets_no_error": {
-      "_note": "The execFile callback is told gh succeeded.",
+      "_note": "The execFile callback is told gh succeeded; exec (P20) goes through the same callback branch (measured).",
       "from": "if (cb !== undefined) cb(err, \"\", \"\");",
       "to": "if (cb !== undefined) cb(null as unknown as Error, \"\", \"\");",
-      "expect": ["P7"]
+      "expect": ["P7", "P20"]
     },
     "M8_blanket_block": {
-      "_note": "Every child process is refused, not only gh. P11 stays green ON PURPOSE (measured): util.promisify(execFile) goes through the promisify.custom function, which calls the promisified ORIGINAL directly and never enters `wrapped`, where this mutation sits; the promisify path is locked by M9.",
+      "_note": "Every child process is refused, not only gh. P11 stays green ON PURPOSE (measured): util.promisify(execFile) goes through the promisify.custom function, which calls the promisified ORIGINAL directly and never enters `wrapped`, where this mutation sits; the promisify path is locked by M9. P21 DOES red: Node's real exec calls `module.exports.execFile`, i.e. the spy's execFile wrapper (measured).",
       "from": "if (argv === undefined) return original(...args);",
       "to": "if (argv === undefined) throw new SpyBlockedError(String(args[0]));",
-      "expect": ["P8"]
+      "expect": ["P8", "P21"]
     },
     "M9_promisify_shape_lost": {
       "_note": "Without the custom promisify, util.promisify(execFile) resolves the bare stdout string.",
       "from": "if (api === \"execFile\" || api === \"exec\") {",
       "to": "if (api === (\"\\0\" as string)) {",
-      "expect": ["P11"]
+      "expect": ["P11", "P21"]
+    },
+    "M21_promisify_exec_shape_lost": {
+      "_note": "The custom promisify is kept for execFile only: util.promisify(exec) resolves the bare stdout.",
+      "from": "if (api === \"execFile\" || api === \"exec\") {",
+      "to": "if (api === \"execFile\") {",
+      "expect": ["P21"]
+    },
+    "M12_single_segment": {
+      "_note": "A shell string is one segment: gh after &&, ; or | (also inside bash -c) is missed.",
+      "from": ".split(/&&|\\|\\||[;|\\n`]|\\$\\(|\\(|\\)/)",
+      "to": ".split(/\\n/)",
+      "expect": ["P12", "P15"]
+    },
+    "M13_assignments_not_skipped": {
+      "_note": "VAR=value words are taken for the program.",
+      "from": "if (ASSIGN_RE.test(w) || PREFIX_RE.test(w)",
+      "to": "if (PREFIX_RE.test(w)",
+      "expect": ["P13"]
+    },
+    "M14_quotes_kept": {
+      "_note": "Quotes stay on the word: \"gh\" is not gh.",
+      "from": ".map((w) => w.replace(/^[\"']|[\"']$/g, \"\"))",
+      "to": ".map((w) => w)",
+      "expect": ["P14"]
+    },
+    "M15_shell_c_ignored": {
+      "_note": "sh -c / bash -c scripts are not looked into.",
+      "from": "if (SHELL_RE.test(run.program)) {",
+      "to": "if (SHELL_RE.test(\"\\0\")) {",
+      "expect": ["P15"]
+    },
+    "M16_env_prefix_ignored": {
+      "_note": "env is taken for the program.",
+      "from": "const PREFIX_RE = /^(?:\\S*\\/)?(?:env|command|exec|nohup|time|sudo)$/;",
+      "to": "const PREFIX_RE = /^(?:\\S*\\/)?(?:command|exec|nohup|time|sudo)$/;",
+      "expect": ["P16"]
+    },
+    "M17_socket_host_arg_ignored": {
+      "_note": "net.connect(port, host) is counted under localhost.",
+      "from": "(typeof args[1] === \"string\" ? args[1] : undefined)",
+      "to": "(typeof args[1] === (\"\\0\" as string) ? String(args[1]) : undefined)",
+      "expect": ["P17"]
+    },
+    "M18_unix_socket_blocked": {
+      "_note": "A unix-domain socket is blocked like a network socket.",
+      "from": "if (typeof opts.path === \"string\" || (typeof args[0] === \"string\" && !/^\\d+$/.test(args[0]))) {",
+      "to": "if (typeof opts.path === (\"\\0\" as string)) {",
+      "expect": ["P18"]
+    },
+    "M19_socket_not_recorded": {
+      "_note": "Blocked sockets are not counted: a raw connect and a fetch captured before install leave no trace.",
+      "from": "this.record(via, \"CONNECT\", url);",
+      "to": "",
+      "expect": ["P17", "P19"]
+    },
+    "M20_exec_not_patched": {
+      "_note": "exec is left unpatched (runs the harmless `gh --version`).",
+      "from": "for (const api of [\"spawn\", \"spawnSync\", \"execFile\", \"execFileSync\", \"exec\", \"execSync\"]) {",
+      "to": "for (const api of [\"spawn\", \"spawnSync\", \"execFile\", \"execFileSync\", \"execSync\"]) {",
+      "expect": ["P20"]
+    },
+    "M22_http_get_not_patched": {
+      "_note": "http.get is left unpatched: the request is only seen at the socket, as net.",
+      "from": "this.patch(http as unknown as Patched, \"get\", this.spyGet(\"http\"));",
+      "to": "",
+      "expect": ["P22"]
+    },
+    "M23_installed_flag_kept": {
+      "_note": "uninstall forgets to clear the installed flag.",
+      "from": "    this.installed = false;\n",
+      "to": "",
+      "expect": ["P23"]
+    },
+    "M24_concurrent_allowed": {
+      "_note": "A second spy installs over an active one.",
+      "from": "if (HttpSpy.active !== undefined) throw new Error(\"another HttpSpy is installed — uninstall it first\");",
+      "to": "if (HttpSpy.active === (\"\\0\" as unknown)) throw new Error(\"another HttpSpy is installed — uninstall it first\");",
+      "expect": ["P24"]
+    },
+    "M25_no_close_event": {
+      "_note": "A refused spawn never emits close (a waiter on close hangs).",
+      "from": "(child as unknown as EventEmitter).emit(\"close\", -2, null);",
+      "to": "",
+      "expect": ["P25"]
+    },
+    "M26_request_method_lost": {
+      "_note": "The method of a Request object is recorded as GET.",
+      "from": "const fromRequest = input instanceof Request ? input.method : undefined;",
+      "to": "const fromRequest = undefined as string | undefined;",
+      "expect": ["P26"]
     },
     "M10_fetch_not_restored": {
-      "_note": "uninstall skips the first patch (globalThis.fetch).",
+      "_note": "uninstall skips the first patch (globalThis.fetch). P19 then captures the stale spy fetch left by an earlier test, which records into the OLD spy (measured).",
       "from": "for (const { target, key, value } of this.saved.reverse()) target[key] = value;",
       "to": "for (const { target, key, value } of this.saved.slice(1).reverse()) target[key] = value;",
-      "expect": ["P9"]
+      "expect": ["P9", "P19"]
     },
     "M11_gh_prefix_match": {
       "_note": "isGhCommand matches any word starting with gh.",

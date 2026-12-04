@@ -1,5 +1,5 @@
 /**
- * Axes S1-S11 of the shared in-memory git store (RFC abf58840 Ф1t).
+ * Axes S1-S12 of the shared in-memory git store (RFC abf58840 Ф1t).
  * Mutants: gitObjectStore.spec.json. Expected ids are produced by REAL git
  * (`git hash-object`, `git write-tree`, `git commit-tree` with the stand's
  * author and times) — the store must match git byte for byte.
@@ -116,5 +116,9 @@ describe("GitObjectStore", () => {
     expect(store.resolve("main")).toBe(c1);
     expect(store.resolve(c1)).toBe(c1);
     expect(store.resolve("nope")).toBeUndefined();
+  });
+  it(`S12 ${REQ} non-ASCII text is hashed over its UTF-8 bytes (real git sha)`, () => {
+    // `printf 'Привет\n' | git hash-object --stdin`
+    expect(new GitObjectStore().putBlob("Привет\n")).toBe("d84c480d1d14d0edc0467b13eceb8dd1fac8121b");
   });
 });

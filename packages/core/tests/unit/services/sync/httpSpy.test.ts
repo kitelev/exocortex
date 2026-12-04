@@ -1,5 +1,5 @@
 /**
- * Axes P1-P11 of the process-level HTTP spy (RFC abf58840 Ф1t, AC1 control).
+ * Axes P1-P26 of the process-level HTTP spy (RFC abf58840 Ф1t, AC1 control).
  * Mutants: httpSpy.spec.json. Nothing here touches the network: a blocked
  * request never leaves the process, and `gh` is never executed.
  */
@@ -7,6 +7,11 @@
 import * as childProcess from "node:child_process";
 import * as https from "node:https";
 import * as http from "node:http";
+import * as net from "node:net";
+import * as tls from "node:tls";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { FakeGitLabRepo } from "./fakeGitLab";
 import { HttpSpy, SpyBlockedError, isGhCommand } from "./httpSpy";
@@ -120,5 +125,124 @@ describe("HttpSpy", () => {
   it(`P10 ${REQ} isGhCommand recognises gh by its first token only`, () => {
     expect(["gh", "gh auth token", "/usr/local/bin/gh api", " gh", "gh.exe x"].map(isGhCommand)).toEqual([true, true, true, true, true]);
     expect(["ghq list", "git push", "node gh.js", "sigh", ""].map(isGhCommand)).toEqual([false, false, false, false, false]);
+  });
+  it(`P12 ${REQ} gh in any segment of a shell string is caught (&&, ;, |)`, () => {
+    spy = new HttpSpy().install();
+    for (const cmd of ["cd / && gh --version", "true; gh --version", "echo x | gh --version"]) {
+      expect(() => childProcess.execSync(cmd)).toThrow(SpyBlockedError);
+    }
+    expect(spy.ghCalls).toHaveLength(3);
+  });
+
+  it(`P13 ${REQ} gh behind variable assignments is caught`, () => {
+    spy = new HttpSpy().install();
+    expect(() => childProcess.execSync("GH_X=1 GH_Y=2 gh --version")).toThrow(SpyBlockedError);
+    expect(spy.ghCalls).toHaveLength(1);
+  });
+
+  it(`P14 ${REQ} a quoted gh is caught`, () => {
+    spy = new HttpSpy().install();
+    expect(() => childProcess.execSync('"gh" --version')).toThrow(SpyBlockedError);
+    expect(spy.ghCalls).toHaveLength(1);
+  });
+
+  it(`P15 ${REQ} gh inside sh -c / bash -c is caught`, () => {
+    spy = new HttpSpy().install();
+    expect(childProcess.spawnSync("sh", ["-c", "gh --version"]).error).toBeInstanceOf(SpyBlockedError);
+    expect(() => childProcess.execFileSync("/bin/bash", ["-c", "cd / && gh --version"])).toThrow(SpyBlockedError);
+    expect(spy.ghCalls).toHaveLength(2);
+  });
+
+  it(`P16 ${REQ} gh behind env (with options) is caught`, () => {
+    spy = new HttpSpy().install();
+    expect(() => childProcess.execFileSync("/usr/bin/env", ["gh", "--version"])).toThrow(SpyBlockedError);
+    expect(() => childProcess.execSync("env -i gh --version")).toThrow(SpyBlockedError);
+    expect(spy.ghCalls).toHaveLength(2);
+  });
+
+  it(`P17 ${REQ} net.connect / tls.connect to a host are counted and blocked`, async () => {
+    spy = new HttpSpy().install();
+    expect(await errorOf(net.connect(443, "api.github.com"))).toBeInstanceOf(SpyBlockedError);
+    expect(await errorOf(tls.connect({ host: "codeload.github.com", port: 443 }))).toBeInstanceOf(SpyBlockedError);
+    expect(spy.requests.map((r) => `${r.via} ${r.host}`)).toEqual(["net api.github.com", "tls codeload.github.com"]);
+  });
+
+  it(`P18 ${REQ} a unix-domain socket still connects (local IPC is not network)`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "spy-"));
+    const path = join(dir, "s.sock");
+    const server = net.createServer((sock) => sock.end("hi"));
+    await new Promise<void>((resolve) => server.listen(path, resolve));
+    try {
+      spy = new HttpSpy().install();
+      const got = await new Promise<string>((resolve, reject) => {
+        const c = net.connect({ path });
+        let data = "";
+        c.on("data", (d: Buffer) => (data += d.toString()));
+        c.on("end", () => resolve(data));
+        c.on("error", reject);
+      });
+      expect(got).toBe("hi");
+      expect(spy.requests).toEqual([]);
+    } finally {
+      server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it(`P19 ${REQ} a fetch captured BEFORE install is still caught at the socket`, async () => {
+    const captured = globalThis.fetch;
+    spy = new HttpSpy().install();
+    await expect(captured("https://leak.example.invalid/x")).rejects.toThrow();
+    expect(spy.count("leak.example.invalid")).toBeGreaterThan(0);
+  });
+
+  it(`P20 ${REQ} gh through exec (callback) is refused`, async () => {
+    spy = new HttpSpy().install();
+    const err = await new Promise<Error | null>((resolve) => childProcess.exec("gh --version", (e) => resolve(e)));
+    expect(err).toBeInstanceOf(SpyBlockedError);
+    expect(spy.ghCalls.map((c) => c.api)).toEqual(["exec"]);
+  });
+
+  it(`P21 ${REQ} promisified exec of another command still resolves {stdout, stderr}`, async () => {
+    spy = new HttpSpy().install();
+    const out = await promisify(childProcess.exec)(`"${process.execPath}" -e "process.stdout.write('e')"`);
+    expect(out).toEqual({ stdout: "e", stderr: "" });
+  });
+
+  it(`P22 ${REQ} http.get is counted as http`, async () => {
+    spy = new HttpSpy().install();
+    await errorOf(http.get("http://plain.example.invalid/x"));
+    expect(spy.requests.map((r) => `${r.via} ${r.host}`)).toEqual(["http plain.example.invalid"]);
+  });
+
+  it(`P23 ${REQ} a spy can be installed again after uninstall`, () => {
+    spy = new HttpSpy().install();
+    spy.uninstall();
+    expect(() => spy!.install()).not.toThrow();
+  });
+
+  it(`P24 ${REQ} a second spy cannot be installed while one is active`, () => {
+    spy = new HttpSpy().install();
+    expect(() => new HttpSpy().install()).toThrow(/another HttpSpy/);
+  });
+
+  it(`P25 ${REQ} a refused spawn emits error then close, like a child that failed to start`, async () => {
+    spy = new HttpSpy().install();
+    const child = childProcess.spawn("gh", ["--version"]);
+    const events: string[] = [];
+    await new Promise<void>((resolve) => {
+      child.on("error", () => events.push("error"));
+      child.on("close", () => {
+        events.push("close");
+        resolve();
+      });
+    });
+    expect(events).toEqual(["error", "close"]);
+  });
+
+  it(`P26 ${REQ} the method of a Request object is recorded`, async () => {
+    spy = new HttpSpy().install();
+    await fetch(new Request("https://api.github.com/x", { method: "POST" })).catch(() => undefined);
+    expect(spy.requests.map((r) => `${r.method} ${r.host}`)).toEqual(["POST api.github.com"]);
   });
 });
