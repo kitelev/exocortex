@@ -1,0 +1,96 @@
+{
+  "_doc": "Revert-verify for scripts/assert-cli-self-contained.mjs (RFC f4218cfc, req 4eaceacd-c639-47d5-b11d-d90dfb5e43a7): every guard of the self-containment check has a mutant that must redden exactly its axis in cli-self-contained.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout. shared_tmpdir is load-bearing: the driver otherwise points TMPDIR inside the tree copy, whose root carries a node_modules symlink, and the script's own isolation guard would (correctly) refuse every axis as NOT JUDGED.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/scripts/assert-cli-self-contained.mjs",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "shared_tmpdir": true,
+  "harness": "cd \"$(dirname {subject})/..\" && CI=true node ./node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/build/cli-self-contained.test.ts --coverageThreshold='{}' 2>&1",
+  "red_re": "› (S\\d+\\w*) ",
+  "mutants": {
+    "M1_manifest_dependencies_not_checked": {
+      "_why": "Axis 0: a runtime dependency re-added by a bump PR would bring back the install of packages the bundle never loads.",
+      "from": "for (const field of [\"dependencies\", \"peerDependencies\", \"optionalDependencies\"]) {",
+      "to": "for (const field of []) {",
+      "expect": ["S9"]
+    },
+    "M2_non_builtin_literal_accepted": {
+      "_why": "Axis 1 core: a literal require of a non-built-in must be named. S2 stays red through axis 2 too, but its assertion names the require form only axis 1 prints.",
+      "from": "  } else if (!isBuiltin(lit[2])) {",
+      "to": "  } else if (false) {",
+      "expect": ["S2", "S3", "S4"]
+    },
+    "M3_esbuild_require_shim_unscanned": {
+      "_why": "esbuild emits __require(...) for require calls inside ESM sources; a scan blind to it misses exactly the loads the bundler generated.",
+      "from": "const CALL = /(?<![\\w$.])(__require|require|import)\\s*\\(\\s*/g;",
+      "to": "const CALL = /(?<![\\w$.])(require|import)\\s*\\(\\s*/g;",
+      "expect": ["S3"]
+    },
+    "M4_dynamic_import_unscanned": {
+      "_why": "A dynamic import() of a package is a runtime load too. S1 reddens with it because its count of three loads includes one import().",
+      "from": "const CALL = /(?<![\\w$.])(__require|require|import)\\s*\\(\\s*/g;",
+      "to": "const CALL = /(?<![\\w$.])(__require|require)\\s*\\(\\s*/g;",
+      "expect": ["S1", "S4"]
+    },
+    "M5_non_literal_argument_accepted": {
+      "_why": "A computed require argument cannot be judged by the scan; accepting it silently would pass any module.",
+      "from": "    key = `${m[1]}(<non-literal: ${after.slice(0, 40).replace(/\\s+/g, \" \")}>)`;",
+      "to": "    continue;",
+      "expect": ["S5"]
+    },
+    "M6_empty_scan_passes": {
+      "_why": "Zero loads means the scan read the wrong file; a pass there is a self-satisfying metric.",
+      "from": "if (calls === 0) {",
+      "to": "if (false) {",
+      "expect": ["S11"]
+    },
+    "M7_empty_bundled_list_passes": {
+      "_why": "An empty list makes axis 3 vacuous and the stage-2 audit blind; it is a broken build, not 'nothing bundled'.",
+      "from": "if (!packages || packages.length === 0) {",
+      "to": "if (!packages) {",
+      "expect": ["S10"]
+    },
+    "M8_engines_not_compared": {
+      "_why": "Axis 3 takes over CI-002's job for the CLI (commander 15 needs Node >=22.12).",
+      "from": "    if (theirs !== null && compareVersions(theirs, ours) > 0) {",
+      "to": "    if (false) {",
+      "expect": ["S8"]
+    },
+    "M9_ancestor_node_modules_ignored": {
+      "_why": "A node_modules above the sandbox would let the --version run borrow a module and pass for the wrong reason.",
+      "from": "    if (existsSync(join(dir, \"node_modules\"))) {",
+      "to": "    if (false) {",
+      "expect": ["S12"]
+    },
+    "M10_isolation_canary_ignored": {
+      "_why": "The canary proves no global module folder resolves a bundled package; without it the same borrowed pass is possible.",
+      "from": "  if (canary.status === 0) {",
+      "to": "  if (false) {",
+      "expect": ["S13"]
+    },
+    "M11_node_path_inherited": {
+      "_why": "An inherited NODE_PATH would resolve modules for the sandbox run; the script clears it rather than refusing to run.",
+      "from": "  delete env.NODE_PATH;",
+      "to": "  void 0;",
+      "expect": ["S14"]
+    },
+    "M12_startup_failure_ignored": {
+      "_why": "Axis 2 core: a bundle that cannot start without node_modules must fail even when every load is a built-in.",
+      "from": "  if (run.status !== 0) {",
+      "to": "  if (false) {",
+      "expect": ["S6"]
+    },
+    "M13_version_not_checked": {
+      "_why": "A start that prints another version means the run did not execute this bundle's --version.",
+      "from": "  } else if (!out.includes(manifest.version)) {",
+      "to": "  } else if (false) {",
+      "expect": ["S7"]
+    }
+  }
+}

@@ -99,6 +99,7 @@
     "obsidian": "latest",
     "preact": "^10.29.8",
     "prettier": "^3.10.1",
+    "semver": "^6.3.1",
     "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",
     "tslib": "^2.9.1",
