@@ -134,6 +134,12 @@ const KNOWN_SUBSTITUTION_RESOLVER_IDS: ReadonlySet<string> = new Set([
   // the class definition, so the new instance's exo__Instance_class points at
   // the host's own UID (resolved from targetFilePath basename at exec time).
   "targetClassSelf",
+  // req 67f4d6b7 — `namedQuery(<NamedQuery uid>)`: a create_instance
+  // PropertyDefault takes the scalar result of a query__NamedQuery run with
+  // $currentAsset = the click-target. Resolved at execute time by
+  // GroundingExecutor, which runs the queries up front (async) into
+  // ResolverContext.namedQueryValues; a missing result stops the creation.
+  "namedQuery",
 ]);
 
 /**
@@ -2119,6 +2125,12 @@ export class CommandResolver {
       steps = await this.loadCompositeSteps(subject, depth + 1);
     }
 
+    // req 67f4d6b7 — find-or-create: the create_instance grounding a
+    // property_set runs when its targetValueQuery finds no asset. Loaded like a
+    // composite step (same ref forms, same depth guard); the executor refuses a
+    // grounding of another type, so no type filter here.
+    const createWhenEmpty = await this.loadCreateWhenEmpty(subject, depth + 1);
+
     // Parse inputSchema JSON into array of field descriptors for form modals.
     // `default` / `defaultValue` are propagated so static prefills authored in
     // the JSON Schema survive the projection (restoration of v15.38 behaviour
@@ -2281,6 +2293,7 @@ export class CommandResolver {
       targetValueSubstitution: targetValueSubstitution ?? undefined,
       targetValueQuery: targetValueQuery ?? undefined,
       targetQuery: targetQuery ?? undefined,
+      createWhenEmpty: createWhenEmpty ?? undefined,
       serviceCallPayload: serviceCallPayload ?? undefined,
       appendExpression: appendExpression ?? undefined,
       replaceFromExpression: replaceFromExpression ?? undefined,
@@ -2316,6 +2329,45 @@ export class CommandResolver {
     }
 
     return grounding;
+  }
+
+  /**
+   * req 67f4d6b7 — the grounding named by `exocmd__Grounding_createWhenEmpty`
+   * (first value; the property is single-valued), resolved through the same ref
+   * forms as {@link loadCompositeSteps}. `null` when absent or unresolvable.
+   */
+  private async loadCreateWhenEmpty(
+    subject: IRI,
+    depth: number,
+  ): Promise<GroundingDefinition | null> {
+    if (depth >= MAX_TRANSITIVE_DEPTH) return null;
+    const triples = await this.tripleStore.match(
+      subject,
+      Namespace.EXOCMD.term("Grounding_createWhenEmpty"),
+      undefined,
+    );
+    for (const triple of triples) {
+      let refSubject: IRI | null = null;
+      if (triple.object instanceof IRI) {
+        refSubject = await this.resolveRefIriSubject(triple.object);
+      } else if (triple.object instanceof Literal) {
+        refSubject = await this.findSubjectByUID(
+          this.normalizeWikilink(triple.object.value),
+        );
+      }
+      if (!refSubject) continue;
+      const loaded = await this.loadGroundingDefinition(refSubject, depth);
+      if (loaded) return loaded;
+    }
+    if (triples.length > 0) {
+      // Declared but unresolvable (deleted / misspelled grounding): the step
+      // falls back to a plain targetValueQuery, which refuses an empty result
+      // — say WHY, instead of letting that refusal hide the broken reference.
+      this.warnOnce(
+        `[CommandResolver] exocmd__Grounding_createWhenEmpty of '${subject.value}' does not resolve to a grounding — the step runs without find-or-create.`,
+      );
+    }
+    return null;
   }
 
   private async loadCompositeSteps(

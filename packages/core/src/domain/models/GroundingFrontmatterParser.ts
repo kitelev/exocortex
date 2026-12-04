@@ -144,6 +144,14 @@ export function parseGroundingDefinitionFromFrontmatter(
   const targetQuery = rawTargetQuery
     ? normalizeGroundingRef(rawTargetQuery)
     : undefined;
+  // req 67f4d6b7 — parity with CommandResolver: the create_instance grounding a
+  // find-or-create property_set runs when its targetValueQuery finds nothing,
+  // resolved through the same caller-supplied loader as composite steps.
+  const rawCreateWhenEmpty = fm["exocmd__Grounding_createWhenEmpty"];
+  const createWhenEmpty =
+    typeof rawCreateWhenEmpty === "string" && rawCreateWhenEmpty !== ""
+      ? resolveStep(normalizeGroundingRef(rawCreateWhenEmpty))
+      : undefined;
 
   return {
     id: uid,
@@ -191,6 +199,7 @@ export function parseGroundingDefinitionFromFrontmatter(
     targetsCreatedInstance,
     omitLabel,
     targetQuery,
+    createWhenEmpty,
     steps,
   };
 }

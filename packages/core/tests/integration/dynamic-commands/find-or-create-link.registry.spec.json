@@ -1,0 +1,36 @@
+{
+  "_doc": "Revert-verify mutants for req 67f4d6b7-c7a3-4491-8f9c-30251070c018 (find-or-create link: property_set exocmd__Grounding_createWhenEmpty; namedQuery PropertyDefault values; NamedQueryRunner.runScalar computed literals). Axes FC1-FC29 in find-or-create-link.integration.test.ts. One spec per subject (the driver takes one subject).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/SubstitutionResolverRegistry.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› (FC\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/integration/dynamic-commands/find-or-create-link.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "G1_resolver_reads_nothing": {
+      "from": "    const v = ctx.namedQueryValues?.[key];",
+      "to": "    const v = undefined as string | undefined;",
+      "expect": ["FC2", "FC8", "FC19", "FC21", "FC26", "FC27"],
+      "_note": "the resolver reads nothing — every namedQuery value is skipped: FC2/FC8 (one value), FC19 (two queries), FC21 (whitespace parameter); the anchor moved with the trim fix (key, not parameter); FC26/FC27 compute the date through the same resolver"
+    },
+    "G2_parameter_not_trimmed": {
+      "from": "    const key = (parameter ?? \"\").trim();",
+      "to": "    const key = parameter ?? \"\";",
+      "expect": ["FC21", "FC27"],
+      "_note": "a parameter with whitespace misses the trimmed key — the value is silently skipped; FC27 runs on the same whitespace-parameter grounding as FC21"
+    },
+    "G3_parameter_trimmed_at_start_only": {
+      "from": "    const key = (parameter ?? \"\").trim();",
+      "to": "    const key = (parameter ?? \"\").trimStart();",
+      "expect": ["FC21", "FC27"],
+      "_note": "only leading whitespace is removed — the trailing one misses the key (review round 2, X2); FC27 runs on the same whitespace-parameter grounding as FC21"
+    }
+  }
+}

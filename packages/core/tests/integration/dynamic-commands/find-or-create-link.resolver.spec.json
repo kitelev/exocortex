@@ -1,0 +1,44 @@
+{
+  "_doc": "Revert-verify mutants for req 67f4d6b7-c7a3-4491-8f9c-30251070c018 (find-or-create link: property_set exocmd__Grounding_createWhenEmpty; namedQuery PropertyDefault values; NamedQueryRunner.runScalar computed literals). Axes FC1-FC29 in find-or-create-link.integration.test.ts. One spec per subject (the driver takes one subject).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/CommandResolver.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› (FC\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/integration/dynamic-commands/find-or-create-link.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "C1_create_when_empty_not_loaded": {
+      "from": "    const createWhenEmpty = await this.loadCreateWhenEmpty(subject, depth + 1);",
+      "to": "    const createWhenEmpty: GroundingDefinition | null = null;",
+      "expect": ["FC2", "FC4", "FC5", "FC7", "FC9", "FC14", "FC15", "FC26"],
+      "_note": "extra axes; FC14/FC15/FC26: without createWhenEmpty loaded their groundings run as a plain property_set — the plain refusals, not the find-or-create ones (same as E1)"
+    },
+    "C2_resolver_not_whitelisted": {
+      "from": "  \"namedQuery\",\n]);",
+      "to": "]);",
+      "expect": [
+        "FC2",
+        "FC5",
+        "FC8",
+        "FC9",
+        "FC17",
+        "FC19",
+        "FC21",
+        "FC22",
+        "FC23",
+        "FC24",
+        "FC26",
+        "FC27",
+        "FC28"
+      ],
+      "_note": "unknown resolver-id → wikilink fallback: no marker, so no named query runs and the values are the token wikilink; FC17/FC19/FC21/FC23/FC24 all use the namedQuery token — not whitelisted, the PropertyDefault becomes the token's wikilink: no runner check (FC17), no values (FC19/FC21), no refusal (FC23/FC24); FC22 (the TokenInvocation is not dispatched — no marker, no refusal), FC26/FC27 (dates); FC28 (like FC24 — no marker, no refusal)"
+    }
+  }
+}

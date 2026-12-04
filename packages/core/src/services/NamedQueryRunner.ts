@@ -200,10 +200,30 @@ export class NamedQueryRunner implements NamedQueryRunnerPort {
     const firstRow = result.rows[0];
     if (!firstRow) return null;
     const vars = firstRow.variables();
-    const targetVar = variable ?? vars[0];
+    // req 67f4d6b7 — the scalar is the FIRST PROJECTED column (declared
+    // `SELECT ?a ?b` order), not the first variable the row happened to bind:
+    // a `BIND(… AS ?x)` evaluated before `?a` puts `?x` first in the row.
+    // `SELECT *` has no declared projection — then the row's order is all
+    // there is.
+    const targetVar = variable ?? result.variables[0] ?? vars[0];
     if (!targetVar) return null;
     const term = firstRow.get(targetVar);
     if (term === undefined) return null;
+
+    // req 67f4d6b7 — a value the QUERY computes (`BIND(… AS ?x)`, a
+    // `SELECT (expr AS ?x)` projection) comes back from the engine as a JS
+    // primitive, not a `Literal` term. It is a literal scalar all the same;
+    // before this branch it fell through to the final `return null` and read
+    // as "no value" (measured: `BIND(SUBSTR(STR(?fn), 1, 10) AS ?date)` → a
+    // row whose `date` is the string "2026-12-04", runScalar → null).
+    const raw: unknown = term;
+    if (
+      typeof raw === "string" ||
+      typeof raw === "number" ||
+      typeof raw === "boolean"
+    ) {
+      return { value: String(raw), kind: "literal" };
+    }
 
     if (term instanceof IRI) {
       const name = iriToObsidianName(term.value) ?? term.value;
