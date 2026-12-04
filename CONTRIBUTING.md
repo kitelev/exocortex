@@ -25,7 +25,7 @@ npm run build
 npm run test:all
 ```
 
-- The repo is a monorepo (npm workspaces): `packages/core` (core), `packages/obsidian-plugin`, `packages/cli`, `packages/services`, `packages/test-utils`. See [ARCHITECTURE.md](ARCHITECTURE.md).
+- The repo is a monorepo (npm workspaces): `packages/core` (core), `packages/obsidian-plugin`, `packages/cli`, `packages/services`, `packages/test-utils`. See [ARCHITECTURE.md](./spec/ARCHITECTURE.md).
 - `packages/exoas-exo` / `packages/exoas-exocmd` are **public data submodules** (ontology assets), not code packages — no auth token needed.
 
 ## Pull-request workflow
@@ -41,8 +41,8 @@ A task is **not complete** until: CI green + PR merged + the Auto Release workfl
 
 ## Coding standards
 
-- **Clean Architecture** — keep domain/engine logic in the platform-agnostic `exocortex` core; the plugin and CLI are thin adapters behind ports (`IVaultAdapter` / `IFileSystemAdapter`). New features land in the core first, then get thin bindings in **both** clients — this is the **UI/CLI Parity Invariant** (see [VISION.md](VISION.md#uicli-parity-invariant)).
-- **Homoiconicity** — user-configurable semantics (commands, workflows, layouts, settings) belong in the vault as RDF assets, not hardcoded in TypeScript (see [VISION.md](VISION.md) and `CLAUDE.md`).
+- **Clean Architecture** — keep domain/engine logic in the platform-agnostic `exocortex` core; the plugin and CLI are thin adapters behind ports (`IVaultAdapter` / `IFileSystemAdapter`). New features land in the core first, then get thin bindings in **both** clients — this is the **UI/CLI Parity Invariant** (see [VISION.md](./docs/explanation/vision.md#uicli-parity-invariant)).
+- **Homoiconicity** — user-configurable semantics (commands, workflows, layouts, settings) belong in the vault as RDF assets, not hardcoded in TypeScript (see [VISION.md](./docs/explanation/vision.md) and `CLAUDE.md`).
 - **Desktop ↔ Mobile parity** — every plugin command must work on both desktop and mobile; do not gate commands desktop-only (use `vault.adapter` / REST instead of Node `fs` / git where needed).
 - Patterns and gotchas live in [PATTERNS.md](PATTERNS.md); testing guidance in [TESTING.md](TESTING.md).
 

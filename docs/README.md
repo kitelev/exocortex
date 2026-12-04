@@ -23,7 +23,7 @@ docs kept at root) is in **[TAXONOMY.md](TAXONOMY.md)**.
 - [../README.md](../README.md) — product overview & feature front door
 - [Getting-Started.md](tutorials/Getting-Started.md) — install, first vault, core concepts
 - [explanation/Concepts.md](explanation/Concepts.md) — tester's glossary (AssetSpace, Profile, mount-state, PAT, ExoSync, …)
-- [../VISION.md](../VISION.md) — product vision + cross-cutting invariants (UI/CLI parity, Desktop↔Mobile parity)
+- [../VISION.md](explanation/vision.md) — product vision + cross-cutting invariants (UI/CLI parity, Desktop↔Mobile parity)
 - [../CONTRIBUTING.md](../CONTRIBUTING.md) — contributor setup, PR workflow, coding standards
 
 ## Tutorials & How-to
@@ -52,7 +52,7 @@ docs kept at root) is in **[TAXONOMY.md](TAXONOMY.md)**.
 
 ## Explanation & Architecture
 
-- [../ARCHITECTURE.md](../ARCHITECTURE.md) — layering, monorepo, clean architecture
+- [../ARCHITECTURE.md](../spec/ARCHITECTURE.md) — layering, monorepo, clean architecture
 - [Concepts.md](explanation/Concepts.md) — **tester's glossary**: AssetSpace, Profile, mount-state, TS-floor, homoiconicity, co-location, UID-canon, PAT, ExoSync, FileSpace, BRAT (one-liners + deep-doc links)
 - [assetspace-sdk-topology.md](explanation/assetspace-sdk-topology.md) — exo-as-SDK: what an AssetSpace is, why there are many `exoas-*` repos, what a Profile is
 - [CROSS_RUNTIME_PARITY.md](explanation/CROSS_RUNTIME_PARITY.md) — validator instance of the UI/CLI Parity Invariant
@@ -85,7 +85,7 @@ docs kept at root) is in **[TAXONOMY.md](TAXONOMY.md)**.
 - [AI-DEVELOPMENT-PATTERNS.md](contributing/AI-DEVELOPMENT-PATTERNS.md) — patterns for AI-agent contributors
 - [../CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) · [../SECURITY.md](../SECURITY.md) — community + security policy
 - [.github/COPILOT_SETUP.md](../.github/COPILOT_SETUP.md), [.github/BRANCH_PROTECTION.md](../.github/BRANCH_PROTECTION.md), [.github/GITHUB_SETTINGS.md](../.github/GITHUB_SETTINGS.md) — repo/CI setup references
-- [.archgate/adrs/](../.archgate/adrs/) — **Architecture Decision Records** (executable, enforced by the `archgate` CI check); see [../ARCHITECTURE.md § Archgate](../ARCHITECTURE.md#archgate--executable-adr-governance)
+- [.archgate/adrs/](../.archgate/adrs/) — **Architecture Decision Records** (executable, enforced by the `archgate` CI check); see [../ARCHITECTURE.md § Archgate](explanation/architecture.md#archgate--executable-adr-governance)
 - Proposals about the docs themselves live in [rfc/](rfc/) — e.g. the [Diátaxis reorganization RFC](rfc/0001-documentation-diataxis-reorganization.md)
 
 ## Operational runbooks

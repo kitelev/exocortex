@@ -524,7 +524,7 @@ cannot create stale state in SPARQL or UI — the value always tracks reality.
 
 Every Apply-profile capability is reachable from the CLI for automation and
 AI-agent scripting — the UI/CLI Parity Invariant (see
-[../VISION.md](../../VISION.md#uicli-parity-invariant)). The CLI uses the same
+[../VISION.md](vision.md#uicli-parity-invariant)). The CLI uses the same
 profile-apply core as the plugin palette (`IConfirmGate` + a headless adapter),
 so behavior is consistent between the two clients; the `--yes` flag bypasses
 interactive confirmation for non-interactive contexts (CI, AI agents).
@@ -572,7 +572,7 @@ For the full list and trade-off reasoning, read the RFC bodies.
 ## See also
 
 - **[README.md — Profile section](../../README.md)** — high-level feature blurb.
-- **[VISION.md — Vault-as-Graph + Homoiconic Profiles + UID-canon](../../VISION.md)** — philosophical positioning.
+- **[VISION.md — Vault-as-Graph + Homoiconic Profiles + UID-canon](vision.md)** — philosophical positioning.
 - **[CHANGELOG.md](../../CHANGELOG.md)** — release progression and historical terminology.
 - **RFC `b6ba5595`** — original Profile RFC.
 - **RFC `0a0791c1`** — Phase 4/5 RFC (Settings UI, palette commands, CLI parity, apply-model consolidation).
