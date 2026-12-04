@@ -135,8 +135,16 @@ export class WikilinkValidator {
    * extractor of the `broken-links` check (req 58d05ded §2): code fences,
    * inline code spans, `<!-- -->` and `%% %%` comments are not links — the
    * rule Obsidian applies when it decides what a click opens. One function,
-   * so `validate vault` and `set-body` cannot disagree about which `[[…]]`
-   * of the same body is a link.
+   * so `validate vault` and `set-body` cannot disagree about WHICH `[[…]]` of
+   * the same body is a link (how a target resolves still differs: an anchor
+   * `#…` is cut off by broken-links, not here — unchanged by this ticket).
+   *
+   * ⚠ Known limits, inherited from that extractor and shared with
+   * `validate vault` (PR #4694 review, MEDIUM-1): an unclosed `<!--` in the
+   * MIDDLE of a line, a backtick fence whose info string holds a backtick, and
+   * a fence indented 4+ spaces inside a paragraph open a block to the end of
+   * the body although CommonMark does not — links after them go unvalidated.
+   * Tracked against the core extractor, not patched in a second copy here.
    *
    * ⛔ Deliberately NOT the graph indexer's rule: `NoteToRDFConverter` still
    * indexes a `[[…]]` inside code as an unresolved `exo:Asset_bodyLink`

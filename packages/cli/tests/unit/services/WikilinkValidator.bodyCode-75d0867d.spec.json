@@ -42,6 +42,12 @@
       "from": "      const target = (bar === -1 ? inner : inner.slice(0, bar)).trim();",
       "to": "      const target = inner.trim();",
       "expect": ["K8", "K10"]
+    },
+    "VM6_validateValue_takes_the_body_rule": {
+      "_note": "The body rule leaks into property values (set-property / create): a code-quoted dangling link in a value passes. Pins axis K11. Proposed by the PR #4694 reviewer, who measured red ['K11']; re-measured by mutant-driver 05.12.2026.",
+      "from": "    const wikilinks = this.extractWikilinks(value);",
+      "to": "    const wikilinks = this.extractBodyWikilinks(value);",
+      "expect": ["K11"]
     }
   }
 }
