@@ -9,6 +9,13 @@ const {
   canonicalYamlKey: realCanonicalYamlKey,
   isPosixBracketExpression: realIsPosixBracketExpression,
 } = await import("../../../../core/src/services/NoteToRDFConverter.js");
+// Ticket 75d0867d — create.ts → WikilinkValidator now also imports core's
+// `bodyWikilinks` (the body-link rule of set-body). The REAL function by its
+// deep path, for the same reason as the two above: a stub would let the suite
+// pass against a rule the broken-links check no longer shares.
+const { bodyWikilinks: realBodyWikilinks } = await import(
+  "../../../../core/src/services/validation/wikilinks.js"
+);
 
 // Mock uuid (transitively a GenericAssetCreationService dependency)
 // #4461: the block predicate now lives in core and the SUT imports it from the
@@ -63,6 +70,8 @@ jest.unstable_mockModule("@kitelev/exocortex-core", () => ({
    * the property the fix exists to guarantee.
    */
   isPosixBracketExpression: realIsPosixBracketExpression,
+  // Ticket 75d0867d — transitively required, see the import above.
+  bodyWikilinks: realBodyWikilinks,
   // Transitively required: create.ts → folderRepairHelpers.ts imports this.
   extractAssetReference: jest.fn((v: unknown) =>
     typeof v === "string"

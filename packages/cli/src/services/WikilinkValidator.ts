@@ -1,5 +1,5 @@
 import { NodeFsAdapter } from "../adapters/NodeFsAdapter.js";
-import { isPosixBracketExpression } from "@kitelev/exocortex-core";
+import { bodyWikilinks, isPosixBracketExpression } from "@kitelev/exocortex-core";
 
 /**
  * Error thrown when a wikilink references a UUID that does not exist in the vault.
@@ -118,6 +118,70 @@ export class WikilinkValidator {
     for (const wikilink of wikilinks) {
       await this.validateWikilink(wikilink.uuid, wikilink.label);
     }
+  }
+
+  /**
+   * Validate the wikilinks of a markdown BODY — `set-body`'s question (ticket
+   * 75d0867d).
+   *
+   * ⛔ {@link validateValue} treats every `[[…]]` as a link. In a body that is
+   * wrong: a bash test quoted in inline code (`` `[[ "$a" > "$b" ]]` ``) or a
+   * `[[ … ]]` inside a fenced block is code, not a link, yet `set-body`
+   * refused the body ("file not found in vault", rc=3) and the only escape —
+   * `--skip-wikilink-validation` — dropped validation for EVERY real link of
+   * the note.
+   *
+   * ⛤ What counts as a body link is decided by core's `bodyWikilinks`, the
+   * extractor of the `broken-links` check (req 58d05ded §2): code fences,
+   * inline code spans, `<!-- -->` and `%% %%` comments are not links — the
+   * rule Obsidian applies when it decides what a click opens. One function,
+   * so `validate vault` and `set-body` cannot disagree about WHICH `[[…]]` of
+   * the same body is a link (how a target resolves still differs: an anchor
+   * `#…` is cut off by broken-links, not here — unchanged by this ticket).
+   *
+   * ⚠ Known limits, inherited from that extractor and shared with
+   * `validate vault` (PR #4694 review, MEDIUM-1): an unclosed `<!--` in the
+   * MIDDLE of a line, a backtick fence whose info string holds a backtick, and
+   * a fence indented 4+ spaces inside a paragraph open a block to the end of
+   * the body although CommonMark does not — links after them go unvalidated.
+   * Tracked against the core extractor, not patched in a second copy here.
+   *
+   * ⛔ Deliberately NOT the graph indexer's rule: `NoteToRDFConverter` still
+   * indexes a `[[…]]` inside code as an unresolved `exo:Asset_bodyLink`
+   * literal (measured on v17.38.0) — a junk edge tracked as a separate bug.
+   * Following the indexer here would keep the false refusal.
+   *
+   * Line endings are normalised first: `bodyWikilinks` splits on `\n`, and a
+   * CRLF closing fence (```` ```\r ````) would never close the block, so every
+   * link AFTER it would be read as code and go unvalidated.
+   *
+   * @param body - The markdown body (no frontmatter)
+   * @throws WikilinkNotFoundError if any link outside code/comments is dangling
+   */
+  async validateBody(body: string): Promise<void> {
+    for (const link of this.extractBodyWikilinks(body)) {
+      await this.validateWikilink(link.uuid, link.label);
+    }
+  }
+
+  /**
+   * The links {@link validateBody} checks: `bodyWikilinks` over the
+   * LF-normalised body, split into target and label the way
+   * {@link extractWikilinks} splits them (target = before the first `|`,
+   * trimmed), with the same POSIX-class skip (#4219).
+   */
+  extractBodyWikilinks(body: string): Array<{ uuid: string; label?: string }> {
+    const results: Array<{ uuid: string; label?: string }> = [];
+    for (const inner of bodyWikilinks(body.replace(/\r\n?/g, "\n"))) {
+      const bar = inner.indexOf("|");
+      const target = (bar === -1 ? inner : inner.slice(0, bar)).trim();
+      if (target.length === 0 || isPosixBracketExpression(target)) continue;
+      results.push({
+        uuid: target,
+        label: bar === -1 ? undefined : inner.slice(bar + 1).trim(),
+      });
+    }
+    return results;
   }
 
   /**
