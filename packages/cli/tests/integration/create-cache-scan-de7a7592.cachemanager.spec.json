@@ -1,0 +1,46 @@
+{
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../packages/cli\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/create-cache-scan-de7a7592.integration.test.ts 2>&1",
+  "red_re": "› (D\\d+) ",
+  "_doc": "Revert-verify mutants for ems__Bug de7a7592, subject CacheManager.ts (classScanIndex — what the cache can vouch for). Run like create-cache-scan-de7a7592.create.spec.json.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/cache/CacheManager.ts",
+  "mutants": {
+    "C1_rdfs_label_ignored": {
+      "from": "    const labelSuffixes = [RDFS_LABEL_IRI_SUFFIX, ASSET_LABEL_IRI_SUFFIX];",
+      "to": "    const labelSuffixes = [ASSET_LABEL_IRI_SUFFIX];",
+      "expect": ["D13", "D2", "D24", "D26", "D3", "D30", "D34", "D35"],
+      "_note": "Measured. A TBox-form label reaches `exo__Asset_label` as an IRI, so without `rdfs:label` such entries have no label literal: they count as unvouched and are all read (D2 D3 D13 D24 D26 assert no ABox read), and the label set lacks them (the input guards of D30 D34 D35)."
+    },
+    "C2_cached_paths_not_recorded": {
+      "from": "      paths.add(entry.path);\n      const ownSubject = vaultPathToIRI(entry.path);\n      let hasUid = false;",
+      "to": "      void entry.path;\n      const ownSubject = vaultPathToIRI(entry.path);\n      let hasUid = false;",
+      "expect": [
+        "D1",
+        "D13",
+        "D2",
+        "D24",
+        "D25",
+        "D26",
+        "D27",
+        "D3",
+        "D33",
+        "D36",
+        "D7",
+        "D8",
+        "D9"
+      ],
+      "_note": "Measured. Every listed file looks absent from the cache and is read by both scans; and the names the uid lookup takes from the cache walk are gone, so the file below a directory link is missed (D36)."
+    },
+    "C4_stale_cache_trusted": {
+      "from": "    const data = await this.verifiedSnapshot();\n    if (!data) {\n      return null;\n    }\n    const paths = new Set<string>();\n    const classValues = new Map<string, ClassValue[]>();",
+      "to": "    const data = (await this.verifiedSnapshot()) ?? this.loaded;\n    if (!data) {\n      return null;\n    }\n    const paths = new Set<string>();\n    const classValues = new Map<string, ClassValue[]>();",
+      "expect": ["D32"],
+      "_note": "Measured. With the vault changed after the cache was written, the scan trusts records saying the four snoise/ files are of another class, and places the asset with the one older sibling (D32). D11 stays green: its short-name class index falls back to the full read either way."
+    }
+  }
+}

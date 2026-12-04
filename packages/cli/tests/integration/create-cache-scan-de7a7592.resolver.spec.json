@@ -1,0 +1,38 @@
+{
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../packages/cli\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/create-cache-scan-de7a7592.integration.test.ts 2>&1",
+  "red_re": "› (D\\d+) ",
+  "_doc": "Revert-verify mutants for ems__Bug de7a7592, subject ClassResolverService.ts (the narrowed class index). Run like create-cache-scan-de7a7592.create.spec.json.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/ClassResolverService.ts",
+  "mutants": {
+    "R1_narrowed_path_skipped": {
+      "from": "    const narrowed = await this.resolveNarrowed(classShortName);",
+      "to": "    const narrowed = classShortName === \"\" ? await this.resolveNarrowed(classShortName) : undefined;",
+      "expect": ["D1", "D13", "D16", "D22", "D3", "D33", "D7", "D8", "D9"],
+      "_note": "Measured. Every short-name axis reads the full index (D1 D3 D7 D8 D9 D13 D33); D16 calls the resolver with `narrow` directly, and D22 counts `narrow` calls (0 instead of 1)."
+    },
+    "R2_walk_order_lost": {
+      "from": "    const files = (await this.fsAdapter.getMarkdownFiles()).filter((file) =>\n      candidates.has(file),\n    );",
+      "to": "    const files = [...candidates].reverse();",
+      "expect": ["D14", "D8"],
+      "_note": "Measured. Two definitions of one name: D8 (twins) and D14 (legacy and UID-canon of zz__Mixed) both depend on the walk order."
+    },
+    "R3_miss_answered_by_narrowed_index": {
+      "from": "    return (await this.indexFiles(files)).get(name);",
+      "to": "    return (await this.indexFiles(files)).get(name) ?? \"00000000-0000-4000-8000-000000000000\";",
+      "expect": ["D10"],
+      "_note": "Measured."
+    },
+    "R4_narrowed_answer_not_memoised": {
+      "from": "    if (!pending) {",
+      "to": "    if (!pending || name !== \"\") {",
+      "expect": ["D22"],
+      "_note": "Measured."
+    }
+  }
+}

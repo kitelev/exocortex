@@ -1,0 +1,157 @@
+{
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../packages/cli\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/create-cache-scan-de7a7592.integration.test.ts 2>&1",
+  "red_re": "› (D\\d+) ",
+  "_doc": "Revert-verify mutants for ems__Bug de7a7592, subject create.ts (where the cache-derived candidates are built and wired). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py packages/cli/tests/integration/create-cache-scan-de7a7592.create.spec.json after setting `tree` and `subject` to YOUR checkout. Siblings: create-cache-scan-de7a7592.resolver.spec.json (ClassResolverService) and create-cache-scan-de7a7592.helpers.spec.json (scanClassNeighbours).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/create.ts",
+  "mutants": {
+    "K1_class_index_not_narrowed": {
+      "from": "    this.classResolverInstance ??= new ClassResolverService(this.fsAdapter, {\n      narrow: (name) => this.classDefinitionCandidates(name),\n    });",
+      "to": "    this.classResolverInstance ??= new ClassResolverService(this.fsAdapter, {});",
+      "expect": ["D1", "D13", "D3", "D33", "D7", "D8", "D9"],
+      "_note": "Measured. The full class index reads every file, so each short-name axis that asserts no ABox read reddens (D1 D3 D7 D8 D9 D13 D33); D14/D20 compare outputs only and stay green — the full index answers the same."
+    },
+    "K2_sibling_scan_not_narrowed": {
+      "from": "          await this.neighbourCandidates(classUid, classLabel).catch(\n            () => undefined,\n          ),",
+      "to": "          undefined,",
+      "expect": ["D13", "D2", "D24", "D25", "D26", "D27", "D3"],
+      "_note": "Measured. The full sibling scan reads the noise and the other-forms instances: D2/D24/D26 assert no ABox read, D25/D27 that other-forms is not read, D3/D13 both. Placement stays right, so the placement-only axes stay green."
+    },
+    "U1_entries_without_identity_trusted": {
+      "from": "        const files = new Set<string>(scan.withoutIdentity);",
+      "to": "        const files = new Set<string>();",
+      "expect": ["D19", "D2", "D20", "D3", "D35", "D4", "D6", "D9"],
+      "_note": "Measured. Converter-skipped and Exo 0.0.3 entries stop being read: D6 (lone skipped sibling), D19 (Exo003 sibling), D9/D20 (skipped / Exo003 definitions) and D35 (a skipped label-named definition, reachable only as such a file); the lost sibling leaves home/ tied with decoy/, so the placement axes (D2 D3 D4) redden with the form axis. D26's skipped definition is still read — it is NAMED by the uid."
+    },
+    "U2_files_outside_the_cache_trusted": {
+      "from": "          if (!scan.paths.has(file)) {",
+      "to": "          if (!scan.paths.has(file) && file === \"\") {",
+      "expect": ["D18", "D2", "D3", "D4"],
+      "_note": "Measured. The symlinked sibling (no cache entry) is dropped: D18; the lost sibling leaves home/ tied with decoy/, so the placement axes (D2 D3 D4) redden with the form axis."
+    },
+    "K3_unvouched_not_class_candidates": {
+      "from": "    const candidates = new Set<string>(unvouched.files);",
+      "to": "    const candidates = new Set<string>();",
+      "expect": ["D20", "D9"],
+      "_note": "Measured. Only definitions the cache cannot vouch for need this clause: the skipped one (D9) and the Exo 0.0.3 one that must win (D20)."
+    },
+    "K4_metaclass_defs_not_candidates": {
+      "from": "    for (const label of [name, \"exo__Class\", \"ims__Class\"]) {",
+      "to": "    for (const label of [name]) {",
+      "expect": ["D1", "D13", "D14", "D3", "D33", "D7", "D8", "D9"],
+      "_note": "Measured. Without the metaclass definitions the narrowed index cannot tell a UID-canon definition apart: every short-name axis falls back to the full index and reads the ABox, and D14 (legacy first, UID-canon last) answers the legacy one."
+    },
+    "K5_basename_clause_dropped": {
+      "from": "    for (const p of (await this.markdownByBasename()).get(name) ?? []) {",
+      "to": "    for (const p of (await this.markdownByBasename()).get(`${name}.md`) ?? []) {",
+      "expect": ["D7"],
+      "_note": "Measured. Only D7's definition has a label that differs from its file name; a label-less file gets its basename as the label from the converter, so the label clause finds it."
+    },
+    "K6_definition_label_not_a_target": {
+      "from": "        targets.add(label);",
+      "to": "        void label;",
+      "expect": ["D21", "D26", "D29", "D30", "D31", "D34", "D35", "D36", "D5"],
+      "_note": "Measured. Every sibling cached as `…#<Name>` from a definition's label is lost: D5, D21, D26, D29, D30, D31, D34, D35, D36. D2 stays green: the decoy siblings use the same form and are lost too, so home still wins."
+    },
+    "K7_unvouched_not_sibling_candidates": {
+      "from": "      ...files,\n    ];",
+      "to": "    ];",
+      "expect": ["D18", "D19", "D2", "D3", "D35", "D4", "D6"],
+      "_note": "Measured. Every unvouched file drops out of the sibling scan: D6, D18, D19, D35; the lost sibling leaves home/ tied with decoy/, so the placement axes (D2 D3 D4) redden with the form axis."
+    },
+    "K8_symbolic_tails_dropped": {
+      "from": "      if (tails.some((tail) => value.endsWith(tail))) return true;",
+      "to": "      if (tails.length < 0) return true;",
+      "expect": [
+        "D12",
+        "D21",
+        "D26",
+        "D29",
+        "D30",
+        "D31",
+        "D34",
+        "D35",
+        "D36",
+        "D5"
+      ],
+      "_note": "Measured. Same loss as K6 by the other half of the match (D5 D21 D26 D29 D30 D31 D34 D35 D36), plus D12: zz__Note's homes are found only through the tail."
+    },
+    "K9_targets_not_matched": {
+      "from": "      if (needles.some((needle) => lower.includes(needle))) return true;",
+      "to": "      if (needles.length < 0) return true;",
+      "expect": ["D13", "D24", "D28"],
+      "_note": "Measured. The forms that carry the target verbatim: the literal `[[Legacy Note]]` (D13), the literal `[[uid]]` (D24) and the file IRI (D28)."
+    },
+    "K10_definition_by_uid_not_read": {
+      "from": "      ...(classUid ? (scan.byUid.get(classUid) ?? []) : []),",
+      "to": "      ...(classUid ? [] : []),",
+      "expect": ["D34"],
+      "_note": "Measured. Only a LABEL-named definition depends on the declared-uid lookup (D34): a uid-named one is also reached as the file named by the uid, and a skipped one as an unvouched file (D35 stays green — that separates K10 from K12)."
+    },
+    "K11_files_named_by_uid_matched_case_sensitively": {
+      "from": "          (file.split(\"/\").pop() ?? file).toLowerCase().startsWith(uidLower),",
+      "to": "          (file.split(\"/\").pop() ?? file).startsWith(uidLower === \"\" ? uidLower : classUid),",
+      "expect": ["D21", "D26"],
+      "_note": "Measured. `--class <UPPER-UID>` misses the lower-case file name, and the exact declared-uid lookup cannot help, because the definition declares the uid in lower case: D21 and D26. D29 stays green — its frontmatter declares the upper-case uid, so the exact lookup finds it. (Reviewed: the skip in D26 is not what matters here, the case of the declared uid is.)"
+    },
+    "K12_declared_uid_not_matched": {
+      "from": "      const declaresUid = uid === classUid;",
+      "to": "      const declaresUid = uid === classUid && uid === \"\";",
+      "expect": ["D34", "D35"],
+      "_note": "Measured. The label of a definition that is found but not named by the uid is no longer taken: D34 (found by uid) and D35 (found as an unvouched file)."
+    },
+    "K13_unknown_symbolic_alias_rejected": {
+      "from": "      return !symbolic || !scan.labels.has(`${symbolic[1]}__${symbolic[2]}`);",
+      "to": "      return !symbolic;",
+      "expect": ["D17", "D2", "D3", "D4"],
+      "_note": "Measured. The typo-alias sibling (`…/ems#Tsak`) is dropped: D17; the lost sibling leaves home/ tied with decoy/, so the placement axes (D2 D3 D4) redden with the form axis."
+    },
+    "K14_foreign_namespace_rejected": {
+      "from": "      return !symbolic || !scan.labels.has(`${symbolic[1]}__${symbolic[2]}`);",
+      "to": "      return !!symbolic && !scan.labels.has(`${symbolic[1]}__${symbolic[2]}`);",
+      "expect": ["D2", "D23", "D3", "D4"],
+      "_note": "Measured. The W3C-alias sibling (`…/skos/core#Concept`) is dropped: D23; the lost sibling leaves home/ tied with decoy/, so the placement axes (D2 D3 D4) redden with the form axis."
+    },
+    "K15_literals_admitted": {
+      "from": "      if (type !== \"IRI\" || value.startsWith(\"obsidian://\")) return false;",
+      "to": "      if (value.startsWith(\"obsidian://\")) return false;",
+      "expect": ["D25"],
+      "_note": "Measured. Over-admission only: the literal-form instance of another class is read (D25)."
+    },
+    "K16_file_iris_admitted": {
+      "from": "      if (type !== \"IRI\" || value.startsWith(\"obsidian://\")) return false;",
+      "to": "      if (type !== \"IRI\") return false;",
+      "expect": ["D27"],
+      "_note": "Measured. Over-admission only: the file-IRI instance of another class is read (D27)."
+    },
+    "K17_targets_matched_case_sensitively": {
+      "from": "    const needles = [...targets].map((target) => target.toLowerCase());\n    const admits = ({ type, value }: ClassValue): boolean => {\n      const lower = value.toLowerCase();",
+      "to": "    const needles = [...targets];\n    const admits = ({ type, value }: ClassValue): boolean => {\n      const lower = value;",
+      "expect": ["D28"],
+      "_note": "Measured. `[[<UPPER-UID>]]` cached as a lower-case file IRI is lost (D28): the frontmatter scan matches it as typed, the cache holds the file's own path."
+    },
+    "K18_files_named_by_the_uid_not_read": {
+      "from": "      ...namedByUid,\n",
+      "to": "",
+      "expect": ["D21", "D30", "D31", "D36"],
+      "_note": "Measured. D30, D31 and D36: the converter took the label of a file named by the uid that declares another uid (the only such file; a backup reached last; a file below a directory link). D21: an upper-case `--class` finds its lower-case definition only by name. D26 stays green — its skipped definition is still read as an unvouched file, and it is named by the uid."
+    },
+    "K19_ims_metaclass_defs_not_candidates": {
+      "from": "    for (const label of [name, \"exo__Class\", \"ims__Class\"]) {",
+      "to": "    for (const label of [name, \"exo__Class\"]) {",
+      "expect": ["D33"],
+      "_note": "Measured. A class typed by the `ims__Class` metaclass is not recognised by the narrowed index; the full index answers it after reading the ABox (D33)."
+    },
+    "K20_names_from_the_glob_only": {
+      "from": "      ...scan.paths,\n      ...(await this.fsAdapter.getMarkdownFiles()),",
+      "to": "      ...(await this.fsAdapter.getMarkdownFiles()),",
+      "expect": ["D36"],
+      "_note": "Measured. Only a file below a directory link is seen by the cache walk and not by the glob (D36)."
+    }
+  }
+}

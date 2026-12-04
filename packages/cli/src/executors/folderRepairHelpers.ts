@@ -230,13 +230,24 @@ export interface ClassNeighbourScan {
  * anchor, so they are excluded.
  *
  * Runs ONLY in the fail-open branch (isDefinedBy already failed to resolve a
- * folder), so the cost is bounded to the rare bang-anchor RFC/aiKnow create.
+ * folder). ⛔ That branch is not rare: every `create` WITHOUT an
+ * `exo__Asset_isDefinedBy` takes it, and an unnarrowed scan reads every file
+ * of the vault (75 964 on vault-exodev, 2026-12-04, ems__Bug de7a7592) — hence
+ * the cache-derived `candidates`.
  */
 export async function scanClassNeighbours(
   fsAdapter: NodeFsAdapter,
   classUid: string,
   classLabel: string,
   isDefinedBy: unknown,
+  /**
+   * ems__Bug de7a7592 — the vault-relative paths that can be siblings or the
+   * class's own definition (`cli create` derives them from the triple cache).
+   * The scan reads only these, in the full walk's order; `undefined` reads
+   * every file, as before. Every file that would match MUST be in the set —
+   * extra paths cost a read each, a missing one moves the asset.
+   */
+  candidates?: ReadonlySet<string>,
 ): Promise<ClassNeighbourScan> {
   const empty: ClassNeighbourScan = {
     sameAnchor: new Map(),
@@ -253,7 +264,9 @@ export async function scanClassNeighbours(
   // uid, or null for empty). Only siblings sharing this exact anchor count.
   const newAnchor = wikilinkTarget(isDefinedBy);
 
-  const allFiles = await fsAdapter.getMarkdownFiles();
+  const allFiles = (await fsAdapter.getMarkdownFiles()).filter(
+    (file) => candidates === undefined || candidates.has(file),
+  );
   const folderCounts = new Map<string, number>();
   const anyAnchorCounts = new Map<string, number>();
   const anchorsByFolder = new Map<string, Map<string | null, number>>();

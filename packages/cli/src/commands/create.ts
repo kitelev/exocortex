@@ -40,7 +40,12 @@ import {
   pickCanonicalHome,
   type ClassNeighbourScan,
 } from "../executors/folderRepairHelpers.js";
-import type { AssetLookupIndex, CacheManager } from "../cache/CacheManager.js";
+import type {
+  AssetLookupIndex,
+  CacheManager,
+  ClassScanIndex,
+  ClassValue,
+} from "../cache/CacheManager.js";
 import { assertNoFrontmatterCopy } from "./bodyFrontmatterGuard.js";
 import { assertIsDefinedByIsOntology } from "./isDefinedByRangeGuard.js";
 import {
@@ -553,6 +558,10 @@ export class CreateContext {
   >;
   private assetUidIndexLoad?: Promise<AssetLookupIndex | undefined>;
   private cacheManagerLoad?: Promise<CacheManager>;
+  private unvouchedLoad?: Promise<
+    { scan: ClassScanIndex; files: ReadonlySet<string> } | undefined
+  >;
+  private basenameIndexLoad?: Promise<ReadonlyMap<string, readonly string[]>>;
   private readonly neighbourScans = new Map<string, Promise<ClassNeighbourScan>>();
 
   constructor(vaultPath: string, options: CreateContextOptions = {}) {
@@ -618,8 +627,199 @@ export class CreateContext {
   }
 
   get classResolver(): ClassResolverService {
-    this.classResolverInstance ??= new ClassResolverService(this.fsAdapter);
+    this.classResolverInstance ??= new ClassResolverService(this.fsAdapter, {
+      narrow: (name) => this.classDefinitionCandidates(name),
+    });
     return this.classResolverInstance;
+  }
+
+  /**
+   * ems__Bug de7a7592 — the files the cache cannot vouch for, which every
+   * narrowed scan therefore reads: files `getMarkdownFiles()` lists that have
+   * no cache entry (the cache walk skips symlinks, the glob follows them) and
+   * entries with no own `exo__Asset_uid` or label literal (a converter-skipped
+   * file; an Exo 0.0.3-format note, whose entry holds only a filename).
+   * `undefined` — no valid cache — means "scan everything", as before.
+   */
+  private unvouchedFiles(): Promise<
+    { scan: ClassScanIndex; files: ReadonlySet<string> } | undefined
+  > {
+    this.unvouchedLoad ??= (async () => {
+      try {
+        const scan = await (await this.cacheManager()).classScanIndex();
+        if (!scan) {
+          return undefined;
+        }
+        const files = new Set<string>(scan.withoutIdentity);
+        for (const file of await this.fsAdapter.getMarkdownFiles()) {
+          if (!scan.paths.has(file)) {
+            files.add(file);
+          }
+        }
+        return { scan, files };
+      } catch {
+        return undefined;
+      }
+    })();
+    return this.unvouchedLoad;
+  }
+
+  /** Vault-relative markdown paths by file name without `.md`, built once. */
+  private markdownByBasename(): Promise<ReadonlyMap<string, readonly string[]>> {
+    this.basenameIndexLoad ??= (async () => {
+      const byName = new Map<string, string[]>();
+      for (const file of await this.fsAdapter.getMarkdownFiles()) {
+        const name = (file.split("/").pop() ?? file).replace(/\.md$/, "");
+        const at = byName.get(name);
+        if (at) at.push(file);
+        else byName.set(name, [file]);
+      }
+      return byName;
+    })();
+    return this.basenameIndexLoad;
+  }
+
+  /**
+   * ems__Bug de7a7592 — the files that can define class `name`: everything
+   * labelled `name`, `exo__Class` or `ims__Class`, every file NAMED `name`
+   * (the class index keys a definition by its basename too, and the cache
+   * knows only labels), and every file the cache cannot vouch for. Before this
+   * the class index read every file of the vault to resolve one short name
+   * (75 964 reads on a vault-exodev clone, 2026-12-04).
+   * `undefined` — no valid cache — keeps the full scan.
+   */
+  private async classDefinitionCandidates(
+    name: string,
+  ): Promise<ReadonlySet<string> | undefined> {
+    const index = await this.assetLookupIndex();
+    const unvouched = await this.unvouchedFiles();
+    if (!index || !unvouched) {
+      return undefined;
+    }
+    // `unvouched.files` holds the converter-skipped entries (`unknownPaths`) too.
+    const candidates = new Set<string>(unvouched.files);
+    for (const label of [name, "exo__Class", "ims__Class"]) {
+      for (const p of index.byLabel.get(label) ?? []) {
+        candidates.add(p);
+      }
+    }
+    for (const p of (await this.markdownByBasename()).get(name) ?? []) {
+      candidates.add(p);
+    }
+    return candidates;
+  }
+
+  /**
+   * ems__Bug de7a7592 — the files {@link scanClassNeighbours} can count as
+   * siblings of the class, or `undefined` (no valid cache) for the full scan.
+   *
+   * The scan counts a file when a wikilink TARGET of its `exo__Instance_class`
+   * equals the class UID, the `--class` argument, or the label of the class's
+   * own definition. The cache holds the reference as the converter emitted it
+   * (`NoteToRDFConverter.valueToClassURI`): the literal `[[target]]`; a file
+   * IRI holding a uid-named target's path; or a symbolic `…/<prefix>#<Name>`
+   * IRI — of the target's own TBox-form name, of the label of the file a
+   * `[[uid]]` resolves to (by file name, not by declared uid; the uid is not
+   * in the IRI), or of the ALIAS of a
+   * `[[uid|alias]]` reference (Issue #2742: the target is lost). A file is a
+   * candidate when one of its class values
+   *   - contains a target, or ends with the `#<Name>` tail of a TBox-form
+   *     one; or
+   *   - is a symbolic IRI the cache cannot resolve to a known label — another
+   *     namespace (W3C), or an alias naming no asset (a typo: measured on
+   *     vault-bot-kitelev, `[[<ems__OfflineMeeting>|ems__OffineMeeting]]`);
+   * plus every file the cache cannot vouch for and the definition files
+   * themselves. (A
+   * file with a uid and a label but no class value needs no clause: the
+   * converter emits a triple for every class value it is given.)
+   *
+   * ⛔ Not exact in ONE case, named: an alias that is the label of ANOTHER
+   * existing asset (`[[<uid of A>|<label of B>]]`). The graph types that file
+   * as B, the frontmatter scan counts it for A, and nothing in the cache keeps
+   * A. Measured 2026-12-04: 0 such references on vault-exodev (956 alias-form
+   * class references), 1 on vault-bot-kitelev (691) — and that one's uid is a
+   * property definition, not a class.
+   */
+  private async neighbourCandidates(
+    classUid: string,
+    classLabel: string,
+  ): Promise<ReadonlySet<string> | undefined> {
+    const unvouched = await this.unvouchedFiles();
+    if (!unvouched) {
+      return undefined;
+    }
+    const { scan, files } = unvouched;
+    const targets = new Set<string>(
+      [classUid, classLabel].filter((t): t is string => Boolean(t)),
+    );
+    // The converter resolves `[[<uid>]]` by FILE NAME — any file whose name
+    // starts with the uid, the last one walked winning
+    // (`FileSystemVaultAdapter.buildUuidIndex`) — and takes that file's label,
+    // whatever uid the file itself declares (a `<uid>.old.md` backup). So every
+    // such file's label is a target too, next to the label of the file that
+    // declares the uid. The names come from the cache's own walk as well as
+    // the glob: the walk follows a directory link to any depth, the glob one
+    // level only, and the converter resolved over the walk.
+    const uidLower = classUid.toLowerCase();
+    const listed = new Set<string>([
+      ...scan.paths,
+      ...(await this.fsAdapter.getMarkdownFiles()),
+    ]);
+    const namedByUid = classUid
+      ? [...listed].filter((file) =>
+          (file.split("/").pop() ?? file).toLowerCase().startsWith(uidLower),
+        )
+      : [];
+    const definitions = [
+      ...(classUid ? (scan.byUid.get(classUid) ?? []) : []),
+      ...namedByUid,
+      ...files,
+    ];
+    for (const file of definitions) {
+      let metadata: Record<string, unknown>;
+      try {
+        metadata = await this.fsAdapter.getFileMetadata(file);
+      } catch {
+        continue;
+      }
+      const uid = metadata["exo__Asset_uid"];
+      // Exact, as the frontmatter scan compares it.
+      const declaresUid = uid === classUid;
+      if (!classUid || (!declaresUid && !namedByUid.includes(file))) {
+        continue;
+      }
+      const label = metadata["exo__Asset_label"];
+      if (typeof label === "string" && label !== "") {
+        targets.add(label);
+      }
+    }
+    const tails: string[] = [];
+    for (const target of targets) {
+      const separator = target.indexOf("__");
+      if (separator > 0 && separator + 2 < target.length) {
+        const name = target.slice(separator + 2);
+        tails.push(`#${name}`);
+      }
+    }
+    // Case-blind: the frontmatter scan matches `[[<UID>]]` to `--class <UID>`
+    // as typed, while the cache holds a file IRI with the file's own (lower-
+    // case) uid. Over-admitting costs a read; under-admitting moves the asset.
+    const needles = [...targets].map((target) => target.toLowerCase());
+    const admits = ({ type, value }: ClassValue): boolean => {
+      const lower = value.toLowerCase();
+      if (needles.some((needle) => lower.includes(needle))) return true;
+      if (tails.some((tail) => value.endsWith(tail))) return true;
+      if (type !== "IRI" || value.startsWith("obsidian://")) return false;
+      const symbolic = /^https:\/\/exocortex\.my\/ontology\/([^#/]+)#(.+)$/.exec(value);
+      return !symbolic || !scan.labels.has(`${symbolic[1]}__${symbolic[2]}`);
+    };
+    const candidates = new Set<string>(definitions);
+    for (const [file, values] of scan.classValues) {
+      if (values.some(admits)) {
+        candidates.add(file);
+      }
+    }
+    return candidates;
   }
 
   get wikilinkValidator(): WikilinkValidator {
@@ -725,7 +925,16 @@ export class CreateContext {
     const key = JSON.stringify([classUid, classLabel, isDefinedBy ?? null]);
     let scan = this.neighbourScans.get(key);
     if (!scan) {
-      scan = scanClassNeighbours(this.fsAdapter, classUid, classLabel, isDefinedBy);
+      scan = (async () =>
+        scanClassNeighbours(
+          this.fsAdapter,
+          classUid,
+          classLabel,
+          isDefinedBy,
+          await this.neighbourCandidates(classUid, classLabel).catch(
+            () => undefined,
+          ),
+        ))();
       this.neighbourScans.set(key, scan);
     }
     return scan;

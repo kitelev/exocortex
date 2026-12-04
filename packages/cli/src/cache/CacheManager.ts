@@ -320,6 +320,32 @@ export interface AssetLookupIndex {
 
 const ASSET_UID_IRI_SUFFIX = "#Asset_uid";
 
+/** One `exo__Instance_class` object of a file, as the converter emitted it. */
+export interface ClassValue {
+  type: "IRI" | "Literal";
+  value: string;
+}
+
+/**
+ * ems__Bug de7a7592 — the cache's view for the class index and the
+ * class-sibling scan of `cli create` ({@link CacheManager.classScanIndex}).
+ */
+export interface ClassScanIndex {
+  /** Every vault-relative path the cache holds an entry for. */
+  paths: ReadonlySet<string>;
+  /** A file's own `exo__Instance_class` objects; absent ⇒ none recorded. */
+  classValues: ReadonlyMap<string, readonly ClassValue[]>;
+  /** Entries with no own `exo__Asset_uid` literal or no own label literal. */
+  withoutIdentity: ReadonlySet<string>;
+  /** Every own label literal (`exo__Asset_label` / `rdfs:label`) in the cache. */
+  labels: ReadonlySet<string>;
+  /**
+   * `exo__Asset_uid`, as written → the paths carrying it. Exact, like the
+   * frontmatter scan's own `exo__Asset_uid === classUid`.
+   */
+  byUid: ReadonlyMap<string, readonly string[]>;
+}
+
 /**
  * #4291 — `<prefix>__` and NOTHING about the tail: deliberately WIDER than
  * {@link TBOX_FORM}, which requires `\S+` and therefore rejects a label with a
@@ -639,6 +665,72 @@ export class CacheManager {
       if (matches) paths.push(entry.path);
     }
     return { paths, unknownPaths };
+  }
+
+  /**
+   * ems__Bug de7a7592 — what the cache can and cannot vouch for, for the two
+   * scans `cli create` narrows: the class index and the class-sibling scan.
+   * `null` when the cache cannot answer (absent / legacy / stale).
+   *
+   * ⛔ Built for EXCLUSION, not admission: a consumer may skip a file only when
+   * this says what the file is. That is why it names the gaps explicitly — the
+   * entries with no own `exo__Asset_uid` or no own label literal (a skipped
+   * file, an Exo 0.0.3-format note, whose entry holds only a filename triple)
+   * and, by omission from {@link ClassScanIndex.paths}, the files the cache has
+   * no entry for at all (the cache walk skips symlinks; the CLI's glob does
+   * not). Reviewed in PR #4684: an admission-only reading lost exactly these.
+   */
+  async classScanIndex(): Promise<ClassScanIndex | null> {
+    const data = await this.verifiedSnapshot();
+    if (!data) {
+      return null;
+    }
+    const paths = new Set<string>();
+    const classValues = new Map<string, ClassValue[]>();
+    const withoutIdentity = new Set<string>();
+    const labels = new Set<string>();
+    const byUid = new Map<string, string[]>();
+    // A TBox-form label reaches `exo__Asset_label` as a symbolic IRI; its
+    // literal lives under `rdfs:label` (see the label index above).
+    const labelSuffixes = [RDFS_LABEL_IRI_SUFFIX, ASSET_LABEL_IRI_SUFFIX];
+    for (const entry of data.files) {
+      paths.add(entry.path);
+      const ownSubject = vaultPathToIRI(entry.path);
+      let hasUid = false;
+      let hasLabel = false;
+      for (const t of entry.triples) {
+        if (
+          t.subject.type !== "IRI" ||
+          t.subject.value !== ownSubject ||
+          t.predicate.type !== "IRI"
+        ) {
+          continue;
+        }
+        const predicate = t.predicate.value;
+        if (predicate.endsWith(INSTANCE_CLASS_IRI_SUFFIX)) {
+          const values = classValues.get(entry.path) ?? [];
+          values.push({
+            type: t.object.type === "IRI" ? "IRI" : "Literal",
+            value: String(t.object.value),
+          });
+          classValues.set(entry.path, values);
+        } else if (t.object.type !== "Literal") {
+          continue;
+        } else if (predicate.endsWith(ASSET_UID_IRI_SUFFIX)) {
+          hasUid = true;
+          const at = byUid.get(t.object.value);
+          if (at) at.push(entry.path);
+          else byUid.set(t.object.value, [entry.path]);
+        } else if (labelSuffixes.some((suffix) => predicate.endsWith(suffix))) {
+          hasLabel = true;
+          labels.add(t.object.value);
+        }
+      }
+      if (!hasUid || !hasLabel) {
+        withoutIdentity.add(entry.path);
+      }
+    }
+    return { paths, classValues, withoutIdentity, labels, byUid };
   }
 
   /**

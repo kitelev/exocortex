@@ -1,0 +1,20 @@
+{
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../packages/cli\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/create-cache-scan-de7a7592.integration.test.ts 2>&1",
+  "red_re": "› (D\\d+) ",
+  "_doc": "Revert-verify mutants for ems__Bug de7a7592, subject folderRepairHelpers.ts (scanClassNeighbours honours the candidate set). Run like create-cache-scan-de7a7592.create.spec.json.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/executors/folderRepairHelpers.ts",
+  "mutants": {
+    "H1_candidates_ignored": {
+      "from": "    (file) => candidates === undefined || candidates.has(file),",
+      "to": "    (file) => candidates === undefined || file !== \"\",",
+      "expect": ["D13", "D15", "D2", "D24", "D25", "D26", "D27", "D3"],
+      "_note": "Measured. Same reads as K2 (the full sibling scan), plus D15, which calls scanClassNeighbours with explicit candidates — that is what separates H1 from K2."
+    }
+  }
+}
