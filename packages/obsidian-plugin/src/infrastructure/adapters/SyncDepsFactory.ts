@@ -13,6 +13,7 @@ import {
   OUTBOX_STORE_FILENAME,
   PULL_ONLY_LIST_PATH,
   QuarantineResolver,
+  SpaceSetRefusalError,
   SpaceSpecAccumulator,
   StructuredMerger,
   SyncEngine,
@@ -103,8 +104,16 @@ export interface SyncSpecCollection {
  * skipped-not-materialized warnings for spaces the device never mounted.
  *
  * Only `https://github.com/<owner>/<repo>` sources participate (the same
- * allowlist as the REST mount path); other source forms are skipped with a
- * warning.
+ * allowlist as the REST mount path); other github.com source forms are
+ * skipped with a warning.
+ *
+ * RFC abf58840 Ф2, AC10 — the plugin's sync transport is GitHub-only until the
+ * plugin delivery (Ф5) and builds no per-host base URL, so ANY declaration of a
+ * non-GitHub platform or host — and anything the core classifier refuses (two
+ * hosts, one repo on two hosts, an unreadable platform value) — makes this
+ * function throw {@link SpaceSetRefusalError} BEFORE the stored secret is read
+ * and before any request: the callers build the engine (and read the PAT) only
+ * after collection, and surface the throw as a failed run.
  *
  * Per-declaration classification + dedupe live in the platform-free core
  * (`classifySpaceDeclaration` / `SpaceSpecAccumulator`, ExoSync E1) shared
@@ -123,6 +132,10 @@ export async function collectSyncRepoSpecs(
 
     const verdict = classifySpaceDeclaration(fm, file.path);
     if (verdict.kind === "not-space") continue;
+    if (verdict.kind === "refuse") {
+      acc.refuse(verdict.reason);
+      continue;
+    }
     if (verdict.warning !== undefined) acc.warnings.push(verdict.warning);
     if (verdict.kind === "skip") continue;
 
@@ -139,6 +152,19 @@ export async function collectSyncRepoSpecs(
 
     acc.commit(verdict.candidate);
   }
+
+  // RFC abf58840 Ф2, AC10 — refuse before the secret is read: core refusals
+  // first, then every declared host that is not GitHub (mounted or not — the
+  // set the vault declares is what a later run would reach).
+  const refusals = acc.refusalReasons();
+  for (const h of acc.hostSet()) {
+    if (h.platform !== "github") {
+      refusals.push(
+        `the vault declares ${h.declarations} sync unit(s) on ${h.host} (${h.platform}); this plugin version syncs with GitHub only — no request is made and no token is sent`,
+      );
+    }
+  }
+  if (refusals.length > 0) throw new SpaceSetRefusalError(refusals);
 
   // req c0810b83 — mark pull-only sync units from the device-local list
   // `.exocortex/exosync-pull-only` through the SAME core helper the CLI
