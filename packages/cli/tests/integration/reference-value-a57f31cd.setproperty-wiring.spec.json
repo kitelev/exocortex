@@ -1,0 +1,73 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "red_re": "› (?:@req:[0-9a-f-]+ )?([A-Z]\\d+[a-z]?)[: ]",
+  "harness": "cd \"$(dirname {subject})/../../\" && CI=true NODE_OPTIONS=--experimental-vm-modules node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/reference-value-a57f31cd.integration.test.ts 2>&1",
+  "_doc": "Revert-verify mutants for req a57f31cd — the SET-PROPERTY wiring. Expectations written BEFORE the run.",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/set-property.ts",
+  "mutants": {
+    "S1_guard_not_wired_into_set_property": {
+      "from": "        if (!removeValue) {\n          await assertReferenceValues(\n            property,\n            value,\n            propertyNameValidator,\n            \"set-property\",\n          );\n        }\n",
+      "to": "",
+      "expect": [
+        "K1",
+        "K11",
+        "K14",
+        "K14b",
+        "K16b",
+        "K19",
+        "K2",
+        "K20",
+        "K21",
+        "K22",
+        "K23",
+        "K24",
+        "K25",
+        "K26",
+        "K27",
+        "K28",
+        "K29",
+        "K3",
+        "K30",
+        "K31",
+        "K32",
+        "K37",
+        "K37b",
+        "K38",
+        "K39",
+        "K4",
+        "K40a",
+        "K40b",
+        "K40c",
+        "K40d",
+        "K43a",
+        "K43b",
+        "K44",
+        "K4b",
+        "K7"
+      ],
+      "_note": "Round 2: every new set-property refusal axis reddens (K38b goes through create)."
+    },
+    "S2_remove_value_checked_too": {
+      "from": "        if (!removeValue) {\n          await assertReferenceValues(",
+      "to": "        if (true) {\n          await assertReferenceValues(",
+      "expect": ["K12"]
+    },
+    "S3_skip_wikilink_validation_switches_guard_off": {
+      "from": "        if (!removeValue) {\n          await assertReferenceValues(",
+      "to": "        if (!removeValue && !options.skipWikilinkValidation) {\n          await assertReferenceValues(",
+      "expect": ["K32"]
+    },
+    "S4_dry_run_skips_guard": {
+      "from": "        if (!removeValue) {\n          await assertReferenceValues(",
+      "to": "        if (!removeValue && !options.dryRun) {\n          await assertReferenceValues(",
+      "expect": ["K31"]
+    }
+  }
+}

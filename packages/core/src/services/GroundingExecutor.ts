@@ -1164,6 +1164,12 @@ export class GroundingExecutor {
       };
     }
 
+    // req 67f4d6b7 — find-or-create: link the asset targetValueQuery finds, or
+    // create one with the referenced create_instance grounding and link that.
+    if (grounding.createWhenEmpty !== undefined) {
+      return this.executeFindOrCreate(grounding, targetIRI, filePath, userInput);
+    }
+
     // RFC 31c1a0be Phase 5a — typed predicates only.
     // Multiple typed predicates simultaneously = fail-loud (RFC §4 cardinality).
     // RFC 78c2b7d0 C4 — `targetValueQuery` joins the mutually-exclusive set as a
@@ -1659,6 +1665,148 @@ export class GroundingExecutor {
       };
     }
     return { success: true, path };
+  }
+
+  /**
+   * req 67f4d6b7-c7a3-4491-8f9c-30251070c018 — find-or-create for `property_set`.
+   *
+   * `targetValueQuery` runs read-only with `$currentAsset` = the click-target:
+   *   - an asset → the step writes the link to it (the same `"[[<name>]]"` form
+   *     the plain `targetValueQuery` path writes) and `createWhenEmpty` is NOT
+   *     executed;
+   *   - no row → `createWhenEmpty` (a `create_instance` grounding) executes
+   *     against the same click-target, and the step writes the link to the asset
+   *     it created; the created path is reported in `createdPaths`. When that
+   *     write fails, the created file is deleted — no orphan is left;
+   *   - a literal → refused: find-or-create links an asset, and nothing is
+   *     created on a value that is not one.
+   * Every refusal returns BEFORE the click-target is written.
+   *
+   * The write itself is the ordinary `property_set` path with the found / created
+   * asset as a static `targetValueRef`, so the value's form, the updatedAt stamp
+   * and every guard of that path apply unchanged.
+   */
+  private async executeFindOrCreate(
+    grounding: GroundingDefinition,
+    targetIRI: string,
+    filePath: string,
+    userInput?: UserInput,
+  ): Promise<ExecutionResult> {
+    const create = grounding.createWhenEmpty as GroundingDefinition;
+    const queryUid = grounding.targetValueQuery ?? "";
+    if (queryUid === "") {
+      return {
+        success: false,
+        error:
+          "property_set: createWhenEmpty requires targetValueQuery (the query that finds the asset to link). Nothing was written.",
+      };
+    }
+    if (
+      grounding.targetValueRef !== undefined ||
+      grounding.targetValueLiteral !== undefined ||
+      grounding.targetValueSubstitution !== undefined
+    ) {
+      return {
+        success: false,
+        error:
+          "property_set: createWhenEmpty takes its value from targetValueQuery only — targetValueRef/targetValueLiteral/targetValueSubstitution must be absent. Nothing was written.",
+      };
+    }
+    if (create.type !== GroundingType.CREATE_INSTANCE) {
+      return {
+        success: false,
+        error: `property_set: createWhenEmpty must name a create_instance grounding — '${create.id}' is '${create.type}'. Nothing was written.`,
+      };
+    }
+    if (!this.namedQueryRunner) {
+      return {
+        success: false,
+        error:
+          "property_set targetValueQuery requires NamedQueryRunner injection (options.namedQueryRunner). Wire the plugin/CLI before using this value-source.",
+      };
+    }
+    let scalar;
+    try {
+      scalar = await this.namedQueryRunner.runScalar(queryUid, {
+        currentAsset: targetIRI,
+      });
+    } catch (error) {
+      return {
+        success: false,
+        error: `property_set targetValueQuery: NamedQuery '${queryUid}' failed — ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    const linkOnly: GroundingDefinition = {
+      ...grounding,
+      createWhenEmpty: undefined,
+      targetValueQuery: undefined,
+    };
+    if (scalar !== null) {
+      if (scalar.kind !== "iri") {
+        return {
+          success: false,
+          error: `property_set targetValueQuery: NamedQuery '${queryUid}' returned a literal ('${scalar.value}'), not an asset reference — find-or-create links an asset, so createWhenEmpty was not executed. Nothing was written.`,
+        };
+      }
+      return this.executePropertySet(
+        { ...linkOnly, targetValueRef: scalar.value },
+        targetIRI,
+        filePath,
+        userInput,
+      );
+    }
+
+    const created = await this.executeCreateInstance(
+      create,
+      targetIRI,
+      filePath,
+      userInput,
+    );
+    if (!created.success) {
+      return {
+        success: false,
+        error: `property_set createWhenEmpty '${create.id}': ${created.error ?? "creation failed"}`,
+      };
+    }
+    const createdPath = created.openPath;
+    if (!createdPath) {
+      return {
+        success: false,
+        error: `property_set createWhenEmpty '${create.id}': the create_instance step reported no created file.`,
+      };
+    }
+    const createdName = createdPath
+      .slice(createdPath.lastIndexOf("/") + 1)
+      .replace(/\.md$/i, "");
+    let written: ExecutionResult;
+    try {
+      written = await this.executePropertySet(
+        { ...linkOnly, targetValueRef: createdName },
+        targetIRI,
+        filePath,
+        userInput,
+      );
+    } catch (error) {
+      written = {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+    if (!written.success) {
+      try {
+        await this.fileWriter.deleteFile(createdPath);
+      } catch (deleteError) {
+        LoggingService.error(
+          `[GroundingExecutor] find-or-create: failed to delete the created asset ${createdPath} after the link write failed`,
+          deleteError instanceof Error ? deleteError : new Error(String(deleteError)),
+        );
+      }
+      return written;
+    }
+    return {
+      ...written,
+      createdPaths: [createdPath, ...(written.createdPaths ?? [])],
+    };
   }
 
   /**
@@ -2489,12 +2637,24 @@ export class GroundingExecutor {
       grounding.propertyDefault,
       targetFm,
     );
+    // req 67f4d6b7 — `namedQuery(<uid>)` values, run up front (async) so the
+    // resolver chain stays synchronous. A named query that returns nothing
+    // stops the creation here, BEFORE anything is written.
+    const namedQueries = await this.preResolveNamedQueries(
+      grounding.propertyDefault,
+      targetIRI,
+      userInput,
+    );
+    if (!namedQueries.success) {
+      return { success: false, error: namedQueries.error };
+    }
     const ctx: ResolverContext = {
       userInput,
       targetIRI,
       targetFilePath,
       targetFm: targetFm ?? undefined,
       targetRefFm,
+      namedQueryValues: namedQueries.values,
       groundingTargetClassUid,
       createdInstancePath,
     };
@@ -2912,6 +3072,80 @@ export class GroundingExecutor {
       }
     }
     return map;
+  }
+
+  /**
+   * req 67f4d6b7 — run every `query__NamedQuery` named by a `namedQuery(<uid>)`
+   * PropertyDefault marker with `$currentAsset` = the click-target and return the
+   * scalar results keyed by query UID (a literal as its lexical form, an asset as
+   * its wikilink `"[[<name>]]"`). No such marker → no work, no context field.
+   * A query that fails or returns nothing (or an empty string) is a refusal: a
+   * creation whose value is computed by the graph must not proceed with that
+   * value missing. So is a `namedQuery` token without a query UID (used bare,
+   * or through a TokenInvocation with an empty parameter) — it can never yield
+   * a value. A PropertyDefault whose property the user supplied in `userInput`
+   * is skipped: the user value wins anyway, its query is not needed.
+   */
+  private async preResolveNamedQueries(
+    propertyDefault: ReadonlyArray<PropertyDefaultResolved> | undefined,
+    targetIRI: string,
+    userInput?: UserInput,
+  ): Promise<{ success: boolean; values?: Record<string, string>; error?: string }> {
+    if (!propertyDefault) return { success: true };
+    const uids = new Set<string>();
+    for (const { propertyName, value } of propertyDefault) {
+      if (typeof value !== "string") continue;
+      const plain = value.match(SUBSTITUTION_MARKER_RE);
+      if (plain && plain[1] === "namedQuery") {
+        return {
+          success: false,
+          error: `create_instance namedQuery value: PropertyDefault '${propertyName}' uses the namedQuery token without a query UID — reference it through a TokenInvocation whose parameter is the query__NamedQuery UID. Nothing was created.`,
+        };
+      }
+      const m = value.match(PARAMETERISED_MARKER_RE);
+      if (!m || m[1] !== "namedQuery") continue;
+      // Same predicate as the userInput write loop below (`null`/`undefined` are
+      // not written): only a value that WILL be written makes the query moot.
+      if (userInput !== undefined && userInput[propertyName] != null) continue;
+      const uid = GroundingExecutor.decodeBase64UrlSafe(m[2]).trim();
+      if (uid.length === 0) {
+        return {
+          success: false,
+          error: `create_instance namedQuery value: PropertyDefault '${propertyName}' has an empty query UID parameter. Nothing was created.`,
+        };
+      }
+      uids.add(uid);
+    }
+    if (uids.size === 0) return { success: true };
+    if (!this.namedQueryRunner) {
+      return {
+        success: false,
+        error:
+          "create_instance namedQuery value requires NamedQueryRunner injection (options.namedQueryRunner). Nothing was created.",
+      };
+    }
+    const values: Record<string, string> = {};
+    for (const uid of uids) {
+      let scalar;
+      try {
+        scalar = await this.namedQueryRunner.runScalar(uid, {
+          currentAsset: targetIRI,
+        });
+      } catch (error) {
+        return {
+          success: false,
+          error: `create_instance namedQuery value: NamedQuery '${uid}' failed — ${error instanceof Error ? error.message : String(error)}. Nothing was created.`,
+        };
+      }
+      if (scalar === null || scalar.value.trim().length === 0) {
+        return {
+          success: false,
+          error: `create_instance namedQuery value: NamedQuery '${uid}' returned no value for the click-target. Nothing was created.`,
+        };
+      }
+      values[uid] = scalar.kind === "iri" ? `"[[${scalar.value}]]"` : scalar.value;
+    }
+    return { success: true, values };
   }
 
   /**

@@ -25,7 +25,7 @@ describe("SubstitutionResolverRegistry — RFC 727572d2 Phase A2 vocabulary", ()
     installDefaultResolvers();
   });
 
-  it("registers all 21 expected resolver-ids (4 legacy + 10 new + targetClassSelf + targetRefProperty + 4 date-modifier tokens Веха 5 + createdInstance)", () => {
+  it("registers all 22 expected resolver-ids (4 legacy + 10 new + targetClassSelf + targetRefProperty + 4 date-modifier tokens Веха 5 + createdInstance + namedQuery)", () => {
     const ids = getRegisteredResolverIds().sort();
     expect(ids).toEqual(
       [
@@ -56,6 +56,9 @@ describe("SubstitutionResolverRegistry — RFC 727572d2 Phase A2 vocabulary", ()
         // same reason they are: the PARAMETERISED marker branch resolves
         // straight from this registry, bypassing the executor's special cases.
         "createdInstance",
+        // req 67f4d6b7 — a create_instance PropertyDefault valued by a
+        // query__NamedQuery scalar, pre-resolved by the executor.
+        "namedQuery",
       ].sort(),
     );
   });

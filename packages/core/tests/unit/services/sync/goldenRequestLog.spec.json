@@ -1,0 +1,52 @@
+{
+  "_doc": "Revert-verify for req f54823ff-90d2-43be-9a8a-c6c8878509a0 — the golden comparator itself: rewrite only on EXOSYNC_GOLDEN_UPDATE=1, the token value never recorded, a divergence (requests, records, file bytes) never reported as equal. Axes D1-D16 in goldenRequestLog.test.ts. Expectations written before the run.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/tests/unit/services/sync/goldenRequestLog.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/goldenRequestLog.test.ts --verbose 2>&1",
+  "red_re": "● .*› (D\\d+) ",
+  "mutants": {
+    "MD1_any_value_rewrites": {
+      "_note": "Any set value — \"0\" included — rewrites the fixture.",
+      "from": "  return env.EXOSYNC_GOLDEN_UPDATE === \"1\";\n",
+      "to": "  return env.EXOSYNC_GOLDEN_UPDATE !== undefined;\n",
+      "expect": ["D13"]
+    },
+    "MD2_bare_token_kept": {
+      "_note": "A token without a scheme is kept verbatim.",
+      "from": "  return m !== null ? `${m[1]}${m[2]}${TOKEN_PLACEHOLDER}` : TOKEN_PLACEHOLDER;\n",
+      "to": "  return m !== null ? `${m[1]}${m[2]}${TOKEN_PLACEHOLDER}` : value;\n",
+      "expect": ["D14"]
+    },
+    "MD3_stored_bytes_never_compared": {
+      "_note": "finishGolden accepts any fixture. Type-preserving form (an always-true comparison TS cannot fold): `|| true` makes the rest unreachable and breaks compilation (§A36).",
+      "from": "  if (stored === bytes) return;\n",
+      "to": "  if (stored.length >= 0) return;\n",
+      "expect": ["D9", "D13"]
+    },
+    "MD4_scenarios_always_equal": {
+      "_note": "describeScenarioDiff reports every present scenario as equal; finishGolden then fails with the generic bytes message. Type-preserving form (§A36).",
+      "from": "  if (serialize(actual) === serialize(expected)) return null;\n",
+      "to": "  if (serialize(actual).length >= 0) return null;\n",
+      "expect": ["D2", "D3", "D4", "D5", "D6", "D9", "D13", "D15"]
+    },
+    "MD5_response_type_dropped": {
+      "_note": "responseType is not recorded.",
+      "from": "  if (req.responseType !== undefined) out.responseType = req.responseType;\n",
+      "to": "",
+      "expect": ["D16"]
+    },
+    "MD6_separator_normalised": {
+      "_note": "The scheme separator is rewritten to one space (review round 2): a tab or a double space would vanish from the record.",
+      "from": "  return m !== null ? `${m[1]}${m[2]}${TOKEN_PLACEHOLDER}` : TOKEN_PLACEHOLDER;\n",
+      "to": "  return m !== null ? `${m[1]} ${TOKEN_PLACEHOLDER}` : TOKEN_PLACEHOLDER;\n",
+      "expect": ["D8"]
+    }
+  }
+}

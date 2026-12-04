@@ -727,6 +727,7 @@ export {
   type RestCommitResponse,
   type RestCommitTransport,
   type RestCreateCommitParams,
+  type RestResponseType,
 } from "./infrastructure/github/restCommit";
 
 // Platform-agnostic AssetSpace mount/unmount core (Issue #3423 — Option A

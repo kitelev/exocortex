@@ -141,6 +141,10 @@ function isEntry(v: unknown): v is ConditionalEntry {
  */
 export function conditionalCacheKey(req: RestCommitRequest): string | null {
   if (req.method !== "GET") return null;
+  // req 3649cd23 — a byte response is never stored or replayed: the store
+  // keeps a text body, and replaying one as bytes would hand back the wrong
+  // payload. A HEAD is already out by the method check above.
+  if (req.responseType === "bytes") return null;
   let parsed: URL;
   try {
     parsed = new URL(req.url);

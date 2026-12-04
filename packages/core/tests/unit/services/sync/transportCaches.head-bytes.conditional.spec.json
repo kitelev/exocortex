@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req 3649cd23-c286-4588-87d8-9c85c48851fe — the conditional-request cache never keys, validates or stores a byte request. Axes K1-K2 in transportCaches.head-bytes.test.ts. Own spec: the driver takes one subject; the object-cache half is transportCaches.head-bytes.object.spec.json.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/conditionalRequestCache.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/transportCaches.head-bytes.test.ts --verbose 2>&1",
+  "red_re": "● .*› (K\\d+) ",
+  "mutants": {
+    "MK1_bytes_get_conditional": {
+      "_note": "A byte GET gets a conditional key: If-None-Match goes out with it.",
+      "from": "  if (req.responseType === \"bytes\") return null;\n",
+      "to": "  if (req.responseType === \"bytes\" && false) return null;\n",
+      "expect": ["K1", "K2"]
+    }
+  }
+}

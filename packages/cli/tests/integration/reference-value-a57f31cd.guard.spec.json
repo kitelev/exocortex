@@ -1,0 +1,247 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "red_re": "› (?:@req:[0-9a-f-]+ )?([A-Z]\\d+[a-z]?)[: ]",
+  "harness": "cd \"$(dirname {subject})/../../\" && CI=true NODE_OPTIONS=--experimental-vm-modules node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/reference-value-a57f31cd.integration.test.ts 2>&1",
+  "_doc": "Revert-verify mutants for req a57f31cd — the PREDICATE and the refusal (referenceValueGuard.ts). Siblings: *.validator, *.setproperty-wiring, *.create-wiring. Expectations written BEFORE the run.",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/referenceValueGuard.ts",
+  "mutants": {
+    "G1_one_wikilink_not_recognised": {
+      "from": "  if (ONE_WIKILINK.test(clean)) return false;",
+      "to": "  if (ONE_WIKILINK.test(clean) && false) return false;",
+      "expect": ["K13", "K13b", "K36", "K42", "K8a", "K8b"],
+      "_note": "K42: a quoted wikilink with a space outside is a link only while ONE_WIKILINK is recognised."
+    },
+    "G2_prefix_name_not_recognised": {
+      "from": "    if (parsed !== null && !/[\\s()]/.test(parsed.localName)) return false;",
+      "to": "    if (parsed !== null && !/[\\s()]/.test(parsed.localName) && false) return false;",
+      "expect": ["K8c"]
+    },
+    "G3_absolute_iri_not_recognised": {
+      "from": "  if (ABSOLUTE_IRI.test(clean)) return false;",
+      "to": "",
+      "expect": ["K8e"]
+    },
+    "G4_curie_not_recognised": {
+      "from": "  if (CURIE.test(clean)) return false;",
+      "to": "",
+      "expect": ["K39b", "K8d"],
+      "_note": "K39b: sh:Violation passes only as a CURIE."
+    },
+    "G5_token_not_recognised": {
+      "from": "  if (TOKEN.test(clean)) return false;",
+      "to": "",
+      "expect": ["K8f"]
+    },
+    "G6_number_refused": {
+      "from": "  if (NUMBER.test(clean)) return false;",
+      "to": "",
+      "expect": ["K9a"]
+    },
+    "G7_boolean_refused": {
+      "from": "  if (BOOLEAN.test(clean)) return false;",
+      "to": "",
+      "expect": ["K9b"]
+    },
+    "G8_quotes_not_stripped": {
+      "from": "  const clean = removeQuotes(value);\n  if (clean.length === 0) return false;",
+      "to": "  const clean = value;\n  if (clean.length === 0) return false;",
+      "expect": ["K13", "K13b", "K42"],
+      "_note": "K42: without removeQuotes a quoted wikilink is never a link, with or without an outer space."
+    },
+    "G9_wikilink_widened_to_any_bracketed_span": {
+      "from": "const ONE_WIKILINK = /^\\[\\[([^\\]]+)\\]\\]$/;",
+      "to": "const ONE_WIKILINK = /^\\[\\[([\\s\\S]+)\\]\\]$/;",
+      "expect": ["K7"]
+    },
+    "G10_only_the_first_array_element_checked": {
+      "from": "  const values = Array.isArray(rawValue) ? rawValue : [rawValue];",
+      "to": "  const values = Array.isArray(rawValue) ? rawValue.slice(0, 1) : [rawValue];",
+      "expect": ["K35", "K4"],
+      "_note": "A repeated create --property key arrives as the same array (K35), so first-only lets its second element through too."
+    },
+    "G11_never_refuses": {
+      "from": "    if (!isPlainTextForReference(value)) continue;",
+      "to": "    if (!isPlainTextForReference(value) || true) continue;",
+      "expect": [
+        "K1",
+        "K11",
+        "K14",
+        "K14b",
+        "K15",
+        "K16b",
+        "K19",
+        "K2",
+        "K20",
+        "K21",
+        "K22",
+        "K23",
+        "K24",
+        "K25",
+        "K26",
+        "K27",
+        "K28",
+        "K29",
+        "K3",
+        "K30",
+        "K31",
+        "K32",
+        "K33",
+        "K34",
+        "K35",
+        "K37",
+        "K37b",
+        "K38",
+        "K38b",
+        "K39",
+        "K4",
+        "K40a",
+        "K40b",
+        "K40c",
+        "K40d",
+        "K43a",
+        "K43b",
+        "K44",
+        "K4b",
+        "K5",
+        "K6",
+        "K7"
+      ],
+      "_note": "Shares its set with V7 in *.validator by construction: a refusal needs the property in scope AND the value plain text, so killing either half is observably the same. Round 2: every new refusal axis (K38–K43b) reddens when nothing is refused."
+    },
+    "G12_uid_hint_dropped": {
+      "from": "    const hint = UUID.test(clean.trim())",
+      "to": "    const hint = false && UUID.test(clean.trim())",
+      "expect": ["K14", "K14b"]
+    },
+    "G13_empty_value_is_plain_text": {
+      "from": "  if (clean.length === 0) return false;",
+      "to": "  if (clean.length === 0) return true;",
+      "expect": ["K17"]
+    },
+    "G14_curie_any_prefix": {
+      "from": "const CURIE = /^(?:xsd|sh):[A-Za-z_][\\w.-]*$/;",
+      "to": "const CURIE = /^[A-Za-z][\\w.-]*:[^\\s/]\\S*$/;",
+      "expect": ["K19", "K39"],
+      "_note": "Review round 1 (MEDIUM): any `word:token` passed; the engine reads only W3C CURIEs. Round 2: any prefix also lets owl:/rdf: through (K39)."
+    },
+    "G15_iri_any_scheme": {
+      "from": "const ABSOLUTE_IRI = /^https?:\\/\\/\\S+$/;",
+      "to": "const ABSOLUTE_IRI = /^[A-Za-z][A-Za-z0-9+.-]*:\\/\\/\\S+$/;",
+      "expect": ["K20"]
+    },
+    "G16_token_any_dollar": {
+      "from": "const TOKEN = /^\\$[A-Za-z_]\\S*$/;",
+      "to": "const TOKEN = /^\\$\\S+$/;",
+      "expect": ["K21"]
+    },
+    "G17_number_unanchored_tail": {
+      "from": "const NUMBER = /^[+-]?\\d+(\\.\\d+)?$/;",
+      "to": "const NUMBER = /^[+-]?\\d+(\\.\\d+)?/;",
+      "expect": ["K22"]
+    },
+    "G18_boolean_unanchored_tail": {
+      "from": "const BOOLEAN = /^(?:true|True|TRUE|false|False|FALSE)$/;",
+      "to": "const BOOLEAN = /^(?:true|True|TRUE|false|False|FALSE)/;",
+      "expect": ["K23"]
+    },
+    "G19_parentheses_in_local_name_accepted": {
+      "from": "    if (parsed !== null && !/[\\s()]/.test(parsed.localName)) return false;",
+      "to": "    if (parsed !== null) return false;",
+      "expect": ["K24"]
+    },
+    "G20_double_underscore_anywhere_is_a_name": {
+      "from": "    const parsed = Namespace.fromPropertyKey(clean);",
+      "to": "    const parsed = clean.includes(\"__\") ? { localName: clean.split(\"__\")[1] } : null;",
+      "expect": ["K25"],
+      "_note": "`Big__Thing` passes; `test__Thing(1)` stays refused by the parentheses gate that follows."
+    },
+    "G21_empty_wikilink_accepted": {
+      "from": "const ONE_WIKILINK = /^\\[\\[([^\\]]+)\\]\\]$/;",
+      "to": "const ONE_WIKILINK = /^\\[\\[([^\\]]*)\\]\\]$/;",
+      "expect": ["K26"]
+    },
+    "G22_wikilink_end_not_anchored": {
+      "from": "const ONE_WIKILINK = /^\\[\\[([^\\]]+)\\]\\]$/;",
+      "to": "const ONE_WIKILINK = /^\\[\\[([^\\]]+)\\]\\]/;",
+      "expect": ["K7", "K27"]
+    },
+    "G23_unquoted_value_trimmed": {
+      "from": "    return trimmed.substring(1, trimmed.length - 1);\n  }\n  return value;",
+      "to": "    return trimmed.substring(1, trimmed.length - 1);\n  }\n  return trimmed;",
+      "expect": ["K37", "K37b", "K38", "K38b"],
+      "_note": "Review round 1 (HIGH): the converter returns an unquoted value untrimmed, so an edge space keeps it a literal in the graph. K38/K38b: trimming turns spaces-only into an empty value, which passes."
+    },
+    "G24_only_the_last_array_element_checked": {
+      "from": "  const values = Array.isArray(rawValue) ? rawValue : [rawValue];",
+      "to": "  const values = Array.isArray(rawValue) ? rawValue.slice(-1) : [rawValue];",
+      "expect": ["K4b"]
+    },
+    "G25_spaces_only_counts_as_empty": {
+      "from": "  if (clean.length === 0) return false;",
+      "to": "  if (clean.trim().length === 0) return false;",
+      "expect": ["K38", "K38b"],
+      "_note": "A value of spaces only would be a literal; the older rules accept it, so it must not be waved through as empty."
+    },
+    "G26_every_w3c_prefix_passes": {
+      "from": "const CURIE = /^(?:xsd|sh):[A-Za-z_][\\w.-]*$/;",
+      "to": "const CURIE = /^(?:xsd|rdf|rdfs|owl|sh|skos):[A-Za-z_][\\w.-]*$/;",
+      "expect": ["K39"],
+      "_note": "Only xsd: and sh: are resolved by a loader; rdf:/rdfs:/owl:/skos: stay literals."
+    },
+    "G27_curie_end_not_anchored": {
+      "from": "const CURIE = /^(?:xsd|sh):[A-Za-z_][\\w.-]*$/;",
+      "to": "const CURIE = /^(?:xsd|sh):[A-Za-z_][\\w.-]*/;",
+      "expect": ["K40a"]
+    },
+    "G28_curie_start_not_anchored": {
+      "from": "const CURIE = /^(?:xsd|sh):[A-Za-z_][\\w.-]*$/;",
+      "to": "const CURIE = /(?:xsd|sh):[A-Za-z_][\\w.-]*$/;",
+      "expect": ["K40b"]
+    },
+    "G29_iri_allows_spaces": {
+      "from": "const ABSOLUTE_IRI = /^https?:\\/\\/\\S+$/;",
+      "to": "const ABSOLUTE_IRI = /^https?:\\/\\/.+$/;",
+      "expect": ["K40c"]
+    },
+    "G30_token_allows_spaces": {
+      "from": "const TOKEN = /^\\$[A-Za-z_]\\S*$/;",
+      "to": "const TOKEN = /^\\$[A-Za-z_].*$/;",
+      "expect": ["K40d"]
+    },
+    "G31_boolean_case_insensitive": {
+      "from": "const BOOLEAN = /^(?:true|True|TRUE|false|False|FALSE)$/;",
+      "to": "const BOOLEAN = /^(?:true|false)$/i;",
+      "expect": ["K43a"]
+    },
+    "G32_boolean_yaml11_words": {
+      "from": "const BOOLEAN = /^(?:true|True|TRUE|false|False|FALSE)$/;",
+      "to": "const BOOLEAN = /^(?:true|True|TRUE|false|False|FALSE|yes|no)$/;",
+      "expect": ["K43b"]
+    },
+    "G33_quotes_checked_before_trim": {
+      "from": "  const trimmed = value.trim();",
+      "to": "  const trimmed = value;",
+      "expect": ["K42"],
+      "_note": "removeQuotes trims first; checking the quotes on the raw value refuses a quoted link with a space outside."
+    },
+    "G34_uid_hint_untrimmed": {
+      "from": "    const hint = UUID.test(clean.trim())",
+      "to": "    const hint = UUID.test(clean)",
+      "expect": ["K14b"],
+      "_note": "Round 3: the hint must survive an edge space."
+    },
+    "G35_refusal_text_names_any_curie": {
+      "from": "an xsd: or sh: CURIE, ",
+      "to": "a CURIE, ",
+      "expect": ["K44"],
+      "_note": "Round 3: the refusal names only the CURIE prefixes that pass."
+    }
+  }
+}

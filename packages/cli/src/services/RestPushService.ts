@@ -250,6 +250,26 @@ export class RestPushService {
       if (resp.status === 304 && req.acceptNotModified === true) {
         return { status: 304, headers: headerGetter };
       }
+      // req 3649cd23 — a successful HEAD carries no body to read; a byte
+      // response is handed back raw (no JSON parse, no text decode). A non-2xx
+      // answer to either falls through to the shared error path below, so its
+      // error keeps the same message shape and rate-limit fields.
+      if (resp.status >= 200 && resp.status < 300) {
+        if (req.method === "HEAD") {
+          return { status: resp.status, headers: headerGetter };
+        }
+        if (req.responseType === "bytes") {
+          // A body that fails mid-read (reset, timeout) is a transport failure:
+          // same shape and redaction as a failed fetch, never a raw error.
+          let buffer: ArrayBuffer;
+          try {
+            buffer = await resp.arrayBuffer();
+          } catch (err) {
+            throw new Error(redact(`GitHub request failed: ${errMsg(err)}`));
+          }
+          return { status: resp.status, bytes: new Uint8Array(buffer), headers: headerGetter };
+        }
+      }
       const text = await resp.text().catch(() => "");
       if (resp.status < 200 || resp.status >= 300) {
         // RFC 6a1a6518 A: attach Retry-After / x-ratelimit-* (own-props,
