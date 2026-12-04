@@ -109,8 +109,17 @@ const CHAIN_RACE_RE =
  *  6. `not-found` — any other 404.
  *  7. `rejected` — any other 422.
  *  8. `fatal` — everything else: 5xx, network, timeouts, malformed answers.
+ *
+ * `repoPrefix` — the exact `{base}/repos/{owner}/{repo}/` a provider sends
+ * its requests to. When the URL starts with it, the endpoint is what follows;
+ * otherwise (the free function, an unknown base) it is what follows the
+ * FIRST `/repos/{owner}/{repo}/` — which misreads only an API base whose own
+ * path holds a `/repos/` segment, the case the provider's prefix covers.
  */
-export function classifyGitHubError(error: unknown): RemoteErrorKind {
+export function classifyGitHubError(
+  error: unknown,
+  repoPrefix?: string,
+): RemoteErrorKind {
   const msg = messageOf(error);
   if (CHAIN_RACE_RE.test(msg)) return "race";
   const m = HTTP_ERROR_RE.exec(msg);
@@ -118,7 +127,10 @@ export function classifyGitHubError(error: unknown): RemoteErrorKind {
   const url = m[2];
   const status = Number(m[3]);
   const body = m[4];
-  const endpoint = ENDPOINT_RE.exec(url)?.[1] ?? "";
+  const endpoint =
+    repoPrefix !== undefined && url.startsWith(repoPrefix)
+      ? url.slice(repoPrefix.length)
+      : (ENDPOINT_RE.exec(url)?.[1] ?? "");
   if (status === 422) {
     if (/^git\/refs\//.test(endpoint)) return "race";
     if (/^git\/trees(?:[?/]|$)/.test(endpoint) && /BadObjectState/.test(body)) return "race";
@@ -234,6 +246,12 @@ export class GitHubRemoteRepository implements RemoteRepository {
   }
 
   classify(error: unknown): RemoteErrorKind {
-    return classifyGitHubError(error);
+    return classifyGitHubError(error, this.repoPrefix());
+  }
+
+  /** `{base}/repos/{owner}/{repo}/` exactly as the helpers build it. */
+  private repoPrefix(): string {
+    const base = (this.baseURL ?? DEFAULT_BASE_URL).replace(/\/$/, "");
+    return `${base}/repos/${encodeURIComponent(this.owner)}/${encodeURIComponent(this.repo)}/`;
   }
 }

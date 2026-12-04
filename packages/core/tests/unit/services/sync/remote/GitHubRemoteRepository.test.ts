@@ -131,6 +131,7 @@ describe("GitHubRemoteRepository — firstParentAncestor walks the first-parent 
     ]);
     expect((await remote.firstParentAncestor(head, root.slice(0, 7), 10))?.sha).toBe(root);
     expect(await remote.firstParentAncestor(head, head, 10)).toEqual(await remote.commit(head));
+    onGhe(port.log);
   });
 
   it("R4 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a stops at the bound and at the root, answering null", async () => {
@@ -140,6 +141,7 @@ describe("GitHubRemoteRepository — firstParentAncestor walks the first-parent 
     port.log.length = 0;
     expect(await remote.firstParentAncestor(head, root, 2)).toBeNull();
     expect(port.log).toHaveLength(2);
+    onGhe(port.log);
     port.log.length = 0;
     expect(await remote.firstParentAncestor(head, "f".repeat(40), 50)).toBeNull();
     expect(port.log).toHaveLength(3); // head, parent, root — then no parent
@@ -266,6 +268,25 @@ describe("GitHubRemoteRepository — archive and caps", () => {
       `exceeds maxBytes (${tar.length} > ${tar.length - 1})`,
     );
     expect((await remote.archive("main", { maxBytes: tar.length })).commitSha).toBe(sha);
+    // BEFORE parsing: oversized bytes that are not even a gzip stream are
+    // refused by the size guard, not by the parser.
+    const junk = new GitHubRemoteRepository({
+      transport: async () => ({ status: 200, bytes: new Uint8Array(100) }),
+      owner: O,
+      repo: R,
+    });
+    await expect(junk.archive("main", { maxBytes: 99 })).rejects.toThrow("exceeds maxBytes (100 > 99)");
+  });
+
+  it("R11 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a classify reads the endpoint after the provider's own repo prefix, even under an API base with a /repos/ segment", () => {
+    const base = "https://gw.corp/repos/gh";
+    const remote = new GitHubRemoteRepository({ transport: async () => ({}), owner: O, repo: R, baseURL: base });
+    const at = (method: string, path: string, status: number, body: string): Error =>
+      new Error(`GitHub request ${method} ${base}/repos/${O}/${R}/${path} → HTTP ${status}: ${body}`);
+    expect(remote.classify(at("PATCH", "git/refs/heads/main", 422, "Update is not a fast forward"))).toBe("race");
+    expect(remote.classify(at("GET", "git/refs/heads/main", 404, "Not Found"))).toBe("ref-not-found");
+    expect(remote.classify(at("GET", "git/commits/abc", 404, "Not Found"))).toBe("commit-unknown");
+    expect(remote.classify(at("GET", "contents/notes/git/commits/x.md?ref=a", 404, "Not Found"))).toBe("not-found");
   });
 
   it("R8 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a GitHub caps: real tree id, size in the tree, empty tree refused, ETag", () => {

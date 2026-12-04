@@ -131,6 +131,24 @@
       "from": "  commitBatch(params: CommitBatchParams): Promise<string> {\n    return restCreateCommit(this.t, {\n",
       "to": "  async commitBatch(params: CommitBatchParams): Promise<string> {\n    if (params.requireHead !== undefined) await this.headSha(params.branch);\n    return restCreateCommit(this.t, {\n",
       "expect": ["R6b"]
+    },
+    "MC9_provider_prefix_ignored": {
+      "_note": "The provider classifies without its own repo prefix (review round 2, L-a): under an API base whose path holds /repos/, a ref race reads as rejected.",
+      "from": "    return classifyGitHubError(error, this.repoPrefix());\n",
+      "to": "    return classifyGitHubError(error, this.repoPrefix().slice(0, 0) || undefined);\n",
+      "expect": ["R11"]
+    },
+    "MR13_ancestor_walk_default_host": {
+      "_note": "The ancestry walk reads commits without the configured API base (review round 2, L-b).",
+      "from": "      const info = await this.commit(cur);\n",
+      "to": "      const c = await getCommitInfo(this.t, this.owner, this.repo, cur);\n      const info = { sha: c.sha, parents: c.parents, treeId: c.treeSha };\n",
+      "expect": ["R3", "R4"]
+    },
+    "MR14_size_guard_after_parse": {
+      "_note": "The size guard runs after parsing (review round 2, L-c): oversized junk fails in the parser instead.",
+      "from": "    if (opts.maxBytes !== undefined && resp.bytes.byteLength > opts.maxBytes) {\n      throw new Error(\n        `ExoSync: archive of ${this.owner}/${this.repo}@${ref} exceeds maxBytes (${resp.bytes.byteLength} > ${opts.maxBytes})`,\n      );\n    }\n    const { sha, files } = await parseMountArchive(resp.bytes, `${this.owner}/${this.repo}@${ref}`);\n",
+      "to": "    const { sha, files } = await parseMountArchive(resp.bytes, `${this.owner}/${this.repo}@${ref}`);\n    if (opts.maxBytes !== undefined && resp.bytes.byteLength > opts.maxBytes) {\n      throw new Error(\n        `ExoSync: archive of ${this.owner}/${this.repo}@${ref} exceeds maxBytes (${resp.bytes.byteLength} > ${opts.maxBytes})`,\n      );\n    }\n",
+      "expect": ["R9"]
     }
   }
 }
