@@ -186,6 +186,12 @@ export function hasPlannedStartTimestamp(metadata: Record<string, unknown>): boo
 /**
  * Extract date string from pn__DailyNote_day property
  * Handles wiki-link format: [[2025-11-11]] -> 2025-11-11
+ *
+ * Date form only: a link to a day named by its uid (`[[<uid>]]`, RFC dc99ef69)
+ * is returned as the uid, not as a date — resolving it needs the vault, which
+ * this pure helper does not have. The plugin reads both forms in
+ * `DailyNoteHelpers.extractDailyNoteInfo` (req 3cee8afe); this helper has no
+ * production caller.
  */
 export function extractDailyNoteDate(metadata: Record<string, unknown>): string | null {
   const dayProperty = metadata.pn__DailyNote_day;

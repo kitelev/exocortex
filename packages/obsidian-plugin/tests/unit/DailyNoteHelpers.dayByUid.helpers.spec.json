@@ -1,0 +1,113 @@
+{
+  "_doc": "req 3cee8afe-6fc7-4178-977c-89682a004386 (RFC dc99ef69 R1) — day of a daily note via a link to a uid-named period__Day: revert-verify of helpers. Axes D1-D12 judge DailyNoteHelpers directly; E1-E3 drive the real entry points (collectDayEfforts, DailyTasksRenderer.render, DailyNavigationRenderer.render) over an in-memory vault. N1-N9 are the weak implementations an independent review found passing D1-D7 (round 1); D8-D12 were added to kill them. A Date shifted by under 24h towards noon gives the same calendar day for the UTC-midnight values xsd:date yields, so it has no distinguishing input and no mutant.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/presentation/renderers/helpers/DailyNoteHelpers.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/DailyNoteHelpers.dayByUid.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([DE]\\d+) ",
+  "mutants": {
+    "M1_link_not_resolved": {
+      "from": "    const dayFile = vaultAdapter.getFirstLinkpathDest(linkpath, file.path);\n",
+      "to": "    const dayFile = vaultAdapter.getFirstLinkpathDest(linkpath, file.path) && null;\n",
+      "expect": [
+        "D2",
+        "D3",
+        "D4",
+        "D7",
+        "D8",
+        "D9",
+        "D11",
+        "D12",
+        "E1",
+        "E2",
+        "E3"
+      ],
+      "_note": "D8, D9, D11 (one-element list and padded rows) and D12 also reach the date only through the resolved link, so they turn red with it."
+    },
+    "M2_label_instead_of_property": {
+      "from": "    return DailyNoteHelpers.toIsoDay(frontmatter[PERIOD_DAY_DATE]);\n",
+      "to": "    return DailyNoteHelpers.toIsoDay(frontmatter[\"exo__Asset_label\"]);\n",
+      "expect": ["D5", "D7", "D11"],
+      "_note": "D11 day fixtures carry the label 2026-11-02, so the rows that expect the basename fallback (two-element list, date-time, number) get the label's date instead."
+    },
+    "M3_date_form_resolves_the_link": {
+      "from": "    if (ISO_DAY.test(target)) {\n      return { isDailyNote: true, day: target };\n",
+      "to": "    if (ISO_DAY.test(target) && vaultAdapter === undefined) {\n      return { isDailyNote: true, day: target };\n",
+      "expect": ["D1"]
+    },
+    "M4_alias_kept": {
+      "from": "    return linkTarget.split(\"|\")[0].split(\"#\")[0].trim();\n",
+      "to": "    return linkTarget.split(\"#\")[0].trim();\n",
+      "expect": ["D3", "E3"]
+    },
+    "M5_yaml_date_ignored": {
+      "from": "    if (single instanceof Date && !isNaN(single.getTime())) {\n",
+      "to": "    if (single instanceof Date && isNaN(single.getTime())) {\n",
+      "expect": ["D4", "D12"],
+      "_note": "D12 is the second YAML-Date axis."
+    },
+    "M6_no_basename_fallback_after_link": {
+      "from": "    const basenameDay = DailyNoteHelpers.extractDayFromBasename(file);\n    if (basenameDay) {\n      return { isDailyNote: true, day: basenameDay };\n    }\n    logger?.debug(\n",
+      "to": "    const basenameDay = DailyNoteHelpers.extractDayFromBasename(file) && null;\n    if (basenameDay) {\n      return { isDailyNote: true, day: basenameDay };\n    }\n    logger?.debug(\n",
+      "expect": ["D5", "D10", "D11"],
+      "_note": "D10 and the D11 rows that expect the basename (two-element list, date-time, number) all end on the fallback after a link that gives no date."
+    },
+    "M7_neighbour_search_without_adapter": {
+      "from": "        undefined,\n        vaultAdapter,\n      );",
+      "to": "        undefined,\n        undefined,\n      );",
+      "expect": ["E3"]
+    },
+    "N1_iso_unanchored": {
+      "from": "const ISO_DAY = /^\\d{4}-\\d{2}-\\d{2}$/;\n",
+      "to": "const ISO_DAY = /\\d{4}-\\d{2}-\\d{2}/;\n",
+      "expect": ["D10", "D11"]
+    },
+    "N2_iso_no_end_anchor": {
+      "from": "const ISO_DAY = /^\\d{4}-\\d{2}-\\d{2}$/;\n",
+      "to": "const ISO_DAY = /^\\d{4}-\\d{2}-\\d{2}/;\n",
+      "expect": ["D10", "D11"]
+    },
+    "N3_anchor_kept": {
+      "from": "    return linkTarget.split(\"|\")[0].split(\"#\")[0].trim();\n",
+      "to": "    return linkTarget.split(\"|\")[0].trim();\n",
+      "expect": ["D8"]
+    },
+    "N4_list_not_unwrapped": {
+      "from": "    const single = Array.isArray(value) && value.length === 1 ? value[0] : value;\n",
+      "to": "    const single = value;\n",
+      "expect": ["D11"]
+    },
+    "N5_list_first_of_any_length": {
+      "from": "    const single = Array.isArray(value) && value.length === 1 ? value[0] : value;\n",
+      "to": "    const single = Array.isArray(value) && value.length >= 1 ? value[0] : value;\n",
+      "expect": ["D11"]
+    },
+    "N6_no_trim": {
+      "from": "      const trimmed = single.trim();\n",
+      "to": "      const trimmed = single;\n",
+      "expect": ["D11"]
+    },
+    "N7_local_calendar_day": {
+      "from": "      return single.toISOString().slice(0, 10);\n",
+      "to": "      return `${single.getFullYear()}-${String(single.getMonth() + 1).padStart(2, \"0\")}-${String(single.getDate()).padStart(2, \"0\")}`;\n",
+      "expect": ["D12"],
+      "_note": "D12 cannot change TZ inside jest (the suite gets a copy of process.env), so it makes the local-calendar getters report the previous day instead."
+    },
+    "N8_path_links_not_resolved": {
+      "from": "    if (!vaultAdapter || !linkpath) return null;\n",
+      "to": "    if (!vaultAdapter || !linkpath || linkpath.includes(\"/\")) return null;\n",
+      "expect": ["D9"]
+    },
+    "N9_raw_value_when_no_day": {
+      "from": "    return { isDailyNote: true, day: null };\n  }\n\n  /** Strips",
+      "to": "    return { isDailyNote: true, day: target };\n  }\n\n  /** Strips",
+      "expect": ["D6"]
+    }
+  }
+}

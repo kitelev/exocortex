@@ -1,0 +1,21 @@
+{
+  "_doc": "req 3cee8afe-6fc7-4178-977c-89682a004386 (RFC dc99ef69 R1) — day of a daily note via a link to a uid-named period__Day: revert-verify of tasks. Axes D1-D12 judge DailyNoteHelpers directly; E1-E3 drive the real entry points (collectDayEfforts, DailyTasksRenderer.render, DailyNavigationRenderer.render) over an in-memory vault.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/presentation/renderers/DailyTasksRenderer.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/DailyNoteHelpers.dayByUid.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([DE]\\d+) ",
+  "mutants": {
+    "W2_tasks_renderer_drops_adapter": {
+      "from": "      this.logger,\n      this.vaultAdapter,\n    );",
+      "to": "      this.logger,\n      undefined,\n    );",
+      "expect": ["E2"]
+    }
+  }
+}

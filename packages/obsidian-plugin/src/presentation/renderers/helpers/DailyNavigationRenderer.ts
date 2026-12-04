@@ -23,6 +23,7 @@ export class DailyNavigationRenderer {
       file,
       this.metadataExtractor,
       this.logger,
+      this.vaultAdapter,
     );
 
     if (!dailyNoteInfo.isDailyNote || !dailyNoteInfo.day) {
