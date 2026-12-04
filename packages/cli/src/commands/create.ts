@@ -618,8 +618,114 @@ export class CreateContext {
   }
 
   get classResolver(): ClassResolverService {
-    this.classResolverInstance ??= new ClassResolverService(this.fsAdapter);
+    this.classResolverInstance ??= new ClassResolverService(this.fsAdapter, {
+      narrow: (name) => this.classDefinitionCandidates(name),
+    });
     return this.classResolverInstance;
+  }
+
+  /**
+   * ems__Bug de7a7592 — the files that can define class `name`, from the
+   * cache: everything labelled `name`, `exo__Class` or `ims__Class`, every
+   * file NAMED `name` (a legacy label-named definition is indexed by its
+   * basename), and the files the cache recorded nothing for. Before this the
+   * class index read every file of the vault to resolve one short name
+   * (49 498 reads on vault-exodev, measured 2026-10-22).
+   * `undefined` — no valid cache — keeps the full scan.
+   */
+  private async classDefinitionCandidates(
+    name: string,
+  ): Promise<ReadonlySet<string> | undefined> {
+    const index = await this.assetLookupIndex();
+    if (!index) {
+      return undefined;
+    }
+    const candidates = new Set<string>(index.unknownPaths);
+    for (const label of [name, "exo__Class", "ims__Class"]) {
+      for (const p of index.byLabel.get(label) ?? []) {
+        candidates.add(p);
+      }
+    }
+    for (const file of await this.fsAdapter.getMarkdownFiles()) {
+      if (file.split("/").pop()?.replace(/\.md$/, "") === name) {
+        candidates.add(file);
+      }
+    }
+    return candidates;
+  }
+
+  /**
+   * ems__Bug de7a7592 — the files {@link scanClassNeighbours} can count as
+   * siblings of the class, from the cache, or `undefined` (no valid cache) for
+   * the full scan.
+   *
+   * The scan counts a file when a wikilink TARGET of its `exo__Instance_class`
+   * equals the class UID, the `--class` argument, or the label of the class's
+   * own definition. The cache holds that reference in the form the converter
+   * emitted — measured: the literal `[[target]]` when the target has no
+   * TBox-form label, a symbolic `…/<prefix>#<Name>` IRI when it does (even for
+   * a `[[uid]]` reference, so the uid is NOT in it) — so a file is a candidate
+   * when its class value CONTAINS one of the targets or ENDS with the
+   * `#<Name>` / `/<Name>` tail of a TBox-form one. This over-admits (a read
+   * each), which is safe; it must never under-admit, which would move the
+   * asset. The definition's label is read first, from the definition itself
+   * and the files the cache cannot speak about (both are candidates anyway,
+   * and the reads are memoised).
+   */
+  private async neighbourCandidates(
+    classUid: string,
+    classLabel: string,
+  ): Promise<ReadonlySet<string> | undefined> {
+    const index = await this.assetLookupIndex();
+    if (!index) {
+      return undefined;
+    }
+    const targets = new Set<string>(
+      [classUid, classLabel].filter((t): t is string => Boolean(t)),
+    );
+    const definitions = [
+      ...(classUid ? (index.byUid.get(classUid) ?? []) : []),
+      ...index.unknownPaths,
+    ];
+    for (const file of definitions) {
+      let metadata: Record<string, unknown>;
+      try {
+        metadata = await this.fsAdapter.getFileMetadata(file);
+      } catch {
+        continue;
+      }
+      const label = metadata["exo__Asset_label"];
+      if (
+        classUid &&
+        metadata["exo__Asset_uid"] === classUid &&
+        typeof label === "string" &&
+        label !== ""
+      ) {
+        targets.add(label);
+      }
+    }
+    const tails: string[] = [];
+    for (const target of targets) {
+      const separator = target.indexOf("__");
+      if (separator > 0 && separator + 2 < target.length) {
+        const name = target.slice(separator + 2);
+        tails.push(`#${name}`, `/${name}`);
+      }
+    }
+    const matched = await (
+      await this.cacheManager()
+    ).instanceClassPaths(
+      (value) =>
+        [...targets].some((target) => value.includes(target)) ||
+        tails.some((tail) => value.endsWith(tail)),
+    );
+    if (!matched) {
+      return undefined;
+    }
+    // `definitions` already holds every file the cache cannot speak about —
+    // the same set as `matched.unknownPaths` — so a sibling the converter
+    // skipped stays a candidate through it.
+    return new Set<string>([...matched.paths, ...definitions]);
   }
 
   get wikilinkValidator(): WikilinkValidator {
@@ -725,7 +831,16 @@ export class CreateContext {
     const key = JSON.stringify([classUid, classLabel, isDefinedBy ?? null]);
     let scan = this.neighbourScans.get(key);
     if (!scan) {
-      scan = scanClassNeighbours(this.fsAdapter, classUid, classLabel, isDefinedBy);
+      scan = (async () =>
+        scanClassNeighbours(
+          this.fsAdapter,
+          classUid,
+          classLabel,
+          isDefinedBy,
+          await this.neighbourCandidates(classUid, classLabel).catch(
+            () => undefined,
+          ),
+        ))();
       this.neighbourScans.set(key, scan);
     }
     return scan;

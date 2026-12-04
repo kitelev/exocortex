@@ -45,6 +45,21 @@ export class ClassRefNotFoundError extends Error {
   }
 }
 
+export interface ClassResolverOptions {
+  /**
+   * ems__Bug de7a7592 — the vault-relative paths that may hold the definition
+   * of class `name`, or `undefined` when nothing can narrow them (no valid
+   * triple cache) — then the full scan runs, exactly as before.
+   *
+   * ⛔ Contract: the set must include EVERY file whose basename or
+   * `exo__Asset_label` is `name`, every file labelled `exo__Class` /
+   * `ims__Class` (they decide what a class definition is), and every file the
+   * source cannot speak about. Over-including costs a read; under-including
+   * changes which UID `--class` resolves to.
+   */
+  narrow?: (name: string) => Promise<ReadonlySet<string> | undefined>;
+}
+
 /**
  * Resolves class short names (e.g. "ztlk__PermanentNote") to their actual UUIDs
  * by scanning vault files for class definitions.
@@ -65,7 +80,10 @@ export class ClassResolverService {
   /** In-memory cache: vaultPath -> Map<shortName, uuid> */
   private cache: Map<string, Map<string, string>> = new Map();
 
-  constructor(private readonly fsAdapter: NodeFsAdapter) {}
+  constructor(
+    private readonly fsAdapter: NodeFsAdapter,
+    private readonly options: ClassResolverOptions = {},
+  ) {}
 
   /**
    * Resolve a class short name to its UUID.
@@ -82,6 +100,14 @@ export class ClassResolverService {
     // UUID pass-through: if input already looks like a UUID, return as-is
     if (this.isUUID(classShortName)) {
       return classShortName;
+    }
+
+    // ems__Bug de7a7592 — answer from the candidate files first. A miss is
+    // never final: the full index below answers it, so a name the narrowed
+    // set cannot see still resolves, and the error names the same classes.
+    const narrowed = await this.resolveNarrowed(classShortName);
+    if (narrowed !== undefined) {
+      return narrowed;
     }
 
     const index = await this.getOrBuildIndex(vaultPath);
@@ -139,10 +165,47 @@ export class ClassResolverService {
    * - If exo__Asset_uid is missing, the file basename is used if it is a valid UUID
    * - The file basename and exo__Asset_label are used as lookup keys
    */
-  private async buildIndex(vaultPath: string): Promise<Map<string, string>> {
-    const index = new Map<string, string>();
+  private async buildIndex(_vaultPath: string): Promise<Map<string, string>> {
+    return this.indexFiles(await this.fsAdapter.getMarkdownFiles());
+  }
 
-    const files = await this.fsAdapter.getMarkdownFiles();
+  /**
+   * ems__Bug de7a7592 — {@link buildIndex} over the CANDIDATE files of one
+   * name, in the full walk's order, or `undefined` when there are no
+   * candidates (no valid cache) or they do not define the name.
+   *
+   * Equal to the full index for this name by construction: the index entry
+   * for a name is written only by class definitions whose basename or label IS
+   * that name (last one in walk order wins), and the metaclass UIDs that decide
+   * "is a class definition" come only from files labelled `exo__Class` /
+   * `ims__Class`. The candidate set must hold every such file — that is the
+   * contract of {@link ClassResolverOptions.narrow} — and filtering the full
+   * walk keeps their relative order.
+   *
+   * Not stored in {@link cache}: it is complete for one name only.
+   */
+  private async resolveNarrowed(name: string): Promise<string | undefined> {
+    const narrow = this.options.narrow;
+    if (!narrow) {
+      return undefined;
+    }
+    let candidates: ReadonlySet<string> | undefined;
+    try {
+      candidates = await narrow(name);
+    } catch {
+      return undefined;
+    }
+    if (!candidates) {
+      return undefined;
+    }
+    const files = (await this.fsAdapter.getMarkdownFiles()).filter((file) =>
+      candidates.has(file),
+    );
+    return (await this.indexFiles(files)).get(name);
+  }
+
+  private async indexFiles(files: string[]): Promise<Map<string, string>> {
+    const index = new Map<string, string>();
 
     // Pass 1: read each file's metadata once, extract the minimal fields, and
     // discover the class-metaclass UID(s) by label so UID-canon class refs can

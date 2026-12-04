@@ -1,0 +1,63 @@
+{
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../packages/cli\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/create-cache-scan-de7a7592.integration.test.ts 2>&1",
+  "red_re": "› (D\\d+) ",
+  "_doc": "Revert-verify mutants for ems__Bug de7a7592, subject create.ts (where the cache-derived candidates are built and wired). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py packages/cli/tests/integration/create-cache-scan-de7a7592.create.spec.json after setting `tree` and `subject` to YOUR checkout. Siblings: create-cache-scan-de7a7592.resolver.spec.json (ClassResolverService) and create-cache-scan-de7a7592.helpers.spec.json (scanClassNeighbours).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/create.ts",
+  "mutants": {
+    "K1_class_index_not_narrowed": {
+      "from": "    this.classResolverInstance ??= new ClassResolverService(this.fsAdapter, {\n      narrow: (name) => this.classDefinitionCandidates(name),\n    });",
+      "to": "    this.classResolverInstance ??= new ClassResolverService(this.fsAdapter, {});",
+      "expect": ["D1", "D3", "D7", "D8", "D9", "D13"]
+    },
+    "K2_sibling_scan_not_narrowed": {
+      "from": "          await this.neighbourCandidates(classUid, classLabel).catch(\n            () => undefined,\n          ),",
+      "to": "          undefined,",
+      "expect": ["D2", "D3", "D13"]
+    },
+    "K3_skipped_files_not_class_candidates": {
+      "from": "    const candidates = new Set<string>(index.unknownPaths);",
+      "to": "    const candidates = new Set<string>();",
+      "expect": ["D9"]
+    },
+    "K4_metaclass_defs_not_candidates": {
+      "from": "    for (const label of [name, \"exo__Class\", \"ims__Class\"]) {",
+      "to": "    for (const label of [name]) {",
+      "expect": ["D1", "D3", "D7", "D8", "D9", "D13"]
+    },
+    "K5_basename_clause_dropped": {
+      "from": "      if (file.split(\"/\").pop()?.replace(/\\.md$/, \"\") === name) {",
+      "to": "      if (file === \"\" && name === \"\") {",
+      "expect": ["D7"],
+      "_note": "Measured. D13's definition has no label, so the converter writes its basename as the label and the label clause finds it; only D7 (label differs from the name) needs the basename clause."
+    },
+    "K6_definition_label_not_a_target": {
+      "from": "        typeof label === \"string\" &&\n        label !== \"\"\n      ) {\n        targets.add(label);",
+      "to": "        typeof label === \"string\" &&\n        label !== \"\"\n      ) {\n        void targets;",
+      "expect": ["D2", "D5"],
+      "_note": "Measured. Without the definition's label the `[[uid]]` siblings — held as the symbolic `…#Task`, which does not contain the uid — drop out, so `home/` loses its uid-form sibling and the placement moves: D2 checks that placement too."
+    },
+    "K7_skipped_files_not_sibling_candidates": {
+      "from": "      ...index.unknownPaths,\n    ];",
+      "to": "    ];",
+      "expect": ["D2", "D3", "D4", "D5", "D6"]
+    },
+    "K8_symbolic_tails_dropped": {
+      "from": "        tails.some((tail) => value.endsWith(tail)),",
+      "to": "        tails.length < 0,",
+      "expect": ["D2", "D5", "D12"],
+      "_note": "Measured. The symbolic tail is the ONLY way a `[[uid]]` reference is found (the uid is not in `…#Task`): the ems__Task siblings drop out, moving the placement (D2, D5), and so do zz__Note's instances, emptying the homes the refusal lists (D12)."
+    },
+    "K10_definition_by_uid_not_read": {
+      "from": "      ...(classUid ? (index.byUid.get(classUid) ?? []) : []),",
+      "to": "      ...(classUid ? [] : []),",
+      "expect": ["D2", "D5"],
+      "_note": "Measured. Same effect as K6: the definition is where the label comes from."
+    }
+  }
+}

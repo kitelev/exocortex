@@ -13,10 +13,10 @@
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/create.ts",
   "mutants": {
     "X1_class_resolver_built_per_access": {
-      "from": "    this.classResolverInstance ??= new ClassResolverService(this.fsAdapter);",
-      "to": "    this.classResolverInstance = new ClassResolverService(this.fsAdapter);",
+      "from": "    this.classResolverInstance ??= new ClassResolverService(",
+      "to": "    this.classResolverInstance = new ClassResolverService(",
       "expect": ["B6a", "B6c"],
-      "_note": "Measured, not predicted: a per-access resolver rebuilds its class index — a full pass over the memo layer — for every item, which B6c counts. The first prediction ([B6a]) was derived from the mutant's topic, not from what B6c measures (integration-test-revert-verify §A44)."
+      "_note": "Measured, not predicted: a per-access resolver rebuilds its class index — a full pass over the memo layer — for every item, which B6c counts. The first prediction ([B6a]) was derived from the mutant's topic, not from what B6c measures (integration-test-revert-verify §A44). Re-anchored 2026-12-04 (ems__Bug de7a7592): the constructor gained an options argument, so the anchor stops at the opening parenthesis — the memoisation operator is the subject of this mutant, its arguments are not."
     },
     "X2_property_name_validator_built_per_access": {
       "from": "    this.propertyNameValidatorInstance ??= new PropertyNameValidator(",
