@@ -44,7 +44,11 @@ function file(path: string): TFile {
 function vault(entries: Array<[string, Meta]>): Vault {
   const files = entries.map(([p]) => file(p));
   const meta = new Map(entries);
-  const resolve = jest.fn((link: string) => files.find((f) => f.basename === link) ?? null);
+  // Obsidian resolves `[[name]]` by basename and `[[folder/name]]` by path suffix.
+  const resolve = jest.fn(
+    (link: string) =>
+      files.find((f) => f.basename === link || f.path === `${link}.md` || f.path.endsWith(`/${link}.md`)) ?? null,
+  );
   const frontmatter = jest.fn((f: TFile) => meta.get(f.path) ?? null);
   const adapter = {
     getAllFiles: jest.fn(() => files),
@@ -115,6 +119,55 @@ describe("DailyNoteHelpers — day via a day-uid link (req 3cee8afe)", () => {
   it("D7 @req:3cee8afe-6fc7-4178-977c-89682a004386 the day's label never wins over period__Day_date", () => {
     const v = vault([[`days/${U2}.md`, day("2026-11-02", "2026-11-09")], ["notes/n.md", note(`[[${U2}]]`)]]);
     expect(dayOf(v, "notes/n.md")).toBe("2026-11-02");
+  });
+});
+
+describe("Day-uid link — value forms (req 3cee8afe)", () => {
+  it("D8 @req:3cee8afe-6fc7-4178-977c-89682a004386 [[uid#heading]] resolves the uid, not the anchor", () => {
+    const v = vault([[`days/${U2}.md`, day("2026-11-02")], ["notes/n.md", note(`[[${U2}#Утро]]`)]]);
+    expect(dayOf(v, "notes/n.md")).toBe("2026-11-02");
+    expect(v.resolve).toHaveBeenCalledWith(U2, "notes/n.md");
+  });
+
+  it("D9 @req:3cee8afe-6fc7-4178-977c-89682a004386 [[folder/uid]] is resolved as a link, not taken as the day", () => {
+    const v = vault([[`days/${U2}.md`, day("2026-11-02")], ["notes/daily.md", note(`[[days/${U2}]]`)]]);
+    expect(dayOf(v, "notes/daily.md")).toBe("2026-11-02");
+  });
+
+  it("D10 @req:3cee8afe-6fc7-4178-977c-89682a004386 a date-prefixed non-date target is a link, not a date", () => {
+    const v = vault([["notes/2026-05-17 Note.md", note("[[2025-10-15 Встреча]]")]]);
+    expect(dayOf(v, "notes/2026-05-17 Note.md")).toBe("2026-05-17");
+  });
+
+  it.each([
+    ["one-element list", ["2026-11-02"], "2026-11-02"],
+    ["padded string", " 2026-11-02 ", "2026-11-02"],
+    ["two-element list", ["2026-11-02", "2026-11-03"], "2026-05-17"],
+    ["date-time string", "2026-11-02T10:00", "2026-05-17"],
+    ["number", 20261102, "2026-05-17"],
+  ])("D11 @req:3cee8afe-6fc7-4178-977c-89682a004386 period__Day_date as %s", (_name, value, expected) => {
+    const v = vault([[`days/${U2}.md`, day(value)], ["notes/2026-05-17 Note.md", note(`[[${U2}]]`)]]);
+    expect(dayOf(v, "notes/2026-05-17 Note.md")).toBe(expected);
+  });
+
+  it("D12 @req:3cee8afe-6fc7-4178-977c-89682a004386 a YAML Date gives its UTC calendar day even where the local day differs", () => {
+    // jest hands the suite a COPY of process.env, so setting TZ here would not
+    // reach Date. Instead the local-calendar getters report the previous day,
+    // as they do west of UTC for a UTC-midnight value.
+    const spies = [
+      jest.spyOn(Date.prototype, "getFullYear").mockReturnValue(2026),
+      jest.spyOn(Date.prototype, "getMonth").mockReturnValue(10),
+      jest.spyOn(Date.prototype, "getDate").mockReturnValue(1),
+    ];
+    try {
+      const v = vault([
+        [`days/${U2}.md`, day(new Date(Date.UTC(2026, 10, 2)))],
+        ["notes/n.md", note(`[[${U2}]]`)],
+      ]);
+      expect(dayOf(v, "notes/n.md")).toBe("2026-11-02");
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
   });
 });
 

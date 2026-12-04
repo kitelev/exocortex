@@ -72,7 +72,8 @@ export class DailyNoteHelpers {
       : String(dayProperty).replace(/^\[\[|\]\]$/g, "");
 
     // Date form (`[[YYYY-MM-DD]]`, bare `YYYY-MM-DD`, optional `|alias`):
-    // the value IS the day — unchanged behaviour, the link is not resolved.
+    // the value IS the day and the link is not resolved. An alias or anchor
+    // is now stripped (before, `[[2025-10-15|x]]` gave the raw `2025-10-15|x`).
     const target = DailyNoteHelpers.stripLinkSuffix(rawDay);
     if (ISO_DAY.test(target)) {
       return { isDailyNote: true, day: target };
@@ -127,7 +128,7 @@ export class DailyNoteHelpers {
 
   /**
    * `period__Day_date` is xsd:date. Obsidian hands it over as the string
-   * `YYYY-MM-DD`; a js-yaml parse (CLI adapter) hands over a Date at UTC
+   * `YYYY-MM-DD`; a YAML 1.1 parser (js-yaml `YAML11_SCHEMA`) hands over a Date at UTC
    * midnight. Anything else is not a date.
    */
   private static toIsoDay(value: unknown): string | null {
