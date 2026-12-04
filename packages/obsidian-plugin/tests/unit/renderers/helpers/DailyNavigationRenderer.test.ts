@@ -331,7 +331,8 @@ describe("DailyNavigationRenderer", () => {
       expect(DailyNoteHelpers.extractDailyNoteInfo).toHaveBeenCalledWith(
         mockFile,
         mockMetadataExtractor,
-        mockLogger
+        mockLogger,
+        mockVaultAdapter
       );
 
       expect(DailyNoteHelpers.findDailyNoteByDate).toHaveBeenCalledWith(

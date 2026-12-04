@@ -1,0 +1,51 @@
+{
+  "_doc": "req 3cee8afe-6fc7-4178-977c-89682a004386 (RFC dc99ef69 R1) — day of a daily note via a link to a uid-named period__Day: revert-verify of helpers. Axes D1-D7 judge DailyNoteHelpers directly; E1-E3 drive the real entry points (collectDayEfforts, DailyTasksRenderer.render, DailyNavigationRenderer.render) over an in-memory vault.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/presentation/renderers/helpers/DailyNoteHelpers.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/DailyNoteHelpers.dayByUid.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([DE]\\d+) ",
+  "mutants": {
+    "M1_link_not_resolved": {
+      "from": "    const dayFile = vaultAdapter.getFirstLinkpathDest(linkpath, file.path);\n",
+      "to": "    const dayFile = vaultAdapter.getFirstLinkpathDest(linkpath, file.path) && null;\n",
+      "expect": ["D2", "D3", "D4", "D7", "E1", "E2", "E3"]
+    },
+    "M2_label_instead_of_property": {
+      "from": "    return DailyNoteHelpers.toIsoDay(frontmatter[PERIOD_DAY_DATE]);\n",
+      "to": "    return DailyNoteHelpers.toIsoDay(frontmatter[\"exo__Asset_label\"]);\n",
+      "expect": ["D5", "D7"]
+    },
+    "M3_date_form_resolves_the_link": {
+      "from": "    if (ISO_DAY.test(target)) {\n      return { isDailyNote: true, day: target };\n",
+      "to": "    if (ISO_DAY.test(target) && vaultAdapter === undefined) {\n      return { isDailyNote: true, day: target };\n",
+      "expect": ["D1"]
+    },
+    "M4_alias_kept": {
+      "from": "    return linkTarget.split(\"|\")[0].split(\"#\")[0].trim();\n",
+      "to": "    return linkTarget.split(\"#\")[0].trim();\n",
+      "expect": ["D3", "E3"]
+    },
+    "M5_yaml_date_ignored": {
+      "from": "    if (single instanceof Date && !isNaN(single.getTime())) {\n",
+      "to": "    if (single instanceof Date && isNaN(single.getTime())) {\n",
+      "expect": ["D4"]
+    },
+    "M6_no_basename_fallback_after_link": {
+      "from": "    const basenameDay = DailyNoteHelpers.extractDayFromBasename(file);\n    if (basenameDay) {\n      return { isDailyNote: true, day: basenameDay };\n    }\n    logger?.debug(\n",
+      "to": "    const basenameDay = DailyNoteHelpers.extractDayFromBasename(file) && null;\n    if (basenameDay) {\n      return { isDailyNote: true, day: basenameDay };\n    }\n    logger?.debug(\n",
+      "expect": ["D5"]
+    },
+    "M7_neighbour_search_without_adapter": {
+      "from": "        undefined,\n        vaultAdapter,\n      );",
+      "to": "        undefined,\n        undefined,\n      );",
+      "expect": ["E3"]
+    }
+  }
+}

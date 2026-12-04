@@ -26,7 +26,12 @@ export function collectDayEfforts(
   vaultAdapter: IVaultAdapter,
   metadataExtractor: MetadataExtractor,
 ): DailyEffortItem[] | null {
-  const info = DailyNoteHelpers.extractDailyNoteInfo(file, metadataExtractor);
+  const info = DailyNoteHelpers.extractDailyNoteInfo(
+    file,
+    metadataExtractor,
+    undefined,
+    vaultAdapter,
+  );
   if (!info.isDailyNote || !info.day) {
     return null;
   }

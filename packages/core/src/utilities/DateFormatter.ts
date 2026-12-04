@@ -122,6 +122,10 @@ export class DateFormatter {
    *
    * Note: Returns quoted string ready for YAML frontmatter.
    *
+   * Note: days are moving to uid names (RFC dc99ef69): a link to a day
+   * becomes `[[<uid>]]`, and the day carries its date in `period__Day_date`.
+   * This helper writes the date form, which readers keep accepting.
+   *
    * @param date - Date object to format
    * @returns Quoted wikilink string
    *

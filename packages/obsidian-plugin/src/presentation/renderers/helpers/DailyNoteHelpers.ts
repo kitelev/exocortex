@@ -13,6 +13,11 @@ export interface DailyNoteInfo {
 // vaults that have not migrated yet.
 const PN_DAILYNOTE_UID = "b04e7a3e-6b49-4984-9f8d-b74e9f36818b";
 
+// The day's date (RFC dc99ef69 R1, req 3cee8afe): a `period__Day` named by
+// its uid carries its calendar date in this xsd:date property.
+const PERIOD_DAY_DATE = "period__Day_date";
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
 export class DailyNoteHelpers {
   /**
    * Checks if a file is a daily note and extracts the day property
@@ -21,6 +26,7 @@ export class DailyNoteHelpers {
     file: TFile | IFile,
     metadataExtractor: MetadataExtractor,
     logger?: ILogger,
+    vaultAdapter?: IVaultAdapter,
   ): DailyNoteInfo {
     const metadata = metadataExtractor.extractMetadata(file);
     const instanceClass = metadataExtractor.extractInstanceClass(metadata);
@@ -61,11 +67,79 @@ export class DailyNoteHelpers {
       typeof dayProperty === "string"
         ? dayProperty.match(/\[\[(.+?)\]\]/)
         : null;
-    const day = dayMatch
+    const rawDay = dayMatch
       ? dayMatch[1]
       : String(dayProperty).replace(/^\[\[|\]\]$/g, "");
 
-    return { isDailyNote: true, day };
+    // Date form (`[[YYYY-MM-DD]]`, bare `YYYY-MM-DD`, optional `|alias`):
+    // the value IS the day — unchanged behaviour, the link is not resolved.
+    const target = DailyNoteHelpers.stripLinkSuffix(rawDay);
+    if (ISO_DAY.test(target)) {
+      return { isDailyNote: true, day: target };
+    }
+
+    // Day-by-uid form (`[[<uid>]]`, RFC dc99ef69 R1, req 3cee8afe): resolve
+    // the link the way Obsidian opens it, relative to the note itself, and
+    // read the day's `period__Day_date`. The day's label is NOT a source.
+    const resolvedDay = DailyNoteHelpers.readLinkedDayDate(
+      target,
+      file,
+      vaultAdapter,
+    );
+    if (resolvedDay) {
+      return { isDailyNote: true, day: resolvedDay };
+    }
+
+    // Neither a date nor a day with a date: the basename fallback, as for a
+    // note without the property.
+    const basenameDay = DailyNoteHelpers.extractDayFromBasename(file);
+    if (basenameDay) {
+      return { isDailyNote: true, day: basenameDay };
+    }
+    logger?.debug(
+      `pn__DailyNote_day "${String(dayProperty)}" gives no day and the basename has no YYYY-MM-DD`,
+    );
+    return { isDailyNote: true, day: null };
+  }
+
+  /** Strips a wikilink alias (`|…`) and heading/block anchor (`#…`). */
+  private static stripLinkSuffix(linkTarget: string): string {
+    return linkTarget.split("|")[0].split("#")[0].trim();
+  }
+
+  /**
+   * Resolves `linkpath` from `file` and returns the target's
+   * `period__Day_date` as `YYYY-MM-DD`, or null when the link does not
+   * resolve, the target has no such property, or its value is not a date.
+   */
+  private static readLinkedDayDate(
+    linkpath: string,
+    file: TFile | IFile,
+    vaultAdapter?: IVaultAdapter,
+  ): string | null {
+    if (!vaultAdapter || !linkpath) return null;
+    const dayFile = vaultAdapter.getFirstLinkpathDest(linkpath, file.path);
+    if (!dayFile) return null;
+    const frontmatter = vaultAdapter.getFrontmatter(dayFile);
+    if (!frontmatter) return null;
+    return DailyNoteHelpers.toIsoDay(frontmatter[PERIOD_DAY_DATE]);
+  }
+
+  /**
+   * `period__Day_date` is xsd:date. Obsidian hands it over as the string
+   * `YYYY-MM-DD`; a js-yaml parse (CLI adapter) hands over a Date at UTC
+   * midnight. Anything else is not a date.
+   */
+  private static toIsoDay(value: unknown): string | null {
+    const single = Array.isArray(value) && value.length === 1 ? value[0] : value;
+    if (typeof single === "string") {
+      const trimmed = single.trim();
+      return ISO_DAY.test(trimmed) ? trimmed : null;
+    }
+    if (single instanceof Date && !isNaN(single.getTime())) {
+      return single.toISOString().slice(0, 10);
+    }
+    return null;
   }
 
   /**
@@ -91,6 +165,8 @@ export class DailyNoteHelpers {
       const dailyNoteInfo = this.extractDailyNoteInfo(
         file,
         metadataExtractor,
+        undefined,
+        vaultAdapter,
       );
 
       if (dailyNoteInfo.isDailyNote && dailyNoteInfo.day === dateStr) {
