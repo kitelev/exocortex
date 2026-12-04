@@ -189,6 +189,28 @@ function buildMountFiles(entries: TarballEntry[], wrapper: string): MountFile[] 
 }
 
 /**
+ * Parse a gzipped GitHub REST tarball into the commit SHA of its wrapper
+ * directory and the wrapper-stripped, zip-slip checked file list. Shared by
+ * the mount pipeline below and the remote-repository port's `archive`
+ * (req 8523b2d5) — one parser, one set of security checks.
+ *
+ * @param label `owner/repo@ref`, named in the empty-tarball error.
+ */
+export async function parseMountArchive(
+  blob: Uint8Array,
+  label: string,
+): Promise<{ sha: string; files: MountFile[] }> {
+  const entries = await parseTarballGzip(blob);
+  if (entries.length === 0) {
+    throw new Error(`tarball empty for ${label}`);
+  }
+  const wrapper = discoverWrapperDir(entries);
+  const sha = extractShaFromWrapper(wrapper);
+  const files = buildMountFiles(entries, wrapper);
+  return { sha, files };
+}
+
+/**
  * Sub-phase of a single AssetSpace mount (#al-activitylog-progress). A mount
  * proceeds `fetch` (download tarball — the long network step) → `extract`
  * (gunzip + parse entries) → `materialize` (write files to disk). Surfaced so a
@@ -273,13 +295,7 @@ export async function mountAssetSpaceFiles(params: MountAssetSpaceParams): Promi
   emit("fetch");
   const blob = await http.fetchTarball(owner, repo, ref);
   emit("extract");
-  const entries = await parseTarballGzip(blob);
-  if (entries.length === 0) {
-    throw new Error(`tarball empty for ${owner}/${repo}@${ref}`);
-  }
-  const wrapper = discoverWrapperDir(entries);
-  const sha = extractShaFromWrapper(wrapper);
-  const files = buildMountFiles(entries, wrapper);
+  const { sha, files } = await parseMountArchive(blob, `${owner}/${repo}@${ref}`);
   emit("materialize");
   // Granular within-AS install progress (al-mount-observability). The file-write
   // phase is the longest for a large AssetSpace and was previously silent (one

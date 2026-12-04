@@ -1,0 +1,82 @@
+{
+  "_doc": "Revert-verify of the shared in-memory git store (RFC abf58840 Ф1t), axes S1-S12 in gitObjectStore.test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/tests/unit/services/sync/gitObjectStore.ts",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/services/sync/gitObjectStore.test.ts 2>&1",
+  "red_re": "› (S\\d+) ",
+  "mutants": {
+    "M1_blob_header_wrong": {
+      "_note": "Blob ids stop being git ids; trees and commits that embed them move too (S2, S3, S11), and S12 compares a blob id as well (measured).",
+      "from": "const sha = hashObject(\"blob\", bytes);",
+      "to": "const sha = hashObject(\"blob \", bytes);",
+      "expect": ["S1", "S2", "S3", "S11", "S12"]
+    },
+    "M2_dir_mode_padded": {
+      "_note": "Directory mode written as 040000 (the display form) instead of git's 40000: root tree and commit ids change; the subtree d itself has no directory inside, so S11 stays green.",
+      "from": "const DIR_MODE = \"40000\";",
+      "to": "const DIR_MODE = \"040000\";",
+      "expect": ["S2", "S3"]
+    },
+    "M3_commit_without_committer": {
+      "_note": "Drops the committer line from the commit object.",
+      "from": "lines.push(`author ${ident}`, `committer ${ident}`, \"\", input.message);",
+      "to": "lines.push(`author ${ident}`, \"\", input.message);",
+      "expect": ["S3"]
+    },
+    "M4_flat_map_includes_directories": {
+      "_note": "readTreeFlat leaks directory entries into the path map.",
+      "from": "if (e.type === \"blob\") out.set(e.path, e.sha);",
+      "to": "if (e.type !== (\"x\" as string)) out.set(e.path, e.sha);",
+      "expect": ["S4"]
+    },
+    "M5_directory_sorted_without_slash": {
+      "_note": "Sorts a directory by its bare name: the dir \"a\" jumps before \"a.md\" (git puts it after).",
+      "from": "return entry.mode === DIR_MODE ? `${entry.name}/` : entry.name;",
+      "to": "return entry.name;",
+      "expect": ["S5"]
+    },
+    "M6_listing_drops_directory_entries": {
+      "_note": "Recursive listing without the `tree` entries (GitLab lists them).",
+      "from": "out.push({ path, name: e.name, type: \"tree\", mode: e.mode, sha: e.sha });",
+      "to": "",
+      "expect": ["S5", "S11"]
+    },
+    "M7_last_commit_is_first_presence": {
+      "_note": "last-commit-of-path returns the head while the path merely exists.",
+      "from": "if (mine !== theirs) return cur;",
+      "to": "if (mine !== undefined) return cur;",
+      "expect": ["S6"]
+    },
+    "M8_cas_always_moves": {
+      "_note": "compare-and-set ignores the expected value.",
+      "from": "if (this.refs.get(branch) !== expected) return false;",
+      "to": "if (this.refs.get(branch) === (\"\\0\" as string)) return false;",
+      "expect": ["S7"]
+    },
+    "M9_direct_commit_is_a_root": {
+      "_note": "Direct commits lose their parent; history walks (S6) break with them.",
+      "from": "parents: parent === undefined ? [] : [parent],",
+      "to": "parents: [],",
+      "expect": ["S6", "S8"]
+    },
+    "M10_bytes_decoded_as_text": {
+      "_note": "Binary content goes through a UTF-8 round trip.",
+      "from": "    : Buffer.from(content);",
+      "to": "    : Buffer.from(Buffer.from(content).toString(\"utf-8\"), \"utf-8\");",
+      "expect": ["S9"]
+    },
+    "M11_sha_does_not_resolve": {
+      "_note": "A full commit sha no longer resolves; last-commit-of-path at a sha (S6) goes with it.",
+      "from": "return this.commits.has(ref) ? ref : undefined;",
+      "to": "return undefined;",
+      "expect": ["S6", "S10"]
+    },
+    "M12_text_hashed_as_latin1": {
+      "_note": "Text is encoded as latin1 instead of UTF-8: ASCII stays equal, Cyrillic does not.",
+      "from": "    ? Buffer.from(content, \"utf-8\")\n",
+      "to": "    ? Buffer.from(content, \"latin1\")\n",
+      "expect": ["S12"]
+    }
+  }
+}
