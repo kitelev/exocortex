@@ -381,6 +381,23 @@ describe("req a57f31cd: a reference property refuses a value the graph reads as 
     expect(errChunks.join("\n")).toContain(`[[${REF_UID}]]`);
   });
 
+  it("K14b: the uid hint survives a space at the edge and wraps the uid without it @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", ` ${REF_UID}`);
+    refused(before);
+    expect(errChunks.join("\n")).toContain(`[[${REF_UID}]]`);
+  });
+
+  it("K44: the refusal names the accepted forms — an xsd: or sh: CURIE, an http(s) IRI, a $ token @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "foo");
+    refused(before);
+    const err = errChunks.join("\n");
+    expect(err).toContain("an xsd: or sh: CURIE");
+    expect(err).toContain("http(s) IRI");
+    expect(err).toContain("$ token");
+  });
+
   it("K15: create-batch refuses a plain-text item and writes nothing @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
     const batchFile = path.join(vault, "batch.json");
     fs.writeFileSync(

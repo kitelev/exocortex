@@ -73,6 +73,7 @@
         "K1",
         "K11",
         "K14",
+        "K14b",
         "K15",
         "K16b",
         "K19",
@@ -106,6 +107,7 @@
         "K40d",
         "K43a",
         "K43b",
+        "K44",
         "K4b",
         "K5",
         "K6",
@@ -116,7 +118,7 @@
     "G12_uid_hint_dropped": {
       "from": "    const hint = UUID.test(clean.trim())",
       "to": "    const hint = false && UUID.test(clean.trim())",
-      "expect": ["K14"]
+      "expect": ["K14", "K14b"]
     },
     "G13_empty_value_is_plain_text": {
       "from": "  if (clean.length === 0) return false;",
@@ -228,6 +230,18 @@
       "to": "  const trimmed = value;",
       "expect": ["K42"],
       "_note": "removeQuotes trims first; checking the quotes on the raw value refuses a quoted link with a space outside."
+    },
+    "G34_uid_hint_untrimmed": {
+      "from": "    const hint = UUID.test(clean.trim())",
+      "to": "    const hint = UUID.test(clean)",
+      "expect": ["K14b"],
+      "_note": "Round 3: the hint must survive an edge space."
+    },
+    "G35_refusal_text_names_any_curie": {
+      "from": "an xsd: or sh: CURIE, ",
+      "to": "a CURIE, ",
+      "expect": ["K44"],
+      "_note": "Round 3: the refusal names only the CURIE prefixes that pass."
     }
   }
 }
