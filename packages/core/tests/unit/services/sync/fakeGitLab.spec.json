@@ -1,0 +1,196 @@
+{
+  "_doc": "Revert-verify of FakeGitLabRepo (RFC abf58840 Ф1t), axes G1-G32 in fakeGitLab.test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/tests/unit/services/sync/fakeGitLab.ts",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/services/sync/fakeGitLab.test.ts 2>&1",
+  "red_re": "› (G\\d+) ",
+  "mutants": {
+    "M1_encoded_path_not_decoded": {
+      "_note": "The project path is compared still URL-encoded: group%2Frepo stops resolving.",
+      "from": ": decodeURIComponent(segment) === this.projectPath;",
+      "to": ": segment === this.projectPath;",
+      "expect": ["G1"]
+    },
+    "M2_version_fixed": {
+      "_note": "GET /version ignores the configured version.",
+      "from": "return json(200, { version: this.version, revision: \"0123456789a\", kas: { enabled: false } });",
+      "to": "return json(200, { version: \"18.6.0\", revision: \"0123456789a\", kas: { enabled: false } });",
+      "expect": ["G2"]
+    },
+    "M3_branch_404_text": {
+      "_note": "Missing branch answers a different 404 body.",
+      "from": "if (sha === undefined) throw message(404, \"404 Branch Not Found\");",
+      "to": "if (sha === undefined) throw message(404, \"404 Not Found\");",
+      "expect": ["G3"]
+    },
+    "M4_commit_exposes_tree_id": {
+      "_note": "Commit entity leaks a tree id GitLab does not have.",
+      "from": "      committed_date: isoTime(c.time),\n      trailers: {},",
+      "to": "      committed_date: isoTime(c.time),\n      tree_id: c.treeSha,\n      trailers: {},",
+      "expect": ["G4"]
+    },
+    "M5_page_size_not_capped": {
+      "_note": "per_page above 100 is honoured.",
+      "from": "Math.max(Number(query.get(\"per_page\") ?? \"20\") || 20, 1), 100);",
+      "to": "Math.max(Number(query.get(\"per_page\") ?? \"20\") || 20, 1), 1000);",
+      "expect": ["G5"]
+    },
+    "M6_tree_entries_carry_size": {
+      "_note": "Tree entries gain a size field (GitHub shape).",
+      "from": "mode: e.type === \"tree\" ? \"040000\" : e.mode })),",
+      "to": "mode: e.type === \"tree\" ? \"040000\" : e.mode, size: 0 })),",
+      "expect": ["G6"]
+    },
+    "M7_next_link_on_other_host": {
+      "_note": "The next link points at another host; following it (G5) fails at the stand's host guard.",
+      "from": "headers.link = `<${this.projectUrl}/repository/tree?",
+      "to": "headers.link = `<https://other.test/api/v4/projects/${this.projectId}/repository/tree?",
+      "expect": ["G5", "G7"]
+    },
+    "M8_offset_pagination_accepted": {
+      "_note": "A tree request without pagination=keyset is served instead of refused.",
+      "from": "if (query.get(\"pagination\") !== \"keyset\") {",
+      "to": "if (query.get(\"pagination\") === (\"\\0\" as string)) {",
+      "expect": ["G8"]
+    },
+    "M9_raw_blob_transcoded": {
+      "_note": "blobs/:sha/raw re-encodes bytes as UTF-8 text.",
+      "from": "body: new Uint8Array(bytes) };",
+      "to": "body: new Uint8Array(Buffer.from(bytes.toString(\"utf-8\"), \"utf-8\")) };",
+      "expect": ["G9"]
+    },
+    "M10_head_file_ignores_ref": {
+      "_note": "HEAD files answers the branch head's blob whatever ref was asked.",
+      "from": "const commitSha = this.store.resolve(ref);",
+      "to": "const commitSha = this.store.resolve(this.branch);",
+      "expect": ["G10"]
+    },
+    "M11_missing_file_not_404": {
+      "_note": "A missing path answers 410 instead of 404.",
+      "from": "if (blobSha === undefined) throw message(404, \"404 File Not Found\");",
+      "to": "if (blobSha === undefined) throw message(410, \"404 File Not Found\");",
+      "expect": ["G11"]
+    },
+    "M12_archive_root_plain": {
+      "_note": "The archive root becomes the plain repo name (a consumer assuming it would pass).",
+      "from": "const root = `${this.projectPath.split(\"/\").pop()}-${sha}-${sha}`;",
+      "to": "const root = `${this.projectPath.split(\"/\").pop()}`;",
+      "expect": ["G12"]
+    },
+    "M13_move_keeps_source": {
+      "_note": "move copies instead of moving.",
+      "from": "          flat.delete(from);\n",
+      "to": "",
+      "expect": ["G13"]
+    },
+    "M14_base64_ignored": {
+      "_note": "encoding: base64 is stored as text.",
+      "from": "return a.encoding === \"base64\" ? Buffer.from(content, \"base64\") : toBytes(content);",
+      "to": "return a.encoding === (\"b64\" as string) ? Buffer.from(content, \"base64\") : toBytes(content);",
+      "expect": ["G14"]
+    },
+    "M15_last_commit_check_off": {
+      "_note": "The last-commit-of-path comparison never refuses (G15, and the move form G18).",
+      "from": "return fromBranch !== fromCommit;",
+      "to": "return fromBranch === (\"\\0\" as string);",
+      "expect": ["G15", "G18"]
+    },
+    "M16_check_compares_heads_not_paths": {
+      "_note": "Compares the branch HEAD instead of the path's last commit: a change to ANOTHER file refuses the commit.",
+      "from": "const fromBranch = this.store.lastCommitForPath(startRef, path);",
+      "to": "const fromBranch = this.store.resolve(startRef);",
+      "expect": ["G16"]
+    },
+    "M17_unknown_sha_refuses": {
+      "_note": "An unknown last_commit_id refuses instead of switching the check off (issue 438657).",
+      "from": "if (fromCommit === undefined) return false;",
+      "to": "if (fromCommit === undefined) return true;",
+      "expect": ["G17"]
+    },
+    "M18_move_checks_target_path": {
+      "_note": "The move check uses file_path instead of previous_path.",
+      "from": "const path = a.previous_path ?? a.file_path!;",
+      "to": "const path = a.file_path!;",
+      "expect": ["G18"]
+    },
+    "M19_create_overwrites": {
+      "_note": "create of an existing path overwrites (G19 and the race-window form G22).",
+      "from": "          if (flat.has(path)) throw message(400, FILE_EXISTS_TEXT);\n          const sha = this.store.putBlob(decodeContent(a));",
+      "to": "          const sha = this.store.putBlob(decodeContent(a));",
+      "expect": ["G19", "G22"]
+    },
+    "M20_update_creates": {
+      "_note": "update of a missing path creates it.",
+      "from": "case \"update\": {\n          if (!flat.has(path)) throw message(400, FILE_NOT_FOUND_TEXT);",
+      "to": "case \"update\": {\n          if (flat.has(\"\\0\")) throw message(400, FILE_NOT_FOUND_TEXT);",
+      "expect": ["G20"]
+    },
+    "M21_no_race_window": {
+      "_note": "The hook between check and commit never fires: neither race lands (G21, G22).",
+      "from": "    this.onAfterValidate?.();\n",
+      "to": "",
+      "expect": ["G21", "G22"]
+    },
+    "M22_ref_update_overwrites": {
+      "_note": "The ref update takes the current value as expected: a foreign commit is silently dropped.",
+      "from": "if (!this.store.compareAndSetRef(branch, branchAtBuild, sha)) {",
+      "to": "if (!this.store.compareAndSetRef(branch, this.store.refs.get(branch), sha)) {",
+      "expect": ["G23"]
+    },
+    "M23_read_api_may_write": {
+      "_note": "read_api is accepted for writes.",
+      "from": "const needed = write ? [\"api\"] : [\"api\", \"read_api\"];",
+      "to": "const needed = [\"api\", \"read_api\"];",
+      "expect": ["G24"]
+    },
+    "M24_protection_ignored": {
+      "_note": "Protected branches accept the commit.",
+      "from": "if (this.protectedBranches.has(branch)) throw message(403, PROTECTED_BRANCH_TEXT);",
+      "to": "if (this.protectedBranches.has(`${branch}~`)) throw message(403, PROTECTED_BRANCH_TEXT);",
+      "expect": ["G25"]
+    },
+    "M25_bearer_ignored": {
+      "_note": "Authorization: Bearer is not read.",
+      "from": "const presented = headers[\"private-token\"] ?? bearer?.[1];",
+      "to": "const presented = headers[\"private-token\"] ?? (bearer ? undefined : undefined);",
+      "expect": ["G26"]
+    },
+    "M26_start_sha_wrong_refusal": {
+      "_note": "start_sha on an existing branch is refused with the wrong text.",
+      "from": "throw message(400, branchExistsText(branch));",
+      "to": "throw message(400, NOT_ON_BRANCH_TEXT);",
+      "expect": ["G27"]
+    },
+    "M27_no_empty_project": {
+      "_note": "null initial files still creates a commit.",
+      "from": "if (initialFiles !== null) this.store.commitFiles(this.branch, initialFiles, \"init\");",
+      "to": "this.store.commitFiles(this.branch, initialFiles ?? {}, \"init\");",
+      "expect": ["G28"]
+    },
+    "M28_stats_always": {
+      "_note": "stats=false is ignored.",
+      "from": "const withStats = attrs.stats !== false;",
+      "to": "const withStats = attrs.stats !== (\"\\0\" as unknown);",
+      "expect": ["G29"]
+    },
+    "M29_pre_receive_ignored": {
+      "_note": "A configured pre-receive rejection is not applied.",
+      "from": "if (this.preReceiveError !== undefined) throw message(400, this.preReceiveError);",
+      "to": "if (this.preReceiveError === \"\\0\") throw message(400, this.preReceiveError);",
+      "expect": ["G30"]
+    },
+    "M30_foreign_host_served": {
+      "_note": "The stand answers a request for another host.",
+      "from": "if (url.host !== this.host) {",
+      "to": "if (url.host === (\"\\0\" as string)) {",
+      "expect": ["G31"]
+    },
+    "M31_requests_not_logged": {
+      "_note": "Answered requests are not logged.",
+      "from": "this.requests.push({ method, path: url.href.slice(url.origin.length) });",
+      "to": "",
+      "expect": ["G32"]
+    }
+  }
+}

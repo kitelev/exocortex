@@ -1,0 +1,76 @@
+{
+  "_doc": "Revert-verify of the process-level HTTP spy (RFC abf58840 Ф1t), axes P1-P11 in httpSpy.test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/tests/unit/services/sync/httpSpy.ts",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/services/sync/httpSpy.test.ts 2>&1",
+  "red_re": "› (P\\d+) ",
+  "mutants": {
+    "M1_unrouted_fetch_answers": {
+      "_note": "An unrouted host gets a response instead of being blocked.",
+      "from": "if (handler === undefined) throw new SpyBlockedError(`fetch ${method} ${href}`);",
+      "to": "if (handler === undefined) return new Response(\"leak\");",
+      "expect": ["P1"]
+    },
+    "M2_routed_fetch_blocked": {
+      "_note": "A routed host never reaches its stand.",
+      "from": "return (handler as unknown as AnyFetch)(input, init);",
+      "to": "throw new SpyBlockedError(`routed ${href}`);",
+      "expect": ["P2"]
+    },
+    "M3_hostname_option_ignored": {
+      "_note": "request({hostname}) is counted under localhost.",
+      "from": "const host = String(opts.hostname ?? opts.host ?? \"localhost\").replace(/:\\d+$/, \"\");",
+      "to": "const host = String(opts.host ?? \"localhost\").replace(/:\\d+$/, \"\");",
+      "expect": ["P3"]
+    },
+    "M4_string_url_ignored": {
+      "_note": "request/get with a URL string is counted under localhost.",
+      "from": "if (typeof a === \"string\") url = new URL(a);",
+      "to": "if (typeof a === (\"\\0\" as string)) url = new URL(String(a));",
+      "expect": ["P4"]
+    },
+    "M5_domain_suffix_without_dot": {
+      "_note": "countDomain counts notgithub.com as github.com.",
+      "from": "r.host.endsWith(`.${d}`)",
+      "to": "r.host.endsWith(d)",
+      "expect": ["P5"]
+    },
+    "M6_execFileSync_returns": {
+      "_note": "execFileSync of gh returns instead of throwing.",
+      "from": "if (api === \"execFileSync\" || api === \"execSync\") throw err;",
+      "to": "if (api === \"execSync\") throw err;",
+      "expect": ["P6"]
+    },
+    "M7_callback_gets_no_error": {
+      "_note": "The execFile callback is told gh succeeded.",
+      "from": "if (cb !== undefined) cb(err, \"\", \"\");",
+      "to": "if (cb !== undefined) cb(null as unknown as Error, \"\", \"\");",
+      "expect": ["P7"]
+    },
+    "M8_blanket_block": {
+      "_note": "Every child process is refused, not only gh. P11 stays green ON PURPOSE (measured): util.promisify(execFile) goes through the promisify.custom function, which calls the promisified ORIGINAL directly and never enters `wrapped`, where this mutation sits; the promisify path is locked by M9.",
+      "from": "if (argv === undefined) return original(...args);",
+      "to": "if (argv === undefined) throw new SpyBlockedError(String(args[0]));",
+      "expect": ["P8"]
+    },
+    "M9_promisify_shape_lost": {
+      "_note": "Without the custom promisify, util.promisify(execFile) resolves the bare stdout string.",
+      "from": "if (api === \"execFile\" || api === \"exec\") {",
+      "to": "if (api === (\"\\0\" as string)) {",
+      "expect": ["P11"]
+    },
+    "M10_fetch_not_restored": {
+      "_note": "uninstall skips the first patch (globalThis.fetch).",
+      "from": "for (const { target, key, value } of this.saved.reverse()) target[key] = value;",
+      "to": "for (const { target, key, value } of this.saved.slice(1).reverse()) target[key] = value;",
+      "expect": ["P9"]
+    },
+    "M11_gh_prefix_match": {
+      "_note": "isGhCommand matches any word starting with gh.",
+      "from": "const GH_RE = /^(?:\\S*\\/)?gh(?:\\.exe)?$/;",
+      "to": "const GH_RE = /^(?:\\S*\\/)?gh/;",
+      "expect": ["P10"]
+    }
+  }
+}
