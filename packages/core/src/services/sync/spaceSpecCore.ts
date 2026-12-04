@@ -705,9 +705,9 @@ export function parseExpectedHostText(text: string | null): string {
   if (text === null) return GITHUB_HOST;
   const hosts: string[] = [];
   for (const rawLine of text.split("\n")) {
-    const line = rawLine.replace(/\r$/, "").trim();
-    if (line.length === 0 || line.startsWith("#")) continue;
-    hosts.push(line);
+    const hostLine = rawLine.replace(/\r$/, "").trim();
+    if (hostLine === "" || hostLine.startsWith("#")) continue;
+    hosts.push(hostLine);
   }
   if (hosts.length !== 1) {
     throw new ExpectedHostError(
