@@ -19,25 +19,25 @@
  *     `fetch` captured BEFORE `install()`. ⚠ Loopback TCP is blocked too: a
  *     local test server cannot be reached while the spy is installed;
  *   - `child_process` `spawn/spawnSync/execFile/execFileSync/exec/execSync`
- *     (plus the `util.promisify` form of `execFile`/`exec`) — a call that runs
- *     the GitHub CLI `gh` is recorded and refused, any other command runs.
- *     A small shell lexer finds `gh` as the program of any unquoted command
- *     segment (`;` `&` `|` newline `(` `)` `{` `}` backquote `$(`), after
- *     keywords (`if then else elif do while until !`), `VAR=value` words and the
- *     prefixes `env command exec nohup time sudo` with their options, inside
- *     `sh|bash|zsh|dash -c` (also `-lc`, `-ec`) and inside `$(…)` in double
- *     quotes. Quoted text and `${…}` are data; `command -v gh` only looks up.
+ *     (plus the `util.promisify` form of `execFile`/`exec`) — FAIL-CLOSED: a
+ *     call whose command string, program or ANY argument contains `gh` as a
+ *     word is recorded in `ghCalls` and refused; any other command runs. So
+ *     `sh -c 'gh …'`, `env -u X gh`, `timeout 5 gh`, `$(command -v gh) api`
+ *     are caught — and so are commands that merely MENTION gh as a word
+ *     (`echo "fix; gh issue"`, `command -v gh`): a false refusal is loud, a
+ *     missed run would not be (see `isGhCommand`).
  *
  * ⛔ Limits (named, not hidden):
  *   - install BEFORE importing a module that captures a builtin FUNCTION at load
  *     time (`const execFile = promisify(cb)` at top level): the captured
  *     original is out of reach (a captured `fetch` is still caught at the socket);
- *   - `gh` started by a script FILE, an interpreter other than the shells
- *     above, `xargs`, `env -S '<string>'`, backquotes inside double quotes, or a
- *     command string assembled inside the child is not seen;
+ *   - `gh` started by a script FILE, or whose name is assembled at run time
+ *     (`$(echo g)h`, a variable), is not seen;
+ *   - DNS lookups (`dns.lookup`) and UDP (`dgram`) are neither counted nor
+ *     blocked: the spy guards HTTP and TCP/TLS connections, not name resolution;
  *   - `syncBuiltinESMExports()` refreshes named ESM imports of the builtins on
  *     install/uninstall; the core jest here runs CommonJS, so no axis locks it.
- * Only one spy may be installed per PROCESS (the flag lives on `process`).
+ * Only one spy may be installed per worker process (the flag lives on the shared `net` module object).
  */
 
 import { EventEmitter } from "node:events";
@@ -55,12 +55,15 @@ const net = nodeRequire("node:net") as typeof import("node:net");
 const tls = nodeRequire("node:tls") as typeof import("node:tls");
 
 /**
- * "A spy is installed" lives on `process`, not in this module: jest gives every
- * test file its own module registry, while the patched builtins are shared by
- * the whole worker process.
+ * "A spy is installed" lives on the shared `net` MODULE OBJECT. Not on this
+ * module (jest gives every test file its own module registry) and not on
+ * `process` (jest gives every test file its own deep copy of it — jest-util
+ * `createProcessObject` — and even `require("node:process")` inside jest
+ * returns that copy). Builtin module objects are what the patches live on,
+ * and they are shared by every test file of the worker.
  */
 const ACTIVE = Symbol.for("exocortex.tests.httpSpy.active");
-const processSlots = process as unknown as Record<symbol, unknown>;
+const sharedSlots = net as unknown as Record<symbol, unknown>;
 const cp = nodeRequire("node:child_process") as ChildProcessNs;
 
 /** Any `fetch`-shaped handler (a stand's own narrower signature is accepted). */
@@ -87,126 +90,24 @@ export interface GhCall {
   argv: string[];
 }
 
-const GH_RE = /^(?:\S*\/)?gh(?:\.exe)?$/;
-const SHELL_RE = /^(?:\S*\/)?(?:sh|bash|zsh|dash)$/;
-/** Words that run the NEXT word as the program. */
-const PREFIX_RE = /^(?:\S*\/)?(?:env|command|exec|nohup|time|sudo)$/;
-/** Options of those prefixes that consume the following word as their argument. */
-const PREFIX_ARG_OPTIONS = new Set(["-u", "-C", "-S", "--unset", "--chdir", "--split-string", "-g", "-p", "-D", "-U"]);
-/** Shell keywords that may precede a command in a segment. */
-const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!"]);
-const ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const SEPARATORS = new Set([";", "&", "|", "\n", "(", ")", "{", "}", "`"]);
+/**
+ * `gh` as a WORD: the whole token, or the last component of a path, bounded
+ * by whitespace, shell punctuation or quotes. `gh-pages`, `ghq`, `sigh`,
+ * `gh.js` are not the word.
+ */
+const GH_WORD_RE = /(?:^|[\s;&|(){}`'"=/$!<>])gh(?:\.exe)?(?=$|[\s;&|(){}`'"\\<>])/;
 
 /**
- * A small shell lexer: command segments (split at UNQUOTED `; & | newline ( ) { } \``,
- * which covers `$(` too) as word lists with quotes and backslashes removed, plus the command
- * substitutions found INSIDE double quotes (they run). Text in single quotes and
- * `${…}` expansions is data, never a command.
+ * FAIL-CLOSED by design: true when `gh` appears as a word ANYWHERE in the
+ * command text. Parsing shell to tell a RUN of gh from a MENTION of it was
+ * tried and abandoned (three review rounds, each refinement opened a new
+ * miss: `time -p gh`, `$(command -v gh)`, heredocs, `case` patterns). A false
+ * refusal is loud — the call throws and lands in `ghCalls` — while a missed
+ * run would silently break the AC1 proof, so the spy errs on the loud side:
+ * `echo "fix; gh issue"` and `command -v gh` are refused too.
  */
-function shellLex(command: string): { segments: string[][]; nested: string[] } {
-  const segments: string[][] = [];
-  const nested: string[] = [];
-  let words: string[] = [];
-  let word: string | undefined;
-  let quote: '"' | "'" | undefined;
-  const endWord = (): void => {
-    if (word !== undefined) words.push(word);
-    word = undefined;
-  };
-  const endSegment = (): void => {
-    endWord();
-    if (words.length > 0) segments.push(words);
-    words = [];
-  };
-  /** Index of the `)` closing the `$(` that starts at `open` (the `(`), or the end. */
-  const closing = (open: number): number => {
-    let depth = 0;
-    for (let j = open; j < command.length; j++) {
-      if (command[j] === "(") depth++;
-      else if (command[j] === ")" && --depth === 0) return j;
-    }
-    return command.length;
-  };
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i];
-    if (quote === "'") {
-      if (c === "'") quote = undefined;
-      else word = (word ?? "") + c;
-      continue;
-    }
-    if (quote === '"') {
-      if (c === '"') quote = undefined;
-      else if (c === "\\" && i + 1 < command.length) word = (word ?? "") + command[++i];
-      else if (c === "$" && command[i + 1] === "(") {
-        const end = closing(i + 1);
-        nested.push(command.slice(i + 2, end));
-        i = end;
-      } else word = (word ?? "") + c;
-      continue;
-    }
-    if (c === "'" || c === '"') {
-      quote = c;
-      word = word ?? "";
-    } else if (c === "\\" && i + 1 < command.length) {
-      word = (word ?? "") + command[++i];
-    } else if (c === "$" && command[i + 1] === "{") {
-      const end = command.indexOf("}", i);
-      word = (word ?? "") + command.slice(i, end < 0 ? command.length : end + 1);
-      i = end < 0 ? command.length : end;
-    } else if (SEPARATORS.has(c)) {
-      // `$(` outside quotes needs no branch of its own: its `(` ends the segment.
-      endSegment();
-    } else if (/\s/.test(c)) {
-      endWord();
-    } else {
-      word = (word ?? "") + c;
-    }
-  }
-  endSegment();
-  return { segments, nested };
-}
-
-/**
- * The program a word list runs, after keywords, `VAR=value` words and
- * `env`-style prefixes with their options; undefined when nothing runs
- * (`command -v gh` only LOOKS gh up).
- */
-function programOf(words: string[]): { program: string; rest: string[] } | undefined {
-  let i = 0;
-  while (i < words.length) {
-    const w = words[i];
-    if (KEYWORDS.has(w) || ASSIGN_RE.test(w)) {
-      i++;
-      continue;
-    }
-    if (PREFIX_RE.test(w)) {
-      if (/(?:^|\/)command$/.test(w) && /^-[vV]$/.test(words[i + 1] ?? "")) return undefined;
-      i++;
-      while (i < words.length && words[i].startsWith("-")) i += PREFIX_ARG_OPTIONS.has(words[i]) ? 2 : 1;
-      continue;
-    }
-    return { program: w, rest: words.slice(i + 1) };
-  }
-  return undefined;
-}
-
-/** True when a word list (program + args) runs `gh`, directly or through `sh -c` (`-lc`, `-ec`, …). */
-function wordsRunGh(words: string[]): boolean {
-  const run = programOf(words);
-  if (run === undefined) return false;
-  if (GH_RE.test(run.program)) return true;
-  if (SHELL_RE.test(run.program)) {
-    const c = run.rest.findIndex((w) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w));
-    if (c >= 0 && c + 1 < run.rest.length) return isGhCommand(run.rest[c + 1]);
-  }
-  return false;
-}
-
-/** True when the shell string (or a bare program name) runs `gh` anywhere in it. */
 export function isGhCommand(command: string): boolean {
-  const { segments, nested } = shellLex(command);
-  return segments.some(wordsRunGh) || nested.some(isGhCommand);
+  return GH_WORD_RE.test(command);
 }
 
 type Patched = Record<string, unknown>;
@@ -245,9 +146,9 @@ export class HttpSpy {
 
   install(): this {
     if (this.installed) throw new Error("HttpSpy is already installed");
-    if (processSlots[ACTIVE] !== undefined) throw new Error("another HttpSpy is installed — uninstall it first");
+    if (sharedSlots[ACTIVE] !== undefined) throw new Error("another HttpSpy is installed — uninstall it first");
     this.installed = true;
-    processSlots[ACTIVE] = this.requests;
+    sharedSlots[ACTIVE] = this.requests;
     this.patch(globalThis as unknown as Patched, "fetch", this.spyFetch());
     this.patch(http as unknown as Patched, "request", this.spyRequest("http"));
     this.patch(http as unknown as Patched, "get", this.spyGet("http"));
@@ -268,7 +169,7 @@ export class HttpSpy {
   uninstall(): void {
     for (const { target, key, value } of this.saved.reverse()) target[key] = value;
     this.saved = [];
-    if (this.installed) delete processSlots[ACTIVE];
+    if (this.installed) delete sharedSlots[ACTIVE];
     this.installed = false;
     syncBuiltinESMExports();
   }
@@ -369,13 +270,10 @@ export class HttpSpy {
     const ghArgv = (args: unknown[]): string[] | undefined => {
       const head = typeof args[0] === "string" ? args[0] : "";
       if (isShellString) return isGhCommand(head) ? head.trim().split(/\s+/) : undefined;
+      // The program OR any argument: `env -u X gh`, `timeout 5 gh`, `sh -c 'gh …'`, `shell: true` strings.
       const rest = Array.isArray(args[1]) ? (args[1] as unknown[]).map(String) : [];
-      const opts = args.find((a) => a !== null && typeof a === "object" && !Array.isArray(a)) as
-        | { shell?: unknown }
-        | undefined;
-      const argv = [...head.trim().split(/\s+/), ...rest];
-      const runsGh = opts?.shell !== undefined && opts.shell !== false ? isGhCommand(argv.join(" ")) : wordsRunGh(argv);
-      return runsGh ? argv : undefined;
+      const argv = [head, ...rest];
+      return argv.some(isGhCommand) ? argv : undefined;
     };
     const refuse = (argv: string[]): SpyBlockedError => {
       this.ghCalls.push({ api, argv });
