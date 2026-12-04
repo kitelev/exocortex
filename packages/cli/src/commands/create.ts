@@ -48,6 +48,7 @@ import type {
 } from "../cache/CacheManager.js";
 import { assertNoFrontmatterCopy } from "./bodyFrontmatterGuard.js";
 import { assertIsDefinedByIsOntology } from "./isDefinedByRangeGuard.js";
+import { assertReferenceValues } from "./referenceValueGuard.js";
 import {
   createCliCreationGateSession,
   createFsPolicySource,
@@ -1052,6 +1053,12 @@ export async function planCreate(
   // be wrong.
   const userPropertyKeys = Object.keys(properties);
   await propertyNameValidator.validate(userPropertyKeys);
+
+  // Req a57f31cd — a `--property` value the graph would read as plain text is
+  // refused on a REFERENCE property, before the preview and before any write.
+  for (const [key, value] of Object.entries(properties)) {
+    await assertReferenceValues(key, value, propertyNameValidator, "create");
+  }
 
   // Resolve body content. `\n` escapes are expanded ONLY for the inline
   // `--body "a\nb"` form — that is exactly what issue #2288 asked for ("Given

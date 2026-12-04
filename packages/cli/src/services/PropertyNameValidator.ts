@@ -26,6 +26,14 @@ interface PropertyNameSet {
    * caller is addressing — the accessors do, and they emit.
    */
   conflicts: Map<string, string>;
+  /**
+   * Req a57f31cd: the REFERENCE-VALUED properties and their declared range —
+   * the def that won {@link ranges} has a metaclass in the `exo__ObjectProperty`
+   * closure AND every declared range names a class that is not a datatype
+   * marker. Only these get the writer's reference-form check; see
+   * {@link PropertyNameValidator.referenceRange}.
+   */
+  referenceRanges: Map<string, readonly string[]>;
 }
 
 /**
@@ -131,6 +139,18 @@ export class PropertyNameValidator {
     "exo__Property",
     "exo__ObjectProperty",
     "exo__DatatypeProperty",
+  ];
+
+  /**
+   * Req a57f31cd: the seeds of the two closures that decide whether a property
+   * is REFERENCE-VALUED. The metaclass alone does not decide it — the live TBox
+   * hangs `exo__BooleanProperty` under `exo__ObjectProperty` and gives some
+   * `exo__ObjectProperty` defs an `xsd:integer` or `exo__StringProperty` range —
+   * so the range is read as well, see {@link rangeNamesAReferenceClass}.
+   */
+  private static readonly OBJECT_PROPERTY_SEEDS: ReadonlyArray<string> = [
+    "9a1cf31c-9d41-4ef3-9023-584a8d087d16", // exo__ObjectProperty
+    "exo__ObjectProperty",
   ];
 
   /** The `exo__Class` metaclass — identifies a class-def among mounted assets. */
@@ -348,7 +368,35 @@ export class PropertyNameValidator {
       }
     }
 
-    this.cache = { names, prefixes, ranges, conflicts };
+    // Req a57f31cd — which properties hold REFERENCES. Judged on the very def
+    // that won `ranges` above, found by identity (`ranges` stores the winner's
+    // own array), so the first-ranged-def-wins rule lives in ONE place.
+    const objectKeys = PropertyNameValidator.closureOf(
+      classDefs,
+      PropertyNameValidator.OBJECT_PROPERTY_SEEDS,
+    );
+    const classIndex = new Map<string, ClassDefRecord>();
+    for (const cd of classDefs) {
+      if (cd.uid !== null) classIndex.set(cd.uid.toLowerCase(), cd);
+      if (cd.label !== null) classIndex.set(cd.label, cd);
+    }
+    const referenceRanges = new Map<string, readonly string[]>();
+    for (const cand of candidates) {
+      if (ranges.get(cand.name) !== cand.range) continue;
+      if (!cand.classRefs.some((r) => objectKeys.has(r))) continue;
+      if (
+        !PropertyNameValidator.rangeNamesAReferenceClass(
+          cand.range,
+          classIndex,
+          metaKeys,
+        )
+      ) {
+        continue;
+      }
+      referenceRanges.set(cand.name, cand.range);
+    }
+
+    this.cache = { names, prefixes, ranges, conflicts, referenceRanges };
     return this.cache;
   }
 
@@ -378,6 +426,17 @@ export class PropertyNameValidator {
     const { ranges, conflicts } = await this.collect();
     this.report(conflicts, name);
     return ranges.get(name);
+  }
+
+  /**
+   * Req a57f31cd: the declared range of a REFERENCE-VALUED property, or
+   * `undefined` when the property is not one (no def, a datatype def, no range,
+   * a datatype range, an unresolvable range). The writers refuse a value the
+   * graph would read as plain text only when this returns a range.
+   */
+  async referenceRange(name: string): Promise<readonly string[] | undefined> {
+    const { referenceRanges } = await this.collect();
+    return referenceRanges.get(name);
   }
 
   /**
@@ -475,6 +534,65 @@ export class PropertyNameValidator {
       }
     }
     return meta;
+  }
+
+  /**
+   * Transitive closure of a set of class identifiers over
+   * `exo__Class_superClass`, as UID and label keys (req a57f31cd). The same
+   * fixpoint as {@link buildPropertyMetaclassClosure}, from other seeds.
+   */
+  private static closureOf(
+    classDefs: ReadonlyArray<ClassDefRecord>,
+    seeds: ReadonlyArray<string>,
+  ): Set<string> {
+    const keys = new Set<string>(seeds);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const cd of classDefs) {
+        const alreadyIn =
+          (cd.uid !== null && keys.has(cd.uid)) ||
+          (cd.label !== null && keys.has(cd.label));
+        if (alreadyIn) continue;
+        if (cd.superRefs.some((r) => keys.has(r))) {
+          if (cd.uid !== null) keys.add(cd.uid);
+          if (cd.label !== null) keys.add(cd.label);
+          changed = true;
+        }
+      }
+    }
+    return keys;
+  }
+
+  /**
+   * Req a57f31cd: does EVERY declared range value name a class whose instances
+   * are assets — i.e. a mounted `exo__Class` def that is neither a property
+   * metaclass (the closure of `exo__Property`: a datatype marker such as
+   * `exo__StringProperty`, or `exo__Property` itself, whose values are property
+   * NAMES the command engine reads as keys — `aliases` is a legal value of
+   * `exocmd__Grounding_targetProperty`) nor an `xsd` / `rdf` / `rdfs` datatype?
+   * A CURIE (`xsd:integer`), a value naming no mounted class, or an empty range
+   * answers no — fail-open: such a property is simply not checked.
+   */
+  private static rangeNamesAReferenceClass(
+    range: readonly string[],
+    classIndex: ReadonlyMap<string, ClassDefRecord>,
+    propertyMetaKeys: ReadonlySet<string>,
+  ): boolean {
+    if (range.length === 0) return false;
+    return range.every((value) => {
+      const head = PropertyNameValidator.refHalves(value)[0];
+      if (head === undefined) return false;
+      const cls = classIndex.get(head) ?? classIndex.get(head.toLowerCase());
+      if (cls === undefined) return false;
+      if (
+        (cls.uid !== null && propertyMetaKeys.has(cls.uid)) ||
+        (cls.label !== null && propertyMetaKeys.has(cls.label))
+      ) {
+        return false;
+      }
+      return !(cls.label !== null && /^(xsd|rdf|rdfs)__/.test(cls.label));
+    });
   }
 
   /** True when a wikilink ref-half names the `exo__Class` metaclass. */

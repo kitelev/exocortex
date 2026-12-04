@@ -203,6 +203,22 @@ export interface GroundingDefinition {
    * UID, resolved by `CommandResolver.loadGroundingDefinition`).
    */
   readonly targetQuery?: string;
+  /**
+   * req 67f4d6b7-c7a3-4491-8f9c-30251070c018 — find-or-create for `property_set`.
+   * The `create_instance` grounding executed when {@link targetValueQuery} finds
+   * NO asset: it runs against the same click-target, and the step then writes
+   * the link to the asset it created. When the query finds an asset, that asset
+   * is linked and this grounding is not executed.
+   *
+   * Requires `targetValueQuery`; a grounding of any other type than
+   * `create_instance` is refused before anything is written. Absent (every
+   * existing grounding) → an empty `targetValueQuery` keeps its refusal,
+   * byte-identical.
+   *
+   * Authored as the `exocmd__Grounding_createWhenEmpty` RDF triple (wikilink →
+   * the referenced grounding, loaded by `CommandResolver.loadGroundingDefinition`).
+   */
+  readonly createWhenEmpty?: GroundingDefinition;
   /** RFC 918a2b65 Phase 1: Opaque JSON config payload for `service_call`
    *  groundings. Resolved through `substituteVariables` before `JSON.parse`;
    *  merged into `userInput` defaults at `GroundingExecutor.executeServiceCall`.
