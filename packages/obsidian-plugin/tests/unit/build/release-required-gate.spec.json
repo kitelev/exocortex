@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for the release gate (issue #4488): Auto Release must be gated on the REQUIRED-check SET read from the API at run time, not on the whole CI run's verdict — and a release skipped at a green required set must go RED (the issue's second acceptance item). Axes D1-D22 live in release-required-gate.test.ts; the subject is the gate script itself, driven as a process against a local stand-in API via GITHUB_API_URL. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout. Recorded runs: see the PR body.",
+  "_doc": "Revert-verify for the release gate (issue #4488): Auto Release must be gated on the REQUIRED-check SET read from the API at run time, not on the whole CI run's verdict — and a release skipped at a green required set must go RED (the issue's second acceptance item). Axes D1-D47 live in release-required-gate.test.ts (D23-D45 and M11-M29: release-only checks, RFC f4218cfc, @req:3c40a54f-0cda-42f0-87e3-82da637b5b9b); the subject is the gate script itself, driven as a process against a local stand-in API via GITHUB_API_URL. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout. Recorded runs: see the PR body.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/.github/scripts/release-required-gate.mjs",
   "symlink_node_modules": [
@@ -24,14 +24,15 @@
       "_why": "A GATE has no later poll, so an unknown conclusion must block rather than be read as green (unlike a WATCHER, where 'keep waiting' is harmless). D10 feeds `stale`, a real check-run conclusion outside the PASS set.",
       "from": "  return PASS_CONCLUSIONS.has(conclusion) ? \"pass\" : \"fail\";",
       "to": "  return conclusion === null ? \"pending\" : \"pass\";",
-      "expect": ["D10", "D2"],
-      "_note": "D2 reddens too, and that is the mutation being WIDER than its theme rather than a defect: collapsing every completed conclusion to `pass` also makes a required `failure` satisfied, which is exactly what D2 asserts against. Recorded instead of silently widened."
+      "expect": ["D10", "D2", "D46"],
+      "_note": "D2 reddens too, and that is the mutation being WIDER than its theme rather than a defect: collapsing every completed conclusion to `pass` also makes a required `failure` satisfied, which is exactly what D2 asserts against. Recorded instead of silently widened. D46 (review round 2) reddens too for the same reason: it feeds a required `lint=failure`, which this mutant reads as satisfied (measured by mutant-driver)."
     },
     "M4_first_not_latest_check_run": {
       "_why": "A stale RED shadowing a re-run's GREEN would block releases silently — the same class of silence this gate exists to remove. D11 supplies one name twice with the failure first.",
       "from": "    if (a > b) by.set(run.name, run);",
       "to": "    if (false) by.set(run.name, run);",
-      "expect": ["D11"]
+      "expect": ["D11", "D31"],
+      "_note": "D31 (RFC f4218cfc) reddens too, legitimately: the gate picks the audit attempt whose steps it reads with the SAME latestByName, so first-wins reads the failed attempt 901 instead of the re-run 902."
     },
     "M5_required_list_hardcoded": {
       "_why": "The defect the DERIVATION exists against: a hardcoded context list passes every green/red axis forever and silently stops gating on any newly added required check. The list here is even CORRECT for today, so only D12 — which asserts the branch object was actually read — can see it.",
@@ -69,7 +70,8 @@
       "_why": "Releasing while a required check is still running publishes an unvalidated main. D4 leaves one required check `in_progress` with conclusion null.",
       "from": "  if (conclusion === null) return \"pending\";",
       "to": "  if (conclusion === null) return \"pass\";",
-      "expect": ["D4"]
+      "expect": ["D27", "D4", "D47"],
+      "_note": "D27 (RFC f4218cfc) reddens too, legitimately: the release-only check asks the same classify() whether the audit job is pending; read as `pass`, the pending job is no longer reported as `pending` and its steps get fetched. D47 (split from D27 after review round 2) reddens too: it asserts the release-only state of the same pending input (measured by mutant-driver)."
     },
     "M1b_empty_check_runs_still_judged": {
       "_why": "The canary on the OTHER input: with a non-empty required set and an EMPTY check-run listing every context reads as 'missing', which is indistinguishable from a transport failure. Judging that as a plain `false` would publish a verdict built on an empty measurement (self-satisfying-metric-weak-verifier §A7).",
@@ -82,6 +84,129 @@
       "from": "          \"Cache-Control\": \"no-cache\",\n",
       "to": "",
       "expect": ["D14"]
+    },
+    "M11_release_only_not_wired_into_the_verdict": {
+      "_why": "RFC f4218cfc wiring: the release-only verdict is computed but does not reach `release` — the PROVENANCE half (integration-test-revert-verify §ПЯТАЯ механика): every axis that expects a release-only block must go red.",
+      "from": "  const release = requiredOk && releaseOnlyBlocked.length === 0;",
+      "to": "  const release = requiredOk;",
+      "expect": ["D24", "D25", "D26", "D27", "D28", "D30", "D37", "D38", "D39"],
+      "_note": "D37, D38, D39: Axes D37-D40/D45, added after the PR review, run through the same path, so they redden too (measured by mutant-driver, not predicted)."
+    },
+    "M12_judge_the_job_not_its_steps": {
+      "_why": "The design choice of RFC f4218cfc: the job also carries the Dependabot-alert ratchet (dev + moderate), red on 25 of 100 main runs 2026-10-02..12-03 while the production audit step was green on all 100. Judging the job conclusion instead of the `npm audit …` steps would withhold those releases (D23) and lose the step names from the reason (D24/D25), and pass a job whose audit step is gone (D30).",
+      "from": "  if (!Array.isArray(steps)) {",
+      "to": "  if (true) {",
+      "expect": ["D23", "D24", "D25", "D30", "D37", "D40"],
+      "_note": "D37, D40: Axes D37-D40/D45, added after the PR review, run through the same path, so they redden too (measured by mutant-driver, not predicted)."
+    },
+    "M13_skipped_audit_step_reads_as_passed": {
+      "_why": "Stricter than the required set on purpose: a skipped audit step audited nothing (after PR #4671 a failed CLI build skips the bundled-package audit). D25 feeds exactly that shape.",
+      "from": "  const bad = audit.filter((s) => s.conclusion !== \"success\");",
+      "to": "  const bad = audit.filter((s) => !PASS_CONCLUSIONS.has(s.conclusion));",
+      "expect": ["D25"]
+    },
+    "M14_unread_steps_of_a_red_job_release": {
+      "_why": "Without the steps a red job cannot be split into audit-red vs ratchet-red, so it must block; only a GREEN job proves its steps. D28 serves a 403 on /actions/jobs for a red job.",
+      "from": "    if (run.conclusion === \"success\")\n      return {\n        ok: true,",
+      "to": "    if (true)\n      return {\n        ok: true,",
+      "expect": ["D28", "D39", "D40"],
+      "_note": "D39, D40: Axes D37-D40/D45, added after the PR review, run through the same path, so they redden too (measured by mutant-driver, not predicted)."
+    },
+    "M15_missing_audit_job_reads_as_satisfied": {
+      "_why": "Missing is not satisfied — the same rule the required set has (D3). D26 serves no audit check-run.",
+      "from": "  if (!run) return unjudged(`${spec.job}=missing`);",
+      "to": "  if (!run) return { ok: true, kind: \"pass\", detail: `${spec.job}=missing` };",
+      "expect": ["D26", "D40"],
+      "_note": "D40: Axes D37-D40/D45, added after the PR review, run through the same path, so they redden too (measured by mutant-driver, not predicted)."
+    },
+    "M16_pending_audit_job_reads_as_satisfied": {
+      "_why": "A running audit has no verdict yet; releasing on it is releasing unaudited. D27.",
+      "from": "  if (classify(run) === \"pending\") return unjudged(`${spec.job}=pending`);",
+      "to": "  if (classify(run) === \"pending\")\n    return { ok: true, kind: \"pass\", detail: `${spec.job}=pending` };",
+      "expect": ["D27", "D47"],
+      "_note": "D47 (split from D27 after review round 2) reddens too: it asserts the release-only state of the same pending input (measured by mutant-driver)."
+    },
+    "M17_job_without_an_audit_step_passes": {
+      "_why": "A renamed or removed `npm audit …` step must not turn the gate into a no-op. D30 serves a job with the ratchet only.",
+      "from": "  if (audit.length === 0)",
+      "to": "  if (false)",
+      "expect": ["D30", "D38"],
+      "_note": "D38: Axes D37-D40/D45, added after the PR review, run through the same path, so they redden too (measured by mutant-driver, not predicted)."
+    },
+    "M18_steps_of_the_first_attempt": {
+      "_why": "A re-run creates a NEW job id; the steps must come from the attempt the verdict is about (latestByName), not from the first one listed. D31 lists a failed attempt before the re-run.",
+      "from": "    const latest = latestByName(runs.checkRuns);\n    for (const spec of RELEASE_ONLY_CHECKS) {",
+      "to": "    const latest = new Map(runs.checkRuns.map((r) => [r.name, r]).reverse());\n    for (const spec of RELEASE_ONLY_CHECKS) {",
+      "expect": ["D31"]
+    },
+    "M19_steps_never_fetched": {
+      "_why": "The production call site of the step read (provenance): without it every red job blocks (D23), the reason loses the step (D24/D25), a job without an audit step passes (D30) and no /actions/jobs call is made (D31).",
+      "from": "      if (run && classify(run) !== \"pending\" && run.id != null)",
+      "to": "      if (false)",
+      "expect": ["D23", "D24", "D25", "D30", "D31", "D37", "D40"],
+      "_note": "D37, D40: Axes D37-D40/D45, added after the PR review, run through the same path, so they redden too (measured by mutant-driver, not predicted)."
+    },
+    "M20_step_prefix_narrowed_to_the_production_step": {
+      "_why": "The prefix is what lets the stage-2 bundled-package step (PR #4671) join the gate without touching ci.yml. Narrowed to the production step alone, the skipped bundled audit of D25 no longer blocks. D32 stays green (the production step still carries the prefix) — that is why D25 is the axis.",
+      "from": "  Object.freeze({ job: \"npm-audit-exocortex\", stepPrefix: \"npm audit\" }),",
+      "to": "  Object.freeze({ job: \"npm-audit-exocortex\", stepPrefix: \"npm audit (block\" }),",
+      "expect": ["D25", "D30", "D37"],
+      "_note": "D30 reddens too, legitimately: its refusal text names the prefix the gate looked for ('npm audit…'), and the narrowed prefix changes that text. D37: Axes D37-D40/D45, added after the PR review, run through the same path, so they redden too (measured by mutant-driver, not predicted)."
+    },
+    "M21_unread_steps_of_a_green_job_block": {
+      "_why": "The other half of the unread-steps rule: a GREEN job proves its steps, so an API hiccup on /actions/jobs must not withhold a release the job conclusion already vouches for. D29 serves a 403 for a green job.",
+      "from": "    if (run.conclusion === \"success\")\n      return {\n        ok: true,",
+      "to": "    if (false)\n      return {\n        ok: true,",
+      "expect": ["D29"]
+    },
+    "M22_only_failure_and_skipped_count_as_bad": {
+      "_why": "A cancelled audit step (a timeout inside the bundled audit after PR #4671) is not a pass. Found by the PR review as an implementation all earlier axes accepted. D37 feeds a cancelled bundled step.",
+      "from": "  const bad = audit.filter((s) => s.conclusion !== \"success\");",
+      "to": "  const bad = audit.filter(\n    (s) => s.conclusion === \"failure\" || s.conclusion === \"skipped\",\n  );",
+      "expect": ["D37"]
+    },
+    "M23_unread_steps_vouched_by_any_pass_conclusion": {
+      "_why": "Only `success` proves the audit steps without reading them; `skipped`/`neutral` are PASS for a required context but prove nothing about an audit. Found by the PR review. D39 serves a skipped job with unreadable steps.",
+      "from": "    if (run.conclusion === \"success\")\n      return {\n        ok: true,",
+      "to": "    if (classify(run) === \"pass\")\n      return {\n        ok: true,",
+      "expect": ["D39"]
+    },
+    "M24_skipped_or_cancelled_job_passes_early": {
+      "_why": "An early pass for a skipped or cancelled job would release on an audit that never finished. Found by the PR review. D37 (cancelled job), D38 (skipped job, no steps), D39 (skipped job, steps unread).",
+      "from": "  if (classify(run) === \"pending\") return unjudged(`${spec.job}=pending`);",
+      "to": "  if (classify(run) === \"pending\") return unjudged(`${spec.job}=pending`);\n  if (run.conclusion === \"skipped\" || run.conclusion === \"cancelled\")\n    return { ok: true, kind: \"pass\", detail: \"early\" };",
+      "expect": ["D37", "D38", "D39"]
+    },
+    "M25_unjudged_reported_as_withheld": {
+      "_why": "A measurement failure reported as the audit's own verdict makes the audit job green on a release nobody established a reason for (review MEDIUM: the #4488 class through a new door). D40.",
+      "from": "      : releaseOnlyBlocked.some((r) => r.kind === \"unjudged\")\n        ? \"unjudged\"",
+      "to": "      : releaseOnlyBlocked.some((r) => r.kind === \"unjudged\")\n        ? \"withheld\"",
+      "expect": ["D38", "D40", "D47"],
+      "_note": "D38: Axes D37-D40/D45, added after the PR review, run through the same path, so they redden too (measured by mutant-driver, not predicted). D47 (split from D27 after review round 2) reddens too: it asserts the release-only state of the same pending input (measured by mutant-driver)."
+    },
+    "M26_release_audit_quiet_on_unjudged": {
+      "_why": "The release audit must go RED when the required set is green and a release-only check could not be judged. D41.",
+      "from": "        rc: 1,\n        verdict: \"RELEASE-ONLY-UNJUDGED\",",
+      "to": "        rc: 0,\n        verdict: \"RELEASE-ONLY-UNJUDGED\",",
+      "expect": ["D41"]
+    },
+    "M27_release_audit_blames_the_required_set": {
+      "_why": "Before the review the audit printed 'required set not satisfied' for a release withheld by the audit while the required set was green. D42.",
+      "from": "    if (gateReleaseOnlyState === \"withheld\")",
+      "to": "    if (false)",
+      "expect": ["D42"]
+    },
+    "M28_release_only_state_set_when_required_already_refused": {
+      "_why": "With the required set red the release-only verdict changes nothing; reporting `unjudged` there would turn the release audit red with 'every required check is satisfied' on a commit whose required set failed (review round 2). D46.",
+      "from": "    releaseOnlyState: !requiredOk",
+      "to": "    releaseOnlyState: false",
+      "expect": ["D46"]
+    },
+    "M29_pending_reported_as_withheld": {
+      "_why": "A pending audit job has no verdict; calling it `withheld` would label it 'an audit step that did not succeed' and keep the release audit green (review round 2). D47.",
+      "from": "  if (classify(run) === \"pending\") return unjudged(`${spec.job}=pending`);",
+      "to": "  if (classify(run) === \"pending\")\n    return { ok: false, kind: \"withheld\", detail: `${spec.job}=pending` };",
+      "expect": ["D47"]
     }
   }
 }

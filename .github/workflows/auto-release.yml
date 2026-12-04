@@ -31,6 +31,12 @@ jobs:
   # release job gates on. The required-context LIST is derived at run time from
   # `GET /repos/{o}/{r}/branches/main` — never written down here; see the script's header for the
   # measurement of which endpoints a job-scoped GITHUB_TOKEN can actually read.
+  #
+  # ⛤ RFC f4218cfc — the release ALSO waits on checks that are deliberately NOT required for
+  # merging: today the `npm audit …` steps of `npm-audit-exocortex` (a high advisory on what is
+  # shipped). They gate the RELEASE only, so a fresh advisory does not block every pull request,
+  # including the one that fixes it. The list and why it reads steps, not the job, are in the
+  # script (`RELEASE_ONLY_CHECKS`). Branch protection is unchanged.
   gate:
     name: gate (required-set, not the run verdict)
     runs-on: ubuntu-latest
@@ -41,12 +47,17 @@ jobs:
     permissions:
       contents: read # GET /branches/main (the required-set source)
       checks: read # GET /commits/{sha}/check-runs
+      # GET /actions/jobs/{id} — the steps of a release-only job (RFC f4218cfc): the release
+      # waits on the `npm audit …` steps of `npm-audit-exocortex`, not on its ratchet step.
+      actions: read
     outputs:
       release: ${{ steps.gate.outputs.release }}
       judged: ${{ steps.gate.outputs.judged }}
       reason: ${{ steps.gate.outputs.reason }}
       required_n: ${{ steps.gate.outputs.required_n }}
       green_n: ${{ steps.gate.outputs.green_n }}
+      release_only_blocked: ${{ steps.gate.outputs.release_only_blocked }}
+      release_only_state: ${{ steps.gate.outputs.release_only_state }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -456,6 +467,7 @@ jobs:
           GATE_JUDGED: ${{ needs.gate.outputs.judged }}
           GATE_RELEASE: ${{ needs.gate.outputs.release }}
           GATE_REASON: ${{ needs.gate.outputs.reason }}
+          GATE_RELEASE_ONLY_STATE: ${{ needs.gate.outputs.release_only_state }}
           AR_RESULT: ${{ needs.auto-release.result }}
           AR_HAS_COMMITS: ${{ needs.auto-release.outputs.has_commits }}
           AR_TAG_EXISTS: ${{ needs.auto-release.outputs.tag_exists }}
