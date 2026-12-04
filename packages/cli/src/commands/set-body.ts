@@ -216,7 +216,8 @@ export function setBodyCommand(): Command {
         // set-property). An invalid [[uuid]] throws → file untouched.
         if (!options.skipWikilinkValidation) {
           const validator = new WikilinkValidator(new NodeFsAdapter(vaultPath));
-          await validator.validateValue(newBody);
+          // Ticket 75d0867d: a `[[…]]` in code or a comment is not a link.
+          await validator.validateBody(newBody);
         }
 
         // Rebuild content: original frontmatter block + a single newline + the
