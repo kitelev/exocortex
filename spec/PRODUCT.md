@@ -34,14 +34,14 @@ Features are accepted when they close a need observed in that use.
 
 Each criterion names how it is checked. Criteria marked **CI** are enforced on every pull request.
 
-| Criterion | How it is checked |
-| --- | --- |
-| Knowledge stays in the user's vault as plain Markdown; no server is required to read or query it. | The plugin and the CLI work on a local folder; sync to GitHub is optional (ExoSync). |
-| Behaviour the user may want to change — classes, commands and their visibility, layouts, settings — is defined as vault data, not hard-coded. | Design rule applied in review; no automated check covers it as a whole. |
-| The plugin and the CLI read the same vault into the same graph. | `parity-gate` (**CI**): zero triple difference between the two clients on five reference vaults. |
-| No plugin command is registered for desktop only. | `archgate` rule `MOBILE-004` (**CI**). |
-| Every active product requirement is traced to tests. | `requirements-trace` (**CI**): a test tag that points to no requirement fails the check; requirements without a test are reported with the coverage percentage. |
-| The full specification compiles from the requirements and passes a standard validator. | OpenSpec build in `requirements-trace` (**CI**, hard gate) — see [SPECIFICATION.md](./SPECIFICATION.md). |
+| Criterion                                                                                                                                     | How it is checked                                                                                                                                               |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Knowledge stays in the user's vault as plain Markdown; no server is required to read or query it.                                             | The plugin and the CLI work on a local folder; sync to GitHub is optional (ExoSync).                                                                            |
+| Behaviour the user may want to change — classes, commands and their visibility, layouts, settings — is defined as vault data, not hard-coded. | Design rule applied in review; no automated check covers it as a whole.                                                                                         |
+| The plugin and the CLI read the same vault into the same graph.                                                                               | `parity-gate` (**CI**): zero triple difference between the two clients on five reference vaults.                                                                |
+| No plugin command is registered for desktop only.                                                                                             | `archgate` rule `MOBILE-004` (**CI**).                                                                                                                          |
+| Every active product requirement is traced to tests.                                                                                          | `requirements-trace` (**CI**): a test tag that points to no requirement fails the check; requirements without a test are reported with the coverage percentage. |
+| The full specification compiles from the requirements and passes a standard validator.                                                        | OpenSpec build in `requirements-trace` (**CI**, hard gate) — see [SPECIFICATION.md](./SPECIFICATION.md).                                                        |
 
 ## What this is NOT
 

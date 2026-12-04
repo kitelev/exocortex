@@ -4,13 +4,13 @@
 > Phases describe the product; work inside a phase is planned in the maintainer's knowledge graph
 > and lands here as pull requests. No phase has a date: dates are not estimated until a phase starts.
 
-| # | Phase | Status |
-| --- | --- | --- |
-| 1 | The vault is the product | Shipped |
-| 2 | Specifications from the graph | Shipped (2026-12) |
-| 3 | Change records | Next |
-| 4 | Assistants and quick capture | In progress |
-| 5 | Reading windows | Proposed |
+| #   | Phase                         | Status            |
+| --- | ----------------------------- | ----------------- |
+| 1   | The vault is the product      | Shipped           |
+| 2   | Specifications from the graph | Shipped (2026-12) |
+| 3   | Change records                | Next              |
+| 4   | Assistants and quick capture  | In progress       |
+| 5   | Reading windows               | Proposed          |
 
 ## 1. The vault is the product — shipped
 

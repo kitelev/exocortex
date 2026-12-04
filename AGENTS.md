@@ -15,14 +15,14 @@ Before any work, read in this order:
 `OPENSPEC.md` §5.2 says that when documents conflict, a human resolves the conflict. The maintainer
 resolved the following on 2026-12-04; where this table and `OPENSPEC.md` differ, **this table wins**.
 
-| `OPENSPEC.md` says | In this repository |
-| --- | --- |
-| Every task starts as a GitHub Issue (§3.1). | Tasks are tracked in the maintainer's knowledge graph; a GitHub Issue is optional. Mirroring tasks taken into work as issues is a proposed idea, not yet built. |
-| Branch `issue-{number}/{short-description}` (§3.2). | Branch `<type>/<short-description>` — `feat/`, `fix/`, `docs/`, `ci/`, `chore/` — always in a worktree (Rule #1 below). |
-| Run `make pre-commit` before a pull request (§6.1). | There is no Makefile: run `npm run test:all`; the commit hooks (husky, lint-staged) run on every commit. |
-| Do not merge your own pull requests (§5.4). | An agent merges its own PR with `gh pr merge --squash` once every required check is green. For parser, schema, sync and settings paths it merges only after a code-reviewer pass and never with `--auto` — see `CLAUDE.md` «Auto-merge discipline». |
-| Agents must not modify spec documents without human authorization (§2.5). | Same. `spec/SPECIFICATION.md` is an overview: requirements themselves are changed in the requirement repositories through the requirement-first flow, and become active only when their tests pass. |
-| Learnings go to `docs/learnings/` (§7.1). | Learnings go to the post-mortem (Rule #2 below); proposed changes to instruction files wait for the maintainer's approval. `docs/learnings/` is not used. |
+| `OPENSPEC.md` says                                                        | In this repository                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every task starts as a GitHub Issue (§3.1).                               | Tasks are tracked in the maintainer's knowledge graph; a GitHub Issue is optional. Mirroring tasks taken into work as issues is a proposed idea, not yet built.                                                                                     |
+| Branch `issue-{number}/{short-description}` (§3.2).                       | Branch `<type>/<short-description>` — `feat/`, `fix/`, `docs/`, `ci/`, `chore/` — always in a worktree (Rule #1 below).                                                                                                                             |
+| Run `make pre-commit` before a pull request (§6.1).                       | There is no Makefile: run `npm run test:all`; the commit hooks (husky, lint-staged) run on every commit.                                                                                                                                            |
+| Do not merge your own pull requests (§5.4).                               | An agent merges its own PR with `gh pr merge --squash` once every required check is green. For parser, schema, sync and settings paths it merges only after a code-reviewer pass and never with `--auto` — see `CLAUDE.md` «Auto-merge discipline». |
+| Agents must not modify spec documents without human authorization (§2.5). | Same. `spec/SPECIFICATION.md` is an overview: requirements themselves are changed in the requirement repositories through the requirement-first flow, and become active only when their tests pass.                                                 |
+| Learnings go to `docs/learnings/` (§7.1).                                 | Learnings go to the post-mortem (Rule #2 below); proposed changes to instruction files wait for the maintainer's approval. `docs/learnings/` is not used.                                                                                           |
 
 ## 🎯 Project Context: AI-Driven Knowledge Management
 
