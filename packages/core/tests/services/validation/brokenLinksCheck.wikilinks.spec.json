@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link extraction of wikilinks.ts against axes B1–B46 (brokenLinksCheck.test.ts). Replace the path placeholders and run with mutant-driver.py.",
+  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link extraction of wikilinks.ts against axes B1–B53 (brokenLinksCheck.test.ts). Replace the path placeholders and run with mutant-driver.py.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/wikilinks.ts",
   "symlink_node_modules": [
@@ -45,7 +45,7 @@
       "expect": ["B19", "B35", "B36", "B40", "B41"]
     },
     "WM6_frontmatter_not_stripped": {
-      "_note": "The frontmatter block is read as body too. Expect measured by mutant-driver 03.12.2026. B47–B51 (req 67c285cf, 04.12.2026): every one of them is built on a frontmatter block, which the mutant leaves in the body — measured by mutant-driver.",
+      "_note": "The frontmatter block is read as body too. Expect measured by mutant-driver 03.12.2026. B47–B51 (req 67c285cf, 04.12.2026): every one of them is built on a frontmatter block, which the mutant leaves in the body — measured by mutant-driver. B52, B53 (review of PR #4685): built on a frontmatter block as well — measured by mutant-driver.",
       "from": "    body: text.slice(block.blockEnd),",
       "to": "    body: text,",
       "expect": [
@@ -58,6 +58,8 @@
         "B49",
         "B50",
         "B51",
+        "B52",
+        "B53",
         "B6"
       ]
     },

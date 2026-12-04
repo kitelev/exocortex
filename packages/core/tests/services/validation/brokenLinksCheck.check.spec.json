@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the guards of brokenLinksCheck.ts against axes B1–B51 (brokenLinksCheck.test.ts). Replace the path placeholders and run: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Axis names are B<N>. Axis B12 (the listing is the vault) has no mutant: it is the control that a note outside the listing resolves nothing; BM2 already removes resolution as a whole.",
+  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the guards of brokenLinksCheck.ts against axes B1–B53 (brokenLinksCheck.test.ts). Replace the path placeholders and run: python3 -I ~/.claude/bin/mutant-driver.py <this file>. Axis names are B<N>. Axis B12 (the listing is the vault) has no mutant: it is the control that a note outside the listing resolves nothing; BM2 already removes resolution as a whole.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/checks/brokenLinksCheck.ts",
   "symlink_node_modules": [
@@ -57,10 +57,21 @@
       "expect": ["B3"]
     },
     "BM8_frontmatter_links_ignored": {
-      "_note": "Frontmatter links are not checked. Expect measured by mutant-driver 03.12.2026. B48, B50, B51 (req 67c285cf, 04.12.2026): their findings are frontmatter links (dependsOn / look-alike keys), so dropping frontmatter links drops them — measured by mutant-driver.",
+      "_note": "Frontmatter links are not checked. Expect measured by mutant-driver 03.12.2026. B48, B50, B51 (req 67c285cf, 04.12.2026): their findings are frontmatter links (dependsOn / look-alike keys), so dropping frontmatter links drops them — measured by mutant-driver. B52, B53 (review of PR #4685): their findings are frontmatter links too — measured by mutant-driver.",
       "from": "  for (const { key, link } of frontmatterWikilinks(frontmatter)) {",
       "to": "  for (const { key, link } of frontmatterWikilinks({})) {",
-      "expect": ["B11", "B14", "B37", "B43", "B48", "B50", "B51", "B6"]
+      "expect": [
+        "B11",
+        "B14",
+        "B37",
+        "B43",
+        "B48",
+        "B50",
+        "B51",
+        "B52",
+        "B53",
+        "B6"
+      ]
     },
     "BM9_no_source_passes": {
       "_note": "Without a link source the check passes silently instead of erroring. Expect measured by mutant-driver 03.12.2026.",
@@ -135,16 +146,16 @@
       "expect": ["B32"]
     },
     "BM21_provides_namespace_judged": {
-      "_note": "req 67c285cf: the exclusion is removed — a providesNamespace link to a missing ontology is a finding again. B48 and B49 assert the EXACT finding list of a descriptor that also carries providesNamespace, so the returned providesNamespace finding reddens them too — measured by mutant-driver 04.12.2026.",
+      "_note": "req 67c285cf: the exclusion is removed — a providesNamespace link to a missing ontology is a finding again. B48 and B49 assert the EXACT finding list of a descriptor that also carries providesNamespace, so the returned providesNamespace finding reddens them too — measured by mutant-driver 04.12.2026. B53 asserts the exact finding list of a descriptor carrying providesNamespace — measured by mutant-driver.",
       "from": "    if (EXCLUDED_FRONTMATTER_KEYS.has(key)) continue; // req 67c285cf",
       "to": "    if (EXCLUDED_FRONTMATTER_KEYS.has(key) && key.length < 0) continue; // req 67c285cf",
-      "expect": ["B47", "B48", "B49"]
+      "expect": ["B47", "B48", "B49", "B53"]
     },
     "BM22_whole_note_frontmatter_excluded": {
-      "_note": "req 67c285cf: too wide — every frontmatter link of a note that carries the key is skipped (the descriptor/class as a whole).",
+      "_note": "req 67c285cf: too wide — every frontmatter link of a note that carries the key is skipped (the descriptor/class as a whole). B53: its descriptor carries the key, so the dependsOn finding is dropped too — measured by mutant-driver.",
       "from": "    if (EXCLUDED_FRONTMATTER_KEYS.has(key)) continue; // req 67c285cf",
       "to": "    if (EXCLUDED_FRONTMATTER_KEYS.has(key) || [...EXCLUDED_FRONTMATTER_KEYS].some((k) => k in frontmatter)) continue; // req 67c285cf",
-      "expect": ["B48"]
+      "expect": ["B48", "B53"]
     },
     "BM23_descriptor_body_excluded": {
       "_note": "req 67c285cf: too wide — the body links of a note that carries the key are skipped.",
@@ -153,10 +164,10 @@
       "expect": ["B49"]
     },
     "BM24_assetspace_prefix_excluded": {
-      "_note": "req 67c285cf: too wide — every exo__AssetSpace_* key is skipped (all registry properties).",
+      "_note": "req 67c285cf: too wide — every exo__AssetSpace_* key is skipped (all registry properties). B53: its judged key is exo__AssetSpace_dependsOn — measured by mutant-driver.",
       "from": "    if (EXCLUDED_FRONTMATTER_KEYS.has(key)) continue; // req 67c285cf",
       "to": "    if (EXCLUDED_FRONTMATTER_KEYS.has(key) || key.startsWith(\"exo__AssetSpace_\")) continue; // req 67c285cf",
-      "expect": ["B48", "B51"]
+      "expect": ["B48", "B51", "B53"]
     },
     "BM25_key_case_insensitive": {
       "_note": "req 67c285cf: the key is matched ignoring case.",
@@ -169,6 +180,18 @@
       "from": "    if (EXCLUDED_FRONTMATTER_KEYS.has(key)) continue; // req 67c285cf",
       "to": "    if ([...EXCLUDED_FRONTMATTER_KEYS].some((k) => key.startsWith(k))) continue; // req 67c285cf",
       "expect": ["B51"]
+    },
+    "BM27_key_suffix_match": {
+      "_note": "req 67c285cf: the key is matched by its ending (_providesNamespace) — another namespace's key with the same ending is excluded too (review of PR #4685).",
+      "from": "    if (EXCLUDED_FRONTMATTER_KEYS.has(key)) continue; // req 67c285cf",
+      "to": "    if (key.endsWith(\"_providesNamespace\")) continue; // req 67c285cf",
+      "expect": ["B52"]
+    },
+    "BM28_excluded_by_target": {
+      "_note": "req 67c285cf: the exclusion keys on the TARGET — every frontmatter link to an ontology a providesNamespace value names is skipped (review of PR #4685).",
+      "from": "    if (EXCLUDED_FRONTMATTER_KEYS.has(key)) continue; // req 67c285cf",
+      "to": "    if (frontmatterWikilinks(frontmatter).some((e) => EXCLUDED_FRONTMATTER_KEYS.has(e.key) && e.link === link)) continue; // req 67c285cf",
+      "expect": ["B53"]
     }
   }
 }

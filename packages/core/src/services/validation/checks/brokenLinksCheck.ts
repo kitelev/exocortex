@@ -15,8 +15,9 @@ const READ_CONCURRENCY = 32;
  * 67c285cf, founder decision 04.12.2026). `exo__AssetSpace_providesNamespace`:
  * the assetspace registry describes EVERY assetspace, so the link to the
  * ontology a descriptor provides does not open in a vault that does not mount
- * that assetspace — by construction, not by mistake; a machine consumer
- * (`resolve-deps`) reads it. Exactly these keys, by exact name: the other
+ * that assetspace — by construction, not by mistake. The value is a registry
+ * edge (which assetspace to mount to obtain a namespace), not a link to open by
+ * a click. Exactly these keys, by exact name: the other
  * properties of the same descriptor and its body links are still judged.
  */
 const EXCLUDED_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([

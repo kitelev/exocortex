@@ -474,7 +474,7 @@ describe("broken-links check (RFC dc99ef69 step 2)", () => {
  * `exo__AssetSpace_providesNamespace` are not judged — the assetspace registry
  * describes every assetspace, the provided ontology of an unmounted one does not
  * open by construction. Exactly that key: other keys of the same descriptor,
- * its body links, look-alike keys are still judged. Mutants BM21–BM26.
+ * its body links, look-alike keys are still judged. Mutants BM21–BM28.
  */
 describe("broken-links: exo__AssetSpace_providesNamespace is not judged (req 67c285cf)", () => {
   const REQ_PN = "@req:67c285cf-48ef-498d-bd05-43aa28e8c29d";
@@ -512,7 +512,7 @@ describe("broken-links: exo__AssetSpace_providesNamespace is not judged (req 67c
         fm: descFm({
           [PN]: `[[${ONTO}]]`,
           exo__AssetSpace_dependsOn: `[[${ONTO2}]]`,
-          exo__Asset_relates: `[[${ONTO3}]]`,
+          ems__Effort_parent: `[[${ONTO3}]]`,
         }),
       },
     ];
@@ -523,7 +523,7 @@ describe("broken-links: exo__AssetSpace_providesNamespace is not judged (req 67c
       [DESC, ONTO3, "uuid"],
     ]);
     expect(findings[1].message).toContain("frontmatter exo__AssetSpace_dependsOn");
-    expect(findings[2].message).toContain("frontmatter exo__Asset_relates");
+    expect(findings[2].message).toContain("frontmatter ems__Effort_parent");
   });
 
   it(`B49 ${REQ_PN} a body link of the descriptor to the same missing ontology is still a finding`, async () => {
@@ -541,5 +541,18 @@ describe("broken-links: exo__AssetSpace_providesNamespace is not judged (req 67c
   it(`B51 ${REQ_PN} the key is matched by exact name — a key that only starts with it is still judged`, async () => {
     const notes: Note[] = [{ path: DESC, fm: { [`${PN}Of`]: `[[${ONTO}]]` } }];
     expect(await linksOf(ctxOf(notes))).toEqual([[DESC, ONTO, "uuid"]]);
+  });
+  it(`B52 ${REQ_PN} the key is matched by exact name — another key with the same ending is still judged`, async () => {
+    const notes: Note[] = [{ path: DESC, fm: { exo__Ontology_providesNamespace: `[[${ONTO}]]` } }];
+    expect(await linksOf(ctxOf(notes))).toEqual([[DESC, ONTO, "uuid"]]);
+  });
+
+  it(`B53 ${REQ_PN} the exclusion is by key, not by target — another key of the descriptor to the same ontology is still a finding`, async () => {
+    const notes: Note[] = [
+      { path: DESC, fm: { [PN]: `[[${ONTO}]]`, exo__AssetSpace_dependsOn: `[[${ONTO}]]` } },
+    ];
+    const findings = await brokenLinksCheck(ctxOf(notes));
+    expect(findings.map((f) => [f.path, f.link, f.kind])).toEqual([[DESC, ONTO, "uuid"]]);
+    expect(findings[0].message).toContain("frontmatter exo__AssetSpace_dependsOn");
   });
 });
