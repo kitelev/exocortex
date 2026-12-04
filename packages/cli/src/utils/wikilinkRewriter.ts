@@ -1,6 +1,7 @@
 import fs from "fs-extra";
 import path from "path";
 import * as glob from "glob";
+import { rewriteWikilinksInContent } from "@kitelev/exocortex-core";
 
 export interface RewriteOptions {
   /** Relative-to-root path of a file to skip during the scan. */
@@ -90,67 +91,9 @@ export async function rewriteInboundWikilinks(
 /**
  * Pure function: rewrite wikilinks inside a single string, skipping fenced
  * code blocks, inline code spans, and embed `![[...]]` references.
+ *
+ * The logic lives in core (`rewriteWikilinksInContent`) — ONE carrier shared
+ * with the plugin's `ObsidianVaultAdapter.updateLinks` (ems__Bug 7688ef23:
+ * the plugin's own regex dropped anchors and rewrote code/embeds).
  */
-export function rewriteContent(
-  content: string,
-  oldBasename: string,
-  newBasename: string,
-): { updated: string; replacements: number } {
-  // Split content by fenced code blocks (```...```), preserving fences.
-  // Even-indexed segments are prose; odd-indexed are code.
-  const fenceParts = content.split(/(^```[\s\S]*?^```)/m);
-  let replacements = 0;
-
-  for (let i = 0; i < fenceParts.length; i++) {
-    if (i % 2 === 1) continue; // code block — keep as-is
-    const segment = fenceParts[i];
-    const out = rewriteProseSegment(segment, oldBasename, newBasename);
-    replacements += out.replacements;
-    fenceParts[i] = out.updated;
-  }
-
-  return { updated: fenceParts.join(""), replacements };
-}
-
-function rewriteProseSegment(
-  segment: string,
-  oldBasename: string,
-  newBasename: string,
-): { updated: string; replacements: number } {
-  // Split by inline code spans (`...`). Preserve them.
-  const inlineParts = segment.split(/(`[^`\n]*`)/);
-  let replacements = 0;
-
-  for (let i = 0; i < inlineParts.length; i++) {
-    if (i % 2 === 1) continue; // inline code — keep as-is
-    const out = replaceWikilinks(inlineParts[i], oldBasename, newBasename);
-    replacements += out.replacements;
-    inlineParts[i] = out.updated;
-  }
-
-  return { updated: inlineParts.join(""), replacements };
-}
-
-function replaceWikilinks(
-  text: string,
-  oldBasename: string,
-  newBasename: string,
-): { updated: string; replacements: number } {
-  // (?<!!) — exclude embeds ![[...]]
-  // Group 1: link target (no |, #, ^, ], [, newline)
-  // Group 2: optional anchor (#heading or ^block) including the leading
-  //          sigil; PRESERVED in the output per RFC 1ce2a226 Phase 3c.
-  // Optional non-capturing |alias — dropped (strip-canon policy).
-  const regex =
-    /(?<!!)\[\[([^\[\]\n|#^]+)((?:[#^][^\[\]\n|]*)?)(?:\|[^\[\]\n]*)?\]\]/g;
-  let replacements = 0;
-
-  const updated = text.replace(regex, (_match, target, anchor) => {
-    const trimmedTarget = target.trim();
-    if (trimmedTarget !== oldBasename) return _match;
-    replacements += 1;
-    return `[[${newBasename}${anchor}]]`;
-  });
-
-  return { updated, replacements };
-}
+export const rewriteContent = rewriteWikilinksInContent;
