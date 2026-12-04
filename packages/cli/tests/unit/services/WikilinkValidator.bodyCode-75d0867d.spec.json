@@ -1,0 +1,47 @@
+{
+  "_doc": "Revert-verify mutants for ems__Bug 75d0867d (set-body refused [[…]] inside code): the body-link rule of WikilinkValidator.validateBody against axes K1–K11 (unit) and S1–S3 (real set-body command). Companion: set-body-code-links-75d0867d.wiring.spec.json (subject set-body.ts). cli jest maps @kitelev/exocortex-core to core/src. Run after replacing the path placeholders: python3 -I ~/.claude/bin/mutant-driver.py <this file>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/WikilinkValidator.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/unit/services/WikilinkValidator.bodyCode-75d0867d.test.ts tests/integration/set-body-code-links-75d0867d.integration.test.ts --verbose 2>&1",
+  "red_re": "›\\s+([KS]\\d+)\\s",
+  "mutants": {
+    "VM1_naive_body_links": {
+      "_note": "Every [[…]] of the body is a link again (the pre-fix rule): code and comments are looked up. Expect measured by mutant-driver 05.12.2026.",
+      "from": "    for (const inner of bodyWikilinks(body.replace(/\\r\\n?/g, \"\\n\"))) {",
+      "to": "    for (const inner of [...body.matchAll(/\\[\\[([^\\]\\n]+)\\]\\]/g)].map((m) => m[1])) {",
+      "expect": ["K1", "K2", "K3", "K4", "K5", "K6", "K9", "S1", "S3"]
+    },
+    "VM2_no_lf_normalisation": {
+      "_note": "CRLF reaches bodyWikilinks: the closing fence never closes, the link after it goes unvalidated. Expect measured by mutant-driver 05.12.2026.",
+      "from": "bodyWikilinks(body.replace(/\\r\\n?/g, \"\\n\"))",
+      "to": "bodyWikilinks(body)",
+      "expect": ["K6"]
+    },
+    "VM3_no_posix_skip": {
+      "_note": "The #4219 POSIX-class skip is lost on the body path. Expect measured by mutant-driver 05.12.2026.",
+      "from": "      if (target.length === 0 || isPosixBracketExpression(target)) continue;\n      results.push({\n        uuid: target,\n        label: bar === -1",
+      "to": "      if (target.length === 0) continue;\n      results.push({\n        uuid: target,\n        label: bar === -1",
+      "expect": ["K7"]
+    },
+    "VM4_no_empty_skip": {
+      "_note": "An empty target is looked up as an empty linkpath. Expect measured by mutant-driver 05.12.2026.",
+      "from": "      if (target.length === 0 || isPosixBracketExpression(target)) continue;\n      results.push({\n        uuid: target,\n        label: bar === -1",
+      "to": "      if (isPosixBracketExpression(target)) continue;\n      results.push({\n        uuid: target,\n        label: bar === -1",
+      "expect": ["K10"]
+    },
+    "VM5_label_not_split": {
+      "_note": "The |label stays part of the target. Also reddens K10 (measured by mutant-driver 05.12.2026): K10's input `[[|alias only]]` has an empty target only AFTER the split; unsplit, the target is `|alias only`, non-empty, and is looked up.",
+      "from": "      const target = (bar === -1 ? inner : inner.slice(0, bar)).trim();",
+      "to": "      const target = inner.trim();",
+      "expect": ["K8", "K10"]
+    }
+  }
+}
