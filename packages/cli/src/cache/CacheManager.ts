@@ -339,8 +339,11 @@ export interface ClassScanIndex {
   withoutIdentity: ReadonlySet<string>;
   /** Every own label literal (`exo__Asset_label` / `rdfs:label`) in the cache. */
   labels: ReadonlySet<string>;
-  /** `exo__Asset_uid`, lower-cased → the paths carrying it. */
-  byUidLower: ReadonlyMap<string, readonly string[]>;
+  /**
+   * `exo__Asset_uid`, as written → the paths carrying it. Exact, like the
+   * frontmatter scan's own `exo__Asset_uid === classUid`.
+   */
+  byUid: ReadonlyMap<string, readonly string[]>;
 }
 
 /**
@@ -686,7 +689,7 @@ export class CacheManager {
     const classValues = new Map<string, ClassValue[]>();
     const withoutIdentity = new Set<string>();
     const labels = new Set<string>();
-    const byUidLower = new Map<string, string[]>();
+    const byUid = new Map<string, string[]>();
     // A TBox-form label reaches `exo__Asset_label` as a symbolic IRI; its
     // literal lives under `rdfs:label` (see the label index above).
     const labelSuffixes = [RDFS_LABEL_IRI_SUFFIX, ASSET_LABEL_IRI_SUFFIX];
@@ -715,10 +718,9 @@ export class CacheManager {
           continue;
         } else if (predicate.endsWith(ASSET_UID_IRI_SUFFIX)) {
           hasUid = true;
-          const key = t.object.value.toLowerCase();
-          const at = byUidLower.get(key);
+          const at = byUid.get(t.object.value);
           if (at) at.push(entry.path);
-          else byUidLower.set(key, [entry.path]);
+          else byUid.set(t.object.value, [entry.path]);
         } else if (labelSuffixes.some((suffix) => predicate.endsWith(suffix))) {
           hasLabel = true;
           labels.add(t.object.value);
@@ -728,7 +730,7 @@ export class CacheManager {
         withoutIdentity.add(entry.path);
       }
     }
-    return { paths, classValues, withoutIdentity, labels, byUidLower };
+    return { paths, classValues, withoutIdentity, labels, byUid };
   }
 
   /**

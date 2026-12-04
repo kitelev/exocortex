@@ -58,6 +58,13 @@
  *   D27 an instance of another class cached as a FILE IRI is not read
  *   D28 `[[<UPPER-CASE UID>]]` cached as a file IRI (lower-case path) still counts under `--class <UPPER-CASE UID>`
  *   D29 a definition whose own frontmatter writes its uid in UPPER case is still found by that uid
+ *   D30 `[[uid]]` resolved by FILE NAME to a file declaring another uid: that file's label still admits the sibling
+ *   (D31 is not used: the review's second form of D30 — a `<uid>.old.md` backup next to the
+ *    declaring file — depends on which file the walk reaches last, and Linux does not sort it)
+ *   D32 a vault changed after the cache was written: the sibling scan stops trusting the cache (PR #4684 review r2)
+ *   D33 a class defined through the `ims__Class` metaclass resolves narrowed, reading no ABox
+ *   D34 a LABEL-named definition (found only by its declared uid): its label still admits a label-form sibling
+ *   D35 the same, the definition skipped by the converter (reached as an unvouched file)
  *
  * Revert-verify: mutants in `create-cache-scan-de7a7592.{create,helpers,resolver}.spec.json`.
  */
@@ -100,6 +107,20 @@ const SIB_UPPER2 = "de7a0000-0000-4000-8000-000000000110"; // upper2-home/, [[CL
 const CLASS_HUMAN = "de7a0000-0000-4000-8000-000000000011"; // uid-named, human label ⇒ file IRI
 const CLASS_HUMAN_ARG = CLASS_HUMAN.toUpperCase();
 const CLASS_LONE = "de7a0000-0000-4000-8000-000000000013"; // zz__Lone — one sibling, converter-skipped
+const CLASS_P2 = "de7a0000-0000-4000-8000-000000000014"; // file NAME of zz__Ptwo; the file declares P2_DECLARED
+const P2_DECLARED = "de7a0000-0000-4000-8000-000000000015";
+const SIB_P2 = "de7a0000-0000-4000-8000-000000000111"; // p2-home/, [[CLASS_P2]]
+const CLASS_STALE = "de7a0000-0000-4000-8000-000000000018"; // zz__Stale
+const SIB_STALE = "de7a0000-0000-4000-8000-000000000112"; // shome/, [[CLASS_STALE]]
+const staleUid = (i: number): string => `de7a0000-0000-4000-8000-0000000005${String(i).padStart(2, "0")}`;
+const STALE_COUNT = 4; // snoise/: other-class instances until D32 rewrites them
+const IMS_META = "de7a0000-0000-4000-8000-000000000019"; // labelled ims__Class
+const CLASS_IMS = "de7a0000-0000-4000-8000-00000000001a"; // zz__Ims, typed by IMS_META
+const CLASS_NAMED = "de7a0000-0000-4000-8000-00000000001b"; // tbox/zz__Named.md, label zz__Labelled
+const SIB_NAMED = "de7a0000-0000-4000-8000-000000000113"; // labelled-home/, [[zz__Labelled]]
+const CLASS_SKIPNAMED = "de7a0000-0000-4000-8000-00000000001c"; // tbox/zz__SkipNamed.md, skipped, label zz__SkipLabel
+const SIB_SKIPNAMED = "de7a0000-0000-4000-8000-000000000114"; // skiplabel-home/, [[zz__SkipLabel]]
+const SKIPLABEL_NAMESAKE = "de7a0000-0000-4000-8000-000000000115"; // misc/, NOT a class, labelled zz__SkipLabel
 const SIB_LONE = "de7a0000-0000-4000-8000-00000000010f"; // lone-home/, skipped by the converter
 const SIB_HUMAN = "de7a0000-0000-4000-8000-00000000010e"; // human-home/, [[CLASS_HUMAN_ARG]]
 const OTHER_LITERAL = "other-forms/de7a0000-0000-4000-8000-000000000401.md";
@@ -135,6 +156,11 @@ interface Run {
 }
 
 describe("ems__Bug de7a7592 create narrows the class index and the sibling scan by the cache", () => {
+  // Most axes build two vaults, a cache and two creates. Under a loaded machine
+  // (load average ~50, measured 2026-12-04) one of them ran past jest's 5 s
+  // default during a mutant run; a hang guard, not a speed limit.
+  jest.setTimeout(30_000);
+
   const roots: string[] = [];
   let stdoutChunks: string[] = [];
   let stderrChunks: string[] = [];
@@ -294,6 +320,35 @@ describe("ems__Bug de7a7592 create narrows the class index and the sibling scan 
     asset(root, "tbox", CLASS_LONE, `${cls(CLASS_CLASS)}exo__Asset_label: zz__Lone\nexo__Asset_isDefinedBy: "[[${ONTO}]]"\n`);
     asset(root, "lone-home", SIB_LONE, `${cls(CLASS_LONE)}exo__Asset_label: lone sibling\n${SKIP}`);
 
+    // D30: the file NAMED by zz__Ptwo's uid declares a different uid. The
+    // converter resolves `[[<CLASS_P2>]]` by file name and takes this file's
+    // label (`zz#Ptwo`); no file declares CLASS_P2, so only reading the file
+    // named by the uid gives the label.
+    write(root, `tbox/${CLASS_P2}.md`, `---\nexo__Asset_uid: ${P2_DECLARED}\n${cls(CLASS_CLASS)}exo__Asset_label: zz__Ptwo\nexo__Asset_isDefinedBy: "[[${ONTO}]]"\n---\n`);
+    asset(root, "p2-home", SIB_P2, `${cls(CLASS_P2)}exo__Asset_label: p2 sibling\n`);
+
+    // D32: zz__Stale has one sibling in shome/; D32 turns the snoise/ files
+    // into its siblings AFTER the cache is written.
+    asset(root, "tbox", CLASS_STALE, `${cls(CLASS_CLASS)}exo__Asset_label: zz__Stale\nexo__Asset_isDefinedBy: "[[${ONTO}]]"\n`);
+    asset(root, "shome", SIB_STALE, `${cls(CLASS_STALE)}exo__Asset_label: stale-class sibling\n`);
+    for (let i = 0; i < STALE_COUNT; i++) {
+      asset(root, "snoise", staleUid(i), `${cls(CLASS_EFFORT)}exo__Asset_label: snoise ${i}\n`);
+    }
+
+    // D33: a metaclass labelled `ims__Class` and a class defined through it.
+    asset(root, "tbox", IMS_META, `${cls(CLASS_CLASS)}exo__Asset_label: ims__Class\nexo__Asset_isDefinedBy: "[[${ONTO}]]"\n`);
+    asset(root, "tbox", CLASS_IMS, `${cls(IMS_META)}exo__Asset_label: zz__Ims\nexo__Asset_isDefinedBy: "[[${ONTO}]]"\n`);
+
+    // D34: a label-named definition — no file is NAMED by its uid, so only its
+    // declared uid leads to it — and a sibling naming the class by its label.
+    write(root, "tbox/zz__Named.md", `---\nexo__Asset_uid: ${CLASS_NAMED}\n${cls(CLASS_CLASS)}exo__Asset_label: zz__Labelled\nexo__Asset_isDefinedBy: "[[${ONTO}]]"\n---\n`);
+    asset(root, "labelled-home", SIB_NAMED, `${cls("zz__Labelled")}exo__Asset_label: labelled sibling\n`);
+    // D35: the same shape, the definition skipped by the converter; an unrelated
+    // asset carries the label so the cache knows it.
+    write(root, "tbox/zz__SkipNamed.md", `---\nexo__Asset_uid: ${CLASS_SKIPNAMED}\n${cls(CLASS_CLASS)}exo__Asset_label: zz__SkipLabel\n${SKIP}---\n`);
+    asset(root, "skiplabel-home", SIB_SKIPNAMED, `${cls("zz__SkipLabel")}exo__Asset_label: skiplabel sibling\n`);
+    asset(root, "misc", SKIPLABEL_NAMESAKE, `${cls(CLASS_EFFORT)}exo__Asset_label: zz__SkipLabel\n`);
+
     // Noise: what a real vault is mostly made of — instances of OTHER classes.
     for (let i = 0; i < NOISE_COUNT; i++) {
       asset(root, "noise", noiseUid(i), `${cls(CLASS_NOTE)}exo__Asset_label: noise ${i}\nexo__Asset_isDefinedBy: "[[${ONTO}]]"\n`);
@@ -350,7 +405,7 @@ describe("ems__Bug de7a7592 create narrows the class index and the sibling scan 
 
   /** Where the dry run would put the asset, read off its own preview. */
   const placedIn = (r: Run): string | undefined =>
-    output(r).match(/\b(upper2-home|lone-home|human-home|skipped-home|legacy-home|upper-home|spaced-home|home|decoy|01 Inbox|tbox)\/<UID>\.md/)?.[1];
+    output(r).match(/\b(skiplabel-home|labelled-home|snoise|shome|p2-home|upper2-home|lone-home|human-home|skipped-home|legacy-home|upper-home|spaced-home|home|decoy|01 Inbox|tbox)\/<UID>\.md/)?.[1];
 
   /** Cold (no cache) and warm (valid cache) runs of the same create. */
   async function coldWarm(createArgs: string[]): Promise<{ a: Run; b: Run; warm: string }> {
@@ -621,7 +676,7 @@ describe("ems__Bug de7a7592 create narrows the class index and the sibling scan 
     const values = scan!.classValues.get(`skipped-home/${SIB_SKIPPED_CLASS}.md`)!.map((v) => v.value);
     expect(values).toEqual(["https://exocortex.my/ontology/zz#Skipped"]);
     expect(scan!.labels.has("zz__Skipped")).toBe(true);
-    expect(scan!.byUidLower.has(CLASS_SKIPPED)).toBe(false);
+    expect(scan!.byUid.has(CLASS_SKIPPED)).toBe(false);
 
     const { a, b } = await coldWarm(args(CLASS_SKIPPED.toUpperCase()));
     // Its only sibling decides the home; lose it and the asset falls to the inbox.
@@ -634,6 +689,70 @@ describe("ems__Bug de7a7592 create narrows the class index and the sibling scan 
     const { a, b } = await coldWarm(args(CLASS_UPPER2.toUpperCase()));
     // Its only sibling decides the home; lose it and the asset falls to the inbox.
     expect(placedIn(a)).toBe("upper2-home");
+    expect(output(b)).toBe(output(a));
+  });
+
+  it("D30 [[uid]] resolved by file name to a file declaring another uid still counts", async () => {
+    const { a, b, warm } = await coldWarm(args(CLASS_P2));
+    expect(await cachedClass(warm, `p2-home/${SIB_P2}.md`)).toEqual([
+      "IRI:https://exocortex.my/ontology/zz#Ptwo",
+    ]);
+    const scan = await new CacheManager(warm).classScanIndex();
+    expect(scan!.byUid.has(CLASS_P2)).toBe(false); // nothing declares it
+    expect(scan!.labels.has("zz__Ptwo")).toBe(true); // so the label is "known"
+    // Its only sibling decides the home; lose it and the asset falls to the inbox.
+    expect(placedIn(a)).toBe("p2-home");
+    expect(output(b)).toBe(output(a));
+  });
+
+  it("D32 a vault changed after the cache was written: the sibling scan stops trusting the cache", async () => {
+    const cold = buildVault();
+    const stale = buildVault();
+    await indexVault(stale);
+    // The four snoise/ files become siblings of zz__Stale; the cache still
+    // records them as instances of ems__Effort.
+    for (const root of [cold, stale]) {
+      for (let i = 0; i < STALE_COUNT; i++) {
+        asset(root, "snoise", staleUid(i), `${cls(CLASS_STALE)}exo__Asset_label: stale-class sibling ${i}\n`);
+      }
+    }
+    expect(await new CacheManager(stale).classScanIndex()).toBeNull();
+
+    const a = await runCreate(cold, args(CLASS_STALE));
+    const b = await runCreate(stale, args(CLASS_STALE));
+    expect(placedIn(a)).toBe("snoise"); // four siblings against one
+    expect(output(b)).toBe(output(a));
+  });
+
+  it("D33 a class defined through the ims__Class metaclass resolves narrowed", async () => {
+    const { a, b } = await coldWarm(args("zz__Ims", anchored));
+    expect(output(a)).toContain(`[[${CLASS_IMS}]]`);
+    expect(output(b)).toBe(output(a));
+    expect(abox(b)).toEqual([]);
+  });
+
+  it("D34 a label-named definition found only by its declared uid still admits a label-form sibling", async () => {
+    const { a, b, warm } = await coldWarm(args(CLASS_NAMED));
+    expect(await cachedClass(warm, `labelled-home/${SIB_NAMED}.md`)).toEqual([
+      "IRI:https://exocortex.my/ontology/zz#Labelled",
+    ]);
+    const scan = await new CacheManager(warm).classScanIndex();
+    expect(scan!.byUid.get(CLASS_NAMED)).toEqual(["tbox/zz__Named.md"]);
+    expect(scan!.labels.has("zz__Labelled")).toBe(true);
+    // Its only sibling decides the home; lose it and the asset falls to the inbox.
+    expect(placedIn(a)).toBe("labelled-home");
+    expect(output(b)).toBe(output(a));
+  });
+
+  it("D35 a skipped label-named definition still admits its label-form sibling", async () => {
+    const { a, b, warm } = await coldWarm(args(CLASS_SKIPNAMED));
+    expect(await cachedClass(warm, `skiplabel-home/${SIB_SKIPNAMED}.md`)).toEqual([
+      "IRI:https://exocortex.my/ontology/zz#SkipLabel",
+    ]);
+    const scan = await new CacheManager(warm).classScanIndex();
+    expect(scan!.byUid.has(CLASS_SKIPNAMED)).toBe(false);
+    expect(scan!.labels.has("zz__SkipLabel")).toBe(true);
+    expect(placedIn(a)).toBe("skiplabel-home");
     expect(output(b)).toBe(output(a));
   });
 

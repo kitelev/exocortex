@@ -718,16 +718,18 @@ export class CreateContext {
    * own definition. The cache holds the reference as the converter emitted it
    * (`NoteToRDFConverter.valueToClassURI`): the literal `[[target]]`; a file
    * IRI holding a uid-named target's path; or a symbolic `…/<prefix>#<Name>`
-   * IRI — of the target's own TBox-form name, of the resolved definition's
-   * label (a `[[uid]]` reference: the uid is not in it), or of the ALIAS of a
+   * IRI — of the target's own TBox-form name, of the label of the file a
+   * `[[uid]]` resolves to (by file name, not by declared uid; the uid is not
+   * in the IRI), or of the ALIAS of a
    * `[[uid|alias]]` reference (Issue #2742: the target is lost). A file is a
    * candidate when one of its class values
-   *   - contains a target, or ends with the `#<Name>` / `/<Name>` tail of a
-   *     TBox-form one; or
+   *   - contains a target, or ends with the `#<Name>` tail of a TBox-form
+   *     one; or
    *   - is a symbolic IRI the cache cannot resolve to a known label — another
    *     namespace (W3C), or an alias naming no asset (a typo: measured on
    *     vault-bot-kitelev, `[[<ems__OfflineMeeting>|ems__OffineMeeting]]`);
-   * plus every file the cache cannot vouch for and the definition itself. (A
+   * plus every file the cache cannot vouch for and the definition files
+   * themselves. (A
    * file with a uid and a label but no class value needs no clause: the
    * converter emits a triple for every class value it is given.)
    *
@@ -750,8 +752,21 @@ export class CreateContext {
     const targets = new Set<string>(
       [classUid, classLabel].filter((t): t is string => Boolean(t)),
     );
+    // The converter resolves `[[<uid>]]` by FILE NAME — any file whose name
+    // starts with the uid, the last one walked winning
+    // (`FileSystemVaultAdapter.buildUuidIndex`) — and takes that file's label,
+    // whatever uid the file itself declares (a `<uid>.old.md` backup). So every
+    // such file's label is a target too, next to the label of the file that
+    // declares the uid.
+    const uidLower = classUid.toLowerCase();
+    const namedByUid = classUid
+      ? (await this.fsAdapter.getMarkdownFiles()).filter((file) =>
+          (file.split("/").pop() ?? file).toLowerCase().startsWith(uidLower),
+        )
+      : [];
     const definitions = [
-      ...(classUid ? (scan.byUidLower.get(classUid.toLowerCase()) ?? []) : []),
+      ...(classUid ? (scan.byUid.get(classUid) ?? []) : []),
+      ...namedByUid,
       ...files,
     ];
     for (const file of definitions) {
@@ -762,11 +777,9 @@ export class CreateContext {
         continue;
       }
       const uid = metadata["exo__Asset_uid"];
-      if (
-        !classUid ||
-        typeof uid !== "string" ||
-        uid.toLowerCase() !== classUid.toLowerCase()
-      ) {
+      // Exact, as the frontmatter scan compares it.
+      const declaresUid = uid === classUid;
+      if (!classUid || (!declaresUid && !namedByUid.includes(file))) {
         continue;
       }
       const label = metadata["exo__Asset_label"];
@@ -779,7 +792,7 @@ export class CreateContext {
       const separator = target.indexOf("__");
       if (separator > 0 && separator + 2 < target.length) {
         const name = target.slice(separator + 2);
-        tails.push(`#${name}`, `/${name}`);
+        tails.push(`#${name}`);
       }
     }
     // Case-blind: the frontmatter scan matches `[[<UID>]]` to `--class <UID>`

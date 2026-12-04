@@ -13,8 +13,8 @@
     "R1_narrowed_path_skipped": {
       "from": "    const narrowed = await this.resolveNarrowed(classShortName);",
       "to": "    const narrowed = classShortName === \"\" ? await this.resolveNarrowed(classShortName) : undefined;",
-      "expect": ["D1", "D13", "D16", "D22", "D3", "D7", "D8", "D9"],
-      "_note": "Measured. Every short-name axis reads the full index; D16 calls the resolver with `narrow` directly, and D22 counts `narrow` calls (0 instead of 1)."
+      "expect": ["D1", "D13", "D16", "D22", "D3", "D33", "D7", "D8", "D9"],
+      "_note": "Measured. Every short-name axis reads the full index (D1 D3 D7 D8 D9 D13 D33); D16 calls the resolver with `narrow` directly, and D22 counts `narrow` calls (0 instead of 1)."
     },
     "R2_walk_order_lost": {
       "from": "    const files = (await this.fsAdapter.getMarkdownFiles()).filter((file) =>\n      candidates.has(file),\n    );",

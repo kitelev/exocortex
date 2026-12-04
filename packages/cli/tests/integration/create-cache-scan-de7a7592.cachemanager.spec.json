@@ -13,8 +13,8 @@
     "C1_rdfs_label_ignored": {
       "from": "    const labelSuffixes = [RDFS_LABEL_IRI_SUFFIX, ASSET_LABEL_IRI_SUFFIX];",
       "to": "    const labelSuffixes = [ASSET_LABEL_IRI_SUFFIX];",
-      "expect": ["D13", "D2", "D24", "D26", "D3"],
-      "_note": "Measured. A TBox-form label reaches `exo__Asset_label` as an IRI, so without `rdfs:label` such entries have no label literal: they count as unvouched and are all read (D2, D3, D13, D24, D26 assert no ABox read)."
+      "expect": ["D13", "D2", "D24", "D26", "D3", "D30", "D34", "D35"],
+      "_note": "Measured. A TBox-form label reaches `exo__Asset_label` as an IRI, so without `rdfs:label` such entries have no label literal: they count as unvouched and are all read (D2 D3 D13 D24 D26 assert no ABox read), and the label set lacks them (the input guards of D30 D34 D35)."
     },
     "C2_cached_paths_not_recorded": {
       "from": "      paths.add(entry.path);\n      const ownSubject = vaultPathToIRI(entry.path);\n      let hasUid = false;",
@@ -28,17 +28,18 @@
         "D26",
         "D27",
         "D3",
+        "D33",
         "D7",
         "D8",
         "D9"
       ],
       "_note": "Measured. Every listed file looks absent from the cache and is read by both scans."
     },
-    "C3_uid_key_not_lower_cased": {
-      "from": "          const key = t.object.value.toLowerCase();",
-      "to": "          const key = t.object.value;",
-      "expect": ["D29"],
-      "_note": "Measured. Only a definition whose frontmatter writes its uid in upper case is affected (D29)."
+    "C4_stale_cache_trusted": {
+      "from": "    const data = await this.verifiedSnapshot();\n    if (!data) {\n      return null;\n    }\n    const paths = new Set<string>();\n    const classValues = new Map<string, ClassValue[]>();",
+      "to": "    const data = (await this.verifiedSnapshot()) ?? this.loaded;\n    if (!data) {\n      return null;\n    }\n    const paths = new Set<string>();\n    const classValues = new Map<string, ClassValue[]>();",
+      "expect": ["D32"],
+      "_note": "Measured. With the vault changed after the cache was written, the scan trusts records saying the four snoise/ files are of another class, and places the asset with the one older sibling (D32). D11 stays green: its short-name class index falls back to the full read either way."
     }
   }
 }
