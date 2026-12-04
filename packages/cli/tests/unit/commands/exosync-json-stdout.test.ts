@@ -52,9 +52,12 @@ function makeVault(
     );
   }
   if (opts.badDecl === true) {
+    // req bd51bdfc — a NON-GitHub host is now a refusal, not a skip; a
+    // github.com address of the wrong shape is still the skip-with-warning
+    // this axis needs.
     writeFileSync(
       path.join(vault, "decl-bad.md"),
-      `---\nexo__Asset_uid: decl-bad\nexo__Instance_class:\n  - "[[${ASSET_SPACE_CLASS_UID}]]"\nexo__AssetSpace_source: https://example.org/not-github\n---\n\nDeclaration\n`,
+      `---\nexo__Asset_uid: decl-bad\nexo__Instance_class:\n  - "[[${ASSET_SPACE_CLASS_UID}]]"\nexo__AssetSpace_source: https://github.com/o/r/tree/main\n---\n\nDeclaration\n`,
     );
   }
   for (const repo of ["alpha", "beta"]) {
@@ -168,12 +171,14 @@ describe("exosync --json keeps stdout machine-readable (ticket 0b24c5d1)", () =>
       expect(ok.out[0]).toBe(
         `ExoSync push: 1 repo(s), vault ${path.resolve(fx.vault)}`,
       );
-      expect(ok.err).toEqual([]);
+      // req bd51bdfc — the hosts line (RFC abf58840 §Ч4) is on stderr in
+      // every mode; nothing else is.
+      expect(ok.err.filter((l) => !l.startsWith("[ExoSync hosts] "))).toEqual([]);
       const refused = await run(fx.vault, [`${OWNER}/nope`], false);
       expect(refused.out.join("\n")).toMatch(
         /--repo: not among the 2 materialized repo\(s\)/,
       );
-      expect(refused.err).toEqual([]);
+      expect(refused.err.filter((l) => !l.startsWith("[ExoSync hosts] "))).toEqual([]);
     } finally {
       fx.cleanup();
     }

@@ -36,6 +36,9 @@ import {
   parseYamlFrontmatterTolerant,
   classifyMountTransition,
   parkedPathFor,
+  GITHUB_HOST,
+  readSpacePlatform,
+  sourceHostOf,
   type MountState,
 } from "@kitelev/exocortex-core";
 
@@ -86,6 +89,53 @@ export interface AssetSpaceInfo {
    * form. Decides park vs destroy when this AssetSpace leaves the effective set.
    */
   dependsOnKind?: string;
+  /**
+   * RFC abf58840 Ф2 — why this descriptor is NOT a GitHub one (platform
+   * GitLab, an unreadable platform value, a source host other than
+   * github.com), or absent for a GitHub descriptor. `apply-profile` is a
+   * GitHub-only command: a non-GitHub descriptor in the target set is refused,
+   * never rewritten to a github.com address.
+   */
+  nonGitHubReason?: string;
+}
+
+/**
+ * `apply-profile` refused before any mount-state change (RFC abf58840 Ф2,
+ * §Ч4): the target set holds a descriptor that is not on GitHub. Rewriting its
+ * address to github.com (the historical `toHttpsGitHubUrl`) would pull another
+ * repository from another host.
+ */
+export class NonGitHubAssetSpaceError extends Error {
+  constructor(readonly descriptors: { uid: string; reason: string }[]) {
+    super(
+      `apply-profile supports GitHub AssetSpaces only; refusing (no mount changed): ${descriptors
+        .map((d) => `${d.uid} — ${d.reason}`)
+        .join("; ")}`,
+    );
+    this.name = "NonGitHubAssetSpaceError";
+  }
+}
+
+/**
+ * Why `fm` (an AssetSpace descriptor whose address is `source`) is not a
+ * GitHub one, or `undefined`. Same reading as the sync classifier: the
+ * platform property decides; without it, a source host other than github.com
+ * is not GitHub either.
+ */
+export function nonGitHubReasonOf(
+  fm: Record<string, unknown>,
+  source: string,
+): string | undefined {
+  const platform = readSpacePlatform(fm);
+  if (!platform.ok) return platform.reason;
+  if (platform.platform !== null && platform.platform !== "github") {
+    return `exo__AssetSpace_platform is ${platform.platform}`;
+  }
+  const host = sourceHostOf(source.replace(/\.git$/i, ""));
+  if (host !== null && host !== GITHUB_HOST) {
+    return `source host ${host} is not ${GITHUB_HOST}`;
+  }
+  return undefined;
 }
 
 /** A single AssetSpace scheduled for tear-down. */
@@ -159,6 +209,15 @@ export interface CliApplyProfileServiceOptions {
  * returns null — the path is already validated).
  */
 export function toHttpsGitHubUrl(git: string): string {
+  // RFC abf58840 Ф2, §Ч4 — a non-GitHub address is refused, never rewritten:
+  // `deriveUrl(derivePath(…))` would turn `https://gitlab.corp/g/r` into
+  // `https://github.com/g/r`, another repository on another host.
+  const host = sourceHostOf(git);
+  if (host !== null && host !== GITHUB_HOST) {
+    throw new Error(
+      `refusing to rewrite a non-GitHub address to ${GITHUB_HOST}: ${git} (host ${host})`,
+    );
+  }
   const folder = derivePath(git);
   if (folder === null) return git;
   return deriveUrl(folder) ?? git;
@@ -262,7 +321,16 @@ export class CliApplyProfileService {
                 ? (rawKind[0] as string)
                 : undefined;
           seen.add(uid);
-          infos.push({ uid, git, folderName, label, namespace, dependsOnKind });
+          const nonGitHubReason = nonGitHubReasonOf(fm, git);
+          infos.push({
+            uid,
+            git,
+            folderName,
+            label,
+            namespace,
+            dependsOnKind,
+            ...(nonGitHubReason !== undefined ? { nonGitHubReason } : {}),
+          });
         }
 
         if (classes.includes(PROFILE_CLASS_UID)) {
@@ -348,6 +416,15 @@ export class CliApplyProfileService {
     // must still retain it here (SDK-floor members survive via result.effective
     // regardless).
     const effective = new Set<string>([...result.effective, ...declaredAsUids]);
+
+    // RFC abf58840 Ф2, §Ч4 — `apply-profile` is not part of the GitLab
+    // delivery: a non-GitHub descriptor in the target set is refused here,
+    // while the diff is still pure — before any mount changes and before any
+    // request.
+    const nonGitHub = infos
+      .filter((i) => effective.has(i.uid) && i.nonGitHubReason !== undefined)
+      .map((i) => ({ uid: i.uid, reason: i.nonGitHubReason as string }));
+    if (nonGitHub.length > 0) throw new NonGitHubAssetSpaceError(nonGitHub);
 
     // req `d4ccc901` — mount-state is now THREE-valued. `active` keeps its
     // historical definition (the derived folder exists); `parked` means the

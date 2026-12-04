@@ -1,0 +1,26 @@
+{
+  "_doc": "Revert-verify for req bd51bdfc, subject = CliApplyProfileService.ts (apply-profile refuses non-GitHub; toHttpsGitHubUrl refuses, not rewrites).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/CliApplyProfileService.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/unit/CliApplyProfileService.platform.test.ts 2>&1",
+  "red_re": "› ([CAEHTKP]\\d+\\w*) ",
+  "mutants": {
+    "AP1_non_github_target_applied": {
+      "from": "    if (nonGitHub.length > 0) throw new NonGitHubAssetSpaceError(nonGitHub);\n",
+      "to": "    if (nonGitHub.length > 99) throw new NonGitHubAssetSpaceError(nonGitHub);\n",
+      "expect": ["P4"]
+    },
+    "AP2_non_github_rewritten": {
+      "from": "  if (host !== null && host !== GITHUB_HOST) {\n    throw new Error(\n      `refusing to rewrite",
+      "to": "  if (host !== null && host === \"\\u0000\") {\n    throw new Error(\n      `refusing to rewrite",
+      "expect": ["P1"]
+    }
+  }
+}

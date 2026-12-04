@@ -73,6 +73,7 @@ import {
   type YamlCodec,
 } from "@kitelev/exocortex-core";
 import { collectVaultSpecsOrRefuse } from "./exosync-parity.js";
+import { bindHostOrRefuse } from "../services/exosyncHostBinding.js";
 import { registerQuarantineCommands } from "./exosync-quarantine.js";
 import { RestPushService } from "../services/RestPushService.js";
 import {
@@ -539,14 +540,6 @@ async function runExosyncSyncUnsettled(
     throw new Error(`Vault path does not exist: ${vaultPath}`);
   }
 
-  const token = resolveToken(opts, deps);
-  const pushService = new RestPushService({
-    token,
-    ...(opts.apiBase !== undefined ? { apiBase: opts.apiBase } : {}),
-  });
-  const rawTransport =
-    deps.transportFactory?.(token, opts.apiBase) ?? pushService.transport();
-
   // req c0810b83 — a malformed pull-only list refuses the run (exit 2) before
   // any REST request: a line meant to protect a repo that does not parse must
   // never leave that repo silently two-way (its local edits would be pushed).
@@ -573,6 +566,43 @@ async function runExosyncSyncUnsettled(
     return 2;
   }
   const { specs: allSpecs, warnings } = collected;
+
+  // RFC abf58840 Ф2 — bind the run to the device's expected host and read the
+  // token for THAT host only now; a refusal makes no request and sends no
+  // token (it was never read).
+  const bound = bindHostOrRefuse({
+    vaultPath,
+    hosts: collected.hosts,
+    opts,
+    env: deps.env ?? process.env,
+    resolveGitHubToken: () => resolveToken(opts, deps),
+    out: opts.json !== true ? out : () => undefined,
+    err: errOut,
+  });
+  if (bound === null) {
+    // A distinct local, as for the pull-only refusal above: the vacuous-exit
+    // journal block below is a mutant anchor and must stay unique.
+    const bindingRefusalConfigDir = opts.configDir ?? ".obsidian";
+    await appendSyncRunLog(
+      runLogPathFor(vaultPath, bindingRefusalConfigDir),
+      runLogEntry({
+        command: "sync",
+        vault: vaultPath,
+        restCalls: 0,
+        quota: undefined,
+        exitCode: 2,
+      }),
+    );
+    return 2;
+  }
+  const { token } = bound;
+  const pushService = new RestPushService({
+    token,
+    ...(opts.apiBase !== undefined ? { apiBase: opts.apiBase } : {}),
+  });
+  const rawTransport =
+    deps.transportFactory?.(token, opts.apiBase) ?? pushService.transport();
+
   for (const w of warnings) {
     // The helper has already put the pull-only warnings on stderr.
     if (opts.json === true && collected.pullOnlyWarnings.includes(w)) continue;

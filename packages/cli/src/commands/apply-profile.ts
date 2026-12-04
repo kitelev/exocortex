@@ -5,6 +5,7 @@ import type { IConfirmGate } from "@kitelev/exocortex-core";
 import { CliProfileResolver } from "../services/CliProfileResolver.js";
 import {
   CliApplyProfileService,
+  NonGitHubAssetSpaceError,
   TsFloorViolationError,
 } from "../services/CliApplyProfileService.js";
 import { BootstrapAssetSpaceService } from "../services/BootstrapAssetSpaceService.js";
@@ -190,7 +191,10 @@ export async function runApplyProfile(
       infos,
     });
   } catch (e) {
-    if (e instanceof TsFloorViolationError) {
+    if (
+      e instanceof TsFloorViolationError ||
+      e instanceof NonGitHubAssetSpaceError
+    ) {
       err(`[apply-profile] Refused: ${e.message}`);
       return { exitCode: ExitCodes.OPERATION_FAILED, stdout, stderr };
     }
