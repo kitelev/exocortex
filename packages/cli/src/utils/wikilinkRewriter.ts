@@ -30,7 +30,9 @@ export interface RewriteResult {
  *   [[OldName^block]]           -> [[NewBase^block]]
  *   [[OldName^block|Display]]   -> [[NewBase^block]]
  *
- * Skips fenced code blocks (``` … ```), inline code (` … `), and embeds (`![[…]]`).
+ *   ![[OldName]]                -> ![[NewBase]]   (note embed; ems__Bug 7688ef23)
+ *
+ * Skips fenced code blocks (``` … ```) and inline code (` … `).
  * `excludeRelPath` skips one file; the rename path does NOT pass it — the
  * renamed file's own self-links must be rewritten too (ems__Bug 5b4de3bf).
  */
@@ -89,11 +91,11 @@ export async function rewriteInboundWikilinks(
 }
 
 /**
- * Pure function: rewrite wikilinks inside a single string, skipping fenced
- * code blocks, inline code spans, and embed `![[...]]` references.
+ * Pure function: rewrite wikilinks (and note embeds) inside a single string,
+ * skipping fenced code blocks and inline code spans.
  *
  * The logic lives in core (`rewriteWikilinksInContent`) — ONE carrier shared
  * with the plugin's `ObsidianVaultAdapter.updateLinks` (ems__Bug 7688ef23:
- * the plugin's own regex dropped anchors and rewrote code/embeds).
+ * the plugin's own regex dropped anchors and rewrote links inside code).
  */
 export const rewriteContent = rewriteWikilinksInContent;

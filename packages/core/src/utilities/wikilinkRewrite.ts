@@ -3,7 +3,7 @@
  * (`FileSystemVaultAdapter.updateLinks` → `rewriteInboundWikilinks`) and the
  * plugin (`ObsidianVaultAdapter.updateLinks`) — ems__Bug 7688ef23: the plugin
  * kept its own regex, which dropped the `#Heading` / `^block` anchor and
- * rewrote links inside code and embeds, while the CLI preserved/skipped them.
+ * rewrote links inside code, while the CLI preserved/skipped them.
  *
  * Pure string logic, no Node API: the plugin runs it on mobile too.
  *
@@ -19,9 +19,16 @@
  *   [[OldName#Heading|Display]] -> [[NewBase#Heading]]
  *   [[OldName^block]]           -> [[NewBase^block]]
  *   [[OldName^block|Display]]   -> [[NewBase^block]]
+ *   ![[OldName]]                -> ![[NewBase]]          (note embed)
+ *   ![[OldName#Heading]]        -> ![[NewBase#Heading]]
  *
- * Skips fenced code blocks (``` … ```), inline code (` … `), and embeds
- * (`![[…]]`).
+ * Embeds of the renamed NOTE are rewritten like links (ems__Bug 7688ef23,
+ * req 8dc90308 amended 2026-12-04): skipping them left `![[Old]]` dangling
+ * after the rename — the skip was a scope cut in #3113, not a design. A file
+ * embed (`![[Old.png]]`, `![[Old.pdf]]`) is never touched: its target keeps
+ * the extension, so it never equals the note's basename.
+ *
+ * Skips fenced code blocks (``` … ```) and inline code (` … `).
  */
 export function rewriteWikilinksInContent(
   content: string,
@@ -68,9 +75,9 @@ function replaceWikilinks(
   oldBasename: string,
   newBasename: string,
 ): { updated: string; replacements: number } {
-  // Group 1: an optional `!` — an embed `![[...]]`, returned unchanged. A
-  //          lookbehind `(?<!!)` would say the same, but the plugin runs this
-  //          on mobile too and iOS < 16.4 rejects lookbehinds at parse time
+  // Group 1: an optional `!` — an embed `![[...]]`; kept in the output, so a
+  //          note embed stays an embed. No lookbehind anywhere: the plugin runs
+  //          this on mobile and iOS < 16.4 rejects lookbehinds at parse time
   //          (eslint obsidianmd/regex-lookbehind).
   // Group 2: link target (no |, #, ^, ], [, newline)
   // Group 3: optional anchor (#heading or ^block) including the leading
@@ -83,11 +90,10 @@ function replaceWikilinks(
   // Function replacer: `newBasename` may hold `$&` / `$1`, which a string
   // replacement would read as a pattern.
   const updated = text.replace(regex, (_match, bang, target, anchor) => {
-    if (bang) return _match; // embed — keep as-is
     const trimmedTarget = target.trim();
     if (trimmedTarget !== oldBasename) return _match;
     replacements += 1;
-    return `[[${newBasename}${anchor}]]`;
+    return `${bang}[[${newBasename}${anchor}]]`;
   });
 
   return { updated, replacements };

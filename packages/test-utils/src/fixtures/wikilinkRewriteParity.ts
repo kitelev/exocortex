@@ -66,9 +66,9 @@ export const WIKILINK_PARITY_ROWS: WikilinkParityRow[] = [
   },
   {
     axis: "P6",
-    title: "embed is left alone",
+    title: "note embed is rewritten and stays an embed",
     input: "Embed ![[Old Note]] and link [[Old Note]].\n",
-    expected: `Embed ![[Old Note]] and link [[${PARITY_NEW}]].\n`,
+    expected: `Embed ![[${PARITY_NEW}]] and link [[${PARITY_NEW}]].\n`,
     where: "inbound",
   },
   {
@@ -90,6 +90,28 @@ export const WIKILINK_PARITY_ROWS: WikilinkParityRow[] = [
     title: "a longer name sharing the prefix is not touched",
     input: "Other [[Old Note 2]] and [[Old Notes#x]].\n",
     expected: "Other [[Old Note 2]] and [[Old Notes#x]].\n",
+    where: "inbound",
+  },
+  {
+    axis: "P11",
+    title: "note embed keeps its anchor, drops its alias",
+    input: "Embed ![[Old Note#Раздел]] and ![[Old Note|x]].\n",
+    expected: `Embed ![[${PARITY_NEW}#Раздел]] and ![[${PARITY_NEW}]].\n`,
+    where: "inbound",
+  },
+  {
+    axis: "P12",
+    title: "file embeds with an extension are never touched",
+    input: "Pic ![[Old Note.png]], doc ![[Old Note.pdf|300]], link [[Old Note.png]].\n",
+    expected:
+      "Pic ![[Old Note.png]], doc ![[Old Note.pdf|300]], link [[Old Note.png]].\n",
+    where: "inbound",
+  },
+  {
+    axis: "P13",
+    title: "note embed inside code is left alone",
+    input: "Code `![[Old Note]]` and ![[Old Note]].\n",
+    expected: `Code \`![[Old Note]]\` and ![[${PARITY_NEW}]].\n`,
     where: "inbound",
   },
   {

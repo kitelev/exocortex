@@ -403,7 +403,7 @@ export class ObsidianVaultAdapter implements IVaultAdapter {
    * through core `rewriteWikilinksInContent`, the SAME function the CLI's
    * `FileSystemVaultAdapter.updateLinks` runs (ems__Bug 7688ef23: this adapter
    * had its own regex that dropped `#Heading` / `^block` anchors and rewrote
-   * links inside fenced code, inline code and embeds). Pure string logic — no
+   * links inside fenced and inline code). Pure string logic — no
    * Node API, so the mobile plugin runs the same path.
    *
    * Candidates are the files `resolvedLinks` says link to `oldPath`, PLUS the

@@ -120,7 +120,7 @@ describe("Issue #3113: rename-to-uid updates inbound wikilinks", () => {
     return full;
   }
 
-  it("L1 @req:8dc90308-e3e8-4f46-918a-c7757dd4b675 collapses all wikilink shapes to bare [[uid]]; skips code/embeds/already-UID-form", async () => {
+  it("L1 @req:8dc90308-e3e8-4f46-918a-c7757dd4b675 collapses all wikilink shapes to bare [[uid]]; rewrites note embeds; skips code/file-embeds/already-UID-form", async () => {
     const inbox = "01 Inbox/Choco.md";
     write(inbox, targetFile({ uid: ASSET_UID, label: "Choco" }));
 
@@ -141,7 +141,8 @@ describe("Issue #3113: rename-to-uid updates inbound wikilinks", () => {
       "Check [[Choco#Ingredients|See Ingredients]] section.\n",
     );
 
-    // Should NOT be touched: fenced code, inline code, embed, already-UID-form, unrelated link
+    // Should NOT be touched: fenced code, inline code, file embed, already-UID-form, unrelated link.
+    // A NOTE embed IS rewritten (ems__Bug 7688ef23, req 8dc90308 amended 2026-12-04).
     const codeBlock = write(
       "03 Knowledge/code.md",
       "```\nDo not rewrite [[Choco]] here\n```\n\nAfter code [[Choco]] should rewrite.\n",
@@ -156,7 +157,7 @@ describe("Issue #3113: rename-to-uid updates inbound wikilinks", () => {
     );
     const embed = write(
       "03 Knowledge/embed.md",
-      "Embed ![[Choco]] should remain untouched.\n",
+      "Embed ![[Choco]] is rewritten; image ![[Choco.png]] is not.\n",
     );
     const unrelated = write(
       "03 Knowledge/unrelated.md",
@@ -196,8 +197,10 @@ describe("Issue #3113: rename-to-uid updates inbound wikilinks", () => {
       `[[${OTHER_UID}|Choco]]`,
     );
 
-    // Embed unchanged
-    expect(fs.readFileSync(embed, "utf-8")).toContain("![[Choco]]");
+    // Note embed rewritten (stays an embed); file embed untouched
+    expect(fs.readFileSync(embed, "utf-8")).toBe(
+      `Embed ![[${ASSET_UID}]] is rewritten; image ![[Choco.png]] is not.\n`,
+    );
 
     // Unrelated link unchanged
     expect(fs.readFileSync(unrelated, "utf-8")).toContain("[[Banana]]");

@@ -100,11 +100,13 @@ describe("wikilinkRewriter — anchor preservation (RFC 1ce2a226 Phase 3c)", () 
     expect(updated).toContain(`Outside [[${NEW}#Ingredients]]`);
   });
 
-  it("does not rewrite embed anchors (![[Old#section]])", () => {
+  // ems__Bug 7688ef23 (req 8dc90308 amended 2026-12-04): a note embed is
+  // rewritten like a link — skipping it left `![[Old]]` dangling.
+  it("rewrites note-embed anchors (![[Old#section]] -> ![[uid#section]])", () => {
     const input = "Embed ![[Choco#Ingredients]] block.\n";
     const { updated, replacements } = rewriteContent(input, OLD, NEW);
-    expect(replacements).toBe(0);
-    expect(updated).toBe(input);
+    expect(replacements).toBe(1);
+    expect(updated).toBe(`Embed ![[${NEW}#Ingredients]] block.\n`);
   });
 
   it("leaves unrelated targets with anchors untouched", () => {
