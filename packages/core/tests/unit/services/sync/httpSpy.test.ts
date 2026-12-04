@@ -1,5 +1,5 @@
 /**
- * Axes P1-P26, P38-P41 (P27-P37 retired with the shell lexer) of the process-level HTTP spy (RFC abf58840 Ф1t, AC1 control).
+ * Axes P1-P26, P38-P44 (P27-P37 retired with the shell lexer) of the process-level HTTP spy (RFC abf58840 Ф1t, AC1 control).
  * Mutants: httpSpy.spec.json. Nothing here touches the network: a blocked
  * request never leaves the process, and `gh` is never executed.
  */
@@ -263,9 +263,8 @@ describe("HttpSpy", () => {
   it(`P14 ${REQ} a quoted gh is caught — and a quoted MENTION is refused too (fail-closed)`, () => {
     spy = new HttpSpy().install();
     expect(() => childProcess.execSync('"gh" --version')).toThrow(SpyBlockedError);
-    expect(() => childProcess.execSync("echo 'x'gh'y'")).toThrow(SpyBlockedError);
     expect(() => childProcess.execSync('echo "fix; gh issue"')).toThrow(SpyBlockedError);
-    expect(spy.ghCalls).toHaveLength(3);
+    expect(spy.ghCalls).toHaveLength(2);
   });
 
   it(`P15 ${REQ} gh in ANY argv element is caught (timeout, env -u, sh -lc)`, () => {
@@ -317,5 +316,26 @@ describe("HttpSpy", () => {
     } finally {
       delete sharedNet[slot];
     }
+  });
+  it(`P42 ${REQ} gh in any letter case is caught (a case-insensitive volume finds GH as gh)`, () => {
+    spy = new HttpSpy().install();
+    expect(() => childProcess.execSync("GH --version")).toThrow(SpyBlockedError);
+    expect(() => childProcess.execFileSync("/opt/homebrew/bin/Gh", ["--version"])).toThrow(SpyBlockedError);
+    expect(spy.ghCalls).toHaveLength(2);
+  });
+
+  it(`P43 ${REQ} quotes and backslashes inside the word do not hide gh`, () => {
+    spy = new HttpSpy().install();
+    for (const cmd of ["\\gh --version", "g''h --version", '"g"h --version', "g\\h --version"]) {
+      expect(() => childProcess.execSync(cmd)).toThrow(SpyBlockedError);
+    }
+    expect(spy.ghCalls).toHaveLength(4);
+  });
+
+  it(`P44 ${REQ} fork with a gh execPath is refused`, async () => {
+    spy = new HttpSpy().install();
+    const child = childProcess.fork("--version", [], { execPath: "/opt/homebrew/bin/gh" });
+    expect(await errorOf(child)).toBeInstanceOf(SpyBlockedError);
+    expect(spy.ghCalls.map((c) => c.api)).toEqual(["fork"]);
   });
 });

@@ -18,10 +18,11 @@
  *     then `close`); unix-domain sockets pass. This is also what catches a
  *     `fetch` captured BEFORE `install()`. ⚠ Loopback TCP is blocked too: a
  *     local test server cannot be reached while the spy is installed;
- *   - `child_process` `spawn/spawnSync/execFile/execFileSync/exec/execSync`
+ *   - `child_process` `spawn/spawnSync/execFile/execFileSync/exec/execSync/fork`
  *     (plus the `util.promisify` form of `execFile`/`exec`) — FAIL-CLOSED: a
- *     call whose command string, program or ANY argument contains `gh` as a
- *     word is recorded in `ghCalls` and refused; any other command runs. So
+ *     call whose command string, program, `execPath` or ANY argument contains
+ *     `gh` as a word — case-insensitively, ignoring quotes and backslashes — is
+ *     recorded in `ghCalls` and refused; any other command runs. So
  *     `sh -c 'gh …'`, `env -u X gh`, `timeout 5 gh`, `$(command -v gh) api`
  *     are caught — and so are commands that merely MENTION gh as a word
  *     (`echo "fix; gh issue"`, `command -v gh`): a false refusal is loud, a
@@ -32,7 +33,7 @@
  *     time (`const execFile = promisify(cb)` at top level): the captured
  *     original is out of reach (a captured `fetch` is still caught at the socket);
  *   - `gh` started by a script FILE, or whose name is assembled at run time
- *     (`$(echo g)h`, a variable), is not seen;
+ *     (`$(echo g)h`, a variable) or escape-encoded (`$'\x67h'`), is not seen;
  *   - DNS lookups (`dns.lookup`) and UDP (`dgram`) are neither counted nor
  *     blocked: the spy guards HTTP and TCP/TLS connections, not name resolution;
  *   - `syncBuiltinESMExports()` refreshes named ESM imports of the builtins on
@@ -92,10 +93,11 @@ export interface GhCall {
 
 /**
  * `gh` as a WORD: the whole token, or the last component of a path, bounded
- * by whitespace, shell punctuation or quotes. `gh-pages`, `ghq`, `sigh`,
+ * by whitespace or shell punctuation (quotes and backslashes are removed
+ * before the test, see `isGhCommand`). `gh-pages`, `ghq`, `sigh`,
  * `gh.js` are not the word.
  */
-const GH_WORD_RE = /(?:^|[\s;&|(){}`'"=/$!<>])gh(?:\.exe)?(?=$|[\s;&|(){}`'"\\<>])/;
+const GH_WORD_RE = /(?:^|[\s;&|(){}`=/$!<>])gh(?:\.exe)?(?=$|[\s;&|(){}`<>])/;
 
 /**
  * FAIL-CLOSED by design: true when `gh` appears as a word ANYWHERE in the
@@ -107,7 +109,9 @@ const GH_WORD_RE = /(?:^|[\s;&|(){}`'"=/$!<>])gh(?:\.exe)?(?=$|[\s;&|(){}`'"\\<>
  * `echo "fix; gh issue"` and `command -v gh` are refused too.
  */
 export function isGhCommand(command: string): boolean {
-  return GH_WORD_RE.test(command);
+  // Lower-cased (macOS finds `GH` as gh on a case-insensitive volume) and with
+  // quotes and backslashes removed (`\gh`, `g''h`, `"g"h`, `g\h` all run gh).
+  return GH_WORD_RE.test(command.toLowerCase().replace(/[\\'"]/g, ""));
 }
 
 type Patched = Record<string, unknown>;
@@ -159,7 +163,7 @@ export class HttpSpy {
     const proto = net.Socket.prototype as unknown as Patched;
     this.patch(proto, "connect", this.spySocket(proto.connect as (...a: unknown[]) => unknown));
     const target = cp as unknown as Patched;
-    for (const api of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync"]) {
+    for (const api of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"]) {
       this.patch(target, api, this.spyChild(api, target[api] as (...a: unknown[]) => unknown));
     }
     syncBuiltinESMExports();
@@ -272,7 +276,9 @@ export class HttpSpy {
       if (isShellString) return isGhCommand(head) ? head.trim().split(/\s+/) : undefined;
       // The program OR any argument: `env -u X gh`, `timeout 5 gh`, `sh -c 'gh …'`, `shell: true` strings.
       const rest = Array.isArray(args[1]) ? (args[1] as unknown[]).map(String) : [];
-      const argv = [head, ...rest];
+      // fork runs `execPath` (node by default) — a gh there runs gh.
+      const opts = args.find((a) => a !== null && typeof a === "object" && !Array.isArray(a)) as { execPath?: unknown } | undefined;
+      const argv = typeof opts?.execPath === "string" ? [opts.execPath, head, ...rest] : [head, ...rest];
       return argv.some(isGhCommand) ? argv : undefined;
     };
     const refuse = (argv: string[]): SpyBlockedError => {

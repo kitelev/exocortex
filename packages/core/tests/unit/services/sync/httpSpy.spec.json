@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify of the process-level HTTP spy (RFC abf58840 Ф1t), axes P1-P26, P38-P41 in httpSpy (P27-P37 retired with the shell lexer).test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
+  "_doc": "Revert-verify of the process-level HTTP spy (RFC abf58840 Ф1t), axes P1-P26, P38-P44 in httpSpy (P27-P37 retired with the shell lexer).test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/tests/unit/services/sync/httpSpy.ts",
   "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
@@ -74,8 +74,8 @@
     },
     "M20_exec_not_patched": {
       "_note": "exec is left unpatched (runs the harmless `gh --version`).",
-      "from": "for (const api of [\"spawn\", \"spawnSync\", \"execFile\", \"execFileSync\", \"exec\", \"execSync\"]) {",
-      "to": "for (const api of [\"spawn\", \"spawnSync\", \"execFile\", \"execFileSync\", \"execSync\"]) {",
+      "from": "for (const api of [\"spawn\", \"spawnSync\", \"execFile\", \"execFileSync\", \"exec\", \"execSync\", \"fork\"]) {",
+      "to": "for (const api of [\"spawn\", \"spawnSync\", \"execFile\", \"execFileSync\", \"execSync\", \"fork\"]) {",
       "expect": ["P20"]
     },
     "M21_promisify_exec_shape_lost": {
@@ -127,10 +127,10 @@
       "expect": ["P40"]
     },
     "M6_execFileSync_returns": {
-      "_note": "execFileSync of gh returns instead of throwing; P15 calls execFileSync too (measured in round 2).",
+      "_note": "execFileSync of gh returns instead of throwing; P15 and P42 call execFileSync too (measured).",
       "from": "if (api === \"execFileSync\" || api === \"execSync\") throw err;",
       "to": "if (api === \"execSync\") throw err;",
-      "expect": ["P6", "P15"]
+      "expect": ["P6", "P15", "P42"]
     },
     "M8_blanket_block": {
       "_note": "Every child process is refused, not only gh. P11 stays green ON PURPOSE (measured): util.promisify(execFile) goes through the promisify.custom function, which calls the promisified ORIGINAL directly and never enters `wrapped`, where this mutation sits; the promisify path is locked by M9. P21 DOES red: Node's real exec calls `module.exports.execFile`, i.e. the spy's execFile wrapper.",
@@ -140,27 +140,21 @@
     },
     "M11_gh_prefix_match": {
       "_note": "The right word boundary is dropped: ghq, gh-pages, gh.js count as gh.",
-      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`'\"=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`'\"\\\\<>])/;",
-      "to": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`'\"=/$!<>])gh(?:\\.exe)?/;",
+      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>])/;",
+      "to": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>])gh(?:\\.exe)?/;",
       "expect": ["P10"]
     },
     "M12_no_punctuation_before": {
       "_note": "gh glued to ; & | ( { is missed (P12, and x=$(gh) in P16).",
-      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`'\"=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`'\"\\\\<>])/;",
-      "to": "const GH_WORD_RE = /(?:^|[\\s`'\"=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`'\"\\\\<>])/;",
+      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>])/;",
+      "to": "const GH_WORD_RE = /(?:^|[\\s`=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>])/;",
       "expect": ["P12", "P16"]
     },
     "M13_no_path_or_assignment_before": {
-      "_note": "gh after / or = is missed (P13; /usr/local/bin/gh in P10; P6 spawns /opt/homebrew/bin/gh — measured).",
-      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`'\"=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`'\"\\\\<>])/;",
-      "to": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`'\"$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`'\"\\\\<>])/;",
-      "expect": ["P6", "P10", "P13"]
-    },
-    "M14_no_quote_before": {
-      "_note": "A quoted gh is missed.",
-      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`'\"=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`'\"\\\\<>])/;",
-      "to": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`'\"\\\\<>])/;",
-      "expect": ["P14"]
+      "_note": "gh after / or = is missed (P13; /usr/local/bin/gh in P10; P6 spawns /opt/homebrew/bin/gh, P42 runs .../Gh and P44 forks with execPath /opt/homebrew/bin/gh — measured).",
+      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>])/;",
+      "to": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>])/;",
+      "expect": ["P6", "P10", "P13", "P42", "P44"]
     },
     "M15_program_only": {
       "_note": "Only the program is checked, not the arguments: timeout 5 gh, env -u X gh, sh -lc '… gh' run.",
@@ -169,9 +163,9 @@
       "expect": ["P15"]
     },
     "M16_no_closing_punctuation_after": {
-      "_note": "gh followed by ) \\ < > is missed (P16; $(command -v gh) in P10).",
-      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`'\"=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`'\"\\\\<>])/;",
-      "to": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`'\"=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|({}`'\"])/;",
+      "_note": "gh followed by ) < > is missed (P16; $(command -v gh) in P10).",
+      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>])/;",
+      "to": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|({}`])/;",
       "expect": ["P10", "P16"]
     },
     "M28_flag_on_sandbox_process": {
@@ -185,6 +179,30 @@
       "from": "process.nextTick(() => this.destroy(new SpyBlockedError(`${via}.connect ${url.host}`)));",
       "to": "process.nextTick(() => this.emit(\"error\", new SpyBlockedError(`${via}.connect ${url.host}`)));",
       "expect": ["P38"]
+    },
+    "M14_quotes_not_stripped": {
+      "_note": "Quotes stay in the command text: a quoted gh (P14) and gh split by quotes (P43) are missed.",
+      "from": "return GH_WORD_RE.test(command.toLowerCase().replace(/[\\\\'\"]/g, \"\"));",
+      "to": "return GH_WORD_RE.test(command.toLowerCase().replace(/[\\\\]/g, \"\"));",
+      "expect": ["P14", "P43"]
+    },
+    "M30_case_sensitive": {
+      "_note": "The test is case-sensitive: GH and a .../Gh path run gh unseen.",
+      "from": "return GH_WORD_RE.test(command.toLowerCase().replace(/[\\\\'\"]/g, \"\"));",
+      "to": "return GH_WORD_RE.test(command.replace(/[\\\\'\"]/g, \"\"));",
+      "expect": ["P42"]
+    },
+    "M31_backslash_not_stripped": {
+      "_note": "Backslashes stay: \\gh and g\\h are missed (P43), and so is gh followed by a line continuation (P16).",
+      "from": "return GH_WORD_RE.test(command.toLowerCase().replace(/[\\\\'\"]/g, \"\"));",
+      "to": "return GH_WORD_RE.test(command.toLowerCase().replace(/['\"]/g, \"\"));",
+      "expect": ["P16", "P43"]
+    },
+    "M32_fork_exec_path_ignored": {
+      "_note": "fork's execPath is not looked at: a gh execPath runs gh.",
+      "from": "const argv = typeof opts?.execPath === \"string\" ? [opts.execPath, head, ...rest] : [head, ...rest];",
+      "to": "const argv = [head, ...rest];",
+      "expect": ["P44"]
     }
   }
 }
