@@ -28,6 +28,7 @@ import {
 import { ErrorCode } from "../responses/index.js";
 import { resolveCoLocationFolder } from "../executors/folderRepairHelpers.js";
 import { assertIsDefinedByIsOntology } from "./isDefinedByRangeGuard.js";
+import { assertReferenceValues } from "./referenceValueGuard.js";
 import {
   DEFAULT_TIMEZONE,
   UPDATED_AT_KEY,
@@ -1046,6 +1047,18 @@ export function setPropertyCommand(): Command {
               await validator.validateValue(v);
             }
           }
+        }
+
+        // Req a57f31cd — a value the graph would read as plain text is refused
+        // on a REFERENCE property, on both doors, `--append` and array elements
+        // included. Not on `--remove-value`: removing a stray literal is cleaning.
+        if (!removeValue) {
+          await assertReferenceValues(
+            property,
+            value,
+            propertyNameValidator,
+            "set-property",
+          );
         }
 
         // RANGE guard for exo__Asset_isDefinedBy (ticket d8c3c86b). Placed after
