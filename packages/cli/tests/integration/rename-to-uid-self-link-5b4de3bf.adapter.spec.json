@@ -1,0 +1,20 @@
+{
+  "_doc": "Revert-verify for ems__Bug 5b4de3bf: `apply rename-to-uid` must rewrite the renamed file's OWN self-links (an ontology's `exo__Asset_isDefinedBy: \"[[<own name>]]\"`, body `[[<own name>#Heading]]` / `[[<own name>|alias]]`). Axis L3 in rename-to-uid-update-inbound-links.integration.test.ts. M1 restores the pre-fix exclusion of the renamed file from the scan. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout (both absolute). D4-D6 need initialised submodules.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/adapters/FileSystemVaultAdapter.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../packages/cli\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/command-dry-run.integration.test.ts tests/integration/rename-to-uid-update-inbound-links.integration.test.ts 2>&1",
+  "red_re": "› ([DL]\\d+\\w*) ",
+  "mutants": {
+    "M1_updateLinks_excludes_the_renamed_file_again": {
+      "from": "    await rewriteInboundWikilinks(this.rootPath, oldBasename, newBasename);\n",
+      "to": "    await rewriteInboundWikilinks(this.rootPath, oldBasename, newBasename, {\n      excludeRelPath: _oldPath,\n    });\n",
+      "expect": ["L3"],
+      "_note": "The pre-fix call shape. Only L3 reddens: every inbound axis (L1, D6) and the dry-run axes are untouched by the exclusion — the renamed file is the only file it removes from the scan."
+    }
+  }
+}

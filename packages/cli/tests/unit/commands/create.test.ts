@@ -20,6 +20,9 @@ import {
   frontmatterBlockBody,
   leadingBomLength,
 } from "../../../../core/src/utilities/frontmatterBlock.js";
+// ems__Bug 7688ef23: `wikilinkRewriter.ts` (loaded via FileSystemVaultAdapter)
+// takes the rename-to-uid rewrite from core — the REAL function, not a mirror.
+import { rewriteWikilinksInContent } from "../../../../core/src/utilities/wikilinkRewrite.js";
 
 jest.unstable_mockModule("uuid", () => ({
   v4: jest.fn(() => "mock-uuid"),
@@ -29,6 +32,7 @@ jest.unstable_mockModule("uuid", () => ({
 // The create command's action is not exercised here (only option registration),
 // so a stub service class is enough to satisfy the ESM named-import binding.
 jest.unstable_mockModule("@kitelev/exocortex-core", () => ({
+  rewriteWikilinksInContent,
   matchFrontmatterBlock,
   frontmatterBlockBody,
   leadingBomLength,
@@ -112,6 +116,10 @@ jest.unstable_mockModule("@kitelev/exocortex-core", () => ({
   // shape-stub satisfies the ESM named-import binding.
   liveClock: jest.fn(() => ({ now: () => new Date(0) })),
   liveUidGenerator: jest.fn(() => ({ next: () => "00000000-0000-0000-0000-000000000000" })),
+  // req d30bb1c0 — create.ts derives a `--uid-v5` uid through core's
+  // nameBasedUid. Never invoked here (no `--uid-v5` in these
+  // option-registration tests) → a shape-stub satisfies the ESM binding.
+  nameBasedUid: jest.fn(() => "00000000-0000-0000-0000-000000000000"),
   // req f5b79260 — create.ts → services/CreationGateCli.ts (the creation gate)
   // imports these from the barrel. Never invoked here (option registration
   // only) → shape-stubs satisfy the ESM named-import bindings.
@@ -277,13 +285,14 @@ describe("Issue #2333: create command", () => {
     expect(option!.mandatory).toBeFalsy();
   });
 
-  it("should register exactly 18 options", () => {
+  it("should register exactly 20 options", () => {
     const cmd = createCommand();
     // 15th = `--validate` (W3: opt-in pre-write SHACL-lite conformance gate),
     // 16th = `--use-cache` (#4264: cached vault load for --validate),
     // 17th = `--write-through` (#4264: opt-in write-through, needs --use-cache),
-    // 18th = `--allow-inbox` (req f719510f: consent to the inbox fail-open).
-    expect(cmd.options).toHaveLength(18);
+    // 18th = `--allow-inbox` (req f719510f: consent to the inbox fail-open),
+    // 19th = `--uid`, 20th = `--uid-v5` (req d30bb1c0: caller-chosen uid).
+    expect(cmd.options).toHaveLength(20);
   });
 
   it("should register --allow-inbox as an optional opt-in flag (req f719510f)", () => {

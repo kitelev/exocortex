@@ -98,15 +98,18 @@ export class TextPropertyField {
       },
     });
     setIcon(btn, "copy");
-    btn.addEventListener("click", async () => {
+    const copyUid = async (): Promise<void> => {
       try {
         await navigator.clipboard.writeText(value);
         setIcon(btn, "check");
         notifier.success("Uid copied to clipboard");
-        setTimeout(() => setIcon(btn, "copy"), 1500);
+        window.setTimeout(() => setIcon(btn, "copy"), 1500);
       } catch {
         notifier.error("Failed to copy uid");
       }
+    };
+    btn.addEventListener("click", () => {
+      void copyUid();
     });
   }
 

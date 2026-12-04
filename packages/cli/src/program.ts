@@ -12,6 +12,7 @@ import { createCommand } from "./commands/create.js";
 import { createBatchCommand } from "./commands/create-batch.js";
 import { setPropertyCommand } from "./commands/set-property.js";
 import { removePropertyCommand } from "./commands/remove-property.js";
+import { deleteAssetCommand } from "./commands/delete-asset.js";
 import { setBodyCommand } from "./commands/set-body.js";
 import { getBodyCommand } from "./commands/get-body.js";
 import { repairFrontmatterCommand } from "./commands/repair-frontmatter.js";
@@ -98,6 +99,11 @@ export function createProgram(version?: string): Command {
   // (keep-last). The dogfood-clean repair for the invisible/unrepairable
   // duplicate-key class (#3800): fixes a file the parser itself cannot read.
   program.addCommand(repairFrontmatterCommand());
+  // delete-asset — move an asset with no incoming references (in THIS vault)
+  // into <vault>/.trash/ (req 8fe9d75d, RFC 118592f5 step 1). A root verb on
+  // purpose: the founder decided "no button, CLI only" (2026-12-03), so it is
+  // not a homoiconic command bound to a class.
+  program.addCommand(deleteAssetCommand());
 
   // RFC 9d20c91f Phase 4+1 — regression-detection audits
   program.addCommand(auditCommand());

@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+**`create --uid` / `--uid-v5`: caller-chosen uid, idempotent create (req d30bb1c0)**
+
+- `--uid <uuid>` gives the new asset exactly that uid (trimmed, lower-cased; the nil and max UUIDs
+  are refused); `--uid-v5 <name>` derives it as UUIDv5 of `<name>`, hashed as given, in the
+  documented namespace `b0583179-2f68-5e4b-815d-6cfa990d9b04` (core exports it as
+  `EXOCORTEX_NAME_UID_NAMESPACE`, the derivation as `nameBasedUid`).
+- When an asset with that uid already exists — by the exact file name `<uid>.md`, then by
+  `exo__Asset_uid` — nothing is written, the exit code is `0` and the JSON reports
+  `existed: true` with the existing path and label (`null` when it has none). The check runs before
+  planning, so a repeat that planning would now refuse still reports the asset written earlier.
+- `FileSystemVaultAdapter.create` writes exclusively (`wx`): of two calls racing with the same
+  uid, one writes and the other reports `existed: true` instead of silently replacing the file.
+  Both of its refusals — the pre-check (the usual case across processes) and the exclusive write —
+  keep their message (`File already exists: …`) and now carry `code: "EEXIST"`; `create` reports the
+  winner on that code only, every other write failure stays an error.
+- Malformed `--uid`, a blank or unencodable `--uid-v5` name and both flags together are refused
+  with exit `2`. Without either flag the command and its output are unchanged.
+
 ### Changed
 
 **Persistent triple cache — delta on an unchanged-projection TBox-form asset; a reader's rebuild inherits the inferred layer (#4277, req 1117f9fe)**

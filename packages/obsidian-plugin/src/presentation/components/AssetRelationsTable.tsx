@@ -223,7 +223,7 @@ export function reifiedStatementTooltip(relation: AssetRelation): string | null 
 const ReifiedStatementLink: React.FC<{
   statementPath: string;
   tooltip: string;
-  onAssetClick?: (path: string, event: React.MouseEvent) => void;
+  onAssetClick?: (path: string, event: React.MouseEvent) => void | Promise<void>;
 }> = ({ statementPath, tooltip, onAssetClick }) => {
   const iconRef = useRef<HTMLSpanElement | null>(null);
 
@@ -281,7 +281,7 @@ export interface AssetRelationsTableProps {
   sortOrder?: "asc" | "desc";
   showProperties?: string[];
   groupSpecificProperties?: Record<string, string[]>;
-  onAssetClick?: (path: string, event: React.MouseEvent) => void;
+  onAssetClick?: (path: string, event: React.MouseEvent) => void | Promise<void>;
   getAssetLabel?: (path: string) => string | null;
   /**
    * RFC-024 Phase 1 AC5 — returns the visual accent colour (a CSS var or
@@ -312,7 +312,7 @@ interface SingleTableProps {
   sortBy: string;
   sortOrder: "asc" | "desc";
   showProperties: string[];
-  onAssetClick?: (path: string, event: React.MouseEvent) => void;
+  onAssetClick?: (path: string, event: React.MouseEvent) => void | Promise<void>;
   getAssetLabel?: (path: string) => string | null;
   resolveAccent?: (classRef: string) => string | null;
 }
@@ -982,9 +982,9 @@ export const AssetRelationsTable: React.FC<AssetRelationsTableProps> = ({
 export interface AssetRelationsTableWithToggleProps
   extends AssetRelationsTableProps {
   showEffortVotes: boolean;
-  onToggleEffortVotes: () => void;
+  onToggleEffortVotes: () => void | Promise<void>;
   showArchived: boolean;
-  onToggleArchived: () => void;
+  onToggleArchived: () => void | Promise<void>;
 }
 
 export const AssetRelationsTableWithToggle: React.FC<
@@ -1003,7 +1003,9 @@ export const AssetRelationsTableWithToggle: React.FC<
       <div className="exocortex-relations-controls">
         <button
           className="exocortex-toggle-effort-votes"
-          onClick={onToggleEffortVotes}
+          onClick={() => {
+            void onToggleEffortVotes();
+          }}
           style={{
             marginBottom: "8px",
             marginRight: "8px",
@@ -1016,7 +1018,9 @@ export const AssetRelationsTableWithToggle: React.FC<
         </button>
         <button
           className="exocortex-toggle-archived"
-          onClick={onToggleArchived}
+          onClick={() => {
+            void onToggleArchived();
+          }}
           style={{
             marginBottom: "8px",
             padding: "4px 8px",

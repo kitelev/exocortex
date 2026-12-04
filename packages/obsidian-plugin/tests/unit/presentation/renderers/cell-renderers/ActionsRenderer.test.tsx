@@ -8,6 +8,8 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ActionsRenderer } from "../../../../../src/presentation/renderers/cell-renderers/ActionsRenderer";
 import type { LayoutActions, CommandRef } from "../../../../../src/domain/layout";
+import { Logger } from "../../../../../src/adapters/logging/Logger";
+import { DEFAULT_LOG_CHANNELS } from "../../../../../src/domain/settings/ExocortexSettings";
 
 describe("ActionsRenderer", () => {
   const createMockActions = (overrides: Partial<LayoutActions> = {}): LayoutActions => ({
@@ -151,6 +153,53 @@ describe("ActionsRenderer", () => {
       await waitFor(() => {
         expect(screen.queryByRole("button")).not.toBeInTheDocument();
       });
+    });
+
+    // PR (linters bump, eslint-plugin-obsidianmd 0.6): the former `console.error`
+    // here became the plugin Logger. A precondition failure silently hides the button,
+    // so this trace is its only signal — it must stay in the console at a level shown
+    // by default (info) and must NOT raise a Notice: plugin warn/error do by default
+    // (DEFAULT_LOG_CHANNELS), which would toast on every render of a broken gate.
+    it("logs a failed precondition at info, without a Notice, and hides the button", async () => {
+      const notices: string[] = [];
+      Logger.configure({
+        channels: DEFAULT_LOG_CHANNELS,
+        noticeCallback: (message: string) => notices.push(message),
+      });
+      const infoSpy = jest.spyOn(console, "info").mockImplementation(() => undefined);
+      try {
+        const onCheckPrecondition = jest.fn().mockRejectedValue(new Error("ASK exploded"));
+        const actions = createMockActions({
+          commands: [
+            {
+              uid: "cmd-1",
+              label: "Start",
+              icon: "play-circle",
+              preconditionSparql: "ASK { ?s ?p ?o }",
+            },
+          ],
+        });
+
+        render(
+          <ActionsRenderer
+            actions={actions}
+            {...defaultProps}
+            onCheckPrecondition={onCheckPrecondition}
+          />
+        );
+
+        await waitFor(() => {
+          expect(screen.queryByRole("button")).not.toBeInTheDocument();
+        });
+        expect(infoSpy).toHaveBeenCalledWith(
+          "[ActionsRenderer] Precondition check failed for Start:",
+          expect.objectContaining({ message: "ASK exploded" }),
+        );
+        expect(notices).toEqual([]);
+      } finally {
+        infoSpy.mockRestore();
+        Logger.resetChannels();
+      }
     });
 
     it("should show button when precondition returns true", async () => {
@@ -388,6 +437,46 @@ describe("ActionsRenderer", () => {
         expect(onError).toHaveBeenCalledTimes(1);
       });
       expect(onError.mock.calls[0][0]).toContain("boom");
+    });
+
+    // Review of the linters-bump PR (MEDIUM): `onError` shows the user only the
+    // message; the stack of the failed command lives in the console. It must stay at
+    // a level DevTools shows by default (info — debug is "Verbose", hidden) and must
+    // not raise a Notice next to the one `onError` already raises.
+    it("keeps the failed command's error in the console at info, without a Notice", async () => {
+      const notices: string[] = [];
+      Logger.configure({
+        channels: DEFAULT_LOG_CHANNELS,
+        noticeCallback: (message: string) => notices.push(message),
+      });
+      const infoSpy = jest.spyOn(console, "info").mockImplementation(() => undefined);
+      try {
+        const failure = new Error("boom");
+        const onError = jest.fn();
+        const onExecuteCommand = jest.fn().mockRejectedValue(failure);
+
+        render(
+          <ActionsRenderer
+            actions={createMockActions()}
+            {...defaultProps}
+            onExecuteCommand={onExecuteCommand}
+            onError={onError}
+          />,
+        );
+        screen.getByRole("button").click();
+
+        await waitFor(() => {
+          expect(onError).toHaveBeenCalledTimes(1);
+        });
+        expect(infoSpy).toHaveBeenCalledWith(
+          "[ActionsRenderer] Command execution failed for Start:",
+          failure,
+        );
+        expect(notices).toEqual([]);
+      } finally {
+        infoSpy.mockRestore();
+        Logger.resetChannels();
+      }
     });
 
     it("does not surface an error on a successful execution", async () => {

@@ -161,8 +161,10 @@ jobs:
   npm-audit-exocortex:
     runs-on: ubuntu-latest
     # 4 audit attempts x 45 s back-off (see the retry loop below) no longer
-    # fit the 2-minute budget the single-shot step had.
-    timeout-minutes: 5
+    # fit the 2-minute budget the single-shot step had. The bundled-package
+    # audit (RFC f4218cfc) adds a dependency install and a CLI build, and a
+    # second retry loop of the same shape.
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
@@ -184,9 +186,16 @@ jobs:
       # callable default export that the jest coverage pipeline (test-exclude /
       # babel-plugin-istanbul) depends on, so it cannot be forced without
       # breaking test-coverage. It is tracked upstream (jest/eslint/babel will
-      # bump their nested minimatch). The genuine production path (the CLI's
-      # runtime `glob`) IS fixed: glob bumped to ^11 → minimatch@10 →
-      # brace-expansion@5.0.8, and `--omit=dev` here is 0-high.
+      # bump their nested minimatch).
+      #
+      # ⚠ ONE EXCEPTION (RFC f4218cfc): packages/cli declares the packages
+      # esbuild bundles into dist/index.js as devDependencies, so their lockfile
+      # nodes are `dev: true` and this step does NOT see them. A dev mark on a
+      # CLI package does not mean "not shipped" — the bundled-package step
+      # below judges exactly those nodes at the same high bar. (The CLI's glob
+      # is one of them; glob 14 ships its own minimatch / brace-expansion
+      # inlined in dist/esm/index.min.js, so no minimatch or brace-expansion
+      # node of this lock is part of the published CLI.)
       #
       # Retry ONLY on a registry/endpoint failure (ticket 60958576, 2026-09-19).
       # `npm audit` reads the lockfile alone (arborist `audit()` -> loadVirtual;
@@ -233,6 +242,43 @@ jobs:
             echo "::error::npm audit failed (rc=$rc) for a non-transient reason (advisories at --audit-level=high?) — not retrying"
             exit "$rc"
           done
+
+      # RFC f4218cfc stage 2. The CLI ships as one esbuild bundle and declares no runtime
+      # dependencies, so the step above no longer sees the code it bundles (ora, commander,
+      # fs-extra, glob, js-yaml and their chains are `dev: true` in the root lock). This
+      # step builds the CLI — the build writes dist/bundled-packages.json from the esbuild
+      # metafile and fails if the bundle is not self-contained — and then fails on a high or
+      # critical advisory on any bundled lockfile node of the ROOT lock (the lock `npm ci`
+      # installs from). Exit 2 = advisory endpoint failed (retried like the step above);
+      # exit 3 = broken input (not retried). Neither is ever read as clean.
+      - name: Setup Node & install deps (for the CLI build)
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Build the CLI (self-contained check + bundled-package list)
+        run: |
+          npm run build -w @kitelev/exocortex-core
+          npm run build -w @kitelev/exocortex-services
+          npm run build -w @kitelev/exocortex-cli
+
+      - name: npm audit of the packages bundled into the CLI (block high+)
+        shell: bash
+        run: |
+          set +e
+          attempts=4
+          pause=45
+          for i in $(seq 1 "$attempts"); do
+            node scripts/check-bundled-audit.mjs
+            rc=$?
+            if [ "$rc" -ne 2 ]; then
+              exit "$rc"
+            fi
+            if [ "$i" -lt "$attempts" ]; then
+              echo "::warning::bundled-package audit attempt $i/$attempts hit a registry/endpoint error; retrying in ${pause}s"
+              sleep "$pause"
+            fi
+          done
+          echo "::error::bundled-package audit endpoint failed on all $attempts attempts; if npm is under maintenance, re-run this job (gh run rerun <run-id> --failed)"
+          exit 2
 
       # The gate above answers "does a PRODUCTION dep carry a high advisory". That leaves a
       # whole class unobserved, and it stayed unobserved for 25 days (task 689a7dc5): nine

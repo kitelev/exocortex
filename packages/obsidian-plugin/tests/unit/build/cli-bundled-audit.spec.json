@@ -1,0 +1,120 @@
+{
+  "_doc": "Revert-verify for scripts/check-bundled-audit.mjs (RFC f4218cfc stage 2, req 4eaceacd-c639-47d5-b11d-d90dfb5e43a7): a high/critical advisory on a bundled lockfile node of the ROOT lock must fail the npm-audit-exocortex job (not a required check, so not a release blocker since #4488); every 'could not judge' path must be rc 2/3, never clean. Axes B1-B18 in cli-bundled-audit.test.ts, driven against a throw-away tree and a local advisory stub (npm_config_registry). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout. shared_tmpdir is load-bearing: B18 runs a copy of the script from a temporary directory that must have no node_modules above it, and the driver otherwise points TMPDIR inside the tree copy.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/scripts/check-bundled-audit.mjs",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "shared_tmpdir": true,
+  "harness": "cd \"$(dirname {subject})/..\" && CI=true node ./node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/build/cli-bundled-audit.test.ts --coverageThreshold='{}' 2>&1",
+  "red_re": "› (B\\d+\\w*) ",
+  "mutants": {
+    "A1_high_not_blocking": {
+      "_why": "The bar is high and above, like the --omit=dev step this complements. B8 reddens too: its second half is the same high advisory.",
+      "from": "const BLOCKING = new Set([\"high\", \"critical\"]);",
+      "to": "const BLOCKING = new Set([\"critical\"]);",
+      "expect": ["B1", "B8", "B12", "B16"],
+      "_note": "B12 (added in review round 1) is the B1 scenario — a high advisory on the bundled ora@9.3.0 — run under an inherited omit=dev; it goes through the same blocking decision, so it reddens with every mutant that breaks that decision. B16 (review round 2) is a high advisory on the bundled node whose version semver cannot read; the fail-closed range test lets it through to the same blocking decision, so it reddens with every mutant that breaks or hides that decision."
+    },
+    "A2_critical_not_blocking": {
+      "_why": "Critical is above high; dropping it would let the worst advisories through.",
+      "from": "const BLOCKING = new Set([\"high\", \"critical\"]);",
+      "to": "const BLOCKING = new Set([\"high\"]);",
+      "expect": ["B5"]
+    },
+    "A3_any_node_matches": {
+      "_why": "The gate judges bundled nodes only; matching every node would block releases on dev tooling the CLI never ships.",
+      "from": "  const hits = (info?.nodes ?? []).filter((n) => byLockPath.has(n));",
+      "to": "  const hits = info?.nodes ?? [];",
+      "expect": ["B3", "B15"],
+      "_note": "B15 (added in review round 1) carries a second, not bundled copy (old-spinner/node_modules/ora@8.0.0) that a high advisory <9.0.0 hits; counting every node pins that advisory on the gate."
+    },
+    "A4_omit_dev_reintroduced": {
+      "_why": "The bundled nodes are dev-marked after stage 1: auditing with --omit=dev is exactly the blind spot this script closes.",
+      "from": "  raw = execFileSync(\"npm\", [\"audit\", \"--json\", \"--include=dev\"], {",
+      "to": "  raw = execFileSync(\"npm\", [\"audit\", \"--json\", \"--omit=dev\"], {",
+      "expect": ["B1", "B3", "B4", "B5", "B6", "B8", "B12", "B15", "B16"],
+      "_note": "B3 and B6 were not predicted and are recorded from the run (integration-test-revert-verify A44): every fixture package is dev, so with --omit=dev npm audits nothing — B3 then counts 0 vulnerable names instead of 1, and B6's dead endpoint is never contacted, so the run is green instead of NOT JUDGED. Both are the same blind spot the mutant models. B12 and B15 were added in review round 1: B12 is the same high-on-bundled case under an inherited omit=dev, and B15 expects the moderate advisory on the bundled copy to be reported below the bar — with --omit=dev it is not audited at all. B16 (review round 2) is a high advisory on the bundled node whose version semver cannot read; the fail-closed range test lets it through to the same blocking decision, so it reddens with every mutant that breaks or hides that decision."
+    },
+    "A5_empty_list_passes": {
+      "_why": "An empty bundled list makes every advisory 'not bundled' — a broken input must not read as clean.",
+      "from": "if (entries.length === 0) {",
+      "to": "if (false) {",
+      "expect": ["B11"]
+    },
+    "A6_unreadable_list_passes": {
+      "_why": "Same, for a list that cannot be read at all.",
+      "from": "  stop(3, [\n    `⛔ ${TAG}: NOT JUDGED — cannot read the bundled list ${BUNDLED}: ${err.message}`,",
+      "to": "  stop(0, [\n    `⛔ ${TAG}: NOT JUDGED — cannot read the bundled list ${BUNDLED}: ${err.message}`,",
+      "expect": ["B7"]
+    },
+    "A7_blocking_not_enforced": {
+      "_why": "The decision itself: blocking findings must end the run with rc 1.",
+      "from": "if (blocking.length > 0) {",
+      "to": "if (false) {",
+      "expect": ["B1", "B5", "B8", "B12", "B16"],
+      "_note": "B12 (added in review round 1) is the B1 scenario — a high advisory on the bundled ora@9.3.0 — run under an inherited omit=dev; it goes through the same blocking decision, so it reddens with every mutant that breaks that decision. B16 (review round 2) is a high advisory on the bundled node whose version semver cannot read; the fail-closed range test lets it through to the same blocking decision, so it reddens with every mutant that breaks or hides that decision."
+    },
+    "A8_transient_exec_failure_not_retryable": {
+      "_why": "A registry failure surfacing as npm's non-zero exit must be rc 2 (retryable), not a verdict.",
+      "from": "  if (TRANSIENT.test(errText)) {",
+      "to": "  if (false) {",
+      "expect": ["B6"]
+    },
+    "A9_unreadable_lock_passes": {
+      "_why": "Without the root lock the bundled list cannot be checked against it; that is a broken input (rc 3).",
+      "from": "  stop(3, [`⛔ ${TAG}: NOT JUDGED — cannot read ${join(ROOT, \"package-lock.json\")}: ${err.message}`]);",
+      "to": "  stop(0, [`⛔ ${TAG}: NOT JUDGED — cannot read ${join(ROOT, \"package-lock.json\")}: ${err.message}`]);",
+      "expect": ["B10"]
+    },
+    "A10_inherited_omit_dev_applies": {
+      "_why": "Without an explicit --include=dev an inherited omit=dev (NODE_ENV=production, npm_config_omit, .npmrc) drops the dev-marked bundled nodes.",
+      "from": "  raw = execFileSync(\"npm\", [\"audit\", \"--json\", \"--include=dev\"], {",
+      "to": "  raw = execFileSync(\"npm\", [\"audit\", \"--json\"], {",
+      "expect": ["B12"]
+    },
+    "A11_unknown_lock_path_ignored": {
+      "_why": "A lockPath that is not a node of the root lock matches no advisory and would read as clean.",
+      "from": "const unknown = entries.filter(\n  (p) => typeof p?.lockPath !== \"string\" || !Object.prototype.hasOwnProperty.call(lockPackages, p.lockPath),\n);",
+      "to": "const unknown = entries.filter(\n  (p) => typeof p?.lockPath !== \"string\",\n);",
+      "expect": ["B13", "B17"],
+      "_note": "B17 (review round 2) feeds the lockPath `constructor`; with the lock-key check removed entirely it is accepted like any other unknown path."
+    },
+    "A12_missing_lock_path_dropped": {
+      "_why": "An entry without a lockPath must be named, not dropped.",
+      "from": "const unknown = entries.filter(\n  (p) => typeof p?.lockPath !== \"string\" || !Object.prototype.hasOwnProperty.call(lockPackages, p.lockPath),\n);",
+      "to": "const unknown = entries.filter(\n  (p) => typeof p?.lockPath === \"string\" && !Object.prototype.hasOwnProperty.call(lockPackages, p.lockPath),\n);",
+      "expect": ["B14"]
+    },
+    "A13_range_not_checked": {
+      "_why": "npm groups every copy of a name under one entry; without the range test a high advisory on an old nested copy is pinned on the bundled one — a false red that skips a release.",
+      "from": "  return semver.satisfies(version, range, { includePrerelease: true });",
+      "to": "  return true;",
+      "expect": ["B15"]
+    },
+    "A14_unreadable_version_opens": {
+      "_why": "An advisory whose range or bundled version semver cannot read must block (fail closed); opening it would let an unreadable version pass every advisory.",
+      "from": "  if (typeof range !== \"string\" || !semver.valid(version) || !semver.validRange(range)) return true;",
+      "to": "  if (typeof range !== \"string\" || !semver.valid(version) || !semver.validRange(range)) return false;",
+      "expect": ["B16"],
+      "_note": "Found by the round-2 reviewer (their mutant X1 reddened nothing). An unreadable RANGE does not reach the script — npm drops such an advisory itself — so the axis drives the reachable half, an unreadable bundled version."
+    },
+    "A15_prototype_key_accepted": {
+      "_why": "`in` walks the prototype chain: a lockPath of `constructor` would pass the lock-key check and match nothing.",
+      "from": "!Object.prototype.hasOwnProperty.call(lockPackages, p.lockPath)",
+      "to": "!(p.lockPath in lockPackages)",
+      "expect": ["B17"]
+    },
+    "A16_missing_semver_reads_as_finding": {
+      "_why": "Without node_modules the script must say NOT JUDGED (rc 3); rc 1 would read as a found advisory.",
+      "from": "  stop(3, [`⛔ ${TAG}: NOT JUDGED — cannot load semver (run npm ci first): ${err.message}`]);",
+      "to": "  stop(1, [`⛔ ${TAG}: NOT JUDGED — cannot load semver (run npm ci first): ${err.message}`]);",
+      "expect": ["B18"]
+    }
+  }
+}

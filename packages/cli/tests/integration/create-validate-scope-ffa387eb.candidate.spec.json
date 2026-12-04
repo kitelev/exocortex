@@ -1,0 +1,20 @@
+{
+  "_doc": "Revert-verify mutants for ems__Bug ffa387eb (create --validate OOM), subject packages/cli/src/services/CandidateShaclValidator.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py packages/cli/tests/integration/create-validate-scope-ffa387eb.candidate.spec.json after setting `tree` and `subject` to YOUR checkout (both absolute). Axis keys are the C<N> prefixes of the it() titles in packages/cli/tests/integration/create-validate-scope-ffa387eb.integration.test.ts; the harness also runs the existing create --validate suite (its titles carry no C<N> key).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/CandidateShaclValidator.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../packages/cli\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/create-validate-scope-ffa387eb.integration.test.ts tests/integration/create-validate-shacl.integration.test.ts 2>&1",
+  "red_re": "› (C\\d+) ",
+  "mutants": {
+    "K1_no_focus_passed": {
+      "_note": "The candidate gate runs without a focus set — every subject of the vault is judged again: C2.",
+      "from": "      { focusNodes },",
+      "to": "      {},",
+      "expect": ["C2"]
+    }
+  }
+}

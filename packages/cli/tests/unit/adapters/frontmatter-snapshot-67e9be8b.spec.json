@@ -33,10 +33,10 @@
       "_note": "modify (and so updateFrontmatter / process) no longer drops the path."
     },
     "SM4_create_keeps_absence": {
-      "from": "    await fs.writeFile(fullPath, content, \"utf-8\");\n    this.forgetFrontmatter(fullPath);",
-      "to": "    await fs.writeFile(fullPath, content, \"utf-8\");",
+      "from": "      throw error;\n    }\n    this.forgetFrontmatter(fullPath);\n    return this.createFileObject(filePath);",
+      "to": "      throw error;\n    }\n    return this.createFileObject(filePath);",
       "expect": ["R9"],
-      "_note": "create keeps a remembered null for a path it has just written."
+      "_note": "create keeps a remembered null for a path it has just written. ⛤ Re-anchored 2026-12-04 (req d30bb1c0): create now writes inside a try/catch (exclusive wx write), so the anchor is the catch's tail + forgetFrontmatter + return — same concern, the forget after create's write."
     },
     "SM5_delete_keeps_ghost": {
       "from": "    await fs.remove(fullPath);\n    this.forgetFrontmatter(fullPath);",
