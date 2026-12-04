@@ -62,8 +62,8 @@
     "E9_values_not_in_context": {
       "from": "      namedQueryValues: namedQueries.values,",
       "to": "      namedQueryValues: undefined,",
-      "expect": ["FC2", "FC8", "FC19", "FC21"],
-      "_note": "extra axes; FC19/FC21 read their namedQuery values from the same context — without it every value is silently skipped"
+      "expect": ["FC2", "FC8", "FC19", "FC21", "FC26", "FC27"],
+      "_note": "extra axes; FC19/FC21 read their namedQuery values from the same context — without it every value is silently skipped; FC26/FC27 also compute the date through namedQuery"
     },
     "E10_pre_resolve_refusal_ignored": {
       "from": "    if (!namedQueries.success) {\n      return { success: false, error: namedQueries.error };",
@@ -100,7 +100,7 @@
       "expect": ["FC17"]
     },
     "E18_user_supplied_property_still_computed": {
-      "from": "      if (userInput !== undefined && userInput[propertyName] !== undefined) continue;\n",
+      "from": "      if (userInput !== undefined && userInput[propertyName] != null) continue;\n",
       "to": "      void userInput;\n",
       "expect": ["FC20"],
       "_note": "the user value is ignored by the pre-resolve: the empty query of a user-supplied property stops the creation"
@@ -146,6 +146,24 @@
       "to": "    const created = await this.executeCreateInstance(\n      create,\n      targetIRI,\n      filePath,\n      undefined,\n    );",
       "expect": ["FC26"],
       "_note": "find-or-create drops the user input"
+    },
+    "E26_null_user_value_counts_as_supplied": {
+      "from": "      if (userInput !== undefined && userInput[propertyName] != null) continue;\n",
+      "to": "      if (userInput !== undefined && userInput[propertyName] !== undefined) continue;\n",
+      "expect": ["FC27"],
+      "_note": "a user null is taken for a value: the query is skipped and nothing is written — the property silently disappears"
+    },
+    "E27_any_user_input_switches_queries_off": {
+      "from": "      if (userInput !== undefined && userInput[propertyName] != null) continue;\n",
+      "to": "      if (userInput !== undefined && Object.keys(userInput).length > 0) continue;\n",
+      "expect": ["FC26", "FC27"],
+      "_note": "any user input disables every named query (review round 2, X1); FC27 passes a (null) user value too — its date query is switched off as well"
+    },
+    "E28_whitespace_value_accepted": {
+      "from": "      if (scalar === null || scalar.value.trim().length === 0) {",
+      "to": "      if (scalar === null || scalar.value.length === 0) {",
+      "expect": ["FC24"],
+      "_note": "a computed whitespace-only value is written (review round 2, X3)"
     }
   }
 }

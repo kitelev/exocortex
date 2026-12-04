@@ -31,10 +31,13 @@
         "FC17",
         "FC19",
         "FC21",
+        "FC22",
         "FC23",
-        "FC24"
+        "FC24",
+        "FC26",
+        "FC27"
       ],
-      "_note": "unknown resolver-id → wikilink fallback: no marker, so no named query runs and the values are the token wikilink; FC17/FC19/FC21/FC23/FC24 all use the namedQuery token — not whitelisted, the PropertyDefault becomes the token's wikilink: no runner check (FC17), no values (FC19/FC21), no refusal (FC23/FC24)"
+      "_note": "unknown resolver-id → wikilink fallback: no marker, so no named query runs and the values are the token wikilink; FC17/FC19/FC21/FC23/FC24 all use the namedQuery token — not whitelisted, the PropertyDefault becomes the token's wikilink: no runner check (FC17), no values (FC19/FC21), no refusal (FC23/FC24); FC22 (the TokenInvocation is not dispatched — no marker, no refusal), FC26/FC27 (dates)"
     }
   }
 }

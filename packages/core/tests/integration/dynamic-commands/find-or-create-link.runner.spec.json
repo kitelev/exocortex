@@ -17,8 +17,8 @@
     "R1_computed_literal_dropped": {
       "from": "      typeof raw === \"string\" ||",
       "to": "      false && typeof raw === \"string\" ||",
-      "expect": ["FC2", "FC7", "FC12", "FC19", "FC21", "FC26"],
-      "_note": "FC7: the date query reads as empty, so the step reaches createWhenEmpty and refuses with the missing-value error instead of not-an-asset; FC19/FC21/FC26 create the day from the computed date — dropping computed literals refuses each of them"
+      "expect": ["FC2", "FC7", "FC12", "FC19", "FC21", "FC26", "FC27"],
+      "_note": "FC7: the date query reads as empty, so the step reaches createWhenEmpty and refuses with the missing-value error instead of not-an-asset; FC19/FC21/FC26 create the day from the computed date — dropping computed literals refuses each of them; FC27 computes the date like FC21"
     },
     "R2_first_bound_variable": {
       "from": "    const targetVar = variable ?? result.variables[0] ?? vars[0];",

@@ -3104,7 +3104,9 @@ export class GroundingExecutor {
       }
       const m = value.match(PARAMETERISED_MARKER_RE);
       if (!m || m[1] !== "namedQuery") continue;
-      if (userInput !== undefined && userInput[propertyName] !== undefined) continue;
+      // Same predicate as the userInput write loop below (`null`/`undefined` are
+      // not written): only a value that WILL be written makes the query moot.
+      if (userInput !== undefined && userInput[propertyName] != null) continue;
       const uid = GroundingExecutor.decodeBase64UrlSafe(m[2]).trim();
       if (uid.length === 0) {
         return {

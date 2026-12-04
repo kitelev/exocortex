@@ -17,14 +17,20 @@
     "G1_resolver_reads_nothing": {
       "from": "    const v = ctx.namedQueryValues?.[key];",
       "to": "    const v = undefined as string | undefined;",
-      "expect": ["FC2", "FC8", "FC19", "FC21"],
-      "_note": "the resolver reads nothing — every namedQuery value is skipped: FC2/FC8 (one value), FC19 (two queries), FC21 (whitespace parameter); the anchor moved with the trim fix (key, not parameter)"
+      "expect": ["FC2", "FC8", "FC19", "FC21", "FC26", "FC27"],
+      "_note": "the resolver reads nothing — every namedQuery value is skipped: FC2/FC8 (one value), FC19 (two queries), FC21 (whitespace parameter); the anchor moved with the trim fix (key, not parameter); FC26/FC27 compute the date through the same resolver"
     },
     "G2_parameter_not_trimmed": {
       "from": "    const key = (parameter ?? \"\").trim();",
       "to": "    const key = parameter ?? \"\";",
-      "expect": ["FC21"],
-      "_note": "a parameter with whitespace misses the trimmed key — the value is silently skipped"
+      "expect": ["FC21", "FC27"],
+      "_note": "a parameter with whitespace misses the trimmed key — the value is silently skipped; FC27 runs on the same whitespace-parameter grounding as FC21"
+    },
+    "G3_parameter_trimmed_at_start_only": {
+      "from": "    const key = (parameter ?? \"\").trim();",
+      "to": "    const key = (parameter ?? \"\").trimStart();",
+      "expect": ["FC21", "FC27"],
+      "_note": "only leading whitespace is removed — the trailing one misses the key (review round 2, X2); FC27 runs on the same whitespace-parameter grounding as FC21"
     }
   }
 }

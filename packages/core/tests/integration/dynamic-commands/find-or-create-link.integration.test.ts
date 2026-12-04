@@ -227,11 +227,14 @@ const G_TQ = "f6f6f6f6-0000-4000-8000-00000000000c"; //       find-or-create + a
 const G_CREATE2 = "f6f6f6f6-0000-4000-8000-00000000000d"; //  create_instance with TWO different named queries
 const G_CREATE_WS = "f6f6f6f6-0000-4000-8000-00000000000e"; // PD ← namedQuery(" <uid>") (whitespace)
 const G_CREATE_BARE = "f6f6f6f6-0000-4000-8000-000000000010"; // PD ← the bare namedQuery token
+const G_CREATE_NP = "f6f6f6f6-0000-4000-8000-000000000012"; // PD ← a TokenInvocation with no parameter line
+const PD_NP = "b7b7b7b7-0000-4000-8000-000000000008";
+const TI_NP = "b9b9b9b9-0000-4000-8000-000000000006";
 const G_CREATE_EV = "f6f6f6f6-0000-4000-8000-000000000011"; // PD ← a query computing ""
 const Q_MISSING = "c4c4c4c4-0000-4000-8000-000000000003"; // no body anywhere — the runner throws
 const Q_NONE = "c4c4c4c4-0000-4000-8000-000000000004"; //    matches nothing
 const Q_EMPTYVAL = "c4c4c4c4-0000-4000-8000-000000000005"; // computes ""
-const Q_ORDER = "c4c4c4c4-0000-4000-8000-000000000006"; //   SELECT ?day ?x with ?x bound first
+const Q_ORDER = "c4c4c4c4-0000-4000-8000-000000000006"; //   SELECT ?z ?a — ?a bound first and first alphabetically
 const PD_WS = "b7b7b7b7-0000-4000-8000-000000000004";
 const PD_BARE = "b7b7b7b7-0000-4000-8000-000000000006";
 const PD_EV = "b7b7b7b7-0000-4000-8000-000000000007";
@@ -258,10 +261,10 @@ const Q_NONE_BODY = [
   "PREFIX sample: <https://exocortex.my/ontology/sample#>",
   "SELECT ?x WHERE { ?x sample:Never ?y }",
 ].join("\n");
-const Q_EMPTYVAL_BODY = 'SELECT ?x WHERE { BIND("" AS ?x) }';
+const Q_EMPTYVAL_BODY = 'SELECT ?x WHERE { BIND(" " AS ?x) }';
 const Q_ORDER_BODY = [
   "PREFIX sample: <https://exocortex.my/ontology/sample#>",
-  'SELECT ?day ?x WHERE { BIND("lit" AS ?x) ?day sample:Day_date ?dd }',
+  'SELECT ?z ?a WHERE { BIND("lit" AS ?a) ?z sample:Day_date ?dd }',
 ].join("\n");
 
 const Q_DATE_BODY = [
@@ -413,6 +416,7 @@ async function seedVault(fs: InMemoryFileSystem): Promise<void> {
   await createWith(G_CREATE2, [PD_LABEL, PD_REF]);
   await createWith(G_CREATE_WS, [PD_WS]);
   await createWith(G_CREATE_BARE, [PD_BARE]);
+  await createWith(G_CREATE_NP, [PD_NP]);
   await createWith(G_CREATE_EV, [PD_EV]);
   await put(`${CMD_DIR}/${G_COMPOSITE}.md`, grounding(G_COMPOSITE, COMPOSITE_TYPE, [
     "exocmd__Grounding_steps:",
@@ -431,6 +435,7 @@ async function seedVault(fs: InMemoryFileSystem): Promise<void> {
   await pd(PD_REF, PROP_REF, TI_DAY);
   await pd(PD_WS, PROP_DATE, TI_WS);
   await pd(PD_BARE, PROP_DATE, TOKEN_NQ);
+  await pd(PD_NP, PROP_DATE, TI_NP);
   await pd(PD_EV, PROP_DATE, TI_EV);
   const prop = (uid: string, label: string) =>
     put(`${CMD_DIR}/${uid}.md`, ["---", `exo__Asset_uid: ${uid}`, `exo__Asset_label: ${label}`,
@@ -445,8 +450,11 @@ async function seedVault(fs: InMemoryFileSystem): Promise<void> {
     ]));
   await ti(TI_DATE, Q_DATE);
   await ti(TI_DAY, Q_DAY);
-  await ti(TI_WS, `" ${Q_DATE}"`);
+  await ti(TI_WS, `" ${Q_DATE} "`);
   await ti(TI_EV, Q_EMPTYVAL);
+  await put(`${CMD_DIR}/${TI_NP}.md`, asset(TI_NP, "TokenInvocation namedQuery()", TI_CLASS, [
+    `exocmd__TokenInvocation_token: "[[${TOKEN_NQ}]]"`,
+  ]));
   await put(`${CMD_DIR}/${TOKEN_NQ}.md`, asset(TOKEN_NQ, "$namedQuery", TOKEN_CLASS, [
     "exocmd__SubstitutionToken_resolver: namedQuery",
   ]));
@@ -722,16 +730,10 @@ describe("req 67f4d6b7 — find-or-create link and namedQuery values (integratio
   });
 
   it("FC22 @req:67f4d6b7-c7a3-4491-8f9c-30251070c018 an empty query UID parameter is refused, not skipped", async () => {
-    // The loader never emits this marker from markdown (a TokenInvocation whose
-    // parameter is empty is not dispatched as one), so the definition is built
-    // directly: the executor must refuse it, not skip the value.
-    const base = await load(G_CREATE);
-    const g: GroundingDefinition = {
-      ...base,
-      propertyDefault: [
-        { propertyName: "sample__Day_date", value: `__SUBSTITUTE_P__namedQuery__${TOKEN_NQ}____` },
-      ],
-    };
+    // A TokenInvocation with no `_parameter` line: the loader dispatches it with
+    // parameter "" — the executor must refuse it, not skip the value.
+    const g = await load(G_CREATE_NP);
+    expect(String(g.propertyDefault?.[0]?.value)).toMatch(/^__SUBSTITUTE_P__namedQuery__.*____$/);
     const r = await executor.execute(g, iri(P_NEW), P_NEW);
     expect(r.success).toBe(false);
     expect(r.error).toContain("empty query UID parameter");
@@ -768,7 +770,21 @@ describe("req 67f4d6b7 — find-or-create link and namedQuery values (integratio
     const created = daysFiles(fs).filter((p) => !before.includes(p));
     expect(created).toHaveLength(1);
     expect(fs.getContent(created[0])).toMatch(/^sample__Day_note: "?from-user"?$/m);
+    // input for ANOTHER property does not switch the named queries off
+    expect(fs.getContent(created[0])).toMatch(/^sample__Day_date: "?2026-12-04"?$/m);
     const uid = created[0].slice(`${DAYS}/`.length, -".md".length);
     expect(fs.getContent(P_NEW)).toContain(`sample__Note_day: "[[${uid}]]"`);
+  });
+
+  it("FC27 @req:67f4d6b7-c7a3-4491-8f9c-30251070c018 a user value of null is not a value — the property is still computed", async () => {
+    // G_CREATE_WS: the date is the ONLY consumer of its query (in G_CREATE the label
+    // would still run the same query and hide a skipped date query).
+    const g = await load(G_CREATE_WS);
+    const before = daysFiles(fs);
+    const r = await executor.execute(g, iri(P_NEW), P_NEW, { sample__Day_date: null });
+    expect(r.success).toBe(true);
+    const created = daysFiles(fs).filter((p) => !before.includes(p));
+    expect(created).toHaveLength(1);
+    expect(fs.getContent(created[0])).toMatch(/^sample__Day_date: "?2026-12-04"?$/m);
   });
 });
