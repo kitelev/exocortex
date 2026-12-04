@@ -447,6 +447,8 @@ const scenarios: Record<string, () => Promise<GoldenScenario>> = {
     expect(
       b.log.some((r) => r.body?.includes("resolved conflict") === true),
     ).toBe(false);
+    // The keep-local choice is not lost: the whole batch stays queued.
+    expect(await b.outbox.has(b.gh.spec().repoKey, A)).toBe(true);
     return finish(b);
   },
 

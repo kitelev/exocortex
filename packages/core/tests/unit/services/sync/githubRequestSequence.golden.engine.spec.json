@@ -17,6 +17,12 @@
       "from": "        expectedHeadSha: head,\n",
       "to": "",
       "expect": ["G0", "G18"]
+    },
+    "MG4_refused_batch_dropped": {
+      "_note": "A refused flush drops the queued keep-local choices instead of keeping them (review round 3): requests and watermarks are the same, only the outbox assertion of G18 sees it. ⛤ G0 reddens by construction: a scenario that throws is never added to the recorded set, so the fixture's scenario-key check fails too.",
+      "from": "      return { pushed: 0, reconflicted };\n    }\n\n    // The single commit landed",
+      "to": "      for (const { entry } of pushable) await outbox.remove(entry.repoKey, entry.path);\n      return { pushed: 0, reconflicted };\n    }\n\n    // The single commit landed",
+      "expect": ["G0", "G18"]
     }
   }
 }
