@@ -1,5 +1,5 @@
 /**
- * Axes P1-P26, P38-P44 (P27-P37 retired with the shell lexer) of the process-level HTTP spy (RFC abf58840 Ф1t, AC1 control).
+ * Axes P1-P26, P38-P48 (P27-P37 retired with the shell lexer) of the process-level HTTP spy (RFC abf58840 Ф1t, AC1 control).
  * Mutants: httpSpy.spec.json. Nothing here touches the network: a blocked
  * request never leaves the process, and `gh` is never executed.
  */
@@ -337,5 +337,33 @@ describe("HttpSpy", () => {
     const child = childProcess.fork("--version", [], { execPath: "/opt/homebrew/bin/gh" });
     expect(await errorOf(child)).toBeInstanceOf(SpyBlockedError);
     expect(spy.ghCalls.map((c) => c.api)).toEqual(["fork"]);
+  });
+  it(`P45 ${REQ} gh in a brace expansion is caught`, () => {
+    spy = new HttpSpy().install();
+    expect(() => childProcess.execSync("{gh,version}")).toThrow(SpyBlockedError);
+    expect(childProcess.spawnSync("bash", ["-c", "{gh,version}"]).error).toBeInstanceOf(SpyBlockedError);
+    expect(spy.ghCalls).toHaveLength(2);
+  });
+
+  it(`P46 ${REQ} gh as a parameter default is caught`, () => {
+    spy = new HttpSpy().install();
+    for (const cmd of ["${X:-gh} --version", "${X-gh} --version", "${X:+gh} --version"]) {
+      expect(() => childProcess.execSync(cmd)).toThrow(SpyBlockedError);
+    }
+    expect(spy.ghCalls).toHaveLength(3);
+  });
+
+  it(`P47 ${REQ} a shell option that points at gh is caught`, () => {
+    spy = new HttpSpy().install();
+    expect(childProcess.spawnSync("version", { shell: "/opt/homebrew/bin/gh" }).error).toBeInstanceOf(SpyBlockedError);
+    expect(() => childProcess.execSync("version", { shell: "/opt/homebrew/bin/gh" })).toThrow(SpyBlockedError);
+    expect(spy.ghCalls).toHaveLength(2);
+  });
+
+  it(`P48 ${REQ} fork with gh in execArgv is caught`, async () => {
+    spy = new HttpSpy().install();
+    const child = childProcess.fork("--version", [], { execPath: "/usr/bin/env", execArgv: ["gh"] });
+    expect(await errorOf(child)).toBeInstanceOf(SpyBlockedError);
+    expect(spy.ghCalls).toHaveLength(1);
   });
 });

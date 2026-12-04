@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify of the process-level HTTP spy (RFC abf58840 Ф1t), axes P1-P26, P38-P44 in httpSpy (P27-P37 retired with the shell lexer).test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
+  "_doc": "Revert-verify of the process-level HTTP spy (RFC abf58840 Ф1t), axes P1-P26, P38-P48 in httpSpy (P27-P37 retired with the shell lexer).test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/tests/unit/services/sync/httpSpy.ts",
   "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
@@ -140,32 +140,32 @@
     },
     "M11_gh_prefix_match": {
       "_note": "The right word boundary is dropped: ghq, gh-pages, gh.js count as gh.",
-      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>])/;",
-      "to": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>])gh(?:\\.exe)?/;",
+      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>,:+?-])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>,])/;",
+      "to": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>,:+?-])gh(?:\\.exe)?/;",
       "expect": ["P10"]
     },
     "M12_no_punctuation_before": {
-      "_note": "gh glued to ; & | ( { is missed (P12, and x=$(gh) in P16).",
-      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>])/;",
-      "to": "const GH_WORD_RE = /(?:^|[\\s`=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>])/;",
-      "expect": ["P12", "P16"]
+      "_note": "gh glued to ; & | ( { is missed (P12, x=$(gh) in P16, {gh,…} in P45).",
+      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>,:+?-])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>,])/;",
+      "to": "const GH_WORD_RE = /(?:^|[\\s`=/$!<>,:+?-])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>,])/;",
+      "expect": ["P12", "P16", "P45"]
     },
     "M13_no_path_or_assignment_before": {
-      "_note": "gh after / or = is missed (P13; /usr/local/bin/gh in P10; P6 spawns /opt/homebrew/bin/gh, P42 runs .../Gh and P44 forks with execPath /opt/homebrew/bin/gh — measured).",
-      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>])/;",
-      "to": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>])/;",
-      "expect": ["P6", "P10", "P13", "P42", "P44"]
+      "_note": "gh after / or = is missed (P13; /usr/local/bin/gh in P10; P6 spawns /opt/homebrew/bin/gh, P42 runs .../Gh, P44 forks with execPath /opt/homebrew/bin/gh, P47 uses it as shell — measured).",
+      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>,:+?-])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>,])/;",
+      "to": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`$!<>,:+?-])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>,])/;",
+      "expect": ["P6", "P10", "P13", "P42", "P44", "P47"]
     },
     "M15_program_only": {
-      "_note": "Only the program is checked, not the arguments: timeout 5 gh, env -u X gh, sh -lc '… gh' run.",
+      "_note": "Only the first argv word is checked, not the rest: timeout 5 gh, env -u X gh, sh -lc '… gh' run (P15), and so do bash -c '{gh,…}' (P45) and fork with execArgv [gh] after execPath /usr/bin/env (P48) — measured.",
       "from": "return argv.some(isGhCommand) ? argv : undefined;",
       "to": "return isGhCommand(argv[0]) ? argv : undefined;",
-      "expect": ["P15"]
+      "expect": ["P15", "P45", "P48"]
     },
     "M16_no_closing_punctuation_after": {
       "_note": "gh followed by ) < > is missed (P16; $(command -v gh) in P10).",
-      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>])/;",
-      "to": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>])gh(?:\\.exe)?(?=$|[\\s;&|({}`])/;",
+      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>,:+?-])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>,])/;",
+      "to": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>,:+?-])gh(?:\\.exe)?(?=$|[\\s;&|({}`,])/;",
       "expect": ["P10", "P16"]
     },
     "M28_flag_on_sandbox_process": {
@@ -200,9 +200,33 @@
     },
     "M32_fork_exec_path_ignored": {
       "_note": "fork's execPath is not looked at: a gh execPath runs gh.",
-      "from": "const argv = typeof opts?.execPath === \"string\" ? [opts.execPath, head, ...rest] : [head, ...rest];",
-      "to": "const argv = [head, ...rest];",
+      "from": "        ...(typeof opts?.execPath === \"string\" ? [opts.execPath] : []),\n",
+      "to": "",
       "expect": ["P44"]
+    },
+    "M40_no_comma_after": {
+      "_note": "gh followed by , is missed: a brace expansion {gh,…} runs gh.",
+      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>,:+?-])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>,])/;",
+      "to": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>,:+?-])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>])/;",
+      "expect": ["P45"]
+    },
+    "M41_no_default_operators_before": {
+      "_note": "gh after - + ? : is missed: ${X:-gh} runs gh.",
+      "from": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>,:+?-])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>,])/;",
+      "to": "const GH_WORD_RE = /(?:^|[\\s;&|(){}`=/$!<>,])gh(?:\\.exe)?(?=$|[\\s;&|(){}`<>,])/;",
+      "expect": ["P46"]
+    },
+    "M42_shell_option_ignored": {
+      "_note": "A string `shell` option is not looked at: a gh shell runs gh.",
+      "from": "        ...(typeof opts?.shell === \"string\" ? [opts.shell] : []),\n",
+      "to": "",
+      "expect": ["P47"]
+    },
+    "M43_exec_argv_ignored": {
+      "_note": "fork's execArgv is not looked at: env + execArgv [gh] runs gh.",
+      "from": "        ...(Array.isArray(opts?.execArgv) ? (opts.execArgv as unknown[]).map(String) : []),\n",
+      "to": "",
+      "expect": ["P48"]
     }
   }
 }

@@ -20,7 +20,8 @@
  *     local test server cannot be reached while the spy is installed;
  *   - `child_process` `spawn/spawnSync/execFile/execFileSync/exec/execSync/fork`
  *     (plus the `util.promisify` form of `execFile`/`exec`) — FAIL-CLOSED: a
- *     call whose command string, program, `execPath` or ANY argument contains
+ *     call whose command string, program, `execPath`/`execArgv`/`shell` option or
+ *     ANY argument contains
  *     `gh` as a word — case-insensitively, ignoring quotes and backslashes — is
  *     recorded in `ghCalls` and refused; any other command runs. So
  *     `sh -c 'gh …'`, `env -u X gh`, `timeout 5 gh`, `$(command -v gh) api`
@@ -32,8 +33,9 @@
  *   - install BEFORE importing a module that captures a builtin FUNCTION at load
  *     time (`const execFile = promisify(cb)` at top level): the captured
  *     original is out of reach (a captured `fetch` is still caught at the socket);
- *   - `gh` started by a script FILE, or whose name is assembled at run time
- *     (`$(echo g)h`, a variable) or escape-encoded (`$'\x67h'`), is not seen;
+ *   - `gh` started by a script FILE, or whose name the shell assembles at run
+ *     time — a variable or substitution (`$(echo g)h`), a filename pattern
+ *     (`g[h]`, `g?` matching a file `gh`), an escape (`$'\x67h'`) — is not seen;
  *   - DNS lookups (`dns.lookup`) and UDP (`dgram`) are neither counted nor
  *     blocked: the spy guards HTTP and TCP/TLS connections, not name resolution;
  *   - `syncBuiltinESMExports()` refreshes named ESM imports of the builtins on
@@ -93,11 +95,13 @@ export interface GhCall {
 
 /**
  * `gh` as a WORD: the whole token, or the last component of a path, bounded
- * by whitespace or shell punctuation (quotes and backslashes are removed
- * before the test, see `isGhCommand`). `gh-pages`, `ghq`, `sigh`,
+ * by whitespace or shell punctuation — `,` for brace expansion (`{gh,x}`),
+ * `- + ? :` for parameter defaults (`${X:-gh}`) — while quotes and
+ * backslashes are removed before the test (see `isGhCommand`). `gh-pages`,
+ * `ghq`, `sigh`, `gh.js` stay non-words. `gh-pages`, `ghq`, `sigh`,
  * `gh.js` are not the word.
  */
-const GH_WORD_RE = /(?:^|[\s;&|(){}`=/$!<>])gh(?:\.exe)?(?=$|[\s;&|(){}`<>])/;
+const GH_WORD_RE = /(?:^|[\s;&|(){}`=/$!<>,:+?-])gh(?:\.exe)?(?=$|[\s;&|(){}`<>,])/;
 
 /**
  * FAIL-CLOSED by design: true when `gh` appears as a word ANYWHERE in the
@@ -273,12 +277,23 @@ export class HttpSpy {
     const isShellString = api === "exec" || api === "execSync";
     const ghArgv = (args: unknown[]): string[] | undefined => {
       const head = typeof args[0] === "string" ? args[0] : "";
-      if (isShellString) return isGhCommand(head) ? head.trim().split(/\s+/) : undefined;
+      const shellOpt = (args.find((a) => a !== null && typeof a === "object") as { shell?: unknown } | undefined)?.shell;
+      if (isShellString) {
+        const words = [...(typeof shellOpt === "string" ? [shellOpt] : []), head];
+        return words.some(isGhCommand) ? words.join(" ").trim().split(/\s+/) : undefined;
+      }
       // The program OR any argument: `env -u X gh`, `timeout 5 gh`, `sh -c 'gh …'`, `shell: true` strings.
       const rest = Array.isArray(args[1]) ? (args[1] as unknown[]).map(String) : [];
-      // fork runs `execPath` (node by default) — a gh there runs gh.
-      const opts = args.find((a) => a !== null && typeof a === "object" && !Array.isArray(a)) as { execPath?: unknown } | undefined;
-      const argv = typeof opts?.execPath === "string" ? [opts.execPath, head, ...rest] : [head, ...rest];
+      // Options that name a program to run: fork's `execPath` (+ `execArgv`), and `shell` as a path.
+      const opts = args.find((a) => a !== null && typeof a === "object" && !Array.isArray(a)) as
+        | { execPath?: unknown; execArgv?: unknown; shell?: unknown }
+        | undefined;
+      const fromOpts = [
+        ...(typeof opts?.execPath === "string" ? [opts.execPath] : []),
+        ...(Array.isArray(opts?.execArgv) ? (opts.execArgv as unknown[]).map(String) : []),
+        ...(typeof opts?.shell === "string" ? [opts.shell] : []),
+      ];
+      const argv = [...fromOpts, head, ...rest];
       return argv.some(isGhCommand) ? argv : undefined;
     };
     const refuse = (argv: string[]): SpyBlockedError => {
