@@ -1706,8 +1706,8 @@ export class GroundingExecutor {
     userInput?: UserInput,
   ): Promise<ExecutionResult> {
     const create = grounding.createWhenEmpty as GroundingDefinition;
-    const queryUid = grounding.targetValueQuery;
-    if (queryUid === undefined) {
+    const queryUid = grounding.targetValueQuery ?? "";
+    if (queryUid === "") {
       return {
         success: false,
         error:
@@ -3084,10 +3084,7 @@ export class GroundingExecutor {
   private async preResolveNamedQueries(
     propertyDefault: ReadonlyArray<PropertyDefaultResolved> | undefined,
     targetIRI: string,
-  ): Promise<
-    | { success: true; values?: Record<string, string> }
-    | { success: false; error: string }
-  > {
+  ): Promise<{ success: boolean; values?: Record<string, string>; error?: string }> {
     if (!propertyDefault) return { success: true };
     const uids = new Set<string>();
     for (const { value } of propertyDefault) {

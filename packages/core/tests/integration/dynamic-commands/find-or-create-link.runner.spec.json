@@ -1,0 +1,24 @@
+{
+  "_doc": "Revert-verify mutants for req 67f4d6b7-c7a3-4491-8f9c-30251070c018 (find-or-create link: property_set exocmd__Grounding_createWhenEmpty; namedQuery PropertyDefault values; NamedQueryRunner.runScalar computed literals). Axes FC1-FC13 in find-or-create-link.integration.test.ts. One spec per subject (the driver takes one subject).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/NamedQueryRunner.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› (FC\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/integration/dynamic-commands/find-or-create-link.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "R1_computed_literal_dropped": {
+      "from": "      typeof raw === \"string\" ||",
+      "to": "      false && typeof raw === \"string\" ||",
+      "expect": ["FC12", "FC2", "FC7"],
+      "_note": "FC7: the date query reads as empty, so the step reaches createWhenEmpty and refuses with the missing-value error instead of not-an-asset"
+    }
+  }
+}

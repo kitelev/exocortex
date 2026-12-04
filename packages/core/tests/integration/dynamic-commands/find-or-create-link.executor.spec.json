@@ -1,0 +1,100 @@
+{
+  "_doc": "Revert-verify mutants for req 67f4d6b7-c7a3-4491-8f9c-30251070c018 (find-or-create link: property_set exocmd__Grounding_createWhenEmpty; namedQuery PropertyDefault values; NamedQueryRunner.runScalar computed literals). Axes FC1-FC13 in find-or-create-link.integration.test.ts. One spec per subject (the driver takes one subject).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/GroundingExecutor.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› (FC\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/integration/dynamic-commands/find-or-create-link.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "E1_find_or_create_branch_removed": {
+      "from": "    if (grounding.createWhenEmpty !== undefined) {\n      return this.executeFindOrCreate(",
+      "to": "    if (false && grounding.createWhenEmpty !== undefined) {\n      return this.executeFindOrCreate(",
+      "expect": ["FC2", "FC4", "FC5", "FC7", "FC14", "FC15"],
+      "_note": "without the branch the grounding runs as a plain targetValueQuery: found (FC1) and the two refusals that happen in both paths (FC6/FC10 creation never happens, FC11 runner check) stay green; FC14/FC15: without the branch their groundings run as a plain property_set and refuse with the plain value-source refusals, not the find-or-create ones"
+    },
+    "E2_type_check_removed": {
+      "from": "    if (create.type !== GroundingType.CREATE_INSTANCE) {",
+      "to": "    if (false && create.type !== GroundingType.CREATE_INSTANCE) {",
+      "expect": ["FC4"]
+    },
+    "E3_literal_check_removed": {
+      "from": "      if (scalar.kind !== \"iri\") {",
+      "to": "      if (false && scalar.kind !== \"iri\") {",
+      "expect": ["FC7"]
+    },
+    "E4_no_delete_after_failed_write": {
+      "from": "        await this.fileWriter.deleteFile(createdPath);\n      } catch (deleteError) {\n        LoggingService.error(\n          `[GroundingExecutor] find-or-create:",
+      "to": "        void createdPath;\n      } catch (deleteError) {\n        LoggingService.error(\n          `[GroundingExecutor] find-or-create:",
+      "expect": ["FC6"]
+    },
+    "E5_created_path_not_reported": {
+      "from": "      createdPaths: [createdPath, ...(written.createdPaths ?? [])],",
+      "to": "      createdPaths: [...(written.createdPaths ?? [])],",
+      "expect": ["FC10", "FC2"],
+      "_note": "FC10: the composite rollback deletes only reported creations"
+    },
+    "E6_found_also_creates": {
+      "from": "    if (scalar !== null) {\n      if (scalar.kind !== \"iri\") {",
+      "to": "    if (false && scalar !== null) {\n      if (scalar.kind !== \"iri\") {",
+      "expect": ["FC1", "FC7"]
+    },
+    "E7_missing_named_query_value_not_refused": {
+      "from": "      if (scalar === null) {\n        return {\n          success: false,\n          error: `create_instance namedQuery value:",
+      "to": "      if (scalar === null) {\n        continue;\n        return {\n          success: false,\n          error: `create_instance namedQuery value:",
+      "expect": ["FC5"],
+      "_note": "the missing value is skipped instead of refused: the PropertyDefault is dropped and the day is created without label or date"
+    },
+    "E8_asset_value_not_wrapped": {
+      "from": "      values[uid] = scalar.kind === \"iri\" ? `\"[[${scalar.value}]]\"` : scalar.value;",
+      "to": "      values[uid] = scalar.value;",
+      "expect": ["FC8"]
+    },
+    "E9_values_not_in_context": {
+      "from": "      namedQueryValues: namedQueries.values,",
+      "to": "      namedQueryValues: undefined,",
+      "expect": ["FC2", "FC8"]
+    },
+    "E10_pre_resolve_refusal_ignored": {
+      "from": "    if (!namedQueries.success) {\n      return { success: false, error: namedQueries.error };",
+      "to": "    if (false && !namedQueries.success) {\n      return { success: false, error: namedQueries.error };",
+      "expect": ["FC5", "FC17"],
+      "_note": "any pre-resolve refusal is ignored: the missing value (FC5) and the missing runner (FC17) both let the day be created without its values"
+    },
+    "E11_runner_check_removed": {
+      "from": "Nothing was written.`,\n      };\n    }\n    if (!this.namedQueryRunner) {\n      return {\n        success: false,\n        error:\n          \"property_set targetValueQuery requires NamedQueryRunner injection (options.namedQueryRunner). Wire the plugin/CLI before using this value-source.\",\n      };\n    }\n    let scalar;\n    try {\n      scalar = await this.namedQueryRunner.runScalar(queryUid, {",
+      "to": "Nothing was written.`,\n      };\n    }\n    if (false && !this.namedQueryRunner) {\n      return {\n        success: false,\n        error:\n          \"property_set targetValueQuery requires NamedQueryRunner injection (options.namedQueryRunner). Wire the plugin/CLI before using this value-source.\",\n      };\n    }\n    let scalar;\n    try {\n      scalar = await this.namedQueryRunner!.runScalar(queryUid, {",
+      "expect": ["FC11"]
+    },
+    "E12_query_required_check_removed": {
+      "from": "    if (queryUid === \"\") {",
+      "to": "    if (false && queryUid === \"\") {",
+      "expect": ["FC14"],
+      "_note": "the empty uid then reaches the runner and fails as a query failure, not as the missing-query refusal"
+    },
+    "E13_mixed_value_sources_allowed": {
+      "from": "    if (\n      grounding.targetValueRef !== undefined ||\n      grounding.targetValueLiteral !== undefined ||\n      grounding.targetValueSubstitution !== undefined\n    ) {",
+      "to": "    if (\n      false && (grounding.targetValueRef !== undefined ||\n      grounding.targetValueLiteral !== undefined ||\n      grounding.targetValueSubstitution !== undefined)\n    ) {",
+      "expect": ["FC15"],
+      "_note": "the delegated write then hits the plain cardinality refusal (more than one value source) — a different message, after the query already ran"
+    },
+    "E15_failed_creation_not_refused": {
+      "from": "    if (!created.success) {\n      return {\n        success: false,\n        error: `property_set createWhenEmpty",
+      "to": "    if (false && !created.success) {\n      return {\n        success: false,\n        error: `property_set createWhenEmpty",
+      "expect": ["FC5"],
+      "_note": "a failed creation has no openPath: the step fails one guard later with «reported no created file» instead of the creation error"
+    },
+    "E17_pre_resolve_runner_check_removed": {
+      "from": "    if (!this.namedQueryRunner) {\n      return {\n        success: false,\n        error:\n          \"create_instance namedQuery value requires NamedQueryRunner injection (options.namedQueryRunner). Nothing was created.\",\n      };\n    }\n    const values: Record<string, string> = {};\n    for (const uid of uids) {\n      let scalar;\n      try {\n        scalar = await this.namedQueryRunner.runScalar(uid, {",
+      "to": "    if (false && !this.namedQueryRunner) {\n      return {\n        success: false,\n        error:\n          \"create_instance namedQuery value requires NamedQueryRunner injection (options.namedQueryRunner). Nothing was created.\",\n      };\n    }\n    const values: Record<string, string> = {};\n    for (const uid of uids) {\n      let scalar;\n      try {\n        scalar = await this.namedQueryRunner!.runScalar(uid, {",
+      "expect": ["FC17"]
+    }
+  }
+}

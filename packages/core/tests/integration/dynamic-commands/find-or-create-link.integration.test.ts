@@ -219,6 +219,8 @@ const G_LITERAL = "f6f6f6f6-0000-4000-8000-000000000005"; //  query returns a li
 const G_CREATE_REF = "f6f6f6f6-0000-4000-8000-000000000006"; // create_instance, PD ← asset query
 const G_COMPOSITE = "f6f6f6f6-0000-4000-8000-000000000007"; // [G_LINK, G_FAIL]
 const G_FAIL = "f6f6f6f6-0000-4000-8000-000000000008"; //     property_set without a value source
+const G_NOQUERY = "f6f6f6f6-0000-4000-8000-000000000009"; //  createWhenEmpty without targetValueQuery
+const G_MIXED = "f6f6f6f6-0000-4000-8000-00000000000a"; //    createWhenEmpty + a second value source
 const PD_LABEL = "b7b7b7b7-0000-4000-8000-000000000001";
 const PD_DATE = "b7b7b7b7-0000-4000-8000-000000000002";
 const PD_REF = "b7b7b7b7-0000-4000-8000-000000000003";
@@ -354,6 +356,16 @@ async function seedVault(fs: InMemoryFileSystem): Promise<void> {
   ]));
   await put(`${CMD_DIR}/${G_FAIL}.md`, grounding(G_FAIL, PROPERTY_SET_TYPE, [
     "exocmd__Grounding_targetProperty: sample__Other",
+  ]));
+  await put(`${CMD_DIR}/${G_NOQUERY}.md`, grounding(G_NOQUERY, PROPERTY_SET_TYPE, [
+    "exocmd__Grounding_targetProperty: sample__Note_day",
+    `exocmd__Grounding_createWhenEmpty: "[[${G_CREATE}]]"`,
+  ]));
+  await put(`${CMD_DIR}/${G_MIXED}.md`, grounding(G_MIXED, PROPERTY_SET_TYPE, [
+    "exocmd__Grounding_targetProperty: sample__Note_day",
+    `exocmd__Grounding_targetValueQuery: "[[${Q_DAY}]]"`,
+    "exocmd__Grounding_targetValueLiteral: fixed",
+    `exocmd__Grounding_createWhenEmpty: "[[${G_CREATE}]]"`,
   ]));
   await put(`${CMD_DIR}/${G_COMPOSITE}.md`, grounding(G_COMPOSITE, COMPOSITE_TYPE, [
     "exocmd__Grounding_steps:",
@@ -560,5 +572,33 @@ describe("req 67f4d6b7 — find-or-create link and namedQuery values (integratio
     );
     expect(seen).toEqual([G_CREATE]);
     expect(g.createWhenEmpty?.id).toBe(G_CREATE);
+  });
+
+  it("FC14 @req:67f4d6b7-c7a3-4491-8f9c-30251070c018 createWhenEmpty without targetValueQuery is refused before anything is written", async () => {
+    const g = await load(G_NOQUERY);
+    const before = fs.getContent(P_NEW);
+    const r = await executor.execute(g, iri(P_NEW), P_NEW);
+    expect(r.success).toBe(false);
+    expect(r.error).toContain("createWhenEmpty requires targetValueQuery");
+    expect(fs.getContent(P_NEW)).toBe(before);
+    expect(daysFiles(fs)).toEqual([`${DAYS}/${DAY_UID}.md`]);
+  });
+
+  it("FC15 @req:67f4d6b7-c7a3-4491-8f9c-30251070c018 createWhenEmpty with a second value source is refused before anything is written", async () => {
+    const g = await load(G_MIXED);
+    const before = fs.getContent(P_FOUND);
+    const r = await executor.execute(g, iri(P_FOUND), P_FOUND);
+    expect(r.success).toBe(false);
+    expect(r.error).toContain("takes its value from targetValueQuery only");
+    expect(fs.getContent(P_FOUND)).toBe(before);
+  });
+
+  it("FC17 @req:67f4d6b7-c7a3-4491-8f9c-30251070c018 a create_instance with a namedQuery value and no NamedQueryRunner refuses and creates nothing", async () => {
+    const g = await load(G_CREATE);
+    const bare = new GroundingExecutor(fs, fs, new ServiceRegistry());
+    const r = await bare.execute(g, iri(P_NEW), P_NEW);
+    expect(r.success).toBe(false);
+    expect(r.error).toContain("namedQuery value requires NamedQueryRunner");
+    expect(daysFiles(fs)).toEqual([`${DAYS}/${DAY_UID}.md`]);
   });
 });
