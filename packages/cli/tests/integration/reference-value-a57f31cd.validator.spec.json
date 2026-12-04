@@ -1,0 +1,64 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "red_re": "› (?:@req:[0-9a-f-]+ )?([A-Z]\\d+[a-z]?)[: ]",
+  "harness": "cd \"$(dirname {subject})/../../\" && CI=true NODE_OPTIONS=--experimental-vm-modules node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/reference-value-a57f31cd.integration.test.ts 2>&1",
+  "_doc": "Revert-verify mutants for req a57f31cd — the SCOPE half: which properties count as reference-valued (PropertyNameValidator). Expectations written BEFORE the run.",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/PropertyNameValidator.ts",
+  "mutants": {
+    "V1_winner_identity_dropped": {
+      "from": "      if (ranges.get(cand.name) !== cand.range) continue;\n",
+      "to": "",
+      "expect": ["K16"],
+      "_note": "Without the identity check a later class-range twin pulls the name into scope although the def that types the write has an xsd range."
+    },
+    "V2_object_metaclass_gate_dropped": {
+      "from": "      if (!cand.classRefs.some((r) => objectKeys.has(r))) continue;\n",
+      "to": "",
+      "expect": ["K10d"],
+      "_note": "A DatatypeProperty with a class range (test__Plain_value) comes into scope."
+    },
+    "V3_closure_does_not_follow_superClass": {
+      "from": "        if (cd.superRefs.some((r) => keys.has(r))) {\n          if (cd.uid !== null) keys.add(cd.uid);",
+      "to": "        if (cd.superRefs.some((r) => keys.has(r) && false)) {\n          if (cd.uid !== null) keys.add(cd.uid);",
+      "expect": ["K11"],
+      "_note": "The ObjectProperty closure stops at its seeds: a property typed by a subclass of exo__ObjectProperty leaves the scope."
+    },
+    "V5_xsd_class_range_accepted": {
+      "from": "      return !(cls.label !== null && /^(xsd|rdf|rdfs)__/.test(cls.label));",
+      "to": "      return true;",
+      "expect": ["K10c"]
+    },
+    "V6_unresolved_range_accepted": {
+      "from": "      if (cls === undefined) return false;",
+      "to": "      if (cls === undefined) return true;",
+      "expect": ["K10a", "K10f", "K16"],
+      "_note": "A range naming no mounted class — a CURIE xsd:integer included — now counts as a class: test__Count_value (K10a), test__Lost_value (K10f) and the xsd-range twin winner (K16) come into scope."
+    },
+    "V7_ranges_by_uid_unresolvable": {
+      "from": "      if (cd.uid !== null) classIndex.set(cd.uid.toLowerCase(), cd);\n",
+      "to": "",
+      "expect": ["K1", "K2", "K3", "K4", "K5", "K6", "K7", "K11", "K14", "K15"],
+      "_note": "Every fixture range names its class by uid, so nothing resolves and nothing is in scope. Same set as G11 in *.guard by construction (scope AND form are both needed for a refusal)."
+    },
+    "V8_empty_range_counts_as_a_class": {
+      "from": "    if (range.length === 0) return false;\n    return range.every((value) => {",
+      "to": "    if (range.length === 0) return true;\n    return range.every((value) => {",
+      "expect": [],
+      "_canary": "V1_winner_identity_dropped",
+      "_note": "Declared zero: a rangeless def never reaches rangeNamesAReferenceClass — it has no `ranges` entry, so the winner-identity check (V1) skips it first. K10e (no declared range) is therefore held by TWO guards in a row, and only one of them can be removed per mutant (§A43). The canary V1 shows the spec's mutants are delivered."
+    },
+    "V4_property_metaclass_range_accepted": {
+      "from": "        (cls.uid !== null && propertyMetaKeys.has(cls.uid)) ||\n        (cls.label !== null && propertyMetaKeys.has(cls.label))",
+      "to": "        false",
+      "expect": ["K10b", "K18"],
+      "_note": "A property-metaclass range counts as a class: exo__StringProperty (K10b) and exo__Property (K18) come into scope."
+    }
+  }
+}

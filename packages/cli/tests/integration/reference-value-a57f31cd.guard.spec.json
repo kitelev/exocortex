@@ -1,0 +1,84 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "red_re": "› (?:@req:[0-9a-f-]+ )?([A-Z]\\d+[a-z]?)[: ]",
+  "harness": "cd \"$(dirname {subject})/../../\" && CI=true NODE_OPTIONS=--experimental-vm-modules node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/reference-value-a57f31cd.integration.test.ts 2>&1",
+  "_doc": "Revert-verify mutants for req a57f31cd — the PREDICATE and the refusal (referenceValueGuard.ts). Siblings: *.validator, *.setproperty-wiring, *.create-wiring. Expectations written BEFORE the run.",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/referenceValueGuard.ts",
+  "mutants": {
+    "G1_one_wikilink_not_recognised": {
+      "from": "  if (ONE_WIKILINK.test(clean)) return false;",
+      "to": "  if (ONE_WIKILINK.test(clean) && false) return false;",
+      "expect": ["K8a", "K8b", "K13"],
+      "_note": "A wikilink — bare, aliased (K8) or quoted (K13) — becomes plain text. K4 stays red-free: its array is refused either way."
+    },
+    "G2_prefix_name_not_recognised": {
+      "from": "    if (parsed !== null && !/[\\s()]/.test(parsed.localName)) return false;",
+      "to": "    if (parsed !== null && !/[\\s()]/.test(parsed.localName) && false) return false;",
+      "expect": ["K8c"]
+    },
+    "G3_absolute_iri_not_recognised": {
+      "from": "  if (ABSOLUTE_IRI.test(clean)) return false;",
+      "to": "",
+      "expect": ["K8e"],
+      "_note": "The CURIE pattern does not take `https://…` (a `/` right after the colon), so the IRI has to be recognised on its own."
+    },
+    "G4_curie_not_recognised": {
+      "from": "  if (CURIE.test(clean)) return false;",
+      "to": "",
+      "expect": ["K8d"]
+    },
+    "G5_token_not_recognised": {
+      "from": "  if (TOKEN.test(clean)) return false;",
+      "to": "",
+      "expect": ["K8f"]
+    },
+    "G6_number_refused": {
+      "from": "  if (NUMBER.test(clean)) return false;",
+      "to": "",
+      "expect": ["K9a"]
+    },
+    "G7_boolean_refused": {
+      "from": "  if (BOOLEAN.test(clean)) return false;",
+      "to": "",
+      "expect": ["K9b"]
+    },
+    "G8_quotes_not_stripped": {
+      "from": "  const clean = removeQuotes(value);\n  if (clean.length === 0) return false;",
+      "to": "  const clean = value.trim();\n  if (clean.length === 0) return false;",
+      "expect": ["K13"]
+    },
+    "G9_wikilink_widened_to_any_bracketed_span": {
+      "from": "const ONE_WIKILINK = /^\\[\\[([^\\]]+)\\]\\]$/;",
+      "to": "const ONE_WIKILINK = /^\\[\\[([\\s\\S]+)\\]\\]$/;",
+      "expect": ["K7"]
+    },
+    "G10_only_the_first_array_element_checked": {
+      "from": "  const values = Array.isArray(rawValue) ? rawValue : [rawValue];",
+      "to": "  const values = Array.isArray(rawValue) ? rawValue.slice(0, 1) : [rawValue];",
+      "expect": ["K4"]
+    },
+    "G11_never_refuses": {
+      "from": "    if (!isPlainTextForReference(value)) continue;",
+      "to": "    if (!isPlainTextForReference(value) || true) continue;",
+      "expect": ["K1", "K2", "K3", "K4", "K5", "K6", "K7", "K11", "K14", "K15"],
+      "_note": "Shares its set with V7 in *.validator by construction: refusing needs the property in scope AND the value plain text, so killing either half is observably the same — no input tells them apart. ⛤ Every other mutant here has its own set (§A147: K8/K9 were split into K8a–K8f and K9a/K9b for that)."
+    },
+    "G12_uid_hint_dropped": {
+      "from": "    const hint = UUID.test(clean)",
+      "to": "    const hint = false && UUID.test(clean)",
+      "expect": ["K14"]
+    },
+    "G13_empty_value_is_plain_text": {
+      "from": "  if (clean.length === 0) return false;",
+      "to": "  if (clean.length === 0) return true;",
+      "expect": ["K17"]
+    }
+  }
+}
