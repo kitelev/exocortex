@@ -1,0 +1,94 @@
+{
+  "_doc": "Revert-verify for req 8523b2d5-8544-4c09-8e40-c981ac38af7a — the GitHub provider of the remote-repository port: same answers and requests as the Git Data helpers, first-parent walk, commitBatch = the 4-call chain (examinedHead is NOT a CAS on GitHub, requireHead is), archive by bytes, caps, and classifyGitHubError agreeing with the consumers' matchers. Axes R1-R8 (GitHubRemoteRepository.test.ts) and C1-C4 (classifyGitHubError.test.ts; every it.each row of the corpus is named C1). Expectations written before the run.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/remote/GitHubRemoteRepository.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/remote/GitHubRemoteRepository.test.ts tests/unit/services/sync/remote/classifyGitHubError.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([RC]\\d+) ",
+  "mutants": {
+    "MR1_tree_id_is_commit_sha": {
+      "_note": "treeId answers the commit SHA (the GitLab shape) on GitHub: D22 would compare the wrong id.",
+      "from": "    return { sha: info.sha, parents: info.parents, treeId: info.treeSha };\n",
+      "to": "    return { sha: info.sha, parents: info.parents, treeId: info.sha };\n",
+      "expect": ["R1"]
+    },
+    "MR2_ancestor_full_sha_only": {
+      "_note": "An abbreviated mount SHA is no longer matched.",
+      "from": "      if (info.sha === candidate || info.sha.startsWith(candidate)) return info;\n",
+      "to": "      if (info.sha === candidate) return info;\n",
+      "expect": ["R3"]
+    },
+    "MR3_ancestor_bound_off_by_one": {
+      "_note": "One commit more than the bound is walked.",
+      "from": "    for (let i = 0; i < bound; i++) {\n",
+      "to": "    for (let i = 0; i <= bound; i++) {\n",
+      "expect": ["R4"]
+    },
+    "MR4_examined_head_as_cas": {
+      "_note": "examinedHead becomes the GitHub compare-and-swap (and requireHead is ignored): the main push loop would start refusing over heads it never meant to guard.",
+      "from": "      ...(params.requireHead !== undefined ? { expectedHeadSha: params.requireHead } : {}),\n",
+      "to": "      ...(params.examinedHead !== undefined ? { expectedHeadSha: params.examinedHead } : {}),\n",
+      "expect": ["R6"]
+    },
+    "MR5_deletions_dropped": {
+      "_note": "Deletions never reach the chain.",
+      "from": "      ...(params.deletions !== undefined && params.deletions.length > 0\n",
+      "to": "      ...(params.deletions !== undefined && params.deletions.length > 99\n",
+      "expect": ["R5"]
+    },
+    "MR6_archive_as_json": {
+      "_note": "The tarball is requested in the JSON mode: no bytes come back.",
+      "from": "      responseType: \"bytes\",\n",
+      "to": "      responseType: \"json\",\n",
+      "expect": ["R7"]
+    },
+    "MR7_caps_no_etag": {
+      "_note": "A wrong capability flag.",
+      "from": "  etag: true,\n",
+      "to": "  etag: false,\n",
+      "expect": ["R8"]
+    },
+    "MC1_bad_object_state_not_race": {
+      "_note": "The #3476 deletion race (422 BadObjectState on git/trees) is no longer a race — D16 would stop retrying it.",
+      "from": "    if (/\\/git\\/trees(?:[?/]|$)/.test(path) && /BadObjectState/.test(body)) return \"race\";\n",
+      "to": "    if (/\\/git\\/trees(?:[?/]|$)/.test(path) && /BadObjectStateX/.test(body)) return \"race\";\n",
+      "expect": ["C1", "C2"]
+    },
+    "MC2_secondary_limit_is_auth": {
+      "_note": "A 403 secondary rate limit becomes auth: the sync would ask for a new token instead of waiting.",
+      "from": "  if (status === 403 && (/rate limit/i.test(body) || /abuse detection/i.test(body))) {\n",
+      "to": "  if (status === 403 && (/rate limitX/i.test(body) || /abuse detection/i.test(body))) {\n",
+      "expect": ["C1", "C3"]
+    },
+    "MC3_head_ref_404_not_found": {
+      "_note": "A 404 on the head ref loses its own kind (the allowlist hint would not be shown).",
+      "from": "  if (status === 404 && /\\/git\\/refs\\/heads\\//.test(path)) return \"ref-not-found\";\n",
+      "to": "  if (status === 404 && /\\/git\\/refs\\/headsX\\//.test(path)) return \"ref-not-found\";\n",
+      "expect": ["C1", "C3"]
+    },
+    "MC4_commit_422_rejected": {
+      "_note": "A 422 on git/commits is no longer commit-unknown.",
+      "from": "  if ((status === 404 || status === 422) && /\\/git\\/commits\\/[^/?]+/.test(path)) {\n",
+      "to": "  if (status === 404 && /\\/git\\/commits\\/[^/?]+/.test(path)) {\n",
+      "expect": ["C1"]
+    },
+    "MC5_status_from_the_body": {
+      "_note": "The old text match: a `→ HTTP 404` quoted in a 500 body decides the kind.",
+      "from": "  if (status === 404) return \"not-found\";\n",
+      "to": "  if (status === 404 || /→ HTTP 404\\b/.test(msg)) return \"not-found\";\n",
+      "expect": ["C4"]
+    },
+    "MC6_cas_refusal_not_race": {
+      "_note": "The commit chain's compare-and-swap refusal is not a race.",
+      "from": "  if (/ref update mismatch/.test(msg) || /moved since the caller's check/.test(msg)) {\n",
+      "to": "  if (/ref update mismatch/.test(msg)) {\n",
+      "expect": ["C1", "C2"]
+    }
+  }
+}

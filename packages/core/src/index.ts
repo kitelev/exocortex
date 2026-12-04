@@ -737,6 +737,7 @@ export {
 // (BootstrapAssetSpaceService: Node fs + fetch) via injected ports.
 export {
   mountAssetSpaceFiles,
+  parseMountArchive,
   discoverWrapperDir as discoverAssetSpaceWrapperDir,
   extractShaFromWrapper as extractAssetSpaceSha,
   appendGitmodulesEntry,
@@ -813,6 +814,22 @@ export {
   type RemoteCommitInfo,
   type RemoteTreeEntry,
 } from "./services/sync/githubRepoReader";
+// Remote-repository port of ExoSync (req 8523b2d5, RFC abf58840 §Ч1) and its
+// GitHub provider — the existing Git Data path behind one interface.
+export type {
+  CommitBatchParams,
+  RemoteArchive,
+  RemoteCaps,
+  RemoteCommit,
+  RemoteErrorKind,
+  RemoteRepository,
+} from "./services/sync/remote/RemoteRepository";
+export {
+  GITHUB_CAPS,
+  GitHubRemoteRepository,
+  classifyGitHubError,
+  type GitHubRemoteRepositoryOptions,
+} from "./services/sync/remote/GitHubRemoteRepository";
 // Staleness of a PARKED AssetSpace (req 75dba148): a frozen mount never
 // converges, so the one explicit «am I in sync?» probe has to say how far it
 // drifted. Platform-free on purpose — the CLI consumes it today, a plugin
