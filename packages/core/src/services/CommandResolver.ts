@@ -2359,6 +2359,14 @@ export class CommandResolver {
       const loaded = await this.loadGroundingDefinition(refSubject, depth);
       if (loaded) return loaded;
     }
+    if (triples.length > 0) {
+      // Declared but unresolvable (deleted / misspelled grounding): the step
+      // falls back to a plain targetValueQuery, which refuses an empty result
+      // — say WHY, instead of letting that refusal hide the broken reference.
+      this.warnOnce(
+        `[CommandResolver] exocmd__Grounding_createWhenEmpty of '${subject.value}' does not resolve to a grounding — the step runs without find-or-create.`,
+      );
+    }
     return null;
   }
 

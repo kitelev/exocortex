@@ -1668,19 +1668,6 @@ export class GroundingExecutor {
   }
 
   /**
-   * RFC 78c2b7d0 C4 — resolve a `property_set` `targetValueQuery` to its write
-   * value via the read-side {@link NamedQueryRunner}. Auto-injects
-   * `$currentAsset` = the target IRI; the scalar result is formatted as a
-   * wikilink (IRI scalar) or passed through (literal scalar).
-   *
-   * Fail-loud on every degraded path — a `property_set` that cannot compute a
-   * value MUST NOT silently write nothing:
-   *   - runner not wired (tests/CLI/plugin missing the injection),
-   *   - the NamedQuery throws (missing body, forbidden UPDATE keyword, parse
-   *     error — all surfaced verbatim),
-   *   - the query produced no scalar (empty result set / non-scalar shape).
-   */
-  /**
    * req 67f4d6b7-c7a3-4491-8f9c-30251070c018 — find-or-create for `property_set`.
    *
    * `targetValueQuery` runs read-only with `$currentAsset` = the click-target:
@@ -1822,6 +1809,19 @@ export class GroundingExecutor {
     };
   }
 
+  /**
+   * RFC 78c2b7d0 C4 — resolve a `property_set` `targetValueQuery` to its write
+   * value via the read-side {@link NamedQueryRunner}. Auto-injects
+   * `$currentAsset` = the target IRI; the scalar result is formatted as a
+   * wikilink (IRI scalar) or passed through (literal scalar).
+   *
+   * Fail-loud on every degraded path — a `property_set` that cannot compute a
+   * value MUST NOT silently write nothing:
+   *   - runner not wired (tests/CLI/plugin missing the injection),
+   *   - the NamedQuery throws (missing body, forbidden UPDATE keyword, parse
+   *     error — all surfaced verbatim),
+   *   - the query produced no scalar (empty result set / non-scalar shape).
+   */
   private async resolveTargetValueQuery(
     queryUid: string,
     targetIRI: string,
@@ -2643,6 +2643,7 @@ export class GroundingExecutor {
     const namedQueries = await this.preResolveNamedQueries(
       grounding.propertyDefault,
       targetIRI,
+      userInput,
     );
     if (!namedQueries.success) {
       return { success: false, error: namedQueries.error };
@@ -3078,21 +3079,40 @@ export class GroundingExecutor {
    * PropertyDefault marker with `$currentAsset` = the click-target and return the
    * scalar results keyed by query UID (a literal as its lexical form, an asset as
    * its wikilink `"[[<name>]]"`). No such marker → no work, no context field.
-   * A query that fails or returns nothing is a refusal: a creation whose value
-   * is computed by the graph must not proceed with that value missing.
+   * A query that fails or returns nothing (or an empty string) is a refusal: a
+   * creation whose value is computed by the graph must not proceed with that
+   * value missing. So is a `namedQuery` token without a query UID (used bare,
+   * or through a TokenInvocation with an empty parameter) — it can never yield
+   * a value. A PropertyDefault whose property the user supplied in `userInput`
+   * is skipped: the user value wins anyway, its query is not needed.
    */
   private async preResolveNamedQueries(
     propertyDefault: ReadonlyArray<PropertyDefaultResolved> | undefined,
     targetIRI: string,
+    userInput?: UserInput,
   ): Promise<{ success: boolean; values?: Record<string, string>; error?: string }> {
     if (!propertyDefault) return { success: true };
     const uids = new Set<string>();
-    for (const { value } of propertyDefault) {
+    for (const { propertyName, value } of propertyDefault) {
       if (typeof value !== "string") continue;
+      const plain = value.match(SUBSTITUTION_MARKER_RE);
+      if (plain && plain[1] === "namedQuery") {
+        return {
+          success: false,
+          error: `create_instance namedQuery value: PropertyDefault '${propertyName}' uses the namedQuery token without a query UID — reference it through a TokenInvocation whose parameter is the query__NamedQuery UID. Nothing was created.`,
+        };
+      }
       const m = value.match(PARAMETERISED_MARKER_RE);
       if (!m || m[1] !== "namedQuery") continue;
+      if (userInput !== undefined && userInput[propertyName] !== undefined) continue;
       const uid = GroundingExecutor.decodeBase64UrlSafe(m[2]).trim();
-      if (uid.length > 0) uids.add(uid);
+      if (uid.length === 0) {
+        return {
+          success: false,
+          error: `create_instance namedQuery value: PropertyDefault '${propertyName}' has an empty query UID parameter. Nothing was created.`,
+        };
+      }
+      uids.add(uid);
     }
     if (uids.size === 0) return { success: true };
     if (!this.namedQueryRunner) {
@@ -3115,7 +3135,7 @@ export class GroundingExecutor {
           error: `create_instance namedQuery value: NamedQuery '${uid}' failed — ${error instanceof Error ? error.message : String(error)}. Nothing was created.`,
         };
       }
-      if (scalar === null) {
+      if (scalar === null || scalar.value.trim().length === 0) {
         return {
           success: false,
           error: `create_instance namedQuery value: NamedQuery '${uid}' returned no value for the click-target. Nothing was created.`,

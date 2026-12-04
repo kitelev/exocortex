@@ -65,7 +65,10 @@ export interface ResolverContext {
    * assets named by `namedQuery(<uid>)` markers of the grounding, keyed by the
    * query UID. The executor runs them (async, `$currentAsset` = the
    * click-target) BEFORE the synchronous resolver chain and refuses the
-   * creation when one returns nothing, so a present key always holds a value.
+   * creation when one returns nothing (or an empty string). Keys are the
+   * TRIMMED query UID — the resolver trims its parameter the same way. A
+   * PropertyDefault whose property the user supplied is not pre-resolved
+   * (the user value wins), so its key may be absent.
    */
   readonly namedQueryValues?: Record<string, string>;
 }
@@ -547,8 +550,11 @@ export function installDefaultResolvers(): void {
   // value was not pre-resolved — the executor refuses the creation before this
   // resolver runs when a named query returns nothing.
   registerResolver("namedQuery", (ctx, parameter) => {
-    if (!parameter) return null;
-    const v = ctx.namedQueryValues?.[parameter];
+    // Trimmed exactly like the executor's pre-resolve key — a parameter written
+    // with surrounding whitespace must reach the same value, not a silent null.
+    const key = (parameter ?? "").trim();
+    if (key.length === 0) return null;
+    const v = ctx.namedQueryValues?.[key];
     return v === undefined ? null : v;
   });
 

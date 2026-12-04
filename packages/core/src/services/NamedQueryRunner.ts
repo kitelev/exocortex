@@ -200,7 +200,12 @@ export class NamedQueryRunner implements NamedQueryRunnerPort {
     const firstRow = result.rows[0];
     if (!firstRow) return null;
     const vars = firstRow.variables();
-    const targetVar = variable ?? vars[0];
+    // req 67f4d6b7 — the scalar is the FIRST PROJECTED column (declared
+    // `SELECT ?a ?b` order), not the first variable the row happened to bind:
+    // a `BIND(… AS ?x)` evaluated before `?a` puts `?x` first in the row.
+    // `SELECT *` has no declared projection — then the row's order is all
+    // there is.
+    const targetVar = variable ?? result.variables[0] ?? vars[0];
     if (!targetVar) return null;
     const term = firstRow.get(targetVar);
     if (term === undefined) return null;

@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 67f4d6b7-c7a3-4491-8f9c-30251070c018 (find-or-create link: property_set exocmd__Grounding_createWhenEmpty; namedQuery PropertyDefault values; NamedQueryRunner.runScalar computed literals). Axes FC1-FC13 in find-or-create-link.integration.test.ts. One spec per subject (the driver takes one subject).",
+  "_doc": "Revert-verify mutants for req 67f4d6b7-c7a3-4491-8f9c-30251070c018 (find-or-create link: property_set exocmd__Grounding_createWhenEmpty; namedQuery PropertyDefault values; NamedQueryRunner.runScalar computed literals). Axes FC1-FC26 in find-or-create-link.integration.test.ts. One spec per subject (the driver takes one subject).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/GroundingExecutor.ts",
   "symlink_node_modules": [
@@ -17,8 +17,8 @@
     "E1_find_or_create_branch_removed": {
       "from": "    if (grounding.createWhenEmpty !== undefined) {\n      return this.executeFindOrCreate(",
       "to": "    if (false && grounding.createWhenEmpty !== undefined) {\n      return this.executeFindOrCreate(",
-      "expect": ["FC2", "FC4", "FC5", "FC7", "FC14", "FC15"],
-      "_note": "without the branch the grounding runs as a plain targetValueQuery: found (FC1) and the two refusals that happen in both paths (FC6/FC10 creation never happens, FC11 runner check) stay green; FC14/FC15: without the branch their groundings run as a plain property_set and refuse with the plain value-source refusals, not the find-or-create ones"
+      "expect": ["FC2", "FC4", "FC5", "FC7", "FC14", "FC15", "FC26"],
+      "_note": "without the branch the grounding runs as a plain targetValueQuery: found (FC1) and the two refusals that happen in both paths (FC6/FC10 creation never happens, FC11 runner check) stay green; FC14/FC15: without the branch their groundings run as a plain property_set and refuse with the plain value-source refusals, not the find-or-create ones; FC26 (user input through find-or-create on a note without a day) runs as a plain targetValueQuery and is refused on the empty result, like FC2"
     },
     "E2_type_check_removed": {
       "from": "    if (create.type !== GroundingType.CREATE_INSTANCE) {",
@@ -33,7 +33,8 @@
     "E4_no_delete_after_failed_write": {
       "from": "        await this.fileWriter.deleteFile(createdPath);\n      } catch (deleteError) {\n        LoggingService.error(\n          `[GroundingExecutor] find-or-create:",
       "to": "        void createdPath;\n      } catch (deleteError) {\n        LoggingService.error(\n          `[GroundingExecutor] find-or-create:",
-      "expect": ["FC6"]
+      "expect": ["FC6", "FC18"],
+      "_note": "extra axes; FC18 is the same cleanup on a link write that RETURNS a refusal — both paths share the deletion"
     },
     "E5_created_path_not_reported": {
       "from": "      createdPaths: [createdPath, ...(written.createdPaths ?? [])],",
@@ -47,26 +48,28 @@
       "expect": ["FC1", "FC7"]
     },
     "E7_missing_named_query_value_not_refused": {
-      "from": "      if (scalar === null) {\n        return {\n          success: false,\n          error: `create_instance namedQuery value:",
-      "to": "      if (scalar === null) {\n        continue;\n        return {\n          success: false,\n          error: `create_instance namedQuery value:",
-      "expect": ["FC5"],
-      "_note": "the missing value is skipped instead of refused: the PropertyDefault is dropped and the day is created without label or date"
+      "from": "      if (scalar === null || scalar.value.trim().length === 0) {\n        return {\n          success: false,\n          error: `create_instance namedQuery value:",
+      "to": "      if (scalar === null || scalar.value.trim().length === 0) {\n        continue;\n        return {\n          success: false,\n          error: `create_instance namedQuery value:",
+      "expect": ["FC5", "FC24"],
+      "_note": "the missing value is skipped instead of refused: the PropertyDefault is dropped and the day is created without label or date; FC24 (a computed empty string) is the same refusal — skipped the same way. Anchor moved with the empty-string fix"
     },
     "E8_asset_value_not_wrapped": {
       "from": "      values[uid] = scalar.kind === \"iri\" ? `\"[[${scalar.value}]]\"` : scalar.value;",
       "to": "      values[uid] = scalar.value;",
-      "expect": ["FC8"]
+      "expect": ["FC8", "FC19"],
+      "_note": "extra axes; FC19 checks the same asset value (the day of the note) written as a wikilink"
     },
     "E9_values_not_in_context": {
       "from": "      namedQueryValues: namedQueries.values,",
       "to": "      namedQueryValues: undefined,",
-      "expect": ["FC2", "FC8"]
+      "expect": ["FC2", "FC8", "FC19", "FC21"],
+      "_note": "extra axes; FC19/FC21 read their namedQuery values from the same context — without it every value is silently skipped"
     },
     "E10_pre_resolve_refusal_ignored": {
       "from": "    if (!namedQueries.success) {\n      return { success: false, error: namedQueries.error };",
       "to": "    if (false && !namedQueries.success) {\n      return { success: false, error: namedQueries.error };",
-      "expect": ["FC5", "FC17"],
-      "_note": "any pre-resolve refusal is ignored: the missing value (FC5) and the missing runner (FC17) both let the day be created without its values"
+      "expect": ["FC5", "FC17", "FC22", "FC23", "FC24"],
+      "_note": "any pre-resolve refusal is ignored: the missing value (FC5) and the missing runner (FC17) both let the day be created without its values; FC22/FC23/FC24 are the newer pre-resolve refusals (empty parameter, bare token, empty value) — ignored the same way"
     },
     "E11_runner_check_removed": {
       "from": "Nothing was written.`,\n      };\n    }\n    if (!this.namedQueryRunner) {\n      return {\n        success: false,\n        error:\n          \"property_set targetValueQuery requires NamedQueryRunner injection (options.namedQueryRunner). Wire the plugin/CLI before using this value-source.\",\n      };\n    }\n    let scalar;\n    try {\n      scalar = await this.namedQueryRunner.runScalar(queryUid, {",
@@ -95,6 +98,54 @@
       "from": "    if (!this.namedQueryRunner) {\n      return {\n        success: false,\n        error:\n          \"create_instance namedQuery value requires NamedQueryRunner injection (options.namedQueryRunner). Nothing was created.\",\n      };\n    }\n    const values: Record<string, string> = {};\n    for (const uid of uids) {\n      let scalar;\n      try {\n        scalar = await this.namedQueryRunner.runScalar(uid, {",
       "to": "    if (false && !this.namedQueryRunner) {\n      return {\n        success: false,\n        error:\n          \"create_instance namedQuery value requires NamedQueryRunner injection (options.namedQueryRunner). Nothing was created.\",\n      };\n    }\n    const values: Record<string, string> = {};\n    for (const uid of uids) {\n      let scalar;\n      try {\n        scalar = await this.namedQueryRunner!.runScalar(uid, {",
       "expect": ["FC17"]
+    },
+    "E18_user_supplied_property_still_computed": {
+      "from": "      if (userInput !== undefined && userInput[propertyName] !== undefined) continue;\n",
+      "to": "      void userInput;\n",
+      "expect": ["FC20"],
+      "_note": "the user value is ignored by the pre-resolve: the empty query of a user-supplied property stops the creation"
+    },
+    "E19_empty_parameter_not_refused": {
+      "from": "      if (uid.length === 0) {\n        return {",
+      "to": "      if (uid.length === -1) {\n        return {",
+      "expect": ["FC22"],
+      "_note": "an empty query UID reaches the runner, which fails — a refusal with the wrong message"
+    },
+    "E20_bare_token_not_refused": {
+      "from": "      if (plain && plain[1] === \"namedQuery\") {",
+      "to": "      if (plain && plain[1] === \"namedQueryNever\") {",
+      "expect": ["FC23"],
+      "_note": "the bare token resolves to null and the value is silently skipped — the creation succeeds without it"
+    },
+    "E21_empty_string_value_accepted": {
+      "from": "      if (scalar === null || scalar.value.trim().length === 0) {",
+      "to": "      if (scalar === null) {",
+      "expect": ["FC24"],
+      "_note": "\"\" is written as the value"
+    },
+    "E22_failing_find_query_read_as_empty": {
+      "from": "    } catch (error) {\n      return {\n        success: false,\n        error: `property_set targetValueQuery: NamedQuery '${queryUid}' failed — ${error instanceof Error ? error.message : String(error)}`,\n      };\n    }\n    const linkOnly",
+      "to": "    } catch (error) {\n      scalar = null;\n      if (scalar === null) { void error; } else return {\n        success: false,\n        error: `property_set targetValueQuery: NamedQuery '${queryUid}' failed — ${error instanceof Error ? error.message : String(error)}`,\n      };\n    }\n    const linkOnly",
+      "expect": ["FC16"],
+      "_note": "a broken query falls through to creation"
+    },
+    "E23_returned_refusal_keeps_created_day": {
+      "from": "    let written: ExecutionResult;\n    try {\n      written = await this.executePropertySet(\n        { ...linkOnly, targetValueRef: createdName },\n        targetIRI,\n        filePath,\n        userInput,\n      );\n    } catch (error) {\n      written = {\n        success: false,\n        error: error instanceof Error ? error.message : String(error),\n      };\n    }\n    if (!written.success) {",
+      "to": "    let written: ExecutionResult;\n    let threw = false;\n    try {\n      written = await this.executePropertySet(\n        { ...linkOnly, targetValueRef: createdName },\n        targetIRI,\n        filePath,\n        userInput,\n      );\n    } catch (error) {\n      threw = true;\n      written = {\n        success: false,\n        error: error instanceof Error ? error.message : String(error),\n      };\n    }\n    if (!written.success && threw) {",
+      "expect": ["FC18"],
+      "_note": "only a THROWN link write removes the created day; a returned refusal leaves an orphan"
+    },
+    "E24_only_first_named_query_runs": {
+      "from": "    for (const uid of uids) {\n      let scalar;",
+      "to": "    for (const uid of [...uids].slice(0, 1)) {\n      let scalar;",
+      "expect": ["FC19"],
+      "_note": "the second query is never run — its value is silently skipped"
+    },
+    "E25_user_input_not_passed_to_creation": {
+      "from": "    const created = await this.executeCreateInstance(\n      create,\n      targetIRI,\n      filePath,\n      userInput,\n    );",
+      "to": "    const created = await this.executeCreateInstance(\n      create,\n      targetIRI,\n      filePath,\n      undefined,\n    );",
+      "expect": ["FC26"],
+      "_note": "find-or-create drops the user input"
     }
   }
 }
