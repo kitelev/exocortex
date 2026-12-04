@@ -60,6 +60,14 @@ export interface ResolverContext {
    * rather than silently substituting the click-target.
    */
   readonly createdInstancePath?: string;
+  /**
+   * req 67f4d6b7 — pre-resolved scalar results of the `query__NamedQuery`
+   * assets named by `namedQuery(<uid>)` markers of the grounding, keyed by the
+   * query UID. The executor runs them (async, `$currentAsset` = the
+   * click-target) BEFORE the synchronous resolver chain and refuses the
+   * creation when one returns nothing, so a present key always holds a value.
+   */
+  readonly namedQueryValues?: Record<string, string>;
 }
 
 /**
@@ -531,6 +539,17 @@ export function installDefaultResolvers(): void {
     if (v === undefined || v === null) return null;
     if (Array.isArray(v)) return v.length > 0 ? String(v[0]) : null;
     return String(v);
+  });
+
+  // req 67f4d6b7 — `namedQuery(<uid>)`: the scalar result of a
+  // query__NamedQuery, pre-resolved by the executor into
+  // ctx.namedQueryValues (see ResolverContext). `null` (skip) only when the
+  // value was not pre-resolved — the executor refuses the creation before this
+  // resolver runs when a named query returns nothing.
+  registerResolver("namedQuery", (ctx, parameter) => {
+    if (!parameter) return null;
+    const v = ctx.namedQueryValues?.[parameter];
+    return v === undefined ? null : v;
   });
 
   registerResolver("labelAsArray", (ctx) => {
