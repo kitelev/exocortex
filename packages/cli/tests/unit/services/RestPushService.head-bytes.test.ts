@@ -111,6 +111,38 @@ describe("RestPushService transport — HEAD and byte responses", () => {
     expect(p.bytesCalls()).toBe(0);
   });
 
+  it("T7 @req:3649cd23-c286-4588-87d8-9c85c48851fe a HEAD that also asks for bytes reads no body — HEAD wins", async () => {
+    const p = probe(200, RAW);
+    const { transport } = transportOver(p);
+    const resp = await transport({ method: "HEAD", url: URL_, responseType: "bytes" });
+    expect(Object.keys(resp).sort()).toEqual(["headers", "status"]);
+    expect(p.textCalls()).toBe(0);
+    expect(p.bytesCalls()).toBe(0);
+  });
+
+  it("T8 @req:3649cd23-c286-4588-87d8-9c85c48851fe a byte body that fails mid-read throws the transport-failure shape, redacted", async () => {
+    const response = {
+      status: 200,
+      ok: true,
+      statusText: "",
+      headers: new Headers(),
+      text: async () => "",
+      arrayBuffer: async () => {
+        throw new Error(`socket reset while sending ${FAKE_PAT}`);
+      },
+    } as unknown as Response;
+    const transport = new RestPushService({
+      token: FAKE_PAT,
+      fetchImpl: (async () => response) as unknown as typeof fetch,
+    }).transport();
+    const err = await transport({ method: "GET", url: URL_, responseType: "bytes" }).catch(
+      (e: unknown) => e,
+    );
+    expect((err as Error).message).toBe(
+      "GitHub request failed: socket reset while sending ***REDACTED***",
+    );
+  });
+
   it("T6 @req:3649cd23-c286-4588-87d8-9c85c48851fe a HEAD with an explicit json mode still reads no body", async () => {
     const p = probe(200, new TextEncoder().encode("{}"));
     const { transport } = transportOver(p);

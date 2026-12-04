@@ -22,16 +22,20 @@ import * as yaml from "js-yaml";
 
 import {
   GatedStructuredMerger,
-  InMemoryQuarantineStore,
+  LocalConflictCacheStore,
+  LocalOutboxStore,
   ParityValidator,
   QuarantineResolver,
   StructuredMerger,
   SyncEngine,
   checkParkedStaleness,
+  enrichRateLimitError,
   gitBlobSha,
+  type RestCommitRequest,
   type RestCommitTransport,
   type SyncEngineDeps,
   type SyncRepoSpec,
+  type WatermarkFileIO,
   type WatermarkRecord,
   type YamlCodec,
 } from "../../../../src";
@@ -79,25 +83,50 @@ function asset(uid: string, label: string, body: string): string {
   return `---\nexo__Asset_uid: ${uid}\nexo__Asset_label: "${label}"\n---\n\n${body}\n`;
 }
 
+const NOW = (): string => "2026-12-05T00:00:00.000Z";
+
+/** In-memory single-file store (the `.local.` JSON stores' IO contract). */
+function memoryIO(): WatermarkFileIO {
+  let content: string | null = null;
+  return {
+    read: async () => content,
+    writeAtomic: async (next) => {
+      content = next;
+    },
+  };
+}
+
 interface Bench {
   gh: FakeGitHubRepo;
   local: FakeLocalFiles;
   watermarks: FakeWatermarkStore;
+  /** The production quarantine sink: the device-local conflict cache. */
+  conflictCache: LocalConflictCacheStore;
+  /** The production deferred-push outbox, shared by the engine and the resolver. */
+  outbox: LocalOutboxStore;
   transport: RestCommitTransport;
   /** Requests recorded so far (the setup is not part of the scenario). */
   log: GoldenScenario["requests"];
   engine: SyncEngine;
 }
 
+/**
+ * The production composition of CLI and plugin alike: conflict cache as the
+ * quarantine sink, an outbox the engine flushes, the structured merger.
+ * `inner` wraps the fake below the recorder (fault injection).
+ */
 function bench(
   remote: Record<string, string | Uint8Array>,
   local: Record<string, string | Uint8Array>,
   overrides: Partial<SyncEngineDeps> = {},
+  inner: (t: RestCommitTransport) => RestCommitTransport = (t) => t,
 ): Bench {
   const gh = new FakeGitHubRepo(remote);
   const files = new FakeLocalFiles(local);
   const watermarks = new FakeWatermarkStore();
-  const { transport, log } = recordTransport(gh.transport());
+  const conflictCache = new LocalConflictCacheStore({ io: memoryIO(), now: NOW });
+  const outbox = new LocalOutboxStore({ io: memoryIO(), now: NOW });
+  const { transport, log } = recordTransport(inner(gh.transport()));
   const engine = new SyncEngine({
     transport,
     watermarkStore: watermarks,
@@ -105,12 +134,25 @@ function bench(
     localFilesFor: () => files,
     sha1: sha1Hex,
     mergeLayer: new GatedStructuredMerger(new StructuredMerger(codec)),
-    quarantine: new InMemoryQuarantineStore(),
+    quarantine: conflictCache,
+    outbox,
     mountBaseStore: new FakeMountBaseStore(),
     localBaseShaProvider: async () => null,
     ...overrides,
   });
-  return { gh, local: files, watermarks, transport, log, engine };
+  return { gh, local: files, watermarks, conflictCache, outbox, transport, log, engine };
+}
+
+/** The production resolver over a bench: conflict cache + outbox (deferred mode). */
+function resolverOf(b: Bench): QuarantineResolver {
+  return new QuarantineResolver({
+    transport: b.transport,
+    watermarkStore: b.watermarks,
+    localFilesFor: () => b.local,
+    sha1: sha1Hex,
+    conflictCache: b.conflictCache,
+    outbox: b.outbox,
+  });
 }
 
 /** Drop the setup requests so the scenario starts with an empty record. */
@@ -334,6 +376,87 @@ const scenarios: Record<string, () => Promise<GoldenScenario>> = {
       watermarks: b.watermarks,
     });
     expect(verdict.freshness).toBe("behind");
+    return finish(b);
+  },
+
+  /**
+   * The production keep-local path: a sync quarantines a conflict into the
+   * conflict cache, the resolver queues the local choice into the outbox
+   * (deferred mode, offline), the next sync flushes it — head read, then the
+   * batch commit guarded by `expectedHeadSha`.
+   */
+  "quarantine-deferred-flush": async () => {
+    const base = asset("u1", "Label", "base body");
+    const b = bench({ [A]: base, [B]: mdAsset("u2") }, { [A]: base, [B]: mdAsset("u2") });
+    await synced(b);
+    startRecording(b);
+    await b.local.write(A, asset("u1", "Label", "local body"));
+    b.gh.commitDirect("main", { [A]: asset("u1", "Label", "remote body") }, "device B");
+    expect((await b.engine.sync(b.gh.spec())).quarantinedCount).toBe(1);
+    const resolved = await resolverOf(b).resolve(b.gh.spec(), A, { take: "local" });
+    expect(resolved.awaitingPush).toBe(true);
+    await synced(b);
+    return finish(b);
+  },
+
+  /**
+   * Same, but the remote edits the resolved path again before the flush: the
+   * per-path TOCTOU check re-conflicts it instead of pushing over the change.
+   */
+  "quarantine-flush-path-moved": async () => {
+    const base = asset("u1", "Label", "base body");
+    const b = bench({ [A]: base, [B]: mdAsset("u2") }, { [A]: base, [B]: mdAsset("u2") });
+    await synced(b);
+    startRecording(b);
+    await b.local.write(A, asset("u1", "Label", "local body"));
+    b.gh.commitDirect("main", { [A]: asset("u1", "Label", "remote body") }, "device B");
+    expect((await b.engine.sync(b.gh.spec())).quarantinedCount).toBe(1);
+    await resolverOf(b).resolve(b.gh.spec(), A, { take: "local" });
+    b.gh.commitDirect("main", { [A]: asset("u1", "Label", "remote body again") }, "device B again");
+    await b.engine.sync(b.gh.spec());
+    return finish(b);
+  },
+
+  /** Parity with ONE file edited on both sides: the semantic blob fetch runs. */
+  "parity-semantic": async () => {
+    const base = asset("u1", "Label", "base body");
+    const b = bench({ [A]: base }, { [A]: base });
+    await synced(b);
+    startRecording(b);
+    await b.local.write(A, asset("u1", "Label", "local body"));
+    b.gh.commitDirect("main", { [A]: asset("u1", "Label", "remote body") }, "device B");
+    const validator = new ParityValidator({
+      transport: b.transport,
+      sha1: sha1Hex,
+      localFilesFor: () => b.local,
+      watermarks: b.watermarks,
+      yaml: codec,
+      now: NOW,
+    });
+    await validator.runRound([b.gh.spec()], { trigger: "standalone" });
+    return finish(b);
+  },
+
+  /**
+   * The first head read is rate-limited (429, Retry-After: 0): the engine's
+   * backoff retries it. Both attempts are on the wire, so both are recorded.
+   */
+  "sync-rate-limited-retry": async () => {
+    let limited = false;
+    const flaky = (t: RestCommitTransport): RestCommitTransport => async (req: RestCommitRequest) => {
+      if (!limited && req.method === "GET" && req.url.includes("/git/refs/heads/")) {
+        limited = true;
+        throw enrichRateLimitError(
+          new Error(`GitHub request GET ${req.url} → HTTP 429: rate limited`),
+          (name) => (name.toLowerCase() === "retry-after" ? "0" : undefined),
+        );
+      }
+      return t(req);
+    };
+    const files = { [A]: mdAsset("u1") };
+    const b = bench(files, files, { backoff: { sleep: async () => {}, random: () => 0 } }, flaky);
+    await synced(b);
+    expect(limited).toBe(true);
     return finish(b);
   },
 };

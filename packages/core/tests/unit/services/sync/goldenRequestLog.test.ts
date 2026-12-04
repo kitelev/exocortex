@@ -12,6 +12,7 @@ import {
   GOLDEN_REQUIREMENT,
   describeScenarioDiff,
   finishGolden,
+  goldenUpdateRequested,
   serializeGolden,
   toRecorded,
   type GoldenFile,
@@ -120,6 +121,34 @@ describe("golden request log — token redaction", () => {
   });
 });
 
+describe("golden request log — further divergences", () => {
+  it("D15 @req:f54823ff-90d2-43be-9a8a-c6c8878509a0 a watermark FILE byte change with identical requests and records is reported", () => {
+    const golden = { ...clone(scenario()), watermarkFile: '{"version":1,"repos":{}}\n' };
+    const actual = { ...clone(scenario()), watermarkFile: '{"version":1, "repos":{}}\n' };
+    expect(describeScenarioDiff("s", actual, golden)).toMatch(
+      /^scenario "s": the watermark file bytes differ/,
+    );
+  });
+
+  it("D14 @req:f54823ff-90d2-43be-9a8a-c6c8878509a0 an Authorization value without a scheme is replaced whole", () => {
+    const rec = toRecorded({
+      method: "GET",
+      url: "u",
+      headers: { authorization: "bare-token-value-xyz" },
+    });
+    expect(rec.headers).toEqual({ authorization: "<TOKEN>" });
+  });
+
+  it("D16 @req:f54823ff-90d2-43be-9a8a-c6c8878509a0 a request's responseType is recorded when set and absent otherwise", () => {
+    expect(toRecorded({ method: "GET", url: "u", responseType: "bytes" })).toEqual({
+      method: "GET",
+      url: "u",
+      responseType: "bytes",
+    });
+    expect("responseType" in toRecorded({ method: "GET", url: "u" })).toBe(false);
+  });
+});
+
 describe("golden request log — explicit regeneration only", () => {
   let dir: string;
   const prev = process.env.EXOSYNC_GOLDEN_UPDATE;
@@ -159,6 +188,21 @@ describe("golden request log — explicit regeneration only", () => {
     writeFileSync(file(), "stale");
     finishGolden(file(), golden(scenario()));
     expect(readFileSync(file(), "utf-8")).toBe(serializeGolden(golden(scenario())));
+  });
+
+  it(`D13 @req:f54823ff-90d2-43be-9a8a-c6c8878509a0 only the value "1" asks for a rewrite — "0", "" and "true" do not`, () => {
+    expect(goldenUpdateRequested({ EXOSYNC_GOLDEN_UPDATE: "1" })).toBe(true);
+    for (const v of ["0", "", "true", "yes"]) {
+      expect([v, goldenUpdateRequested({ EXOSYNC_GOLDEN_UPDATE: v })]).toEqual([v, false]);
+    }
+    expect(goldenUpdateRequested({})).toBe(false);
+    process.env.EXOSYNC_GOLDEN_UPDATE = "0";
+    const stored = serializeGolden(golden(scenario()));
+    writeFileSync(file(), stored);
+    const changed = clone(scenario());
+    changed.requests.pop();
+    expect(() => finishGolden(file(), golden(changed))).toThrow(/request #3 differs/);
+    expect(readFileSync(file(), "utf-8")).toBe(stored);
   });
 
   it(`D12 @req:f54823ff-90d2-43be-9a8a-c6c8878509a0 a matching run passes and keeps the fixture bytes`, () => {

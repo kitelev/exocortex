@@ -127,6 +127,12 @@ describe("GitHubRestClient transport — HEAD and byte responses", () => {
     );
   });
 
+  it("U6 @req:3649cd23-c286-4588-87d8-9c85c48851fe a HEAD that also asks for bytes reads no body — HEAD wins", async () => {
+    requestUrlMock.mockResolvedValue(counted(200, RAW).response);
+    const resp = await transport()({ method: "HEAD", url: URL_, responseType: "bytes" });
+    expect(Object.keys(resp).sort()).toEqual(["headers", "status"]);
+  });
+
   it("U5 @req:3649cd23-c286-4588-87d8-9c85c48851fe control: a request without the new mode keeps the JSON path", async () => {
     const c = counted(200, new TextEncoder().encode('{"sha":"abc"}'));
     requestUrlMock.mockResolvedValue(c.response);

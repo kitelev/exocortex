@@ -33,6 +33,8 @@ export interface RecordedRequest {
   url: string;
   contentType?: string;
   acceptNotModified?: boolean;
+  /** Response body mode (req 3649cd23); recorded only when the request sets it. */
+  responseType?: string;
   headers?: Record<string, string>;
   body?: string;
 }
@@ -41,6 +43,11 @@ export interface RecordedRequest {
 export interface GoldenScenario {
   requests: RecordedRequest[];
   watermarks: Record<string, WatermarkRecord>;
+  /**
+   * The watermark FILE as stored on disk, byte for byte (CLI and plugin
+   * layers — the core store is an in-memory map, its records are above).
+   */
+  watermarkFile?: string;
 }
 
 export interface GoldenFile {
@@ -53,6 +60,16 @@ export const GOLDEN_REQUIREMENT = "f54823ff-90d2-43be-9a8a-c6c8878509a0";
 
 /** Placeholder written instead of the token value of an Authorization header. */
 export const TOKEN_PLACEHOLDER = "<TOKEN>";
+
+/**
+ * `Bearer <token>` → `Bearer <TOKEN>`; a value without a scheme (a bare
+ * token, as some providers send) is replaced whole. Never keeps a byte of the
+ * credential.
+ */
+export function redactAuthorization(value: string): string {
+  const m = /^(\S+)(\s+)\S/.exec(value);
+  return m !== null ? `${m[1]}${m[2]}${TOKEN_PLACEHOLDER}` : TOKEN_PLACEHOLDER;
+}
 
 /** True only when the run was asked to rewrite the fixture. */
 export function goldenUpdateRequested(
@@ -71,6 +88,7 @@ export function toRecorded(req: {
   url: string;
   contentType?: string;
   acceptNotModified?: boolean;
+  responseType?: string;
   headers?: Record<string, string>;
   body?: string;
 }): RecordedRequest {
@@ -79,13 +97,12 @@ export function toRecorded(req: {
   if (req.acceptNotModified !== undefined) {
     out.acceptNotModified = req.acceptNotModified;
   }
+  if (req.responseType !== undefined) out.responseType = req.responseType;
   if (req.headers !== undefined) {
     const headers: Record<string, string> = {};
     for (const [name, value] of Object.entries(req.headers)) {
       headers[name] =
-        name.toLowerCase() === "authorization"
-          ? value.replace(/^(\S+\s+).+$/, `$1${TOKEN_PLACEHOLDER}`)
-          : value;
+        name.toLowerCase() === "authorization" ? redactAuthorization(value) : value;
     }
     out.headers = headers;
   }
@@ -153,10 +170,17 @@ export function describeScenarioDiff(
       ].join("\n");
     }
   }
+  if (serialize(actual.watermarks) !== serialize(expected.watermarks)) {
+    return [
+      `scenario "${name}": watermarks differ from the golden recording`,
+      `  golden: ${serialize(expected.watermarks).replace(/\n\s*/g, " ")}`,
+      `  actual: ${serialize(actual.watermarks).replace(/\n\s*/g, " ")}`,
+    ].join("\n");
+  }
   return [
-    `scenario "${name}": watermarks differ from the golden recording`,
-    `  golden: ${serialize(expected.watermarks).replace(/\n\s*/g, " ")}`,
-    `  actual: ${serialize(actual.watermarks).replace(/\n\s*/g, " ")}`,
+    `scenario "${name}": the watermark file bytes differ from the golden recording`,
+    `  golden: ${JSON.stringify(expected.watermarkFile)}`,
+    `  actual: ${JSON.stringify(actual.watermarkFile)}`,
   ].join("\n");
 }
 

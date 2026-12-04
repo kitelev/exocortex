@@ -259,8 +259,15 @@ export class RestPushService {
           return { status: resp.status, headers: headerGetter };
         }
         if (req.responseType === "bytes") {
-          const bytes = new Uint8Array(await resp.arrayBuffer());
-          return { status: resp.status, bytes, headers: headerGetter };
+          // A body that fails mid-read (reset, timeout) is a transport failure:
+          // same shape and redaction as a failed fetch, never a raw error.
+          let buffer: ArrayBuffer;
+          try {
+            buffer = await resp.arrayBuffer();
+          } catch (err) {
+            throw new Error(redact(`GitHub request failed: ${errMsg(err)}`));
+          }
+          return { status: resp.status, bytes: new Uint8Array(buffer), headers: headerGetter };
         }
       }
       const text = await resp.text().catch(() => "");

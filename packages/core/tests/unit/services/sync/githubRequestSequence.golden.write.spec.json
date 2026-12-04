@@ -16,7 +16,7 @@
       "_note": "Same JSON value, different bytes: the PATCH body keys swapped.",
       "from": "body: JSON.stringify({ sha: commitSha, force: false }),",
       "to": "body: JSON.stringify({ force: false, sha: commitSha }),",
-      "expect": ["G0", "G2", "G3", "G4", "G5", "G8", "G9", "G11", "G14"]
+      "expect": ["G0", "G2", "G3", "G4", "G5", "G8", "G9", "G11", "G14", "G16"]
     }
   }
 }

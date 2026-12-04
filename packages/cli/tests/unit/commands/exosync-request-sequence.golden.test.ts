@@ -13,6 +13,12 @@
  * The adapter answers `ETag` for the conditional Git Data reads and `304` on a
  * matching `If-None-Match`, so the conditional path is part of the record.
  *
+ * ⛔ Both caches run as in production: the test setup turns the object cache
+ * OFF by default (`tests/setup.ts`), so every scenario ASSIGNS
+ * `EXOCORTEX_EXOSYNC_CACHE=1` / `EXOCORTEX_EXOSYNC_CONDITIONAL=1` and a cache
+ * directory of its own (one shared cache would make a scenario's record depend
+ * on which scenarios ran before it), and restores the environment after.
+ *
  * Regenerate only on purpose:
  *   EXOSYNC_GOLDEN_UPDATE=1 node --experimental-vm-modules … jest <this file>
  */
@@ -215,14 +221,12 @@ function bench(remote: Record<string, string>, local: Record<string, string> | n
   };
 }
 
+function watermarkFilePath(vault: string): string {
+  return path.join(vault, ".obsidian", "plugins", "exocortex", "exosync-watermarks.local.json");
+}
+
 function watermarks(vault: string): Record<string, WatermarkRecord> {
-  const file = path.join(
-    vault,
-    ".obsidian",
-    "plugins",
-    "exocortex",
-    "exosync-watermarks.local.json",
-  );
+  const file = watermarkFilePath(vault);
   if (!existsSync(file)) return {};
   const parsed = JSON.parse(readFileSync(file, "utf-8")) as {
     repos?: Record<string, WatermarkRecord>;
@@ -235,7 +239,38 @@ function watermarks(vault: string): Record<string, WatermarkRecord> {
 }
 
 function finish(b: Bench): GoldenScenario {
-  return { requests: [...b.log], watermarks: watermarks(b.vault) };
+  const file = watermarkFilePath(b.vault);
+  return {
+    requests: [...b.log],
+    watermarks: watermarks(b.vault),
+    ...(existsSync(file) ? { watermarkFile: readFileSync(file, "utf-8") } : {}),
+  };
+}
+
+const CACHE_ENV = [
+  "EXOCORTEX_EXOSYNC_CACHE",
+  "EXOCORTEX_EXOSYNC_CONDITIONAL",
+  "EXOCORTEX_EXOSYNC_CACHE_DIR",
+  "EXOCORTEX_EXOSYNC_CACHE_MAX_BYTES",
+] as const;
+
+/** Production cache settings, a fresh object-cache directory, then restore. */
+async function withProductionCaches<T>(run: () => Promise<T>): Promise<T> {
+  const saved = CACHE_ENV.map((k) => [k, process.env[k]] as const);
+  const dir = mkdtempSync(path.join(tmpdir(), "exosync-golden-objcache-"));
+  cleanups.push(dir);
+  process.env.EXOCORTEX_EXOSYNC_CACHE = "1";
+  process.env.EXOCORTEX_EXOSYNC_CONDITIONAL = "1";
+  process.env.EXOCORTEX_EXOSYNC_CACHE_DIR = dir;
+  delete process.env.EXOCORTEX_EXOSYNC_CACHE_MAX_BYTES;
+  try {
+    return await run();
+  } finally {
+    for (const [k, v] of saved) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 }
 
 async function run(
@@ -316,7 +351,7 @@ const scenarios: Record<string, () => Promise<GoldenScenario>> = {
     return finish(b);
   },
 
-  /** `exosync quarantine list` then `resolve --take local`. */
+  /** `exosync quarantine list`, `resolve --take local`, then the sync that flushes it. */
   "cli-quarantine": async () => {
     const base = mdAsset("uid-1", "base");
     const b = bench({ [A]: base }, { [A]: mdAsset("uid-1", "LOCAL edit") });
@@ -339,6 +374,29 @@ const scenarios: Record<string, () => Promise<GoldenScenario>> = {
     expect(
       await runQuarantineResolve(A, { vault: b.vault, token: FAKE_PAT, take: "local" }, b.deps),
     ).toBe(0);
+    await run(b, "sync");
+    return finish(b);
+  },
+
+  /**
+   * A sync quarantines a same-region conflict, `resolve --take local` queues
+   * it, the remote then moves on ANOTHER file, and the flush sync pushes the
+   * resolution over the moved head.
+   */
+  "cli-quarantine-flush-head-moved": async () => {
+    const base = "---\nexo__Asset_uid: u1\nexo__Asset_label: L\n---\n\nbase body\n";
+    const files = { [A]: base, [B]: mdAsset("u2") };
+    const b = bench(files, files);
+    await run(b, "sync");
+    b.log.length = 0;
+    editMount(b, A, base.replace("base body", "local body"));
+    b.gh.commitDirect("main", { [A]: base.replace("base body", "remote body") }, "device B");
+    await run(b, "sync");
+    expect(
+      await runQuarantineResolve(A, { vault: b.vault, token: FAKE_PAT, take: "local" }, b.deps),
+    ).toBe(0);
+    b.gh.commitDirect("main", { [B]: mdAsset("u2", "moved") }, "device B again");
+    await run(b, "sync");
     return finish(b);
   },
 
@@ -377,7 +435,7 @@ describe("ExoSync GitHub request sequence — golden recording, CLI layer", () =
 
   Object.entries(scenarios).forEach(([name, runScenario], i) => {
     it(`C${i + 1} ${name} @req:f54823ff-90d2-43be-9a8a-c6c8878509a0 the request sequence (headers included) and watermarks equal the golden recording`, async () => {
-      const scenario = await runScenario();
+      const scenario = await withProductionCaches(runScenario);
       expect(scenario.requests.length).toBeGreaterThan(0);
       expect(JSON.stringify(scenario)).not.toContain(FAKE_PAT);
       recorded.scenarios[name] = scenario;

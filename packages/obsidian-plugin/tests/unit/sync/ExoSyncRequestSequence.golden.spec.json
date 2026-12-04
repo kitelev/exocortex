@@ -16,7 +16,7 @@
       "_note": "The User-Agent of the requestUrl transport changes.",
       "from": "      \"User-Agent\": \"exocortex-plugin\",\n",
       "to": "      \"User-Agent\": \"exocortex-plugin/2\",\n",
-      "expect": ["P0", "P1", "P2", "P3", "P4"]
+      "expect": ["P0", "P1", "P2", "P3", "P4", "P5", "P6"]
     }
   }
 }

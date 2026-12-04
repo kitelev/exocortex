@@ -46,9 +46,11 @@ import {
   type RecordedRequest,
 } from "../../../../core/tests/unit/services/sync/goldenRequestLog";
 import {
+  buildQuarantineResolver,
   buildSyncEngine,
   collectSyncRepoSpecs,
 } from "../../../src/infrastructure/adapters/SyncDepsFactory";
+import { buildParityCheck } from "../../../src/infrastructure/adapters/ExoSyncParityFactory";
 import { PluginLocalDataStore } from "../../../src/infrastructure/adapters/PluginLocalDataStore";
 import {
   InMemoryAdapter,
@@ -79,6 +81,12 @@ interface Bench {
   adapter: InMemoryAdapter;
   log: RecordedRequest[];
   sync: () => Promise<void>;
+  /** One sync whatever its per-repo status (a conflict quarantines). */
+  syncAny: () => Promise<void>;
+  /** The production quarantine resolver (conflict cache + outbox). */
+  resolveLocal: (path: string) => Promise<void>;
+  /** The production standalone parity round. */
+  parity: () => Promise<void>;
 }
 
 async function bench(files: Record<string, string>): Promise<Bench> {
@@ -124,7 +132,7 @@ async function bench(files: Record<string, string>): Promise<Bench> {
   const localDataStore = new PluginLocalDataStore({ app });
   await localDataStore.init();
 
-  const sync = async (): Promise<void> => {
+  const syncAll = async () => {
     const collection = await collectSyncRepoSpecs(app);
     const { engine } = await buildSyncEngine({
       app,
@@ -132,14 +140,36 @@ async function bench(files: Record<string, string>): Promise<Bench> {
       asUidByRepoKey: collection.asUidByRepoKey,
       sha1: sha1Hex,
     });
-    const results = await engine.syncAll(collection.specs);
+    return engine.syncAll(collection.specs);
+  };
+  const sync = async (): Promise<void> => {
+    const results = await syncAll();
     expect(results.map((r) => r.status)).toEqual(["synced"]);
   };
-  return { repo, adapter, log, sync };
+  const syncAny = async (): Promise<void> => {
+    await syncAll();
+  };
+  const resolveLocal = async (p: string): Promise<void> => {
+    const collection = await collectSyncRepoSpecs(app);
+    const { resolver } = await buildQuarantineResolver({ app, sha1: sha1Hex });
+    const result = await resolver.resolve(collection.specs[0], p, { take: "local" });
+    expect(result.awaitingPush).toBe(true);
+  };
+  const parity = async (): Promise<void> => {
+    const collection = await collectSyncRepoSpecs(app);
+    await buildParityCheck({
+      app,
+      sha1: sha1Hex,
+      nowIso: () => "2026-12-05T00:00:00.000Z",
+      log: () => {},
+    }).runStandalone(collection.specs);
+  };
+  return { repo, adapter, log, sync, syncAny, resolveLocal, parity };
 }
 
 function finish(b: Bench): GoldenScenario {
   const raw = b.adapter.files.get(WATERMARKS);
+  const watermarkFile = typeof raw === "string" ? { watermarkFile: raw } : {};
   const parsed =
     typeof raw === "string"
       ? (JSON.parse(raw) as { repos?: Record<string, WatermarkRecord> })
@@ -148,7 +178,7 @@ function finish(b: Bench): GoldenScenario {
   for (const key of Object.keys(parsed.repos ?? {}).sort()) {
     watermarks[key] = parsed.repos![key];
   }
-  return { requests: [...b.log], watermarks };
+  return { requests: [...b.log], watermarks, ...watermarkFile };
 }
 
 const scenarios: Record<string, () => Promise<GoldenScenario>> = {
@@ -172,6 +202,30 @@ const scenarios: Record<string, () => Promise<GoldenScenario>> = {
     const b = await bench({ "a.md": asset("u1", "one") });
     await b.sync();
     b.log.length = 0;
+    await b.sync();
+    return finish(b);
+  },
+
+  /** Parity round with one file edited on both sides (semantic blob fetch). */
+  "plugin-parity": async () => {
+    const b = await bench({ "a.md": asset("u1", "one") });
+    await b.sync();
+    b.log.length = 0;
+    b.adapter.seedFile(`${MOUNT}/a.md`, asset("u1", "one", "local edit"));
+    b.repo.commitDirect("main", { "a.md": asset("u1", "one", "remote edit") }, "device B");
+    await b.parity();
+    return finish(b);
+  },
+
+  /** A conflict quarantined by a sync, resolved keep-local, flushed by the next sync. */
+  "plugin-quarantine-flush": async () => {
+    const b = await bench({ "a.md": asset("u1", "one"), "b.md": asset("u2", "two") });
+    await b.sync();
+    b.log.length = 0;
+    b.adapter.seedFile(`${MOUNT}/a.md`, asset("u1", "one", "local edit"));
+    b.repo.commitDirect("main", { "a.md": asset("u1", "one", "remote edit") }, "device B");
+    await b.syncAny();
+    await b.resolveLocal("a.md");
     await b.sync();
     return finish(b);
   },

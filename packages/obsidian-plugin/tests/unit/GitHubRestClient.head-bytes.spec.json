@@ -16,7 +16,7 @@
       "_note": "HEAD falls through to the JSON path: the json getter parses a non-JSON body and throws.",
       "from": "    if (req.method === \"HEAD\") return { status: resp.status, headers };\n",
       "to": "    if (req.method === \"HEAD\" && false) return { status: resp.status, headers };\n",
-      "expect": ["U1"]
+      "expect": ["U1", "U6"]
     },
     "MU2_bytes_parsed_as_json": {
       "_note": "A byte request goes down the JSON path.",
@@ -29,6 +29,12 @@
       "from": "    const resp = await this.request(req, req.acceptNotModified === true);\n",
       "to": "    const resp = await this.request(Object.assign({}, req, responseType === undefined ? {} : { responseType }), req.acceptNotModified === true);\n",
       "expect": ["U3"]
+    },
+    "MU4_bytes_checked_before_head": {
+      "_note": "A HEAD that also asks for bytes takes the byte branch.",
+      "from": "    if (req.method === \"HEAD\") return { status: resp.status, headers };\n",
+      "to": "    if (req.method === \"HEAD\" && responseType !== \"bytes\") return { status: resp.status, headers };\n",
+      "expect": ["U6"]
     }
   }
 }

@@ -16,19 +16,31 @@
       "_note": "HEAD falls through to the JSON path (text read, json/text keys present).",
       "from": "        if (req.method === \"HEAD\") {\n",
       "to": "        if (req.method === \"HEAD\" && false) {\n",
-      "expect": ["T1", "T6"]
+      "expect": ["T1", "T6", "T7"]
     },
     "MT2_bytes_parsed_as_json": {
-      "_note": "A byte request goes down the JSON path: no bytes, text read.",
+      "_note": "A byte request goes down the JSON path: no bytes, text read. ⛤ T8 reddens too, by construction: it injects a failure INSIDE the byte branch (arrayBuffer rejects); without the branch the body is read as text, nothing throws, and the expected transport-failure error never comes.",
       "from": "        if (req.responseType === \"bytes\") {\n",
       "to": "        if (req.responseType === \"bytes\" && false) {\n",
-      "expect": ["T2"]
+      "expect": ["T2", "T8"]
     },
     "MT3_new_branches_ignore_status": {
       "_note": "The new branches run for any status < 600: a non-2xx HEAD or byte answer returns instead of throwing the shared error.",
       "from": "      if (resp.status >= 200 && resp.status < 300) {\n        if (req.method === \"HEAD\") {\n",
       "to": "      if (resp.status >= 200 && resp.status < 600) {\n        if (req.method === \"HEAD\") {\n",
       "expect": ["T3", "T4"]
+    },
+    "MT4_bytes_checked_before_head": {
+      "_note": "A HEAD that also asks for bytes takes the byte branch (reads arrayBuffer).",
+      "from": "        if (req.method === \"HEAD\") {\n",
+      "to": "        if (req.method === \"HEAD\" && req.responseType !== \"bytes\") {\n",
+      "expect": ["T7"]
+    },
+    "MT5_body_read_failure_unwrapped": {
+      "_note": "A body that fails mid-read escapes raw: no transport-failure shape, no redaction.",
+      "from": "            throw new Error(redact(`GitHub request failed: ${errMsg(err)}`));\n          }\n          return { status: resp.status, bytes",
+      "to": "            throw err;\n          }\n          return { status: resp.status, bytes",
+      "expect": ["T8"]
     }
   }
 }

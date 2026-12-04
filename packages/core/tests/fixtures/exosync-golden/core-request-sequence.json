@@ -901,6 +901,301 @@
           ]
         }
       }
+    },
+    "quarantine-deferred-flush": {
+      "requests": [
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/57055e272f21cf752f3d9b2ce672d09e39d0c442"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/083bc18b9d6b59bf275e583881c096de31a02de3"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/c105cbda6208cc2608ecc88c00fc91474147189c?recursive=1"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/09530639efbc854f608e4b89a09ab1d634dab112"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/23ea6fae4d06ee157838f21dfd8cd7b954f6cab9"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/083bc18b9d6b59bf275e583881c096de31a02de3"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/c105cbda6208cc2608ecc88c00fc91474147189c?recursive=1"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/09530639efbc854f608e4b89a09ab1d634dab112"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/083bc18b9d6b59bf275e583881c096de31a02de3"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/c105cbda6208cc2608ecc88c00fc91474147189c?recursive=1"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main"
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees",
+          "contentType": "application/json",
+          "body": "{\"base_tree\":\"083bc18b9d6b59bf275e583881c096de31a02de3\",\"tree\":[{\"path\":\"assets/a.md\",\"mode\":\"100644\",\"type\":\"blob\",\"content\":\"---\\nexo__Asset_uid: u1\\nexo__Asset_label: \\\"Label\\\"\\n---\\n\\nlocal body\\n\"}]}"
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits",
+          "contentType": "application/json",
+          "body": "{\"message\":\"chore(exosync): push 1 resolved conflict(s)\",\"tree\":\"2dd2b2c80401426c11a297c7792f2fafb819c5bc\",\"parents\":[\"083bc18b9d6b59bf275e583881c096de31a02de3\"]}"
+        },
+        {
+          "method": "PATCH",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main",
+          "contentType": "application/json",
+          "body": "{\"sha\":\"83eeddc9d2dcab8c90e726a48b944ff6b89bf059\",\"force\":false}"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/083bc18b9d6b59bf275e583881c096de31a02de3"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/83eeddc9d2dcab8c90e726a48b944ff6b89bf059"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/2dd2b2c80401426c11a297c7792f2fafb819c5bc?recursive=1"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/83eeddc9d2dcab8c90e726a48b944ff6b89bf059"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/2dd2b2c80401426c11a297c7792f2fafb819c5bc?recursive=1"
+        }
+      ],
+      "watermarks": {
+        "test-owner/test-repo#main": {
+          "lastSyncedSha": "83eeddc9d2dcab8c90e726a48b944ff6b89bf059",
+          "rootTreeSha": "2dd2b2c80401426c11a297c7792f2fafb819c5bc",
+          "files": [
+            {
+              "path": "assets/a.md",
+              "blobSha": "432617b97f59d2f00bf27bc0d7398bbcfce94b49",
+              "uid": "u1"
+            },
+            {
+              "path": "assets/b.md",
+              "blobSha": "613bc03619c81fe8e567178ead5ceb7306aa8a75",
+              "uid": "u2"
+            }
+          ]
+        }
+      }
+    },
+    "quarantine-flush-path-moved": {
+      "requests": [
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/57055e272f21cf752f3d9b2ce672d09e39d0c442"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/083bc18b9d6b59bf275e583881c096de31a02de3"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/c105cbda6208cc2608ecc88c00fc91474147189c?recursive=1"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/09530639efbc854f608e4b89a09ab1d634dab112"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/23ea6fae4d06ee157838f21dfd8cd7b954f6cab9"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/083bc18b9d6b59bf275e583881c096de31a02de3"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/c105cbda6208cc2608ecc88c00fc91474147189c?recursive=1"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/09530639efbc854f608e4b89a09ab1d634dab112"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/d3a22add0c45b87ed8f99698a3653af7c9217c0d"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/30102e7fb17f28ea906662136506ca0e817dd6c5?recursive=1"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/083bc18b9d6b59bf275e583881c096de31a02de3"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/d3a22add0c45b87ed8f99698a3653af7c9217c0d"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/30102e7fb17f28ea906662136506ca0e817dd6c5?recursive=1"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/964d044410072314f75b3d3aca75807822ac857b"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/23ea6fae4d06ee157838f21dfd8cd7b954f6cab9"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/d3a22add0c45b87ed8f99698a3653af7c9217c0d"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/30102e7fb17f28ea906662136506ca0e817dd6c5?recursive=1"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/964d044410072314f75b3d3aca75807822ac857b"
+        }
+      ],
+      "watermarks": {
+        "test-owner/test-repo#main": {
+          "lastSyncedSha": "d3a22add0c45b87ed8f99698a3653af7c9217c0d",
+          "rootTreeSha": "30102e7fb17f28ea906662136506ca0e817dd6c5",
+          "files": [
+            {
+              "path": "assets/a.md",
+              "blobSha": "23ea6fae4d06ee157838f21dfd8cd7b954f6cab9",
+              "uid": "u1"
+            },
+            {
+              "path": "assets/b.md",
+              "blobSha": "613bc03619c81fe8e567178ead5ceb7306aa8a75",
+              "uid": "u2"
+            }
+          ],
+          "pinnedPaths": [
+            "assets/a.md"
+          ]
+        }
+      }
+    },
+    "parity-semantic": {
+      "requests": [
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/dc6489db3a8349dc9bffc16a04a9f5305a1c4d9d"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/81d00ec6c3b9717cdf019ae4aa90c6c38e669196?recursive=1"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/09530639efbc854f608e4b89a09ab1d634dab112"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main"
+        }
+      ],
+      "watermarks": {
+        "test-owner/test-repo#main": {
+          "lastSyncedSha": "5ccf5e40ec7785d3cda235d5b326fe2fd1c6b295",
+          "rootTreeSha": "6aa78c7fb6e87d084ede06e1164ffe4fc38ee345",
+          "files": [
+            {
+              "path": "assets/a.md",
+              "blobSha": "23ea6fae4d06ee157838f21dfd8cd7b954f6cab9",
+              "uid": "u1"
+            }
+          ]
+        }
+      }
+    },
+    "sync-rate-limited-retry": {
+      "requests": [
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/23cad2ca852bb4236f141cf91fb63712faaac127"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/3a205e53030c4b324e09a9848500c12e35b7cc70?recursive=1"
+        }
+      ],
+      "watermarks": {
+        "test-owner/test-repo#main": {
+          "lastSyncedSha": "23cad2ca852bb4236f141cf91fb63712faaac127",
+          "rootTreeSha": "3a205e53030c4b324e09a9848500c12e35b7cc70",
+          "files": [
+            {
+              "path": "assets/a.md",
+              "blobSha": "19895954ad1aa11b0b477a7de6ef044ddf981dee",
+              "uid": "u1"
+            }
+          ]
+        }
+      }
     }
   }
 }

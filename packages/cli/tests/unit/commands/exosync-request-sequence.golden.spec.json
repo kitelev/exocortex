@@ -16,7 +16,7 @@
       "_note": "The User-Agent of the fetch transport changes; the bootstrap tarball request sets its own headers and stays, but its scenario's sync requests change.",
       "from": "        \"User-Agent\": \"exocortex-cli\",\n      };",
       "to": "        \"User-Agent\": \"exocortex-cli/2\",\n      };",
-      "expect": ["C0", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"]
+      "expect": ["C0", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"]
     }
   }
 }
