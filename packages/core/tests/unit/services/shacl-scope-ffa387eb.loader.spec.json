@@ -1,0 +1,40 @@
+{
+  "_doc": "Revert-verify mutants for ems__Bug ffa387eb (create --validate OOM), subject packages/core/src/services/ShapeLoader.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py packages/core/tests/unit/services/shacl-scope-ffa387eb.loader.spec.json after setting `tree` and `subject` to YOUR checkout (both absolute). Axis keys are the F<N> prefixes of the it() titles in packages/core/tests/unit/services/shacl-scope-ffa387eb.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/ShapeLoader.ts",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/unit/services/shacl-scope-ffa387eb.test.ts packages/core/tests/services/ShapeLoader.test.ts packages/core/tests/services/ShaclLiteValidator.test.ts packages/core/tests/services/ShaclLiteValidator.issue3488.test.ts 2>&1",
+  "red_re": "› (F\\d+) ",
+  "mutants": {
+    "L1_minCount_predicate_dropped": {
+      "_note": "The set forgets a predicate the loader matches: F1 (drift guard) sees the match outside the set, F2 sees minCount vanish from the cut graph's shapes.",
+      "from": "    Namespace.EXO.term(\"Property_minCount\").value,\n  ]);",
+      "to": "  ]);",
+      "expect": ["F1", "F2"]
+    },
+    "L2_label_cut_off": {
+      "_note": "Every label kept, human ones included: shapes stay equal, but the cut graph grows with the ABox — only F3 sees it. Type-preserving form (a `false &&` prefix broke the Literal narrowing of t.object inside the block — BROKEN, §A36).",
+      "from": "      if (labelPredicates.has(predicate.value) && t.object instanceof Literal) {",
+      "to": "      if (labelPredicates.has(predicate.value + \"#never\") && t.object instanceof Literal) {",
+      "expect": ["F3"]
+    },
+    "L3_trimmed_label_not_kept": {
+      "_note": "A whitespace-padded class label is dropped although buildUidClassIndex trims and resolves it: the subclass-metaclass chain breaks in the cut graph, the TimestampProperty-typed shape disappears — F2.",
+      "from": "          ShapeLoader.labelToIRI(value) === null &&\n          ShapeLoader.labelToIRI(value.trim()) === null",
+      "to": "          ShapeLoader.labelToIRI(value) === null",
+      "expect": ["F2"]
+    },
+    "L4_all_type_triples_kept": {
+      "_note": "Every rdf:type rides along: shapes equal, the cut graph grows with the ABox — F3.",
+      "from": "      if (propertyClassIRIs.has((t.object as IRI).value)) kept.push(t);",
+      "to": "      kept.push(t);",
+      "expect": ["F3"]
+    },
+    "L5_no_type_triples_kept": {
+      "_note": "No property definition is found by match(?, rdf:type, <propertyClass>) in the cut graph: no shapes — F2.",
+      "from": "      if (propertyClassIRIs.has((t.object as IRI).value)) kept.push(t);",
+      "to": "      if (propertyClassIRIs.has((t.object as IRI).value)) void t;",
+      "expect": ["F2"]
+    }
+  }
+}

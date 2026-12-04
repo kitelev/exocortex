@@ -13,6 +13,7 @@ import {
   ShapeLoader,
   ShaclShapeRegistry,
   shaclValidate,
+  shaclExtractUidFromIRI,
   DomainIRI,
   DomainLiteral,
   DomainTriple,
@@ -1038,11 +1039,87 @@ export function applyLegacyExceptionFilter(
 }
 
 /**
+ * ems__Bug ffa387eb — the triples a focus-restricted `shaclValidate` reads.
+ *
+ * With `focusNodes` the core validator judges only the focus subjects, so it
+ * reads (a) their own triples and (b) TYPE triples of the nodes it looks a
+ * class up for: the focus subjects themselves and every IRI their values
+ * reference — directly, or through the `uid:<uid>` twin key it also builds
+ * from a typed subject's IRI (a cross-vault synth `obsidian://vault/<uid>.md`
+ * joins the full-path subject of the same uid). Nothing else can reach a
+ * verdict, so passing the whole vault would only copy it into the algebra form
+ * a second time. The relative order of the kept triples is preserved.
+ */
+export function focusedTriples(
+  triples: DomainTriple[],
+  focusNodes: ReadonlySet<string>,
+  typePredicateIRI: string,
+): DomainTriple[] {
+  const typePredicates = new Set([typePredicateIRI, RDF_TYPE_IRI]);
+  const classLookups = new Set<string>(focusNodes);
+  const classLookupUids = new Set<string>();
+  const addLookup = (iri: string): void => {
+    classLookups.add(iri);
+    const uid = shaclExtractUidFromIRI(iri);
+    if (uid) classLookupUids.add(uid);
+  };
+  for (const iri of focusNodes) addLookup(iri);
+  for (const t of triples) {
+    if (
+      t.subject instanceof DomainIRI &&
+      focusNodes.has(t.subject.value) &&
+      t.object instanceof DomainIRI
+    ) {
+      addLookup(t.object.value);
+    }
+  }
+  return triples.filter((t) => {
+    if (!(t.subject instanceof DomainIRI)) return false;
+    const subject = t.subject.value;
+    if (focusNodes.has(subject)) return true;
+    if (!(t.predicate instanceof DomainIRI) || !typePredicates.has(t.predicate.value)) {
+      return false;
+    }
+    if (classLookups.has(subject)) return true;
+    const uid = shaclExtractUidFromIRI(subject);
+    return uid !== null && classLookupUids.has(uid);
+  });
+}
+
+/** ems__Bug ffa387eb — options of {@link runShapesValidation}. */
+export interface ShapesValidationOptions {
+  /**
+   * Judge only these focus-node IRIs (core `ValidatorOptions.focusNodes`).
+   * Absent → every subject of `triples` is judged, as before.
+   */
+  focusNodes?: ReadonlySet<string>;
+}
+
+/**
+ * ems__Bug ffa387eb — how much of the graph one {@link runShapesValidation}
+ * call actually held and judged. Diagnostic only: it lets a caller (and the
+ * memory axes) see that a candidate-scoped run no longer indexes or judges
+ * the whole vault.
+ */
+export interface ShapesValidationScope {
+  /** Triples given to the run (the vault plus any candidate). */
+  inputTriples: number;
+  /** Triples indexed into the store the shapes are loaded from. */
+  shapeGraphTriples: number;
+  /** Triples handed to the validator itself. */
+  validatedTriples: number;
+}
+
+/**
  * Runs SHACL-lite shapes validation against vault triples.
+ *
+ * `onScope` receives the {@link ShapesValidationScope} of the run.
  */
 export async function runShapesValidation(
   vaultPath: string,
   triples: DomainTriple[],
+  options: ShapesValidationOptions = {},
+  onScope?: (scope: ShapesValidationScope) => void,
 ): Promise<ValidationReport> {
   // Load shapes from the merged RDF graph rather than the filesystem. After
   // RFC-004 UUID-canonicalization, exo__Property_domain/range frontmatter is
@@ -1050,16 +1127,43 @@ export async function runShapesValidation(
   // to canonical class IRIs without scanning every TBox class file. The graph
   // loader uses in-memory rdfs:label triples to bridge file IRI → namespace
   // IRI.
+  //
+  // ⛤ ems__Bug ffa387eb — the store holds ONLY the sub-graph the loader reads
+  // (`ShapeLoader.shapeGraphTriples`: its match predicates, labels that name a
+  // term, property-class types), not every triple of the vault. Every loader
+  // `match` binds one of those predicates, so its answers — and the shapes —
+  // are the same; indexing all 1.35 M vault-exodev triples instead retained
+  // +1.69 GB and, with the vault load and the create context, overran the
+  // default 4 GB heap.
   void vaultPath;
+  const shapeGraph = await ShapeLoader.shapeGraphTriples(
+    triples as unknown as Triple[],
+  );
   const tripleStore = new InMemoryTripleStore();
-  await tripleStore.addAll(triples as unknown as Triple[]);
+  await tripleStore.addAll(shapeGraph);
   const registry = new ShaclShapeRegistry(
     (await ShapeLoader.loadFromRDFGraph(tripleStore)).getAll(),
   );
   const hierarchy = new TripleClassHierarchy(triples);
-  const algebraTriples = domainToAlgebraTriples(triples);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return shaclValidate(algebraTriples as any, registry, hierarchy);
+
+  const focusNodes = options.focusNodes;
+  const judged =
+    focusNodes === undefined
+      ? triples
+      : focusedTriples(triples, focusNodes, registry.typePredicateIRI);
+  const algebraTriples = domainToAlgebraTriples(judged);
+  onScope?.({
+    inputTriples: triples.length,
+    shapeGraphTriples: shapeGraph.length,
+    validatedTriples: algebraTriples.length,
+  });
+  return shaclValidate(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    algebraTriples as any,
+    registry,
+    hierarchy,
+    focusNodes !== undefined ? { focusNodes } : undefined,
+  );
 }
 
 /**

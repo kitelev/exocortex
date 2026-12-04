@@ -690,6 +690,7 @@ export { ShapeRegistry, type Shape } from "./services/ShapeRegistry";
 export { Namespace } from "./domain/models/rdf/Namespace";
 export {
   validate as shaclValidate,
+  extractUidFromIRI as shaclExtractUidFromIRI,
   ShapeRegistry as ShaclShapeRegistry,
   type ValidationReport,
   type Violation,

@@ -2,6 +2,8 @@ import { ShapeRegistry, Shape } from "./ShapeRegistry";
 import type { ITripleStore } from "../interfaces/ITripleStore";
 import { IRI } from "../domain/models/rdf/IRI";
 import { Literal } from "../domain/models/rdf/Literal";
+import type { Triple } from "../domain/models/rdf/Triple";
+import { InMemoryTripleStore } from "../infrastructure/rdf/InMemoryTripleStore";
 import { Namespace } from "../domain/models/rdf/Namespace";
 import { xsdDatatypeIRI } from "../utilities/xsdDatatype";
 import { parseMinCount } from "../utilities/minCount";
@@ -139,6 +141,111 @@ export class ShapeLoader {
       }
     }
     return registry;
+  }
+
+  /**
+   * ems__Bug ffa387eb — EVERY predicate {@link loadFromRDFGraph} (and the
+   * helpers it calls: `buildUidClassIndex`, `collectPropertyClassIRIs`,
+   * `resolveClassIRI`) passes to `graph.match`. Every one of those calls binds
+   * the predicate, so a store holding only triples with these predicates
+   * answers every such call exactly as a store holding the whole vault does.
+   *
+   * ⛔ Adding a `graph.match` with a NEW predicate to the loader without adding
+   * it here makes {@link shapeGraphTriples} drop the triples it needs and the
+   * shapes silently change. The drift is pinned by an axis that records the
+   * predicates of every `match` the loader issues on a real graph and requires
+   * them ⊆ this set (axis F1, tests/unit/services/shacl-scope-ffa387eb.test.ts).
+   */
+  static readonly SHAPE_GRAPH_PREDICATES: ReadonlySet<string> = new Set([
+    Namespace.RDF.term("type").value,
+    Namespace.RDFS.term("label").value,
+    Namespace.RDFS.term("subClassOf").value,
+    Namespace.RDFS.term("domain").value,
+    Namespace.RDFS.term("range").value,
+    Namespace.EXO.term("Asset_label").value,
+    Namespace.EXO.term("Class_superClass").value,
+    Namespace.EXO.term("Property_domain").value,
+    Namespace.EXO.term("Property_range").value,
+    Namespace.EXO.term("Property_cardinality").value,
+    Namespace.EXO.term("Property_severity").value,
+    Namespace.EXO.term("Property_minCount").value,
+  ]);
+
+  /**
+   * ems__Bug ffa387eb — the sub-graph {@link loadFromRDFGraph} actually reads,
+   * so a caller holding the WHOLE vault's triples can build the shapes store
+   * from this instead of from all of them. Measured on vault-exodev (1 347 529
+   * triples): indexing all of them into an `InMemoryTripleStore` retained
+   * +1.69 GB, the bulk of what pushed `create --validate` past the default
+   * 4 GB heap.
+   *
+   * Two cuts, both exact for the loader's answers:
+   *  1. the predicate is in {@link SHAPE_GRAPH_PREDICATES} (every `match` the
+   *     loader issues binds one of them);
+   *  2. a LABEL literal is kept only if it can resolve to a term IRI
+   *     (`labelToIRI` of the value or of its trimmed value is non-null). Both
+   *     label consumers ignore any other label: `resolveClassIRI` returns on the
+   *     first label whose `labelToIRI` is non-null, `buildUidClassIndex` trims,
+   *     skips whitespace and requires a non-null `labelToIRI` before `set`, and
+   *     the property loop breaks on the first non-null one — so a label that
+   *     resolves to nothing never changes an answer, and the relative order of
+   *     the kept ones is preserved. Human labels of ordinary assets ("Купить
+   *     молоко") are exactly the ones dropped.
+   *  3. an `rdf:type` triple is kept only if its object IRI is one of the
+   *     property classes. The loader asks `rdf:type` ONLY as
+   *     `match(?, rdf:type, <propertyClass>)` for the classes
+   *     `collectPropertyClassIRIs` derives — and that derivation reads
+   *     subclass edges and labels, never `rdf:type`, so it is computed here on
+   *     the cut graph of (1)+(2) first and yields the very same set. Without
+   *     this cut every asset's type triple would ride along and the shapes
+   *     graph would still grow with the vault.
+   *
+   * After the three cuts the result holds the TBox side only (labels that name
+   * terms, subclass edges, property definitions and their types): its size
+   * does not depend on how many ordinary assets the vault has.
+   */
+  static async shapeGraphTriples<T extends Triple>(
+    triples: readonly T[],
+  ): Promise<T[]> {
+    const rdfType = Namespace.RDF.term("type").value;
+    const labelPredicates = new Set([
+      Namespace.RDFS.term("label").value,
+      Namespace.EXO.term("Asset_label").value,
+    ]);
+    const kept: T[] = [];
+    const typeTriples: T[] = [];
+    for (const t of triples) {
+      const predicate = t.predicate;
+      if (!(predicate instanceof IRI)) continue;
+      if (!ShapeLoader.SHAPE_GRAPH_PREDICATES.has(predicate.value)) continue;
+      if (predicate.value === rdfType) {
+        // Only an IRI object can equal `new IRI(classIRI)` in the store's match.
+        if (t.object instanceof IRI) typeTriples.push(t);
+        continue;
+      }
+      if (labelPredicates.has(predicate.value) && t.object instanceof Literal) {
+        const value = t.object.value;
+        if (
+          ShapeLoader.labelToIRI(value) === null &&
+          ShapeLoader.labelToIRI(value.trim()) === null
+        ) {
+          continue;
+        }
+      }
+      kept.push(t);
+    }
+
+    const cutGraph = new InMemoryTripleStore();
+    await cutGraph.addAll(kept);
+    const uidToClassIRI = await ShapeLoader.buildUidClassIndex(cutGraph);
+    const propertyClassIRIs = await ShapeLoader.collectPropertyClassIRIs(
+      cutGraph,
+      uidToClassIRI,
+    );
+    for (const t of typeTriples) {
+      if (propertyClassIRIs.has((t.object as IRI).value)) kept.push(t);
+    }
+    return kept;
   }
 
   /**
