@@ -48,19 +48,11 @@
  */
 
 import type { RestCommitTransport } from "../../infrastructure/github/restCommit";
-import {
-  getCommitInfo,
-  getHeadSha,
-  getTree,
-  getBlobText,
-  type RemoteTreeEntry,
-} from "./githubRepoReader";
+import type { RemoteTreeEntry } from "./githubRepoReader";
 import { gitBlobSha } from "./gitBlobSha";
-import {
-  isAuthError,
-  isRefNotFoundError,
-  REF_NOT_FOUND_HINT,
-} from "./CredentialStore";
+import { REF_NOT_FOUND_HINT } from "./CredentialStore";
+import type { RemoteRepository } from "./remote/RemoteRepository";
+import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
 import { withRateLimitBackoff, type BackoffOptions } from "./transportBackoff";
 import {
   DEFAULT_MAX_FILE_BYTES,
@@ -217,6 +209,12 @@ export interface ParityValidatorDeps {
   maxSemanticFetchesPerRun?: number;
   redact?: (m: string) => string;
   backoff?: BackoffOptions;
+  /**
+   * The remote-repository port (RFC abf58840 §Ч1) for one repo, handed the
+   * validator's backoff-wrapped transport. Absent ⇒ the GitHub provider over
+   * it with `baseURL` and `redact` — request for request the reads of before.
+   */
+  remoteFor?: (spec: SyncRepoSpec, transport: RestCommitTransport) => RemoteRepository;
   /** Test seam for the journal timestamp. */
   now?: () => string;
 }
@@ -284,6 +282,20 @@ export class ParityValidator {
   constructor(deps: ParityValidatorDeps) {
     this.deps = deps;
     this.transport = withRateLimitBackoff(deps.transport, deps.backoff);
+  }
+
+  /** The remote repository of `spec` over the backoff-wrapped transport. */
+  private remote(spec: SyncRepoSpec): RemoteRepository {
+    return (
+      this.deps.remoteFor?.(spec, this.transport) ??
+      new GitHubRemoteRepository({
+        transport: this.transport,
+        owner: spec.owner,
+        repo: spec.repo,
+        ...(this.deps.baseURL !== undefined ? { baseURL: this.deps.baseURL } : {}),
+        ...(this.deps.redact !== undefined ? { redact: this.deps.redact } : {}),
+      })
+    );
   }
 
   /**
@@ -437,27 +449,9 @@ export class ParityValidator {
 
     try {
       const fileMode = spec.spaceKind === "file";
-      const headSha = await getHeadSha(
-        this.transport,
-        spec.owner,
-        spec.repo,
-        spec.branch,
-        this.deps.baseURL,
-      );
-      const commit = await getCommitInfo(
-        this.transport,
-        spec.owner,
-        spec.repo,
-        headSha,
-        this.deps.baseURL,
-      );
-      const tree = await getTree(
-        this.transport,
-        spec.owner,
-        spec.repo,
-        commit.treeSha,
-        this.deps.baseURL,
-      );
+      const headSha = await this.remote(spec).headSha(spec.branch);
+      const commit = await this.remote(spec).commit(headSha);
+      const tree = await this.remote(spec).listTree(commit.treeId);
 
       const maxBytes = this.deps.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
       const syncable = fileMode ? isFileSpaceSyncablePath : isSyncablePath;
@@ -505,13 +499,7 @@ export class ParityValidator {
 
       // Moved-head guard: a push/edit landing remotely mid-walk makes the
       // comparison internally inconsistent — discard, next round re-checks.
-      const headAfter = await getHeadSha(
-        this.transport,
-        spec.owner,
-        spec.repo,
-        spec.branch,
-        this.deps.baseURL,
-      );
+      const headAfter = await this.remote(spec).headSha(spec.branch);
       if (headAfter !== headSha) {
         return report("inconclusive", {
           headSha,
@@ -556,14 +544,15 @@ export class ParityValidator {
           : {}),
       });
     } catch (err) {
-      if (isAuthError(err)) {
+      const kind = this.remote(spec).classify(err);
+      if (kind === "auth") {
         return report("auth-required", {
           detail: redact(
             `authentication failed: ${errMsg(err)} — the PAT is expired, revoked or under-scoped; update it (R8)`,
           ),
         });
       }
-      if (isRefNotFoundError(err)) {
+      if (kind === "ref-not-found") {
         // #4236 — same classifier + wording as SyncEngine (single source):
         // dead repo pointer, allowlist-omitted private repo (GitHub hides
         // existence with 404) or a repo without `main` — the hint keeps auth
@@ -792,13 +781,7 @@ export class ParityValidator {
     const localText = local.texts.get(path);
     let remoteText: string;
     try {
-      remoteText = await getBlobText(
-        this.transport,
-        spec.owner,
-        spec.repo,
-        remoteSha,
-        this.deps.baseURL,
-      );
+      remoteText = await this.remote(spec).blobText(remoteSha);
     } catch (err) {
       const redact = this.deps.redact ?? ((m: string): string => m);
       ctx.warnings.push(

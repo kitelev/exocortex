@@ -1,0 +1,34 @@
+{
+  "_doc": "Revert-verify for req 8523b2d5-8544-4c09-8e40-c981ac38af7a «потребители идут через порт» — ParityValidator talks to the INJECTED port over its backoff-wrapped transport, and the port's classify decides the auth / ref-not-found branches.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/ParityValidator.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/remotePort.consumers.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([VQ]\\d+) ",
+  "mutants": {
+    "MV1_injected_port_ignored": {
+      "_note": "The validator builds the default GitHub provider even when a port is injected. V3 stays green by mechanism: the default provider rides on the same backoff-wrapped transport. Type-preserving form (a literal `undefined ??` is a TS error).",
+      "from": "      this.deps.remoteFor?.(spec, this.transport) ??\n",
+      "to": "      (spec.owner === \"\" ? this.deps.remoteFor?.(spec, this.transport) : undefined) ??\n",
+      "expect": ["V1", "V2"]
+    },
+    "MV2_port_gets_raw_transport": {
+      "_note": "The injected port is handed the raw transport: the 429 escapes the backoff.",
+      "from": "      this.deps.remoteFor?.(spec, this.transport) ??\n",
+      "to": "      this.deps.remoteFor?.(spec, this.deps.transport) ??\n",
+      "expect": ["V3"]
+    },
+    "MV3_classified_by_github_regardless": {
+      "_note": "The error branches classify with the GitHub provider whatever port is injected.",
+      "from": "      const kind = this.remote(spec).classify(err);\n",
+      "to": "      const kind = new GitHubRemoteRepository({ transport: this.transport, owner: spec.owner, repo: spec.repo }).classify(err);\n",
+      "expect": ["V2"]
+    }
+  }
+}

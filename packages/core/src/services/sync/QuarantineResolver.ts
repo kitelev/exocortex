@@ -56,11 +56,9 @@
  *    it — so they are filtered out of {@link QuarantineResolver.listOpenConflicts}.
  */
 
-import {
-  restCreateCommit,
-  type RestCommitTransport,
-} from "../../infrastructure/github/restCommit";
-import { getBlobText, getCommitInfo, getHeadSha, getTree } from "./githubRepoReader";
+import type { RestCommitTransport } from "../../infrastructure/github/restCommit";
+import type { RemoteRepository } from "./remote/RemoteRepository";
+import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
 import { gitBlobSha } from "./gitBlobSha";
 import { extractAssetUid } from "./ChangeDetector";
 import type {
@@ -188,6 +186,12 @@ export interface QuarantineResolverDeps {
   /** Defence-in-depth redactor for this service's own error strings. */
   redact?: (message: string) => string;
   /**
+   * The remote-repository port (RFC abf58840 §Ч1) for one repo, handed
+   * `transport`. Absent ⇒ the GitHub provider over it with `baseURL` and
+   * `redact` — request for request the reads and the commit of before.
+   */
+  remoteFor?: (spec: SyncRepoSpec, transport: RestCommitTransport) => RemoteRepository;
+  /**
    * Commit message for a resolution push. Defaults to a conventional
    * `chore(exosync): resolve conflict …` line.
    */
@@ -231,6 +235,20 @@ export class QuarantineResolver {
 
   constructor(deps: QuarantineResolverDeps) {
     this.deps = deps;
+  }
+
+  /** The remote repository of `spec` over `transport`. */
+  private remote(spec: SyncRepoSpec): RemoteRepository {
+    return (
+      this.deps.remoteFor?.(spec, this.deps.transport) ??
+      new GitHubRemoteRepository({
+        transport: this.deps.transport,
+        owner: spec.owner,
+        repo: spec.repo,
+        ...(this.deps.baseURL !== undefined ? { baseURL: this.deps.baseURL } : {}),
+        ...(this.deps.redact !== undefined ? { redact: this.deps.redact } : {}),
+      })
+    );
   }
 
   /**
@@ -681,14 +699,10 @@ export class QuarantineResolver {
         `resolve: cannot push an empty resolution for ${path}`,
       );
     }
-    return restCreateCommit(this.deps.transport, {
-      owner: spec.owner,
-      repo: spec.repo,
+    return this.remote(spec).commitBatch({
       branch: spec.branch,
-      files: new Map([[path, chosen]]),
+      writes: new Map([[path, chosen]]),
       message,
-      ...(this.deps.baseURL !== undefined ? { baseURL: this.deps.baseURL } : {}),
-      ...(this.deps.redact !== undefined ? { redact: this.deps.redact } : {}),
     });
   }
 
@@ -737,40 +751,16 @@ export class QuarantineResolver {
 
   /** Path → blobSha of the AssetSpace head tree (one fetch per call). */
   private async remoteTreeShas(spec: SyncRepoSpec): Promise<Map<string, string>> {
-    const head = await getHeadSha(
-      this.deps.transport,
-      spec.owner,
-      spec.repo,
-      spec.branch,
-      this.deps.baseURL,
-    );
-    const commit = await getCommitInfo(
-      this.deps.transport,
-      spec.owner,
-      spec.repo,
-      head,
-      this.deps.baseURL,
-    );
-    const tree = await getTree(
-      this.deps.transport,
-      spec.owner,
-      spec.repo,
-      commit.treeSha,
-      this.deps.baseURL,
-    );
+    const head = await this.remote(spec).headSha(spec.branch);
+    const commit = await this.remote(spec).commit(head);
+    const tree = await this.remote(spec).listTree(commit.treeId);
     const out = new Map<string, string>();
     for (const e of tree) out.set(e.path, e.blobSha);
     return out;
   }
 
   private async blobText(spec: SyncRepoSpec, blobSha: string): Promise<string> {
-    return getBlobText(
-      this.deps.transport,
-      spec.owner,
-      spec.repo,
-      blobSha,
-      this.deps.baseURL,
-    );
+    return this.remote(spec).blobText(blobSha);
   }
 }
 

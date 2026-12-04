@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req 8523b2d5-8544-4c09-8e40-c981ac38af7a «потребители идут через порт» — QuarantineResolver reads and commits through the INJECTED port.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/QuarantineResolver.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/remotePort.consumers.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([VQ]\\d+) ",
+  "mutants": {
+    "MQ1_injected_port_ignored": {
+      "_note": "The resolver builds the default GitHub provider even when a port is injected. Type-preserving form.",
+      "from": "      this.deps.remoteFor?.(spec, this.deps.transport) ??\n",
+      "to": "      (spec.owner === \"\" ? this.deps.remoteFor?.(spec, this.deps.transport) : undefined) ??\n",
+      "expect": ["Q1"]
+    }
+  }
+}
