@@ -1,9 +1,13 @@
 /**
  * GitHub provider of the remote-repository port (req 8523b2d5, RFC abf58840
  * §Ч1): the existing Git Data helpers (`githubRepoReader`) and the 4-call
- * commit chain (`restCreateCommit`) behind {@link RemoteRepository}, with no
- * change to a single request — the golden recordings of req f54823ff hold
- * the sequence byte for byte.
+ * commit chain (`restCreateCommit`) behind {@link RemoteRepository}. Every
+ * wrapped operation issues exactly the requests of the helper it wraps — the
+ * golden recordings of req f54823ff hold the sequence byte for byte. The one
+ * request this provider builds itself is `archive`: the plugin's tarball URL
+ * (`GitHubRestClient.fetchTarballBuffer`), its size guard as `maxBytes`; the
+ * plugin's rate-limit pre-check stays with the mount consumer, and the CLI
+ * bootstrap, which does not encode the ref, says so when it moves.
  *
  * Classification moves here from the consumers. It reads the GitHub transport
  * error contract `GitHub request {METHOD} {url} → HTTP {status}: {body}` (both
@@ -28,6 +32,7 @@ import {
 } from "../githubRepoReader";
 import type { RemoteTreeEntry } from "../githubRepoReader";
 import type {
+  ArchiveOptions,
   CommitBatchParams,
   RemoteArchive,
   RemoteCaps,
@@ -68,6 +73,13 @@ function messageOf(error: unknown): string {
  */
 const HTTP_ERROR_RE = /^GitHub request (\S+) (\S+) → HTTP (\d{3}): ?([\s\S]*)$/;
 
+/** The endpoint after the FIRST `/repos/{owner}/{repo}/` of a request URL. */
+const ENDPOINT_RE = /^[a-z]+:\/\/[^/]+.*?\/repos\/[^/]+\/[^/]+\/(.*)$/i;
+
+/** The commit chain's own race errors (restCreateCommit), by their prefix. */
+const CHAIN_RACE_RE =
+  /^GitHub createCommit: (?:ref update mismatch|head heads\/.+ moved since the caller's check)/;
+
 /**
  * Classify an error of the GitHub path (RFC abf58840 §Ч1 «Классификаторы»).
  *
@@ -77,8 +89,13 @@ const HTTP_ERROR_RE = /^GitHub request (\S+) (\S+) → HTTP (\d{3}): ?([\s\S]*)$
  * every error the GitHub path throws today the verdict agrees with the text
  * matcher the consumer used (`isNonFastForwardError` → `race`,
  * `isRateLimitError` → `rate-limit`, `isAuthError` → `auth`,
- * `isRefNotFoundError` → `ref-not-found`); the one deliberate widening is the
- * commit chain's compare-and-swap refusal, classified `race`.
+ * `isRefNotFoundError` → `ref-not-found`). Two named divergences, both on
+ * errors the old matchers read wrongly: (a) the commit chain's
+ * compare-and-swap refusal is a `race`; (b) a status literal or endpoint name
+ * quoted inside a response body, or inside a vault file PATH (`contents/…/
+ * git/commits/…`), does not decide the kind — the old matchers searched the
+ * whole message, the port reads the request line and the endpoint that
+ * follows `/repos/{owner}/{repo}/`.
  *
  *  1. `race` — the chain's `ref update mismatch` or compare-and-swap refusal;
  *     422 on `git/refs/…`; 422 `BadObjectState` on `git/trees` (a deletion
@@ -95,26 +112,24 @@ const HTTP_ERROR_RE = /^GitHub request (\S+) (\S+) → HTTP (\d{3}): ?([\s\S]*)$
  */
 export function classifyGitHubError(error: unknown): RemoteErrorKind {
   const msg = messageOf(error);
-  if (/ref update mismatch/.test(msg) || /moved since the caller's check/.test(msg)) {
-    return "race";
-  }
+  if (CHAIN_RACE_RE.test(msg)) return "race";
   const m = HTTP_ERROR_RE.exec(msg);
   if (m === null) return "fatal";
   const url = m[2];
   const status = Number(m[3]);
   const body = m[4];
-  const path = url.replace(/^[a-z]+:\/\/[^/]+/i, "");
+  const endpoint = ENDPOINT_RE.exec(url)?.[1] ?? "";
   if (status === 422) {
-    if (/\/git\/refs\//.test(path)) return "race";
-    if (/\/git\/trees(?:[?/]|$)/.test(path) && /BadObjectState/.test(body)) return "race";
+    if (/^git\/refs\//.test(endpoint)) return "race";
+    if (/^git\/trees(?:[?/]|$)/.test(endpoint) && /BadObjectState/.test(body)) return "race";
   }
   if (status === 429) return "rate-limit";
   if (status === 403 && (/rate limit/i.test(body) || /abuse detection/i.test(body))) {
     return "rate-limit";
   }
   if (status === 401 || status === 403) return "auth";
-  if (status === 404 && /\/git\/refs\/heads\//.test(path)) return "ref-not-found";
-  if ((status === 404 || status === 422) && /\/git\/commits\/[^/?]+/.test(path)) {
+  if (status === 404 && /^git\/refs\/heads\//.test(endpoint)) return "ref-not-found";
+  if ((status === 404 || status === 422) && /^git\/commits\/[^/?]+/.test(endpoint)) {
     return "commit-unknown";
   }
   if (status === 404) return "not-found";
@@ -172,6 +187,7 @@ export class GitHubRemoteRepository implements RemoteRepository {
     candidate: string,
     bound: number,
   ): Promise<RemoteCommit | null> {
+    if (candidate.length === 0) return null;
     let cur = head;
     for (let i = 0; i < bound; i++) {
       const info = await this.commit(cur);
@@ -182,7 +198,7 @@ export class GitHubRemoteRepository implements RemoteRepository {
     return null;
   }
 
-  async archive(ref: string): Promise<RemoteArchive> {
+  async archive(ref: string, opts: ArchiveOptions = {}): Promise<RemoteArchive> {
     const base = (this.baseURL ?? DEFAULT_BASE_URL).replace(/\/$/, "");
     const resp = await this.t({
       method: "GET",
@@ -191,6 +207,11 @@ export class GitHubRemoteRepository implements RemoteRepository {
     });
     if (resp.bytes === undefined) {
       throw new Error(`ExoSync: archive response for ${this.owner}/${this.repo}@${ref} carries no bytes`);
+    }
+    if (opts.maxBytes !== undefined && resp.bytes.byteLength > opts.maxBytes) {
+      throw new Error(
+        `ExoSync: archive of ${this.owner}/${this.repo}@${ref} exceeds maxBytes (${resp.bytes.byteLength} > ${opts.maxBytes})`,
+      );
     }
     const { sha, files } = await parseMountArchive(resp.bytes, `${this.owner}/${this.repo}@${ref}`);
     return { commitSha: sha, files };

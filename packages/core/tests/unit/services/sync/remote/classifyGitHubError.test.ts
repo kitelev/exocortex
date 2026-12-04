@@ -23,6 +23,9 @@ import { isRefNotFoundError } from "../../../../../src/services/sync/CredentialS
 const API = "https://api.github.com/repos/o/r";
 const http = (method: string, path: string, status: number, body = ""): Error =>
   new Error(`GitHub request ${method} ${API}/${path} → HTTP ${status}: ${body}`);
+const GHE = "https://ghe.example/api/v3/repos/o/r";
+const httpGhe = (method: string, path: string, status: number, body = ""): Error =>
+  new Error(`GitHub request ${method} ${GHE}/${path} → HTTP ${status}: ${body}`);
 
 /** Every error shape the GitHub path throws today, with its kind. */
 const CORPUS: Array<[string, Error, RemoteErrorKind]> = [
@@ -39,6 +42,9 @@ const CORPUS: Array<[string, Error, RemoteErrorKind]> = [
   ["404 on a commit", http("GET", "git/commits/abc", 404, "Not Found"), "commit-unknown"],
   ["422 on a commit", http("GET", "git/commits/xyz", 422, "No commit found for SHA"), "commit-unknown"],
   ["404 on contents", http("GET", "contents/a.md?ref=abc", 404, "Not Found"), "not-found"],
+  ["404 on a vault file under notes/git/commits/", http("GET", "contents/notes/git/commits/x.md?ref=abc", 404, "Not Found"), "not-found"],
+  ["404 on the head ref behind a GHE base", httpGhe("GET", "git/refs/heads/main", 404, "Not Found"), "ref-not-found"],
+  ["422 on the ref PATCH behind a GHE base", httpGhe("PATCH", "git/refs/heads/main", 422, "Update is not a fast forward"), "race"],
   ["404 on a blob", http("GET", "git/blobs/abc", 404, "Not Found"), "not-found"],
   ["404 on the empty-tree POST", http("POST", "git/trees", 404, "Not Found"), "not-found"],
   ["422 on a tree POST without BadObjectState", http("POST", "git/trees", 422, "tree entry without content"), "rejected"],
@@ -79,5 +85,21 @@ describe("classifyGitHubError agrees with the consumers' matchers", () => {
   it("C4 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a a status literal inside a response BODY does not decide the kind", () => {
     expect(classifyGitHubError(http("GET", "contents/a.md?ref=x", 500, "upstream said HTTP 404"))).toBe("fatal");
     expect(classifyGitHubError(http("GET", "git/trees/x", 500, "see /git/commits/abc → HTTP 404"))).toBe("fatal");
+  });
+
+  /**
+   * The named divergence (b): shapes the old matchers read wrongly because
+   * they searched the whole message. Each row states BOTH verdicts, so a
+   * consumer moving to `classify` sees exactly which decisions change.
+   */
+  it.each<[string, Error, RemoteErrorKind, (e: unknown) => boolean, boolean]>([
+    ["500 quoting HTTP 401 in its body", http("GET", "git/trees/x", 500, "upstream: HTTP 401"), "fatal", isAuthError, true],
+    ["502 quoting HTTP 429 in its body", http("GET", "git/trees/x", 502, "upstream: HTTP 429"), "fatal", isRateLimitError, true],
+    ["500 quoting the chain's ref update mismatch", http("PATCH", "git/refs/heads/main", 500, "ref update mismatch"), "fatal", isNonFastForwardError, true],
+    ["404 on a vault file under notes/git/refs/heads/", http("GET", "contents/notes/git/refs/heads/x.md?ref=a", 404, "Not Found"), "not-found", isRefNotFoundError, true],
+    ["422 on a contents PUT whose path has git/refs/", http("PUT", "contents/notes/git/refs/x.md", 422, "sha wasn't supplied"), "rejected", isNonFastForwardError, true],
+  ])("C4 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a named divergence: %s", (_label, err, kind, oldMatcher, oldVerdict) => {
+    expect(classifyGitHubError(err)).toBe(kind);
+    expect(oldMatcher(err)).toBe(oldVerdict);
   });
 });

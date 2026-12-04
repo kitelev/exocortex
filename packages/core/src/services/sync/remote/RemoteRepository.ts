@@ -39,6 +39,12 @@ export interface RemoteCommit {
   treeId: string;
 }
 
+/** Options of {@link RemoteRepository.archive}. */
+export interface ArchiveOptions {
+  /** Refuse an archive larger than this many bytes, before it is parsed. */
+  maxBytes?: number;
+}
+
 /** A revision archive: the commit it was taken at plus its files. */
 export interface RemoteArchive {
   commitSha: string;
@@ -112,7 +118,11 @@ export interface RemoteRepository {
   /** The head commit SHA of `branch`. A missing branch throws (`ref-not-found`). */
   headSha(branch: string): Promise<string>;
   commit(sha: string): Promise<RemoteCommit>;
-  /** Every blob of the revision whose `treeId` is given (pagination inside). */
+  /**
+   * Every blob of the revision whose `treeId` is given — all of them or a
+   * throw: a listing the server truncated is refused, never returned partial
+   * (a provider that pages does so inside).
+   */
   listTree(treeId: string): Promise<RemoteTreeEntry[]>;
   blobText(blobSha: string): Promise<string>;
   blobBytes(blobSha: string): Promise<Uint8Array>;
@@ -123,14 +133,22 @@ export interface RemoteRepository {
   /**
    * Walk the first-parent chain from `head` (inclusive) for at most `bound`
    * commits; the commit whose SHA equals `candidate` or starts with it (an
-   * abbreviated SHA), or `null` when it is not on the chain within the bound.
+   * abbreviated SHA), or `null` when it is not on the chain within the bound
+   * or `candidate` is empty. Transport errors propagate: a consumer that read
+   * a failed walk as "no ancestor" keeps its own catch.
    */
   firstParentAncestor(
     head: string,
     candidate: string,
     bound: number,
   ): Promise<RemoteCommit | null>;
-  archive(ref: string): Promise<RemoteArchive>;
+  /**
+   * The revision `ref` as an archive, parsed and zip-slip checked by the
+   * mount core. `maxBytes` refuses a larger download before it is parsed (the
+   * plugin's renderer guard). A rate-limit pre-check, where a consumer has
+   * one, stays with that consumer.
+   */
+  archive(ref: string, opts?: ArchiveOptions): Promise<RemoteArchive>;
   /** Commit `writes` + `deletions` on `branch`; the new commit SHA. */
   commitBatch(params: CommitBatchParams): Promise<string>;
   classify(error: unknown): RemoteErrorKind;

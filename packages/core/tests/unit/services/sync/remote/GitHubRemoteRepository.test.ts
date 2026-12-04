@@ -29,6 +29,16 @@ import {
 import { FakeGitHubRepo, mdAsset } from "../fakeGitHub";
 import { recordTransport } from "../goldenRequestLog";
 
+/**
+ * A GitHub Enterprise API base: every axis runs on it, so an operation that
+ * drops the configured base (and sends the token to api.github.com) shows in
+ * the request log. The fake serves the api.github.com form; the adapter maps
+ * the base AFTER the recorders.
+ */
+const GHE = "https://ghe.example/api/v3";
+const viaGhe = (t: RestCommitTransport): RestCommitTransport => (req) =>
+  t({ ...req, url: req.url.replace(GHE, "https://api.github.com") });
+
 const A = "assets/a.md";
 const B = "assets/b.md";
 const BIN = new Uint8Array([0x00, 0xff, 0x80, 0x41]);
@@ -43,13 +53,14 @@ function bench(): {
   const gh = new FakeGitHubRepo({ [A]: mdAsset("u1"), "bin/x.bin": BIN });
   gh.commitDirect("main", { [B]: mdAsset("u2") }, "second");
   gh.commitDirect("main", { [A]: mdAsset("u1", "edit") }, "third");
-  const t = gh.transport();
+  const t = viaGhe(gh.transport());
   const old = recordTransport(t);
   const port = recordTransport(t);
   const remote = new GitHubRemoteRepository({
     transport: port.transport,
     owner: gh.owner,
     repo: gh.repo,
+    baseURL: GHE,
   });
   return { gh, old, port, remote };
 }
@@ -57,20 +68,27 @@ function bench(): {
 const O = "test-owner";
 const R = "test-repo";
 
+/** Every request of the log went to the configured base. */
+function onGhe(log: Array<{ url: string }>): void {
+  expect(log.length).toBeGreaterThan(0);
+  expect(log.filter((r) => !r.url.startsWith(`${GHE}/`))).toEqual([]);
+}
+
 describe("GitHubRemoteRepository — same answers, same requests as the helpers", () => {
   it("R1 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a headSha, commit, listTree", async () => {
     const { old, port, remote } = bench();
-    const head = await getHeadSha(old.transport, O, R, "main");
+    const head = await getHeadSha(old.transport, O, R, "main", GHE);
     expect(await remote.headSha("main")).toBe(head);
 
-    const info = await getCommitInfo(old.transport, O, R, head);
+    const info = await getCommitInfo(old.transport, O, R, head, GHE);
     const commit = await remote.commit(head);
     expect(commit).toEqual({ sha: info.sha, parents: info.parents, treeId: info.treeSha });
 
     expect(await remote.listTree(commit.treeId)).toEqual(
-      await getTree(old.transport, O, R, info.treeSha),
+      await getTree(old.transport, O, R, info.treeSha, GHE),
     );
     expect(port.log).toEqual(old.log);
+    onGhe(port.log);
   });
 
   it("R2 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a blobText, blobBytes, blobIdAt, pathHistory", async () => {
@@ -80,17 +98,20 @@ describe("GitHubRemoteRepository — same answers, same requests as the helpers"
     const textSha = tree.get(A)!;
     const binSha = tree.get("bin/x.bin")!;
 
-    expect(await remote.blobText(textSha)).toBe(await getBlobText(old.transport, O, R, textSha));
+    expect(await remote.blobText(textSha)).toBe(
+      await getBlobText(old.transport, O, R, textSha, GHE),
+    );
     expect([...(await remote.blobBytes(binSha))]).toEqual([
-      ...(await getBlobBytes(old.transport, O, R, binSha)),
+      ...(await getBlobBytes(old.transport, O, R, binSha, GHE)),
     ]);
     expect(await remote.blobIdAt(A, head)).toBe(
-      await getPathBlobShaAt(old.transport, O, R, A, head),
+      await getPathBlobShaAt(old.transport, O, R, A, head, GHE),
     );
     expect(await remote.pathHistory(A, head, 30)).toEqual(
-      await listPathCommitShas(old.transport, O, R, A, head, 30),
+      await listPathCommitShas(old.transport, O, R, A, head, 30, GHE),
     );
     expect(port.log).toEqual(old.log);
+    onGhe(port.log);
   });
 });
 
@@ -122,6 +143,10 @@ describe("GitHubRemoteRepository — firstParentAncestor walks the first-parent 
     port.log.length = 0;
     expect(await remote.firstParentAncestor(head, "f".repeat(40), 50)).toBeNull();
     expect(port.log).toHaveLength(3); // head, parent, root — then no parent
+    port.log.length = 0;
+    // An empty candidate is no SHA at all — refused without a request.
+    expect(await remote.firstParentAncestor(head, "", 50)).toBeNull();
+    expect(port.log).toHaveLength(0);
   });
 });
 
@@ -129,18 +154,19 @@ describe("GitHubRemoteRepository — commitBatch is the 4-call chain", () => {
   it("R5 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a writes + deletions issue the requests restCreateCommit issues", async () => {
     const left = new FakeGitHubRepo({ [A]: mdAsset("u1"), [B]: mdAsset("u2") });
     const right = new FakeGitHubRepo({ [A]: mdAsset("u1"), [B]: mdAsset("u2") });
-    const old = recordTransport(left.transport());
-    const port = recordTransport(right.transport());
+    const old = recordTransport(viaGhe(left.transport()));
+    const port = recordTransport(viaGhe(right.transport()));
     // The head this "cycle" examined — read before the write, as the engine does.
     const examined = right.headSha();
     const writes = new Map([["assets/c.md", mdAsset("u3")]]);
     const shaOld = await restCreateCommit(old.transport, {
-      owner: O, repo: R, branch: "main", files: writes, deletions: [B], message: "m",
+      owner: O, repo: R, branch: "main", files: writes, deletions: [B], message: "m", baseURL: GHE,
     });
-    const shaPort = await new GitHubRemoteRepository({ transport: port.transport, owner: O, repo: R })
+    const shaPort = await new GitHubRemoteRepository({ transport: port.transport, owner: O, repo: R, baseURL: GHE })
       .commitBatch({ branch: "main", examinedHead: examined, writes, deletions: [B], message: "m" });
     expect(shaPort).toBe(shaOld);
     expect(port.log).toEqual(old.log);
+    onGhe(port.log);
   });
 
   it("R6 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a examinedHead alone is NOT a compare-and-swap on GitHub; requireHead is", async () => {
@@ -155,6 +181,52 @@ describe("GitHubRemoteRepository — commitBatch is the 4-call chain", () => {
     await expect(
       remote.commitBatch({ branch: "main", requireHead: stale, writes, message: "m2" }),
     ).rejects.toThrow(/moved since the caller's check/);
+  });
+
+  it("R6b @req:8523b2d5-8544-4c09-8e40-c981ac38af7a requireHead refuses with the chain's own requests — no extra head read before it", async () => {
+    const mirror = (): FakeGitHubRepo => {
+      const gh = new FakeGitHubRepo({ [A]: mdAsset("u1") });
+      return gh;
+    };
+    const left = mirror();
+    const right = mirror();
+    const stale = left.headSha();
+    left.commitDirect("main", { [B]: mdAsset("u2") }, "moved");
+    right.commitDirect("main", { [B]: mdAsset("u2") }, "moved");
+    const old = recordTransport(viaGhe(left.transport()));
+    const port = recordTransport(viaGhe(right.transport()));
+    const writes = new Map([["assets/c.md", mdAsset("u3")]]);
+    await expect(
+      restCreateCommit(old.transport, {
+        owner: O, repo: R, branch: "main", files: writes, message: "m", expectedHeadSha: stale, baseURL: GHE,
+      }),
+    ).rejects.toThrow(/moved since the caller's check/);
+    await expect(
+      new GitHubRemoteRepository({ transport: port.transport, owner: O, repo: R, baseURL: GHE })
+        .commitBatch({ branch: "main", requireHead: stale, writes, message: "m" }),
+    ).rejects.toThrow(/moved since the caller's check/);
+    expect(port.log).toEqual(old.log);
+    onGhe(port.log);
+  });
+
+  it("R10 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a redact reaches the chain's structural error", async () => {
+    const gh = new FakeGitHubRepo({ [A]: mdAsset("u1") });
+    const stale = gh.headSha();
+    gh.commitDirect("main", { [B]: mdAsset("u2") }, "moved");
+    const remote = new GitHubRemoteRepository({
+      transport: gh.transport(),
+      owner: O,
+      repo: R,
+      redact: (m) => m.split(stale).join("<SHA>"),
+    });
+    const err = await remote
+      .commitBatch({ branch: "main", requireHead: stale, writes: new Map([["c.md", "x"]]), message: "m" })
+      .then(
+        () => null,
+        (e: unknown) => e as Error,
+      );
+    expect(err?.message).toContain("expected <SHA>");
+    expect(err?.message).not.toContain(stale);
   });
 });
 
@@ -173,14 +245,27 @@ describe("GitHubRemoteRepository — archive and caps", () => {
       seen.push({ method: req.method, url: req.url, ...(req.responseType ? { responseType: req.responseType } : {}) });
       return { status: 200, bytes: new Uint8Array(tar) };
     };
-    const got = await new GitHubRemoteRepository({ transport, owner: O, repo: R }).archive("main");
+    const got = await new GitHubRemoteRepository({ transport, owner: O, repo: R, baseURL: GHE }).archive("main");
     expect(seen).toEqual([
-      { method: "GET", url: `https://api.github.com/repos/${O}/${R}/tarball/main`, responseType: "bytes" },
+      { method: "GET", url: `${GHE}/repos/${O}/${R}/tarball/main`, responseType: "bytes" },
     ]);
     expect(got.commitSha).toBe(sha);
     expect(got.files.map((f) => [f.relPath, new TextDecoder().decode(f.content)])).toEqual([
       ["assets/a.md", "hello"],
     ]);
+  });
+
+  it("R9 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a archive refuses a download larger than maxBytes, before parsing it", async () => {
+    const sha = "b".repeat(40);
+    const tar = gzipSync(
+      Buffer.from(createTar([{ name: `${O}-${R}-${sha}/a.md`, data: new TextEncoder().encode("x") }])),
+    );
+    const transport: RestCommitTransport = async () => ({ status: 200, bytes: new Uint8Array(tar) });
+    const remote = new GitHubRemoteRepository({ transport, owner: O, repo: R });
+    await expect(remote.archive("main", { maxBytes: tar.length - 1 })).rejects.toThrow(
+      `exceeds maxBytes (${tar.length} > ${tar.length - 1})`,
+    );
+    expect((await remote.archive("main", { maxBytes: tar.length })).commitSha).toBe(sha);
   });
 
   it("R8 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a GitHub caps: real tree id, size in the tree, empty tree refused, ETag", () => {

@@ -817,6 +817,7 @@ export {
 // Remote-repository port of ExoSync (req 8523b2d5, RFC abf58840 §Ч1) and its
 // GitHub provider — the existing Git Data path behind one interface.
 export type {
+  ArchiveOptions,
   CommitBatchParams,
   RemoteArchive,
   RemoteCaps,

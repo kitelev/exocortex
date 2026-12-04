@@ -10,7 +10,7 @@
   ],
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/remote/GitHubRemoteRepository.ts",
   "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/remote/GitHubRemoteRepository.test.ts tests/unit/services/sync/remote/classifyGitHubError.test.ts --verbose 2>&1",
-  "red_re": "● .*› ([RC]\\d+) ",
+  "red_re": "● .*› ([RC]\\d+[a-z]?) ",
   "mutants": {
     "MR1_tree_id_is_commit_sha": {
       "_note": "treeId answers the commit SHA (the GitLab shape) on GitHub: D22 would compare the wrong id.",
@@ -31,9 +31,9 @@
       "expect": ["R4"]
     },
     "MR4_examined_head_as_cas": {
-      "_note": "examinedHead becomes the GitHub compare-and-swap (and requireHead is ignored): the main push loop would start refusing over heads it never meant to guard.",
+      "_note": "examinedHead becomes the GitHub compare-and-swap (and requireHead is ignored): the main push loop would start refusing over heads it never meant to guard. Single-concern form (review round 1 re-run): examinedHead becomes a fallback CAS while requireHead keeps working — the earlier form replaced requireHead and reddened R6b/R10 too.",
       "from": "      ...(params.requireHead !== undefined ? { expectedHeadSha: params.requireHead } : {}),\n",
-      "to": "      ...(params.examinedHead !== undefined ? { expectedHeadSha: params.examinedHead } : {}),\n",
+      "to": "      ...((params.requireHead ?? params.examinedHead) !== undefined ? { expectedHeadSha: params.requireHead ?? params.examinedHead } : {}),\n",
       "expect": ["R6"]
     },
     "MR5_deletions_dropped": {
@@ -56,8 +56,8 @@
     },
     "MC1_bad_object_state_not_race": {
       "_note": "The #3476 deletion race (422 BadObjectState on git/trees) is no longer a race — D16 would stop retrying it.",
-      "from": "    if (/\\/git\\/trees(?:[?/]|$)/.test(path) && /BadObjectState/.test(body)) return \"race\";\n",
-      "to": "    if (/\\/git\\/trees(?:[?/]|$)/.test(path) && /BadObjectStateX/.test(body)) return \"race\";\n",
+      "from": "    if (/^git\\/trees(?:[?/]|$)/.test(endpoint) && /BadObjectState/.test(body)) return \"race\";\n",
+      "to": "    if (/^git\\/trees(?:[?/]|$)/.test(endpoint) && /BadObjectStateX/.test(body)) return \"race\";\n",
       "expect": ["C1", "C2"]
     },
     "MC2_secondary_limit_is_auth": {
@@ -68,14 +68,14 @@
     },
     "MC3_head_ref_404_not_found": {
       "_note": "A 404 on the head ref loses its own kind (the allowlist hint would not be shown).",
-      "from": "  if (status === 404 && /\\/git\\/refs\\/heads\\//.test(path)) return \"ref-not-found\";\n",
-      "to": "  if (status === 404 && /\\/git\\/refs\\/headsX\\//.test(path)) return \"ref-not-found\";\n",
+      "from": "  if (status === 404 && /^git\\/refs\\/heads\\//.test(endpoint)) return \"ref-not-found\";\n",
+      "to": "  if (status === 404 && /^git\\/refs\\/headsX\\//.test(endpoint)) return \"ref-not-found\";\n",
       "expect": ["C1", "C3"]
     },
     "MC4_commit_422_rejected": {
       "_note": "A 422 on git/commits is no longer commit-unknown.",
-      "from": "  if ((status === 404 || status === 422) && /\\/git\\/commits\\/[^/?]+/.test(path)) {\n",
-      "to": "  if (status === 404 && /\\/git\\/commits\\/[^/?]+/.test(path)) {\n",
+      "from": "  if ((status === 404 || status === 422) && /^git\\/commits\\/[^/?]+/.test(endpoint)) {\n",
+      "to": "  if (status === 404 && /^git\\/commits\\/[^/?]+/.test(endpoint)) {\n",
       "expect": ["C1"]
     },
     "MC5_status_from_the_body": {
@@ -86,9 +86,51 @@
     },
     "MC6_cas_refusal_not_race": {
       "_note": "The commit chain's compare-and-swap refusal is not a race.",
-      "from": "  if (/ref update mismatch/.test(msg) || /moved since the caller's check/.test(msg)) {\n",
-      "to": "  if (/ref update mismatch/.test(msg)) {\n",
+      "from": "  /^GitHub createCommit: (?:ref update mismatch|head heads\\/.+ moved since the caller's check)/;\n",
+      "to": "  /^GitHub createCommit: (?:ref update mismatch)/;\n",
       "expect": ["C1", "C2"]
+    },
+    "MC7_chain_race_unanchored": {
+      "_note": "The chain's race strings matched anywhere in the message (review round 1, L2): a 500 whose body quotes `ref update mismatch` becomes a race.",
+      "from": "  /^GitHub createCommit: (?:ref update mismatch|head heads\\/.+ moved since the caller's check)/;\n",
+      "to": "  /(?:ref update mismatch|head heads\\/.+ moved since the caller's check)/;\n",
+      "expect": ["C4"]
+    },
+    "MC8_endpoint_unanchored": {
+      "_note": "`git/commits/…` matched anywhere in the URL (review round 1, L1): a vault file under `notes/git/commits/` reads as an unknown commit. Only the C1 corpus row puts git/commits/ in a vault file path; the C4 divergence rows carry git/refs/ paths, which the anchored refs checks above still judge.",
+      "from": "  if ((status === 404 || status === 422) && /^git\\/commits\\/[^/?]+/.test(endpoint)) {\n",
+      "to": "  if ((status === 404 || status === 422) && /git\\/commits\\/[^/?]+/.test(url)) {\n",
+      "expect": ["C1"]
+    },
+    "MR8_blob_id_at_default_host": {
+      "_note": "blobIdAt drops the configured API base (review round 1, M2): the request — and the token — go to api.github.com.",
+      "from": "    return getPathBlobShaAt(this.t, this.owner, this.repo, path, commitSha, this.baseURL);\n",
+      "to": "    return getPathBlobShaAt(this.t, this.owner, this.repo, path, commitSha);\n",
+      "expect": ["R2"]
+    },
+    "MR9_redact_dropped": {
+      "_note": "commitBatch stops forwarding redact (review round 1, M2): the chain's structural error carries the raw value.",
+      "from": "      ...(this.redact !== undefined ? { redact: this.redact } : {}),\n",
+      "to": "",
+      "expect": ["R10"]
+    },
+    "MR10_max_bytes_ignored": {
+      "_note": "archive ignores maxBytes (review round 1, M1).",
+      "from": "    if (opts.maxBytes !== undefined && resp.bytes.byteLength > opts.maxBytes) {\n",
+      "to": "    if (opts.maxBytes !== undefined && resp.bytes.byteLength > opts.maxBytes + Infinity) {\n",
+      "expect": ["R9"]
+    },
+    "MR11_empty_candidate_matches_head": {
+      "_note": "An empty candidate is not refused (review round 1, L3): `startsWith(\"\")` makes the head its own ancestor.",
+      "from": "    if (candidate.length === 0) return null;\n",
+      "to": "",
+      "expect": ["R4"]
+    },
+    "MR12_extra_head_read_before_cas": {
+      "_note": "requireHead implemented by reading the head first, then the chain (review round 1, M2): an extra request and a wider race window; only the request log of R6b sees it.",
+      "from": "  commitBatch(params: CommitBatchParams): Promise<string> {\n    return restCreateCommit(this.t, {\n",
+      "to": "  async commitBatch(params: CommitBatchParams): Promise<string> {\n    if (params.requireHead !== undefined) await this.headSha(params.branch);\n    return restCreateCommit(this.t, {\n",
+      "expect": ["R6b"]
     }
   }
 }
