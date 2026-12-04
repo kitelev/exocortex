@@ -15,7 +15,27 @@
     "C1_guard_not_wired_into_create": {
       "from": "  for (const [key, value] of Object.entries(properties)) {\n    await assertReferenceValues(key, value, propertyNameValidator, \"create\");\n  }\n",
       "to": "",
-      "expect": ["K5", "K6", "K15"]
+      "expect": ["K5", "K6", "K15", "K33", "K34", "K35"]
+    },
+    "C2_only_the_first_property_checked": {
+      "from": "  for (const [key, value] of Object.entries(properties)) {\n    await assertReferenceValues(",
+      "to": "  for (const [key, value] of Object.entries(properties).slice(0, 1)) {\n    await assertReferenceValues(",
+      "expect": ["K34"]
+    },
+    "C3_skip_wikilink_validation_switches_guard_off": {
+      "from": "  for (const [key, value] of Object.entries(properties)) {\n    await assertReferenceValues(",
+      "to": "  for (const [key, value] of Object.entries(options.skipWikilinkValidation ? {} : properties)) {\n    await assertReferenceValues(",
+      "expect": ["K33"]
+    },
+    "C4_repeated_key_only_first_element": {
+      "from": "    await assertReferenceValues(key, value, propertyNameValidator, \"create\");",
+      "to": "    await assertReferenceValues(key, Array.isArray(value) ? value[0] : value, propertyNameValidator, \"create\");",
+      "expect": ["K35"]
+    },
+    "C5_create_refuses_every_value": {
+      "from": "    await assertReferenceValues(key, value, propertyNameValidator, \"create\");",
+      "to": "    await assertReferenceValues(key, \"foo\", propertyNameValidator, \"create\");",
+      "expect": ["K17", "K36"]
     }
   }
 }

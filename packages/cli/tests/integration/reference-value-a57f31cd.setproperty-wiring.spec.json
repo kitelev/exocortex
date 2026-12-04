@@ -15,12 +15,48 @@
     "S1_guard_not_wired_into_set_property": {
       "from": "        if (!removeValue) {\n          await assertReferenceValues(\n            property,\n            value,\n            propertyNameValidator,\n            \"set-property\",\n          );\n        }\n",
       "to": "",
-      "expect": ["K1", "K2", "K3", "K4", "K7", "K11", "K14"]
+      "expect": [
+        "K1",
+        "K2",
+        "K3",
+        "K4",
+        "K4b",
+        "K7",
+        "K11",
+        "K14",
+        "K16b",
+        "K19",
+        "K20",
+        "K21",
+        "K22",
+        "K23",
+        "K24",
+        "K25",
+        "K26",
+        "K27",
+        "K28",
+        "K29",
+        "K30",
+        "K31",
+        "K32",
+        "K37",
+        "K37b"
+      ]
     },
     "S2_remove_value_checked_too": {
       "from": "        if (!removeValue) {\n          await assertReferenceValues(",
       "to": "        if (true) {\n          await assertReferenceValues(",
       "expect": ["K12"]
+    },
+    "S3_skip_wikilink_validation_switches_guard_off": {
+      "from": "        if (!removeValue) {\n          await assertReferenceValues(",
+      "to": "        if (!removeValue && !options.skipWikilinkValidation) {\n          await assertReferenceValues(",
+      "expect": ["K32"]
+    },
+    "S4_dry_run_skips_guard": {
+      "from": "        if (!removeValue) {\n          await assertReferenceValues(",
+      "to": "        if (!removeValue && !options.dryRun) {\n          await assertReferenceValues(",
+      "expect": ["K31"]
     }
   }
 }

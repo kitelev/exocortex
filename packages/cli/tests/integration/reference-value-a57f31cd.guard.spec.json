@@ -15,8 +15,7 @@
     "G1_one_wikilink_not_recognised": {
       "from": "  if (ONE_WIKILINK.test(clean)) return false;",
       "to": "  if (ONE_WIKILINK.test(clean) && false) return false;",
-      "expect": ["K8a", "K8b", "K13"],
-      "_note": "A wikilink — bare, aliased (K8) or quoted (K13) — becomes plain text. K4 stays red-free: its array is refused either way."
+      "expect": ["K8a", "K8b", "K13", "K13b", "K36"]
     },
     "G2_prefix_name_not_recognised": {
       "from": "    if (parsed !== null && !/[\\s()]/.test(parsed.localName)) return false;",
@@ -26,8 +25,7 @@
     "G3_absolute_iri_not_recognised": {
       "from": "  if (ABSOLUTE_IRI.test(clean)) return false;",
       "to": "",
-      "expect": ["K8e"],
-      "_note": "The CURIE pattern does not take `https://…` (a `/` right after the colon), so the IRI has to be recognised on its own."
+      "expect": ["K8e"]
     },
     "G4_curie_not_recognised": {
       "from": "  if (CURIE.test(clean)) return false;",
@@ -50,9 +48,9 @@
       "expect": ["K9b"]
     },
     "G8_quotes_not_stripped": {
-      "from": "  const clean = removeQuotes(value);\n  if (clean.length === 0) return false;",
-      "to": "  const clean = value.trim();\n  if (clean.length === 0) return false;",
-      "expect": ["K13"]
+      "from": "  const clean = removeQuotes(value);\n  if (clean.trim().length === 0) return false;",
+      "to": "  const clean = value;\n  if (clean.trim().length === 0) return false;",
+      "expect": ["K13", "K13b"]
     },
     "G9_wikilink_widened_to_any_bracketed_span": {
       "from": "const ONE_WIKILINK = /^\\[\\[([^\\]]+)\\]\\]$/;",
@@ -62,13 +60,46 @@
     "G10_only_the_first_array_element_checked": {
       "from": "  const values = Array.isArray(rawValue) ? rawValue : [rawValue];",
       "to": "  const values = Array.isArray(rawValue) ? rawValue.slice(0, 1) : [rawValue];",
-      "expect": ["K4"]
+      "expect": ["K35", "K4"],
+      "_note": "A repeated create --property key arrives as the same array (K35), so first-only lets its second element through too."
     },
     "G11_never_refuses": {
       "from": "    if (!isPlainTextForReference(value)) continue;",
       "to": "    if (!isPlainTextForReference(value) || true) continue;",
-      "expect": ["K1", "K2", "K3", "K4", "K5", "K6", "K7", "K11", "K14", "K15"],
-      "_note": "Shares its set with V7 in *.validator by construction: refusing needs the property in scope AND the value plain text, so killing either half is observably the same — no input tells them apart. ⛤ Every other mutant here has its own set (§A147: K8/K9 were split into K8a–K8f and K9a/K9b for that)."
+      "expect": [
+        "K1",
+        "K2",
+        "K3",
+        "K4",
+        "K4b",
+        "K5",
+        "K6",
+        "K7",
+        "K11",
+        "K14",
+        "K15",
+        "K16b",
+        "K19",
+        "K20",
+        "K21",
+        "K22",
+        "K23",
+        "K24",
+        "K25",
+        "K26",
+        "K27",
+        "K28",
+        "K29",
+        "K30",
+        "K31",
+        "K32",
+        "K33",
+        "K34",
+        "K35",
+        "K37",
+        "K37b"
+      ],
+      "_note": "Shares its set with V7 in *.validator by construction: a refusal needs the property in scope AND the value plain text, so killing either half is observably the same."
     },
     "G12_uid_hint_dropped": {
       "from": "    const hint = UUID.test(clean)",
@@ -76,9 +107,67 @@
       "expect": ["K14"]
     },
     "G13_empty_value_is_plain_text": {
-      "from": "  if (clean.length === 0) return false;",
-      "to": "  if (clean.length === 0) return true;",
+      "from": "  if (clean.trim().length === 0) return false;",
+      "to": "  if (clean.trim().length === 0) return true;",
       "expect": ["K17"]
+    },
+    "G14_curie_any_prefix": {
+      "from": "const CURIE = /^(?:xsd|rdf|rdfs|owl|sh|skos):[A-Za-z_][\\w.-]*$/;",
+      "to": "const CURIE = /^[A-Za-z][\\w.-]*:[^\\s/]\\S*$/;",
+      "expect": ["K19"],
+      "_note": "Review round 1 (MEDIUM): any `word:token` passed; the engine reads only W3C CURIEs."
+    },
+    "G15_iri_any_scheme": {
+      "from": "const ABSOLUTE_IRI = /^https?:\\/\\/\\S+$/;",
+      "to": "const ABSOLUTE_IRI = /^[A-Za-z][A-Za-z0-9+.-]*:\\/\\/\\S+$/;",
+      "expect": ["K20"]
+    },
+    "G16_token_any_dollar": {
+      "from": "const TOKEN = /^\\$[A-Za-z_]\\S*$/;",
+      "to": "const TOKEN = /^\\$\\S+$/;",
+      "expect": ["K21"]
+    },
+    "G17_number_unanchored_tail": {
+      "from": "const NUMBER = /^[+-]?\\d+(\\.\\d+)?$/;",
+      "to": "const NUMBER = /^[+-]?\\d+(\\.\\d+)?/;",
+      "expect": ["K22"]
+    },
+    "G18_boolean_unanchored_tail": {
+      "from": "const BOOLEAN = /^(?:true|True|TRUE|false|False|FALSE)$/;",
+      "to": "const BOOLEAN = /^(?:true|True|TRUE|false|False|FALSE)/;",
+      "expect": ["K23"]
+    },
+    "G19_parentheses_in_local_name_accepted": {
+      "from": "    if (parsed !== null && !/[\\s()]/.test(parsed.localName)) return false;",
+      "to": "    if (parsed !== null) return false;",
+      "expect": ["K24"]
+    },
+    "G20_double_underscore_anywhere_is_a_name": {
+      "from": "    const parsed = Namespace.fromPropertyKey(clean);",
+      "to": "    const parsed = clean.includes(\"__\") ? { localName: clean.split(\"__\")[1] } : null;",
+      "expect": ["K25"],
+      "_note": "`Big__Thing` passes; `test__Thing(1)` stays refused by the parentheses gate that follows."
+    },
+    "G21_empty_wikilink_accepted": {
+      "from": "const ONE_WIKILINK = /^\\[\\[([^\\]]+)\\]\\]$/;",
+      "to": "const ONE_WIKILINK = /^\\[\\[([^\\]]*)\\]\\]$/;",
+      "expect": ["K26"]
+    },
+    "G22_wikilink_end_not_anchored": {
+      "from": "const ONE_WIKILINK = /^\\[\\[([^\\]]+)\\]\\]$/;",
+      "to": "const ONE_WIKILINK = /^\\[\\[([^\\]]+)\\]\\]/;",
+      "expect": ["K7", "K27"]
+    },
+    "G23_unquoted_value_trimmed": {
+      "from": "    return trimmed.substring(1, trimmed.length - 1);\n  }\n  return value;",
+      "to": "    return trimmed.substring(1, trimmed.length - 1);\n  }\n  return trimmed;",
+      "expect": ["K37", "K37b"],
+      "_note": "Review round 1 (HIGH): the converter returns an unquoted value untrimmed, so an edge space keeps it a literal in the graph."
+    },
+    "G24_only_the_last_array_element_checked": {
+      "from": "  const values = Array.isArray(rawValue) ? rawValue : [rawValue];",
+      "to": "  const values = Array.isArray(rawValue) ? rawValue.slice(-1) : [rawValue];",
+      "expect": ["K4b"]
     }
   }
 }

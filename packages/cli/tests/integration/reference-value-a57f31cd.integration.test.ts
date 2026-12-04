@@ -46,6 +46,9 @@ const LINK_PROPERTY_CLASS = "a1a1a1a1-0000-4000-8000-000000000002";
 const STRING_PROPERTY_CLASS = "a1a1a1a1-0000-4000-8000-000000000003";
 const XSD_STRING_CLASS = "a1a1a1a1-0000-4000-8000-000000000004";
 const NOTE_CLASS = "a1a1a1a1-0000-4000-8000-000000000005";
+const RDFS_LITERAL_CLASS = "a1a1a1a1-0000-4000-8000-000000000006";
+// Sorts BEFORE its parent (…0002): a single-pass closure would visit it too early and miss it.
+const DEEP_PROPERTY_CLASS = "a1a1a1a1-0000-4000-8000-000000000000";
 const REF_UID = "b2b2b2b2-0000-4000-8000-000000000001";
 const OTHER_REF_UID = "b2b2b2b2-0000-4000-8000-000000000002";
 const TARGET_UID = "c3c3c3c3-0000-4000-8000-000000000001";
@@ -64,6 +67,10 @@ describe("req a57f31cd: a reference property refuses a value the graph reads as 
   let stderrChunks: string[];
   let errChunks: string[];
   let exitCodes: number[];
+
+  // Every axis drives the real CLI over a temp vault; under a loaded machine the
+  // 5 s default timed axes out with no fault in the subject (create-batch.integration).
+  jest.setTimeout(30_000);
 
   const targetRel = `${DIR}/${TARGET_UID}.md`;
   const targetAbs = (): string => path.join(vault, targetRel);
@@ -102,10 +109,21 @@ describe("req a57f31cd: a reference property refuses a value the graph reads as 
     // exo__Property mounted as a class def, so the range below RESOLVES and only
     // the property-metaclass exclusion keeps test__Key_target out of scope.
     classDef(PROPERTY_META, "exo__Property");
+    classDef(RDFS_LITERAL_CLASS, "rdfs__Literal");
+    // Two levels below exo__ObjectProperty: the closure must iterate, not stop after one pass.
+    classDef(DEEP_PROPERTY_CLASS, "test__DeepLinkProperty", LINK_PROPERTY_CLASS);
 
     propertyDef("d0000001-0000-4000-8000-000000000001", "test__Ref_target", OBJECT_PROPERTY, `"[[${THING_CLASS}]]"`);
     propertyDef("d0000002-0000-4000-8000-000000000001", "test__Link_target", OBJECT_PROPERTY, `"[[${THING_CLASS}]]"`);
     propertyDef("d000000a-0000-4000-8000-000000000001", "test__Key_target", OBJECT_PROPERTY, `"[[${PROPERTY_META}]]"`);
+    propertyDef("d000000b-0000-4000-8000-000000000001", "test__Mixed_value", OBJECT_PROPERTY, `\n  - "[[${THING_CLASS}]]"\n  - xsd:integer`);
+    propertyDef("d000000c-0000-4000-8000-000000000001", "test__Rdfs_value", OBJECT_PROPERTY, `"[[${RDFS_LITERAL_CLASS}]]"`);
+    propertyDef("d000000d-0000-4000-8000-000000000001", "test__Upper_target", OBJECT_PROPERTY, `"[[${THING_CLASS.toUpperCase()}]]"`);
+    propertyDef("d000000e-0000-4000-8000-000000000001", "test__Labelled_target", "exo__ObjectProperty", `"[[${THING_CLASS}]]"`);
+    propertyDef("d000000f-0000-4000-8000-000000000001", "test__Deep_target", DEEP_PROPERTY_CLASS, `"[[${THING_CLASS}]]"`);
+    // Twins in the OTHER order: the class-range def comes first in path order and wins.
+    propertyDef("d00000c0-0000-4000-8000-000000000001", "test__Twin_ref", OBJECT_PROPERTY, `"[[${THING_CLASS}]]"`);
+    propertyDef("d00000d0-0000-4000-8000-000000000001", "test__Twin_ref", OBJECT_PROPERTY, "xsd:integer");
     propertyDef("d0000009-0000-4000-8000-000000000001", "test__Sub_target", LINK_PROPERTY_CLASS, `"[[${THING_CLASS}]]"`);
     propertyDef("d0000003-0000-4000-8000-000000000001", "test__Count_value", OBJECT_PROPERTY, "xsd:integer");
     propertyDef("d0000004-0000-4000-8000-000000000001", "test__Text_value", OBJECT_PROPERTY, `"[[${STRING_PROPERTY_CLASS}]]"`);
@@ -390,6 +408,181 @@ describe("req a57f31cd: a reference property refuses a value the graph reads as 
     await setValue("test__Key_target", "aliases");
     accepted();
     expect(fs.readFileSync(targetAbs(), "utf-8")).toContain("test__Key_target: aliases");
+  });
+
+  it("K4b: the FIRST bad element of an --input array is refused too @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setProp(["--input", JSON.stringify({ property: "test__Ref_target", value: ["foo", `[[${REF_UID}]]`] })]);
+    refused(before);
+  });
+
+  it("K13b: a DOUBLE-quoted wikilink is one reference @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    await setValue("test__Ref_target", `"[[${REF_UID}]]"`);
+    accepted();
+  });
+
+  it("K19: a CURIE with a non-W3C prefix is text (TODO:fix) @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "TODO:fix");
+    refused(before);
+  });
+
+  it("K20: a non-http IRI scheme is text (obsidian://) @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "obsidian://vault/x.md");
+    refused(before);
+  });
+
+  it("K21: a $ that does not start a token name is text ($5) @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "$5");
+    refused(before);
+  });
+
+  it("K22: a number with a tail is text (2021notes) @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "2021notes");
+    refused(before);
+  });
+
+  it("K23: a word starting with a boolean is text (trueish) @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "trueish");
+    refused(before);
+  });
+
+  it("K24: a prefix__Name whose local part has parentheses is text @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "test__Thing(1)");
+    refused(before);
+  });
+
+  it("K25: a capitalised prefix is not a prefix__Name (Big__Thing) @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "Big__Thing");
+    refused(before);
+  });
+
+  it("K26: an empty wikilink is text @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "[[]]");
+    refused(before);
+  });
+
+  it("K27: a wikilink with a tail is text @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", `[[${REF_UID}]]x`);
+    refused(before);
+  });
+
+  it("K37: an edge space keeps a wikilink a literal — the converter does not trim @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", ` [[${REF_UID}]]`);
+    refused(before);
+  });
+
+  it("K37b: an edge space keeps a prefix__Name a literal @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "test__Thing ");
+    refused(before);
+  });
+
+  it("K10g: out of scope — a range list whose SECOND value is a CURIE (every range must be a class) @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    await setValue("test__Mixed_value", "plain words");
+    accepted();
+  });
+
+  it("K10h: out of scope — an rdfs class range @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    await setValue("test__Rdfs_value", "plain words");
+    accepted();
+  });
+
+  it("K28: a range written with an UPPERCASE class uid still resolves — in scope @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Upper_target", "foo");
+    refused(before);
+  });
+
+  it("K29: a def typed by the LABEL exo__ObjectProperty is in scope @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Labelled_target", "foo");
+    refused(before);
+  });
+
+  it("K30: a def typed two levels below exo__ObjectProperty is in scope @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Deep_target", "foo");
+    refused(before);
+  });
+
+  it("K16b: twins — a class-range def first in path order wins and the name is in scope @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Twin_ref", "foo");
+    refused(before);
+  });
+
+  it("K31: set-property --dry-run refuses too (the guard precedes the preview) @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "foo", ["--dry-run"]);
+    refused(before);
+  });
+
+  it("K32: --skip-wikilink-validation does not switch the guard off (set-property) @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "foo", ["--skip-wikilink-validation"]);
+    refused(before);
+  });
+
+  it("K33: --skip-wikilink-validation does not switch the guard off (create) @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = inboxCount();
+    const dirBefore = fs.readdirSync(path.join(vault, DIR)).length;
+    await createCommand().parseAsync(
+      ["--class", NOTE_CLASS, "--label", "N", "--vault", vault, "--property", "test__Ref_target=foo", "--skip-wikilink-validation"],
+      { from: "user" },
+    );
+    expect(errChunks.join("\n")).toMatch(GUARD_MSG);
+    expect(exitCodes).not.toContain(0);
+    expect(inboxCount()).toBe(before);
+    expect(fs.readdirSync(path.join(vault, DIR)).length).toBe(dirBefore);
+  });
+
+  it("K34: create checks EVERY --property, not only the first @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = inboxCount();
+    const dirBefore = fs.readdirSync(path.join(vault, DIR)).length;
+    await createCommand().parseAsync(
+      ["--class", NOTE_CLASS, "--label", "N", "--vault", vault, "--property", `test__Link_target=[[${REF_UID}]]`, "--property", "test__Ref_target=foo"],
+      { from: "user" },
+    );
+    expect(errChunks.join("\n")).toMatch(GUARD_MSG);
+    expect(exitCodes).not.toContain(0);
+    expect(inboxCount()).toBe(before);
+    expect(fs.readdirSync(path.join(vault, DIR)).length).toBe(dirBefore);
+  });
+
+  it("K35: a repeated --property key is checked element by element @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = inboxCount();
+    const dirBefore = fs.readdirSync(path.join(vault, DIR)).length;
+    await createCommand().parseAsync(
+      ["--class", NOTE_CLASS, "--label", "N", "--vault", vault, "--property", `test__Ref_target=[[${REF_UID}]]`, "--property", "test__Ref_target=foo"],
+      { from: "user" },
+    );
+    expect(errChunks.join("\n")).toMatch(GUARD_MSG);
+    expect(exitCodes).not.toContain(0);
+    expect(inboxCount()).toBe(before);
+    expect(fs.readdirSync(path.join(vault, DIR)).length).toBe(dirBefore);
+  });
+
+  it("K36: create writes a correct reference @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = inboxCount();
+    const dirBefore = fs.readdirSync(path.join(vault, DIR)).length;
+    await createCommand().parseAsync(
+      ["--class", NOTE_CLASS, "--label", "N", "--vault", vault, "--property", `test__Ref_target=[[${REF_UID}]]`],
+      { from: "user" },
+    );
+    expect(errChunks.join("\n")).not.toMatch(GUARD_MSG);
+    expect(stdoutChunks.join("")).toContain("uuid");
+    void before;
+    void dirBefore;
   });
 
   it("K16: twins — the def that types the write decides; a later class-range twin does not pull the name into scope @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {

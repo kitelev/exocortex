@@ -27,24 +27,56 @@
     "V3_closure_does_not_follow_superClass": {
       "from": "        if (cd.superRefs.some((r) => keys.has(r))) {\n          if (cd.uid !== null) keys.add(cd.uid);",
       "to": "        if (cd.superRefs.some((r) => keys.has(r) && false)) {\n          if (cd.uid !== null) keys.add(cd.uid);",
-      "expect": ["K11"],
-      "_note": "The ObjectProperty closure stops at its seeds: a property typed by a subclass of exo__ObjectProperty leaves the scope."
+      "expect": ["K11", "K30"],
+      "_note": "The ObjectProperty closure stops at its seeds: subclasses one and two levels down leave the scope."
     },
     "V5_xsd_class_range_accepted": {
       "from": "      return !(cls.label !== null && /^(xsd|rdf|rdfs)__/.test(cls.label));",
       "to": "      return true;",
-      "expect": ["K10c"]
+      "expect": ["K10c", "K10h"]
     },
     "V6_unresolved_range_accepted": {
       "from": "      if (cls === undefined) return false;",
       "to": "      if (cls === undefined) return true;",
-      "expect": ["K10a", "K10f", "K16"],
-      "_note": "A range naming no mounted class — a CURIE xsd:integer included — now counts as a class: test__Count_value (K10a), test__Lost_value (K10f) and the xsd-range twin winner (K16) come into scope."
+      "expect": ["K10a", "K10f", "K10g", "K16"],
+      "_note": "A range naming no mounted class — a CURIE xsd:integer included — counts as a class: test__Count_value, test__Lost_value, the mixed range and the xsd-range twin winner come into scope."
     },
     "V7_ranges_by_uid_unresolvable": {
       "from": "      if (cd.uid !== null) classIndex.set(cd.uid.toLowerCase(), cd);\n",
       "to": "",
-      "expect": ["K1", "K2", "K3", "K4", "K5", "K6", "K7", "K11", "K14", "K15"],
+      "expect": [
+        "K1",
+        "K2",
+        "K3",
+        "K4",
+        "K4b",
+        "K5",
+        "K6",
+        "K7",
+        "K11",
+        "K14",
+        "K15",
+        "K16b",
+        "K19",
+        "K20",
+        "K21",
+        "K22",
+        "K23",
+        "K24",
+        "K25",
+        "K26",
+        "K27",
+        "K28",
+        "K29",
+        "K30",
+        "K31",
+        "K32",
+        "K33",
+        "K34",
+        "K35",
+        "K37",
+        "K37b"
+      ],
       "_note": "Every fixture range names its class by uid, so nothing resolves and nothing is in scope. Same set as G11 in *.guard by construction (scope AND form are both needed for a refusal)."
     },
     "V8_empty_range_counts_as_a_class": {
@@ -59,6 +91,32 @@
       "to": "        false",
       "expect": ["K10b", "K18"],
       "_note": "A property-metaclass range counts as a class: exo__StringProperty (K10b) and exo__Property (K18) come into scope."
+    },
+    "V9_some_range_instead_of_every": {
+      "from": "    return range.every((value) => {",
+      "to": "    return range.some((value) => {",
+      "expect": ["K10g"]
+    },
+    "V10_uppercase_range_uid_unresolved": {
+      "from": "      const cls = classIndex.get(head) ?? classIndex.get(head.toLowerCase());",
+      "to": "      const cls = classIndex.get(head);",
+      "expect": ["K28"]
+    },
+    "V11_label_seed_dropped": {
+      "from": "    \"9a1cf31c-9d41-4ef3-9023-584a8d087d16\", // exo__ObjectProperty\n    \"exo__ObjectProperty\",\n  ];",
+      "to": "    \"9a1cf31c-9d41-4ef3-9023-584a8d087d16\", // exo__ObjectProperty\n  ];",
+      "expect": ["K29"]
+    },
+    "V12_closure_single_pass": {
+      "from": "    const keys = new Set<string>(seeds);\n    let changed = true;\n    while (changed) {",
+      "to": "    const keys = new Set<string>(seeds);\n    let changed = true;\n    for (let pass = 0; pass < 1 && changed; pass++) {",
+      "expect": ["K30"],
+      "_note": "The two-level fixture class sorts BEFORE its parent, so one pass visits it too early."
+    },
+    "V13_rdf_rdfs_labels_not_excluded": {
+      "from": "      return !(cls.label !== null && /^(xsd|rdf|rdfs)__/.test(cls.label));",
+      "to": "      return !(cls.label !== null && /^(xsd)__/.test(cls.label));",
+      "expect": ["K10h"]
     }
   }
 }

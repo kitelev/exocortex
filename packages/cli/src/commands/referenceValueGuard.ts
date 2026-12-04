@@ -29,17 +29,25 @@
  * for a string: surrounding quotes stripped (`removeQuotes`), then ONE wikilink
  * (`extractWikilink`'s `/^\[\[([^\]]+)\]\]$/`) or a `prefix__Name` (the same
  * `Namespace.fromPropertyKey` + local-name gate as `isClassReference` /
- * `expandClassValue`) is read as a resource. Three more forms pass because the
- * engine reads them on purpose even though the converter does not turn them into
- * an IRI: a CURIE (`xsd:integer` — the SHACL loader resolves it, req b0ad1160),
- * an absolute IRI, and a substitution token starting with `$` (command
- * groundings). Numbers and `true` / `false` pass too: a number under a class
- * range is a defect of the ontology, not of the write.
+ * `expandClassValue`) is read as a resource. ⛔ An unquoted value is NOT trimmed,
+ * exactly like `removeQuotes`: the writer keeps edge whitespace (#4014), and
+ * ` [[uid]]` lands in the graph as a literal — so it is refused here too.
+ * Three more forms pass because the engine reads them on purpose even though the
+ * converter does not turn them into an IRI, and only those: a CURIE with a W3C
+ * prefix (`xsd:integer`, `sh:Violation` — the SHACL loader resolves them, req
+ * b0ad1160), an `http(s)` IRI (sources, `ShapeLoader.datatypeRangeToIRI`), and a
+ * substitution token `$name…` (command groundings). Numbers and YAML booleans pass
+ * too: a number under a class range is a defect of the ontology, not of the write.
+ * The bare `uid|label` pair is refused: the command engine tolerates it, the graph
+ * reads it as text.
  */
 import { Namespace } from "@kitelev/exocortex-core";
 import type { PropertyNameValidator } from "../services/PropertyNameValidator.js";
 
-/** `NoteToRDFConverter.removeQuotes`: one surrounding pair of quotes. */
+/**
+ * `NoteToRDFConverter.removeQuotes`: one surrounding pair of quotes is stripped;
+ * an unquoted value comes back AS IS — untrimmed, as the converter returns it.
+ */
 function removeQuotes(value: string): string {
   const trimmed = value.trim();
   if (
@@ -49,15 +57,15 @@ function removeQuotes(value: string): string {
   ) {
     return trimmed.substring(1, trimmed.length - 1);
   }
-  return trimmed;
+  return value;
 }
 
 const ONE_WIKILINK = /^\[\[([^\]]+)\]\]$/;
-const CURIE = /^[A-Za-z][\w.-]*:[^\s/]\S*$/;
-const ABSOLUTE_IRI = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/\S+$/;
-const TOKEN = /^\$\S+$/;
+const CURIE = /^(?:xsd|rdf|rdfs|owl|sh|skos):[A-Za-z_][\w.-]*$/;
+const ABSOLUTE_IRI = /^https?:\/\/\S+$/;
+const TOKEN = /^\$[A-Za-z_]\S*$/;
 const NUMBER = /^[+-]?\d+(\.\d+)?$/;
-const BOOLEAN = /^(true|false)$/i;
+const BOOLEAN = /^(?:true|True|TRUE|false|False|FALSE)$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -68,7 +76,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  */
 export function isPlainTextForReference(value: string): boolean {
   const clean = removeQuotes(value);
-  if (clean.length === 0) return false;
+  if (clean.trim().length === 0) return false;
   if (ONE_WIKILINK.test(clean)) return false;
   if (!/\s/.test(clean)) {
     const parsed = Namespace.fromPropertyKey(clean);
