@@ -1,0 +1,47 @@
+{
+  "_doc": "Revert-verify mutants for ems__Bug 7688ef23 — plugin half of the CLI ↔ plugin rename-to-uid parity. Axes P1-P10/W1 in wikilink-rewrite-parity-7688ef23.test.ts drive ObsidianVaultAdapter.updateLinks over ONE literal table shared with the CLI half (packages/test-utils/src/fixtures/wikilinkRewriteParity.ts). Each mutant restores ONE concern of the pre-fix plugin (its own collapseRegex) on top of the shared core call, so it reddens only the rows of that concern. Run: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting tree/subject to YOUR checkout. Base flip (origin/main adapter, not a mutant): P2 P3 P5 P6 P7 P8 P9 P10 W1 red, P1 P4 green — recorded in the PR body.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/services/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/adapters/ObsidianVaultAdapter.ts",
+  "harness": "cd \"$(dirname {subject})/../../\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/adapters/wikilink-rewrite-parity-7688ef23.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([PW]\\d+) ",
+  "mutants": {
+    "M1_plugin_drops_the_anchor_again": {
+      "from": "      const { updated, replacements } = rewriteWikilinksInContent(\n        content,\n        oldBasename,\n        newBasename,\n      );\n",
+      "to": "      const r0 = rewriteWikilinksInContent(\n        content,\n        oldBasename,\n        newBasename,\n      );\n      const updated = r0.updated.replace(\n        new RegExp(\"\\\\[\\\\[\" + newBasename + \"[#^][^\\\\]|]*\\\\]\\\\]\", \"g\"),\n        () => `[[${newBasename}]]`,\n      );\n      const replacements = r0.replacements;\n",
+      "expect": ["P2", "P3", "P5", "P10"],
+      "_note": "The pre-fix anchor collapse, applied to the links the shared call just rewrote: [[uid#h]] / [[uid^b]] become [[uid]]. P10 reddens too — the self-link row carries an anchor."
+    },
+    "M2_plugin_rewrites_links_inside_code": {
+      "from": "      const { updated, replacements } = rewriteWikilinksInContent(\n        content,\n        oldBasename,\n        newBasename,\n      );\n",
+      "to": "      const r0 = rewriteWikilinksInContent(\n        content,\n        oldBasename,\n        newBasename,\n      );\n      const updated = r0.updated.replace(\n        new RegExp(\"(?<!!)\\\\[\\\\[\" + oldBasename + \"\\\\]\\\\]\", \"g\"),\n        () => `[[${newBasename}]]`,\n      );\n      const replacements = r0.replacements;\n",
+      "expect": ["P7", "P8"],
+      "_note": "After the shared call, every remaining non-embed [[Old]] is rewritten — the only ones left are inside fenced and inline code (prose ones are already rewritten): the pre-fix regex's blindness to code. Embeds are excluded by the lookbehind so P6 stays green (M3 is the embed concern). W1 stays green: its only link is in code, replacements stays 0 and the write-skip guard keeps the file unwritten."
+    },
+    "M3_plugin_rewrites_embeds": {
+      "from": "      const { updated, replacements } = rewriteWikilinksInContent(\n        content,\n        oldBasename,\n        newBasename,\n      );\n",
+      "to": "      const r0 = rewriteWikilinksInContent(\n        content,\n        oldBasename,\n        newBasename,\n      );\n      const updated = r0.updated\n        .split(\"![[\" + oldBasename + \"]]\")\n        .join(\"![[\" + newBasename + \"]]\");\n      const replacements = r0.replacements;\n",
+      "expect": ["P6"],
+      "_note": "The pre-fix regex had no embed exclusion: ![[Old]] became ![[uid]]."
+    },
+    "M4_renamed_file_is_not_a_candidate": {
+      "from": "    if (!filesToUpdate.includes(oldPath)) {\n      filesToUpdate.push(oldPath);\n    }\n",
+      "to": "",
+      "expect": ["P10"],
+      "_note": "The pre-fix candidate set (resolvedLinks only). Obsidian did not record the self-link in P10, so the renamed file's own [[Old#h]] dangles after the rename."
+    },
+    "M5_unchanged_candidates_are_written": {
+      "from": "      if (replacements === 0) continue;\n",
+      "to": "",
+      "expect": ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "W1"],
+      "_note": "The pre-fix write policy (modify every candidate). P9 and W1 assert directly that a candidate whose text the rewrite does not change is not written. P1-P8 redden too, reason read from the axes, not smoothed over: the renamed file is now ALWAYS a candidate (M4's concern), its body has no link to itself in the inbound rows, and every inbound row asserts `writes.has(OLD_PATH) === false` — without the skip it is written unchanged. P10 stays green: there the renamed file IS changed. Measured by mutant-driver."
+    }
+  }
+}
