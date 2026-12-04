@@ -11,6 +11,20 @@ const EXTENSION_RE = /\.[A-Za-z0-9]{1,5}$/;
 const READ_CONCURRENCY = 32;
 
 /**
+ * Frontmatter keys whose wikilink values the check does not judge (req
+ * 67c285cf, founder decision 04.12.2026). `exo__AssetSpace_providesNamespace`:
+ * the assetspace registry describes EVERY assetspace, so the link to the
+ * ontology a descriptor provides does not open in a vault that does not mount
+ * that assetspace — by construction, not by mistake. The value is a registry
+ * edge (which assetspace to mount to obtain a namespace), not a link to open by
+ * a click. Exactly these keys, by exact name: the other
+ * properties of the same descriptor and its body links are still judged.
+ */
+const EXCLUDED_FRONTMATTER_KEYS: ReadonlySet<string> = new Set([
+  "exo__AssetSpace_providesNamespace",
+]);
+
+/**
  * Kinds of a broken link — the finding names one, so the report can be read by
  * class (RFC dc99ef69 step 2: «находка называет вид»).
  */
@@ -142,6 +156,7 @@ function parseNote(text: string): ParsedNote {
   const { frontmatter, body } = splitNote(text);
   const links: Array<{ raw: string; where: string }> = [];
   for (const { key, link } of frontmatterWikilinks(frontmatter)) {
+    if (EXCLUDED_FRONTMATTER_KEYS.has(key)) continue; // req 67c285cf
     links.push({ raw: own(link), where: own(`frontmatter ${key}`) });
   }
   for (const link of bodyWikilinks(body)) links.push({ raw: own(link), where: "body" });
@@ -187,7 +202,8 @@ async function parseAll(
  * prose of a property ({@link bodyWikilinks}, {@link frontmatterWikilinks}); a
  * link to a heading or a block of the same note (`[[#…]]`); a `prefix__Name`
  * that is the label or an alias of an asset of this vault (it resolves as a
- * class, RFC dc99ef69 step 2). An anchor or an alias after the target is cut
+ * class, RFC dc99ef69 step 2); a value of a frontmatter key in
+ * {@link EXCLUDED_FRONTMATTER_KEYS} (req 67c285cf). An anchor or an alias after the target is cut
  * off — `[[<uid>#heading]]` to an existing file is not broken.
  *
  * Reads the note texts through `ctx.links` (CLI: the file system; plugin:
