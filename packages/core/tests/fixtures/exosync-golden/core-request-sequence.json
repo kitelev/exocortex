@@ -1127,6 +1127,128 @@
         }
       }
     },
+    "quarantine-flush-cas-refused": {
+      "requests": [
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/57055e272f21cf752f3d9b2ce672d09e39d0c442"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/083bc18b9d6b59bf275e583881c096de31a02de3"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/c105cbda6208cc2608ecc88c00fc91474147189c?recursive=1"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/09530639efbc854f608e4b89a09ab1d634dab112"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/23ea6fae4d06ee157838f21dfd8cd7b954f6cab9"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/083bc18b9d6b59bf275e583881c096de31a02de3"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/c105cbda6208cc2608ecc88c00fc91474147189c?recursive=1"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/09530639efbc854f608e4b89a09ab1d634dab112"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/083bc18b9d6b59bf275e583881c096de31a02de3"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/c105cbda6208cc2608ecc88c00fc91474147189c?recursive=1"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/083bc18b9d6b59bf275e583881c096de31a02de3"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/f808310345d681e5406375ad54540a9f2b2c66d6"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/96c305d13d9e1c82f423db74d7446ec5671bc2ad?recursive=1"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/09530639efbc854f608e4b89a09ab1d634dab112"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/8b8d56201fff22401f3f026fb8539a7c77f61673"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/23ea6fae4d06ee157838f21dfd8cd7b954f6cab9"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/f808310345d681e5406375ad54540a9f2b2c66d6"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/96c305d13d9e1c82f423db74d7446ec5671bc2ad?recursive=1"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/09530639efbc854f608e4b89a09ab1d634dab112"
+        }
+      ],
+      "watermarks": {
+        "test-owner/test-repo#main": {
+          "lastSyncedSha": "f808310345d681e5406375ad54540a9f2b2c66d6",
+          "rootTreeSha": "96c305d13d9e1c82f423db74d7446ec5671bc2ad",
+          "files": [
+            {
+              "path": "assets/a.md",
+              "blobSha": "23ea6fae4d06ee157838f21dfd8cd7b954f6cab9",
+              "uid": "u1"
+            },
+            {
+              "path": "assets/b.md",
+              "blobSha": "613bc03619c81fe8e567178ead5ceb7306aa8a75",
+              "uid": "u2"
+            },
+            {
+              "path": "assets/c.md",
+              "blobSha": "8b8d56201fff22401f3f026fb8539a7c77f61673",
+              "uid": "u3"
+            }
+          ],
+          "pinnedPaths": [
+            "assets/a.md"
+          ]
+        }
+      }
+    },
     "parity-semantic": {
       "requests": [
         {

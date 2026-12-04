@@ -41,6 +41,12 @@
       "from": "  if (req.responseType !== undefined) out.responseType = req.responseType;\n",
       "to": "",
       "expect": ["D16"]
+    },
+    "MD6_separator_normalised": {
+      "_note": "The scheme separator is rewritten to one space (review round 2): a tab or a double space would vanish from the record.",
+      "from": "  return m !== null ? `${m[1]}${m[2]}${TOKEN_PLACEHOLDER}` : TOKEN_PLACEHOLDER;\n",
+      "to": "  return m !== null ? `${m[1]} ${TOKEN_PLACEHOLDER}` : TOKEN_PLACEHOLDER;\n",
+      "expect": ["D8"]
     }
   }
 }

@@ -118,6 +118,17 @@ describe("golden request log — token redaction", () => {
       "User-Agent": "exocortex-cli",
     });
     expect(JSON.stringify(rec)).not.toContain("secret-value-123");
+    // Every byte but the credential survives: the separator as written, and
+    // nothing of a token followed by trailing whitespace or a further word.
+    for (const [value, expected] of [
+      ["Bearer secret ", "Bearer <TOKEN>"],
+      ["Bearer\tsecret", "Bearer\t<TOKEN>"],
+      ["Bearer  secret extra", "Bearer  <TOKEN>"],
+    ] as const) {
+      expect(toRecorded({ method: "GET", url: "u", headers: { Authorization: value } }).headers).toEqual({
+        Authorization: expected,
+      });
+    }
   });
 });
 

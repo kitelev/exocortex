@@ -417,6 +417,39 @@ const scenarios: Record<string, () => Promise<GoldenScenario>> = {
     return finish(b);
   },
 
+  /**
+   * The flush's compare-and-swap fires: a concurrent commit (on ANOTHER path)
+   * lands between the flush's head read and the commit chain's own ref read.
+   * The chain refuses BEFORE any write — no tree, no commit, no PATCH — and
+   * the whole batch stays queued.
+   */
+  "quarantine-flush-cas-refused": async () => {
+    const base = asset("u1", "Label", "base body");
+    const b = bench({ [A]: base, [B]: mdAsset("u2") }, { [A]: base, [B]: mdAsset("u2") });
+    await synced(b);
+    startRecording(b);
+    await b.local.write(A, asset("u1", "Label", "local body"));
+    b.gh.commitDirect("main", { [A]: asset("u1", "Label", "remote body") }, "device B");
+    expect((await b.engine.sync(b.gh.spec())).quarantinedCount).toBe(1);
+    await resolverOf(b).resolve(b.gh.spec(), A, { take: "local" });
+    let first: number | undefined;
+    let raced = false;
+    b.gh.onGetRef = (n) => {
+      first ??= n;
+      if (n === first + 1 && !raced) {
+        raced = true;
+        b.gh.commitDirect("main", { [C]: mdAsset("u3", "racer") }, "racer");
+      }
+    };
+    const result = await b.engine.sync(b.gh.spec());
+    expect(raced).toBe(true);
+    expect(result.warnings.join("\n")).toMatch(/outbox: batch push deferred for 1 resolution\(s\)/);
+    expect(
+      b.log.some((r) => r.body?.includes("resolved conflict") === true),
+    ).toBe(false);
+    return finish(b);
+  },
+
   /** Parity with ONE file edited on both sides: the semantic blob fetch runs. */
   "parity-semantic": async () => {
     const base = asset("u1", "Label", "base body");

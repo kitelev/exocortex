@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req f54823ff-90d2-43be-9a8a-c6c8878509a0 — the core golden recording catches a dropped compare-and-swap in the outbox flush (review round 2, PR #4692): without expectedHeadSha the racing head is overwritten by a clean fast-forward, and only the quarantine-flush-cas-refused scenario (G18) puts a race between the flush's head read and the chain's ref read.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/SyncEngine.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/githubRequestSequence.golden.test.ts --verbose 2>&1",
+  "red_re": "● .*› (G\\d+) ",
+  "mutants": {
+    "MG3_flush_without_cas": {
+      "_note": "The outbox flush commits without expectedHeadSha: under the race the batch is pushed over the racing commit (tree + commit + PATCH appear in G18).",
+      "from": "        expectedHeadSha: head,\n",
+      "to": "",
+      "expect": ["G0", "G18"]
+    }
+  }
+}
