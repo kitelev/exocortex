@@ -4,6 +4,7 @@ import {
   parseYamlFrontmatterTolerant,
   frontmatterBlockBody,
   DomainTriple,
+  DomainIRI,
   Namespace,
   type IFile,
 } from "@kitelev/exocortex-core";
@@ -12,6 +13,7 @@ import {
   runShapesValidation,
   applyLegacyExceptionFilter,
   filterReportToStagedFocusNodes,
+  type ShapesValidationScope,
 } from "../commands/validate-schema.js";
 import type { ShaclConformanceViolation } from "../utils/errors/ShaclConformanceError.js";
 import {
@@ -49,6 +51,12 @@ export interface CandidateConformanceResult {
    * hard-fail (issue #3488). Surfaced, never blocking.
    */
   warnings: ShaclConformanceViolation[];
+  /**
+   * ems__Bug ffa387eb — how much of the graph the shapes run held and judged
+   * (absent when the candidate failed before that run: an invariant or a
+   * conversion refusal). Diagnostic; `create` does not print it.
+   */
+  scope?: ShapesValidationScope;
 }
 
 /**
@@ -187,7 +195,27 @@ export class CandidateShaclValidator {
     }
 
     const allTriples = [...vaultTriples, ...candidateTriples];
-    const rawReport = await runShapesValidation(this.vaultPath, allTriples);
+    // ems__Bug ffa387eb — judge the CANDIDATE's subjects only. Previously the
+    // whole vault was judged (76 622 subjects on vault-exodev) and every focus
+    // node but the candidate thrown away by the filter below; a subject's
+    // verdict never depends on another subject's values, so restricting the
+    // run to the candidate's subjects yields the same scoped report. The class
+    // index (`sh:class` checks of the candidate's references) is still built
+    // from every type triple of the vault. The focus-node filter below stays:
+    // it is what maps a focus IRI back to the candidate's relPath.
+    const focusNodes = new Set<string>();
+    for (const t of candidateTriples) {
+      if (t.subject instanceof DomainIRI) focusNodes.add(t.subject.value);
+    }
+    let scope: ShapesValidationScope | undefined;
+    const rawReport = await runShapesValidation(
+      this.vaultPath,
+      allTriples,
+      { focusNodes },
+      (s) => {
+        scope = s;
+      },
+    );
     const report = applyLegacyExceptionFilter(allTriples, rawReport);
     const scoped = filterReportToStagedFocusNodes(
       report,
@@ -214,7 +242,7 @@ export class CandidateShaclValidator {
       }
     }
 
-    return { violations, warnings };
+    return { violations, warnings, ...(scope ? { scope } : {}) };
   }
 }
 

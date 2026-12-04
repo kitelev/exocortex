@@ -52,6 +52,22 @@ export interface ValidatorOptions {
    * file is deprecated in favour of this closed-world engine mode.
    */
   closedWorldMode?: boolean;
+  /**
+   * ems__Bug ffa387eb — judge ONLY these subjects (focus-node IRIs). The class
+   * index is still built from EVERY type triple, because an `sh:class` range
+   * check resolves the class of an arbitrary referenced value; but property
+   * values are collected, and shapes evaluated, for the focus subjects alone.
+   *
+   * Exact: per-subject verdicts depend on that subject's own property values
+   * plus the global class index, never on another subject's values, so the
+   * report equals the full report restricted to these focus nodes. Absent →
+   * every subject is judged (the pre-ffa387eb behaviour, byte-identical).
+   *
+   * Why it exists: a candidate-scoped gate (`create --validate`) needs the
+   * verdict of ONE asset, but used to evaluate the whole vault (76 622
+   * subjects on vault-exodev) and discard all but that asset afterwards.
+   */
+  focusNodes?: ReadonlySet<string>;
 }
 
 export class ShapeRegistry {
@@ -278,6 +294,7 @@ export function validate(
 ): ValidationReport {
   const subjectClasses = new Map<string, string[]>();
   const subjectProps = new Map<string, Map<string, Array<IRI | Literal>>>();
+  const focusNodes = options?.focusNodes;
 
   for (const triple of triples) {
     const { subject, predicate, object } = triple;
@@ -311,6 +328,8 @@ export function validate(
         }
       }
     } else {
+      // ffa387eb: a non-focus subject's values are never judged — do not hold them.
+      if (focusNodes !== undefined && !focusNodes.has(subjectIRI)) continue;
       let props = subjectProps.get(subjectIRI);
       if (!props) {
         props = new Map();
@@ -323,7 +342,14 @@ export function validate(
   }
 
   const violations: Violation[] = [];
-  const allSubjects = new Set([...subjectClasses.keys(), ...subjectProps.keys()]);
+  // ffa387eb: with a focus set, judge exactly the focus subjects that occur in
+  // the graph — the same membership test the full set applies to every subject.
+  const allSubjects =
+    focusNodes !== undefined
+      ? new Set(
+          [...focusNodes].filter((s) => subjectClasses.has(s) || subjectProps.has(s)),
+        )
+      : new Set([...subjectClasses.keys(), ...subjectProps.keys()]);
 
   // Hoisted out of the per-subject loop below (#4376). `getAllShapes()` is
   // `Array.from(shapeMap.values())`, and that loop runs once per focus subject — 19 472 of them on
