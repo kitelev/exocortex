@@ -13,10 +13,10 @@
   "red_re": "● .*› (E\\d+) ",
   "mutants": {
     "ME1_injected_port_ignored": {
-      "_note": "The engine builds the default GitHub provider even when a port is injected: the injected port sees no call. Type-preserving form: a literal `undefined ??` is a TS compile error (always nullish). E2 stays green by mechanism: the default provider rides on the same decorated transport, so the 429 is waited out either way — E2 discriminates WHICH transport the injected port gets (ME2).",
+      "_note": "The engine builds the default GitHub provider even when a port is injected: the injected port sees no call. Type-preserving form: a literal `undefined ??` is a TS compile error (always nullish). E2 stays green by mechanism: the default provider rides on the same decorated transport, so the 429 is waited out either way — E2 discriminates WHICH transport the injected port gets (ME2). E4 reddens too (round 1 axes): its failing commitBatch lives in the injected port. E6 stays green by mechanism: the default provider has no injected failure.",
       "from": "      this.deps.remoteFor?.(spec, this.transport) ??\n",
       "to": "      (spec.owner === \"\" ? this.deps.remoteFor?.(spec, this.transport) : undefined) ??\n",
-      "expect": ["E1", "E3"]
+      "expect": ["E1", "E3", "E4"]
     },
     "ME2_port_gets_raw_transport": {
       "_note": "The injected port is handed the RAW transport instead of the decorated one: the 429 escapes the backoff.",
@@ -25,10 +25,34 @@
       "expect": ["E2"]
     },
     "ME3_retry_by_old_text_matcher": {
-      "_note": "The push loop decides the retry with the old text matcher instead of the port's classify.",
+      "_note": "The push loop decides the retry with the old text matcher instead of the port's classify. E4 reddens on its race row: the injected failure's message is no text-matcher race.",
       "from": "        if (this.remote(spec).classify(err) !== \"race\") throw err;\n",
       "to": "        if (!isNonFastForwardError(err)) throw err;\n",
-      "expect": ["E3"]
+      "expect": ["E3", "E4"]
+    },
+    "ME4_retry_unless_fatal": {
+      "_note": "The push loop retries everything except `fatal` (review round 1, M1): rejected / auth / rate-limit / not-found would be retried.",
+      "from": "        if (this.remote(spec).classify(err) !== \"race\") throw err;\n",
+      "to": "        if (this.remote(spec).classify(err) === \"fatal\") throw err;\n",
+      "expect": ["E4"]
+    },
+    "ME5_auth_branch_ignores_port": {
+      "_note": "The sync's auth branch never fires on the port's verdict (the old text matcher would not see the provider's message).",
+      "from": "      if (kind === \"auth\") {\n",
+      "to": "      if ((kind as string) === \"auth-x\") {\n",
+      "expect": ["E4"]
+    },
+    "ME6_commit_unknown_never_recognised": {
+      "_note": "resolveBaseTreeSha rethrows every lookup failure: the port's commit-unknown verdict is ignored. Also proves E6 reaches the branch (not vacuous).",
+      "from": "      if (this.remote(spec).classify(err) !== \"commit-unknown\") throw err;\n",
+      "to": "      if (this.remote(spec).classify(err) === this.remote(spec).classify(err)) throw err;\n",
+      "expect": ["E6"]
+    },
+    "ME7_helper_value_import": {
+      "_note": "A GitHub helper is imported as a value again (review round 1, M2) — the first step of a call that bypasses the port.",
+      "from": "import type { RemoteTreeEntry } from \"./githubRepoReader\";\n",
+      "to": "import { getBlobText, type RemoteTreeEntry } from \"./githubRepoReader\";\n",
+      "expect": ["E5"]
     }
   }
 }

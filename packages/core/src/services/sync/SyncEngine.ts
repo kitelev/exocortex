@@ -85,11 +85,7 @@ import {
   OUTBOX_REMOTE_ABSENT,
   type OutboxStorePort,
 } from "./LocalOutboxStore";
-import {
-  isAuthError,
-  isRefNotFoundError,
-  REF_NOT_FOUND_HINT,
-} from "./CredentialStore";
+import { REF_NOT_FOUND_HINT } from "./CredentialStore";
 import { redactSecrets, scanForSecrets } from "./secretScan";
 import { PULL_ONLY_LIST_PATH } from "./spaceSpecCore";
 import {
@@ -232,6 +228,11 @@ export interface SyncEngineDeps {
    * timing), so a provider rides on the same chokepoint as before. Absent ⇒
    * the GitHub provider over that transport with `baseURL` and `redact` —
    * request for request what the engine issued before the port.
+   *
+   * Called once per remote operation, so it must be cheap — a provider with
+   * state (a resolved project id, an ETag cache) memoizes behind it. The
+   * history-base probes (`recoverBaseFromHistory`) do not go through the port
+   * yet: they ride the backoff-free probe transport and move separately.
    */
   remoteFor?: (
     spec: SyncRepoSpec,
@@ -478,6 +479,11 @@ function isTraversalFreeLocalPath(path: string): boolean {
 }
 
 /**
+ * @deprecated Since RFC abf58840 Ф1 the engine decides a push retry with
+ * `RemoteRepository.classify(err) === "race"`; this text matcher stays
+ * exported for external callers and agrees with the GitHub provider on every
+ * error shape the GitHub path throws (#4693 C2).
+ *
  * Non-fast-forward detection. Both production transports (plugin
  * `GitHubRestClient`, CLI `RestPushService`) throw HTTP errors with the
  * message shape `GitHub request {METHOD} {url} → HTTP {status}: {body}` —
@@ -533,25 +539,6 @@ function diffTrees(
   }
   const deleted = base.filter((b) => !headPaths.has(b.path));
   return { changed, deleted };
-}
-
-/**
- * #4234 — «the remote does not know this object»: HTTP 404 (unknown object
- * on the Git Data endpoint `git/commits/{sha}`) or 422 (malformed / bad
- * object state) over the transport error-message contract
- * (`GitHub request {METHOD} {url} → HTTP {status}: {body}`). Anchored on the
- * contract's `→ HTTP` so a status literal inside a response BODY cannot
- * match. Deliberately NOT a catch-all: 401/403 are auth (`isAuthError`),
- * 5xx / network are transient — neither says the commit is gone.
- *
- * ⚠ A 404 here is AMBIGUOUS: GitHub also answers 404 for a private repo
- * that lies outside a fine-grained PAT's repository allowlist
- * (existence-hiding). `resolveBaseTreeSha` disambiguates with one head-ref
- * lookup before trusting it (#4236).
- */
-function isCommitUnknownError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
-  return /→ HTTP (?:404|422)\b/.test(msg);
 }
 
 function errMsg(err: unknown): string {
@@ -1854,14 +1841,15 @@ export class SyncEngine {
       if (inFlightDeletionPaths.length > 0) {
         deferredDeletes.push(...inFlightDeletionPaths);
       }
-      if (isAuthError(err)) {
+      const kind = this.remote(spec).classify(err);
+      if (kind === "auth") {
         return result("auth-required", {
           detail: redact(
             `authentication failed: ${errMsg(err)} — the PAT is expired, revoked or under-scoped; update it in the per-device secure storage (R8). Never treated as success.`,
           ),
         });
       }
-      if (isRefNotFoundError(err)) {
+      if (kind === "ref-not-found") {
         // #4236 — repo invisible to this token (or gone): name the token,
         // never merge/quarantine advice.
         const detail = redact(
@@ -2467,7 +2455,7 @@ export class SyncEngine {
    * (genuine GC'd / rewritten base, unchanged behaviour); head ALSO 404 ⇒
    * the repo itself is not visible to this token ⇒ the head error propagates
    * and `sync()` reports `error` with the allowlist hint
-   * (`isRefNotFoundError`), not a phantom base-mismatch. Any other head
+   * (the port's `ref-not-found`), not a phantom base-mismatch. Any other head
    * failure (401/403/5xx/network) propagates as-is so the classifier sees
    * the real cause. Callers that have ALREADY resolved the head this cycle
    * pass `headReachable: true` to skip the probe.
@@ -2482,11 +2470,11 @@ export class SyncEngine {
         await this.remote(spec).commit(watermark.lastSyncedSha)
       ).treeId;
     } catch (err) {
-      if (!isCommitUnknownError(err)) throw err;
+      if (this.remote(spec).classify(err) !== "commit-unknown") throw err;
       if (opts.headReachable === true) return null;
       // Head probe: any failure here (404 = repo invisible, 401/403 = auth,
       // 5xx = transient) propagates AS-IS — `sync()`'s catch classifies it
-      // (`isRefNotFoundError` → allowlist hint) in ONE place for every path.
+      // (the port's `ref-not-found` → allowlist hint) in ONE place for every path.
       await this.remote(spec).headSha(spec.branch);
       return null;
     }
