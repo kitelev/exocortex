@@ -1,0 +1,325 @@
+{
+  "requirement": "f54823ff-90d2-43be-9a8a-c6c8878509a0",
+  "layer": "plugin",
+  "scenarios": {
+    "plugin-sync-first": {
+      "requests": [
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/603dd642ba91a1abbcf8db0ca0a769833d565744",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/da1c27d7188951c31e1af9f8c35d413eba49fd4c?recursive=1",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        }
+      ],
+      "watermarks": {
+        "test-owner/test-repo#main": {
+          "lastSyncedSha": "603dd642ba91a1abbcf8db0ca0a769833d565744",
+          "rootTreeSha": "da1c27d7188951c31e1af9f8c35d413eba49fd4c",
+          "files": [
+            {
+              "path": "a.md",
+              "blobSha": "b538d9f544dd792d69247c93cc92bb74715802b0",
+              "uid": "u1"
+            },
+            {
+              "path": "b.md",
+              "blobSha": "b67774cf0f8b023bd6b90aac4c200f15c06a367e",
+              "uid": "u2"
+            }
+          ]
+        }
+      }
+    },
+    "plugin-sync-bidirectional": {
+      "requests": [
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/603dd642ba91a1abbcf8db0ca0a769833d565744",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/e67c0f8c8d1b2bc219b71242a4340c666321a06f",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/e7091337aee8ecfa697e97cc0e1f3b2705fe81dd?recursive=1",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/6c6ec0682791d8b89825dce4e91707ce136ecc6a",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees",
+          "contentType": "application/json",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          },
+          "body": "{\"base_tree\":\"e67c0f8c8d1b2bc219b71242a4340c666321a06f\",\"tree\":[{\"path\":\"a.md\",\"mode\":\"100644\",\"type\":\"blob\",\"content\":\"---\\nexo__Asset_uid: u1\\nexo__Asset_label: one\\n---\\n\\nlocal edit\\n\"}]}"
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits",
+          "contentType": "application/json",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          },
+          "body": "{\"message\":\"chore(exosync): sync 1 file(s)\",\"tree\":\"c09f1c819c7d0ff7c90ce1607a3717c2b1f547f5\",\"parents\":[\"e67c0f8c8d1b2bc219b71242a4340c666321a06f\"]}"
+        },
+        {
+          "method": "PATCH",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main",
+          "contentType": "application/json",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          },
+          "body": "{\"sha\":\"8aaf49288015f2c208eff49995491f3494825515\",\"force\":false}"
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/8aaf49288015f2c208eff49995491f3494825515",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/c09f1c819c7d0ff7c90ce1607a3717c2b1f547f5?recursive=1",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        }
+      ],
+      "watermarks": {
+        "test-owner/test-repo#main": {
+          "lastSyncedSha": "8aaf49288015f2c208eff49995491f3494825515",
+          "rootTreeSha": "c09f1c819c7d0ff7c90ce1607a3717c2b1f547f5",
+          "files": [
+            {
+              "path": "a.md",
+              "blobSha": "5ba20c2557a90f636c54ffa45060e970b9ad99c7",
+              "uid": "u1"
+            },
+            {
+              "path": "b.md",
+              "blobSha": "6c6ec0682791d8b89825dce4e91707ce136ecc6a",
+              "uid": "u2"
+            }
+          ]
+        }
+      }
+    },
+    "plugin-sync-noop": {
+      "requests": [
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/ca31819a1b16d830ef9fcc7be2a0c00a06be70a7",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        }
+      ],
+      "watermarks": {
+        "test-owner/test-repo#main": {
+          "lastSyncedSha": "ca31819a1b16d830ef9fcc7be2a0c00a06be70a7",
+          "rootTreeSha": "3e1d33fd8f559eeece2993a748132a54f48991cf",
+          "files": [
+            {
+              "path": "a.md",
+              "blobSha": "b538d9f544dd792d69247c93cc92bb74715802b0",
+              "uid": "u1"
+            }
+          ]
+        }
+      }
+    },
+    "plugin-sync-remote-add": {
+      "requests": [
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/ca31819a1b16d830ef9fcc7be2a0c00a06be70a7",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/refs/heads/main",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/b19f3508af82e4f9a52a914b23ea80d8a63f5333",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/64ed6ae1f5c957fca4ff08676a54d16e48277b52?recursive=1",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/blobs/8aa82bac52a66dcd4cf0d3d42a6b838e87a0c3e7",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/commits/b19f3508af82e4f9a52a914b23ea80d8a63f5333",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        },
+        {
+          "method": "GET",
+          "url": "https://api.github.com/repos/test-owner/test-repo/git/trees/64ed6ae1f5c957fca4ff08676a54d16e48277b52?recursive=1",
+          "headers": {
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-plugin",
+            "Authorization": "Bearer <TOKEN>"
+          }
+        }
+      ],
+      "watermarks": {
+        "test-owner/test-repo#main": {
+          "lastSyncedSha": "b19f3508af82e4f9a52a914b23ea80d8a63f5333",
+          "rootTreeSha": "64ed6ae1f5c957fca4ff08676a54d16e48277b52",
+          "files": [
+            {
+              "path": "a.md",
+              "blobSha": "b538d9f544dd792d69247c93cc92bb74715802b0",
+              "uid": "u1"
+            },
+            {
+              "path": "c.md",
+              "blobSha": "8aa82bac52a66dcd4cf0d3d42a6b838e87a0c3e7",
+              "uid": "u3"
+            }
+          ]
+        }
+      }
+    }
+  }
+}
