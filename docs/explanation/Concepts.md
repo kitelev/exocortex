@@ -18,7 +18,7 @@ the `@kitelev/exocortex-cli` — ships as code and a small core of class/propert
 definitions. Everything _about your domain_ (notes, projects, ontologies, and
 even the action buttons and settings) lives in your vault **as data**. The
 product is the vault _plus_ the engine, and every client can drive the whole
-system. See [VISION.md](../../VISION.md).
+system. See [VISION.md](vision.md).
 
 ---
 
@@ -75,7 +75,7 @@ exist, query logic for analytics — are all described by **vault assets (RDF)**
 not hardcoded. Hardcode is reserved for the engine, platform integration, and
 graph-integrity guards. This is why action buttons come from the `exocmd`
 AssetSpace and why plugin settings show up as `exo__Setting` notes in your vault.
-→ [VISION.md](../../VISION.md) · [settings-homoiconization.md](settings-homoiconization.md) · [CLAUDE.md → Homoiconicity Invariant](../../CLAUDE.md)
+→ [VISION.md](vision.md) · [settings-homoiconization.md](settings-homoiconization.md) · [CLAUDE.md → Homoiconicity Invariant](../../CLAUDE.md)
 
 ### Co-location
 

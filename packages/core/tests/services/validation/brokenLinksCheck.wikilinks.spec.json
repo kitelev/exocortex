@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link extraction of wikilinks.ts against axes B1–B46 (brokenLinksCheck.test.ts). Replace the path placeholders and run with mutant-driver.py.",
+  "_doc": "Revert-verify mutants for req 58d05ded (RFC dc99ef69 step 2): the link extraction of wikilinks.ts against axes B1–B53 (brokenLinksCheck.test.ts). Replace the path placeholders and run with mutant-driver.py.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/validation/wikilinks.ts",
   "symlink_node_modules": [
@@ -45,10 +45,23 @@
       "expect": ["B19", "B35", "B36", "B40", "B41"]
     },
     "WM6_frontmatter_not_stripped": {
-      "_note": "The frontmatter block is read as body too. Expect measured by mutant-driver 03.12.2026.",
+      "_note": "The frontmatter block is read as body too. Expect measured by mutant-driver 03.12.2026. B47–B51 (req 67c285cf, 04.12.2026): every one of them is built on a frontmatter block, which the mutant leaves in the body — measured by mutant-driver. B52, B53 (review of PR #4685): built on a frontmatter block as well — measured by mutant-driver.",
       "from": "    body: text.slice(block.blockEnd),",
       "to": "    body: text,",
-      "expect": ["B11", "B14", "B37", "B43", "B6"]
+      "expect": [
+        "B11",
+        "B14",
+        "B37",
+        "B43",
+        "B47",
+        "B48",
+        "B49",
+        "B50",
+        "B51",
+        "B52",
+        "B53",
+        "B6"
+      ]
     },
     "WM7_unquoted_form_ignored": {
       "_note": "The unquoted [[x]] frontmatter form (YAML [[\"x\"]]) is not a link. Expect measured by mutant-driver 03.12.2026.",
@@ -63,10 +76,10 @@
       "expect": ["B37", "B6"]
     },
     "WM9_list_items_ignored": {
-      "_note": "Items of a frontmatter list are not checked. Expect measured by mutant-driver 03.12.2026.",
+      "_note": "Items of a frontmatter list are not checked. Expect measured by mutant-driver 03.12.2026. B48 (req 67c285cf, 04.12.2026): its descriptor carries exo__Instance_class as a list item, whose finding the mutant drops — measured by mutant-driver.",
       "from": "    for (const item of value) {\n      const link = wholeLink(item);",
       "to": "    for (const item of value.slice(value.length)) {\n      const link = wholeLink(item);",
-      "expect": ["B15", "B6"]
+      "expect": ["B15", "B48", "B6"]
     },
     "WM10_comment_not_carried": {
       "_note": "A comment open at the end of a line is forgotten on the next line. Expect measured by mutant-driver 03.12.2026.",

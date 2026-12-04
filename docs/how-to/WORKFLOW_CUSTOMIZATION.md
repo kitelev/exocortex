@@ -357,4 +357,4 @@ Validation checks:
 ## Related Documentation
 
 - [Property Schema Reference](../reference/PROPERTY_SCHEMA.md) -- All frontmatter properties
-- [Architecture Guide](../../ARCHITECTURE.md) -- System architecture
+- [Architecture Guide](../../spec/ARCHITECTURE.md) -- System architecture
