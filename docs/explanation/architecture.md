@@ -1153,7 +1153,7 @@ services depend on platform-agnostic interfaces (`IVaultAdapter`,
 
 ## 🛡️ Archgate — Executable ADR Governance
 
-Exocortex enforces its architectural decisions automatically via [Archgate](https://github.com/nicholasgriffintn/archgate), a tool that turns ADRs into executable CI checks. Every pull request is validated against the project's recorded architectural constraints.
+Exocortex enforces its architectural decisions automatically via [Archgate](https://github.com/archgate/cli), a tool that turns ADRs into executable CI checks. Every pull request is validated against the project's recorded architectural constraints.
 
 ### How It Works
 

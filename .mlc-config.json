@@ -19,6 +19,9 @@
       "pattern": "^https://w3c\\.github\\.io/"
     },
     {
+      "pattern": "^https://www\\.w3\\.org/2005/04/fresnel-info/"
+    },
+    {
       "pattern": "^https://exocortex\\.my/"
     },
     {
