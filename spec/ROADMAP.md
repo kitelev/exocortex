@@ -11,6 +11,8 @@
 | 3   | Change records                | Next              |
 | 4   | Assistants and quick capture  | In progress       |
 | 5   | Reading windows               | Proposed          |
+| 6   | Sync with self-hosted GitLab  | Proposed          |
+| 7   | Local AssetSpace store        | Approved, after 6 |
 
 ## 1. The vault is the product — shipped
 
@@ -64,3 +66,27 @@ and every reminder or prompt the assistants send is defined by vault data, not b
 answers "what can X do" from the requirements of section X.
 
 **Depends on** phase 2.
+
+## 6. Sync with self-hosted GitLab — proposed
+
+**Delivers.** A second sync provider behind one remote-repository interface in the core: AssetSpaces
+hosted on a self-hosted GitLab (15.10 or later) are bootstrapped, mounted and synced from it, and the
+AssetSpace descriptor states the platform explicitly. A device configured for one host sends no request
+to any other host. Two steps: reading (bootstrap, mount, pull-only readers), then writing; the Obsidian
+plugin follows the CLI.
+
+**Done when.** On a GitLab test bench the CLI chain bootstrap → sync → push → pull passes with zero
+requests to github.com, an existing GitHub vault syncs exactly as before, and two writers editing one
+file lose no change.
+
+**Depends on** phase 1.
+
+## 7. Local AssetSpace store — approved, after 6
+
+**Delivers.** One store of AssetSpace revisions per device, keyed by host, owner, repository and
+commit, so a profile switch needs no network.
+
+**Done when.** A second vault mounting the same revision makes no network request, and a profile
+switch works offline.
+
+**Depends on** phase 6.
