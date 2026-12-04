@@ -15,7 +15,8 @@
     "C1_guard_not_wired_into_create": {
       "from": "  for (const [key, value] of Object.entries(properties)) {\n    await assertReferenceValues(key, value, propertyNameValidator, \"create\");\n  }\n",
       "to": "",
-      "expect": ["K5", "K6", "K15", "K33", "K34", "K35"]
+      "expect": ["K15", "K33", "K34", "K35", "K38b", "K5", "K6"],
+      "_note": "K38b: the create refusal of a spaces-only value."
     },
     "C2_only_the_first_property_checked": {
       "from": "  for (const [key, value] of Object.entries(properties)) {\n    await assertReferenceValues(",

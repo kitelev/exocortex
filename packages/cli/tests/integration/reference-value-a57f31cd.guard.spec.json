@@ -15,7 +15,8 @@
     "G1_one_wikilink_not_recognised": {
       "from": "  if (ONE_WIKILINK.test(clean)) return false;",
       "to": "  if (ONE_WIKILINK.test(clean) && false) return false;",
-      "expect": ["K8a", "K8b", "K13", "K13b", "K36"]
+      "expect": ["K13", "K13b", "K36", "K42", "K8a", "K8b"],
+      "_note": "K42: a quoted wikilink with a space outside is a link only while ONE_WIKILINK is recognised."
     },
     "G2_prefix_name_not_recognised": {
       "from": "    if (parsed !== null && !/[\\s()]/.test(parsed.localName)) return false;",
@@ -30,7 +31,8 @@
     "G4_curie_not_recognised": {
       "from": "  if (CURIE.test(clean)) return false;",
       "to": "",
-      "expect": ["K8d"]
+      "expect": ["K39b", "K8d"],
+      "_note": "K39b: sh:Violation passes only as a CURIE."
     },
     "G5_token_not_recognised": {
       "from": "  if (TOKEN.test(clean)) return false;",
@@ -48,9 +50,10 @@
       "expect": ["K9b"]
     },
     "G8_quotes_not_stripped": {
-      "from": "  const clean = removeQuotes(value);\n  if (clean.trim().length === 0) return false;",
-      "to": "  const clean = value;\n  if (clean.trim().length === 0) return false;",
-      "expect": ["K13", "K13b"]
+      "from": "  const clean = removeQuotes(value);\n  if (clean.length === 0) return false;",
+      "to": "  const clean = value;\n  if (clean.length === 0) return false;",
+      "expect": ["K13", "K13b", "K42"],
+      "_note": "K42: without removeQuotes a quoted wikilink is never a link, with or without an outer space."
     },
     "G9_wikilink_widened_to_any_bracketed_span": {
       "from": "const ONE_WIKILINK = /^\\[\\[([^\\]]+)\\]\\]$/;",
@@ -68,18 +71,12 @@
       "to": "    if (!isPlainTextForReference(value) || true) continue;",
       "expect": [
         "K1",
-        "K2",
-        "K3",
-        "K4",
-        "K4b",
-        "K5",
-        "K6",
-        "K7",
         "K11",
         "K14",
         "K15",
         "K16b",
         "K19",
+        "K2",
         "K20",
         "K21",
         "K22",
@@ -90,6 +87,7 @@
         "K27",
         "K28",
         "K29",
+        "K3",
         "K30",
         "K31",
         "K32",
@@ -97,25 +95,39 @@
         "K34",
         "K35",
         "K37",
-        "K37b"
+        "K37b",
+        "K38",
+        "K38b",
+        "K39",
+        "K4",
+        "K40a",
+        "K40b",
+        "K40c",
+        "K40d",
+        "K43a",
+        "K43b",
+        "K4b",
+        "K5",
+        "K6",
+        "K7"
       ],
-      "_note": "Shares its set with V7 in *.validator by construction: a refusal needs the property in scope AND the value plain text, so killing either half is observably the same."
+      "_note": "Shares its set with V7 in *.validator by construction: a refusal needs the property in scope AND the value plain text, so killing either half is observably the same. Round 2: every new refusal axis (K38–K43b) reddens when nothing is refused."
     },
     "G12_uid_hint_dropped": {
-      "from": "    const hint = UUID.test(clean)",
-      "to": "    const hint = false && UUID.test(clean)",
+      "from": "    const hint = UUID.test(clean.trim())",
+      "to": "    const hint = false && UUID.test(clean.trim())",
       "expect": ["K14"]
     },
     "G13_empty_value_is_plain_text": {
-      "from": "  if (clean.trim().length === 0) return false;",
-      "to": "  if (clean.trim().length === 0) return true;",
+      "from": "  if (clean.length === 0) return false;",
+      "to": "  if (clean.length === 0) return true;",
       "expect": ["K17"]
     },
     "G14_curie_any_prefix": {
-      "from": "const CURIE = /^(?:xsd|rdf|rdfs|owl|sh|skos):[A-Za-z_][\\w.-]*$/;",
+      "from": "const CURIE = /^(?:xsd|sh):[A-Za-z_][\\w.-]*$/;",
       "to": "const CURIE = /^[A-Za-z][\\w.-]*:[^\\s/]\\S*$/;",
-      "expect": ["K19"],
-      "_note": "Review round 1 (MEDIUM): any `word:token` passed; the engine reads only W3C CURIEs."
+      "expect": ["K19", "K39"],
+      "_note": "Review round 1 (MEDIUM): any `word:token` passed; the engine reads only W3C CURIEs. Round 2: any prefix also lets owl:/rdf: through (K39)."
     },
     "G15_iri_any_scheme": {
       "from": "const ABSOLUTE_IRI = /^https?:\\/\\/\\S+$/;",
@@ -161,13 +173,61 @@
     "G23_unquoted_value_trimmed": {
       "from": "    return trimmed.substring(1, trimmed.length - 1);\n  }\n  return value;",
       "to": "    return trimmed.substring(1, trimmed.length - 1);\n  }\n  return trimmed;",
-      "expect": ["K37", "K37b"],
-      "_note": "Review round 1 (HIGH): the converter returns an unquoted value untrimmed, so an edge space keeps it a literal in the graph."
+      "expect": ["K37", "K37b", "K38", "K38b"],
+      "_note": "Review round 1 (HIGH): the converter returns an unquoted value untrimmed, so an edge space keeps it a literal in the graph. K38/K38b: trimming turns spaces-only into an empty value, which passes."
     },
     "G24_only_the_last_array_element_checked": {
       "from": "  const values = Array.isArray(rawValue) ? rawValue : [rawValue];",
       "to": "  const values = Array.isArray(rawValue) ? rawValue.slice(-1) : [rawValue];",
       "expect": ["K4b"]
+    },
+    "G25_spaces_only_counts_as_empty": {
+      "from": "  if (clean.length === 0) return false;",
+      "to": "  if (clean.trim().length === 0) return false;",
+      "expect": ["K38", "K38b"],
+      "_note": "A value of spaces only would be a literal; the older rules accept it, so it must not be waved through as empty."
+    },
+    "G26_every_w3c_prefix_passes": {
+      "from": "const CURIE = /^(?:xsd|sh):[A-Za-z_][\\w.-]*$/;",
+      "to": "const CURIE = /^(?:xsd|rdf|rdfs|owl|sh|skos):[A-Za-z_][\\w.-]*$/;",
+      "expect": ["K39"],
+      "_note": "Only xsd: and sh: are resolved by a loader; rdf:/rdfs:/owl:/skos: stay literals."
+    },
+    "G27_curie_end_not_anchored": {
+      "from": "const CURIE = /^(?:xsd|sh):[A-Za-z_][\\w.-]*$/;",
+      "to": "const CURIE = /^(?:xsd|sh):[A-Za-z_][\\w.-]*/;",
+      "expect": ["K40a"]
+    },
+    "G28_curie_start_not_anchored": {
+      "from": "const CURIE = /^(?:xsd|sh):[A-Za-z_][\\w.-]*$/;",
+      "to": "const CURIE = /(?:xsd|sh):[A-Za-z_][\\w.-]*$/;",
+      "expect": ["K40b"]
+    },
+    "G29_iri_allows_spaces": {
+      "from": "const ABSOLUTE_IRI = /^https?:\\/\\/\\S+$/;",
+      "to": "const ABSOLUTE_IRI = /^https?:\\/\\/.+$/;",
+      "expect": ["K40c"]
+    },
+    "G30_token_allows_spaces": {
+      "from": "const TOKEN = /^\\$[A-Za-z_]\\S*$/;",
+      "to": "const TOKEN = /^\\$[A-Za-z_].*$/;",
+      "expect": ["K40d"]
+    },
+    "G31_boolean_case_insensitive": {
+      "from": "const BOOLEAN = /^(?:true|True|TRUE|false|False|FALSE)$/;",
+      "to": "const BOOLEAN = /^(?:true|false)$/i;",
+      "expect": ["K43a"]
+    },
+    "G32_boolean_yaml11_words": {
+      "from": "const BOOLEAN = /^(?:true|True|TRUE|false|False|FALSE)$/;",
+      "to": "const BOOLEAN = /^(?:true|True|TRUE|false|False|FALSE|yes|no)$/;",
+      "expect": ["K43b"]
+    },
+    "G33_quotes_checked_before_trim": {
+      "from": "  const trimmed = value.trim();",
+      "to": "  const trimmed = value;",
+      "expect": ["K42"],
+      "_note": "removeQuotes trims first; checking the quotes on the raw value refuses a quoted link with a space outside."
     }
   }
 }

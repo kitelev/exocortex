@@ -33,10 +33,11 @@
  * exactly like `removeQuotes`: the writer keeps edge whitespace (#4014), and
  * ` [[uid]]` lands in the graph as a literal — so it is refused here too.
  * Three more forms pass because the engine reads them on purpose even though the
- * converter does not turn them into an IRI, and only those: a CURIE with a W3C
- * prefix (`xsd:integer`, `sh:Violation` — the SHACL loader resolves them, req
- * b0ad1160), an `http(s)` IRI (sources, `ShapeLoader.datatypeRangeToIRI`), and a
- * substitution token `$name…` (command groundings). Numbers and YAML booleans pass
+ * converter does not turn them into an IRI, and only those: a CURIE whose prefix a
+ * loader resolves — `xsd:` (`xsdDatatypeIRI`, req b0ad1160) and `sh:`
+ * (`ShapeLoader`); `rdf:` / `rdfs:` / `owl:` / `skos:` stay literals in the graph,
+ * so they are refused — an `http(s)` IRI (sources, `ShapeLoader.datatypeRangeToIRI`),
+ * and a substitution token `$name…` (command groundings). Numbers and YAML booleans pass
  * too: a number under a class range is a defect of the ontology, not of the write.
  * The bare `uid|label` pair is refused: the command engine tolerates it, the graph
  * reads it as text.
@@ -61,7 +62,7 @@ function removeQuotes(value: string): string {
 }
 
 const ONE_WIKILINK = /^\[\[([^\]]+)\]\]$/;
-const CURIE = /^(?:xsd|rdf|rdfs|owl|sh|skos):[A-Za-z_][\w.-]*$/;
+const CURIE = /^(?:xsd|sh):[A-Za-z_][\w.-]*$/;
 const ABSOLUTE_IRI = /^https?:\/\/\S+$/;
 const TOKEN = /^\$[A-Za-z_]\S*$/;
 const NUMBER = /^[+-]?\d+(\.\d+)?$/;
@@ -70,13 +71,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Would this STRING land in the graph as plain text under a reference property?
- * `false` for every form listed in the module docblock, and for an empty value
- * (an empty value is judged by the older rules: `set-property` refuses it,
- * req 501cdf2c; for `create` it stays a legal form).
+ * `false` for every form listed in the module docblock, and for an EMPTY value
+ * (judged by the older rules: `set-property` refuses `""`, req 501cdf2c; for
+ * `create` it stays a legal form). A value of spaces only is NOT empty: the older
+ * rules let it through, and the graph would read it as a literal — refused here.
  */
 export function isPlainTextForReference(value: string): boolean {
   const clean = removeQuotes(value);
-  if (clean.trim().length === 0) return false;
+  if (clean.length === 0) return false;
   if (ONE_WIKILINK.test(clean)) return false;
   if (!/\s/.test(clean)) {
     const parsed = Namespace.fromPropertyKey(clean);
@@ -110,13 +112,14 @@ export async function assertReferenceValues(
   for (const value of strings) {
     if (!isPlainTextForReference(value)) continue;
     const clean = removeQuotes(value);
-    const hint = UUID.test(clean)
-      ? ` It looks like an asset uid — wrap it: "[[${clean}]]".`
+    const hint = UUID.test(clean.trim())
+      ? ` It looks like an asset uid — wrap it: "[[${clean.trim()}]]".`
       : "";
     throw new Error(
       `Refusing to write ${JSON.stringify(value)} into "${property}": it is a reference property ` +
         `(range ${range.join(", ")}), and this value would land in the graph as plain text, not as a link. ` +
-        `${verb} writes references as one wikilink to an existing asset, a prefix__Name, a CURIE or an IRI.${hint}`,
+        `${verb} writes references as one wikilink to an existing asset, a prefix__Name, an xsd: or sh: CURIE, ` +
+        `an http(s) IRI or a $ token — with no space at either edge.${hint}`,
     );
   }
 }

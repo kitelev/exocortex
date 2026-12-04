@@ -134,6 +134,8 @@ describe("req a57f31cd: a reference property refuses a value the graph reads as 
     // Twins: path order decides — the `d00000a0` file sorts before `d00000b0`.
     propertyDef("d00000a0-0000-4000-8000-000000000001", "test__Twin_value", OBJECT_PROPERTY, "xsd:integer");
     propertyDef("d00000b0-0000-4000-8000-000000000001", "test__Twin_value", OBJECT_PROPERTY, `"[[${THING_CLASS}]]"`);
+    // One def, range LIST with the datatype FIRST: every value must be a class, so out of scope.
+    propertyDef("d00000e0-0000-4000-8000-000000000001", "test__Mixed_rev", OBJECT_PROPERTY, `\n  - xsd:integer\n  - "[[${THING_CLASS}]]"`);
 
     write(DIR, REF_UID, `exo__Asset_uid: ${REF_UID}\nexo__Asset_label: A thing\nexo__Instance_class:\n  - "[[${THING_CLASS}]]"\n`);
     write(DIR, OTHER_REF_UID, `exo__Asset_uid: ${OTHER_REF_UID}\nexo__Asset_label: Another thing\nexo__Instance_class:\n  - "[[${THING_CLASS}]]"\n`);
@@ -583,6 +585,83 @@ describe("req a57f31cd: a reference property refuses a value the graph reads as 
     expect(stdoutChunks.join("")).toContain("uuid");
     void before;
     void dirBefore;
+  });
+
+  it("K38: a value of spaces only is not empty — it would be a literal, refused (set-property) @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "   ");
+    refused(before);
+  });
+
+  it("K38b: a value of spaces only is refused by create too @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = inboxCount();
+    await createCommand().parseAsync(
+      ["--class", NOTE_CLASS, "--label", "N", "--vault", vault, "--property", "test__Ref_target=   "],
+      { from: "user" },
+    );
+    expect(errChunks.join("\n")).toMatch(GUARD_MSG);
+    expect(inboxCount()).toBe(before);
+  });
+
+  it("K39: a CURIE with a prefix no loader resolves (owl:, rdf:) is a literal — refused @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    for (const form of ["owl:Thing", "rdf:type"]) {
+      const before = fs.readFileSync(targetAbs());
+      errChunks = [];
+      exitCodes = [];
+      await setValue("test__Ref_target", form);
+      refused(before);
+    }
+  });
+
+  it("K39b: an sh: CURIE is read by the shape loader — written @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    await setValue("test__Ref_target", "sh:Violation");
+    accepted();
+  });
+
+  it("K40a: a CURIE with a tail is text @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "xsd:integer extra");
+    refused(before);
+  });
+
+  it("K40b: a CURIE after a word is text @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "see xsd:integer");
+    refused(before);
+  });
+
+  it("K40c: an IRI with a space inside is text @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "https://a b");
+    refused(before);
+  });
+
+  it("K40d: a $ token with a space inside is text @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "$x y");
+    refused(before);
+  });
+
+  it("K41: one def whose range list puts the datatype FIRST is out of scope @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    await setValue("test__Mixed_rev", "plain words");
+    accepted();
+  });
+
+  it("K42: quotes are checked after the edge spaces are cut — a quoted wikilink with a space outside is a link @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    await setValue("test__Ref_target", ` "[[${REF_UID}]]"`);
+    accepted();
+  });
+
+  it("K43a: a boolean in mixed case (tRuE) is text — YAML 1.2 reads it as a string @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "tRuE");
+    refused(before);
+  });
+
+  it("K43b: a YAML 1.1 word (yes) is text @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {
+    const before = fs.readFileSync(targetAbs());
+    await setValue("test__Ref_target", "yes");
+    refused(before);
   });
 
   it("K16: twins — the def that types the write decides; a later class-range twin does not pull the name into scope @req:a57f31cd-18e6-449d-9351-ae0d3736c7f0", async () => {

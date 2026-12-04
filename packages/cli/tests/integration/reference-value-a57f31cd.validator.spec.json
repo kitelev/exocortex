@@ -38,26 +38,20 @@
     "V6_unresolved_range_accepted": {
       "from": "      if (cls === undefined) return false;",
       "to": "      if (cls === undefined) return true;",
-      "expect": ["K10a", "K10f", "K10g", "K16"],
-      "_note": "A range naming no mounted class — a CURIE xsd:integer included — counts as a class: test__Count_value, test__Lost_value, the mixed range and the xsd-range twin winner come into scope."
+      "expect": ["K10a", "K10f", "K10g", "K16", "K41"],
+      "_note": "A range naming no mounted class — a CURIE xsd:integer included — counts as a class: test__Count_value, test__Lost_value, the mixed range and the xsd-range twin winner come into scope. K41: the leading xsd:integer of Mixed_rev counts as a class once an unresolved range is accepted."
     },
     "V7_ranges_by_uid_unresolvable": {
       "from": "      if (cd.uid !== null) classIndex.set(cd.uid.toLowerCase(), cd);\n",
       "to": "",
       "expect": [
         "K1",
-        "K2",
-        "K3",
-        "K4",
-        "K4b",
-        "K5",
-        "K6",
-        "K7",
         "K11",
         "K14",
         "K15",
         "K16b",
         "K19",
+        "K2",
         "K20",
         "K21",
         "K22",
@@ -68,6 +62,7 @@
         "K27",
         "K28",
         "K29",
+        "K3",
         "K30",
         "K31",
         "K32",
@@ -75,9 +70,23 @@
         "K34",
         "K35",
         "K37",
-        "K37b"
+        "K37b",
+        "K38",
+        "K38b",
+        "K39",
+        "K4",
+        "K40a",
+        "K40b",
+        "K40c",
+        "K40d",
+        "K43a",
+        "K43b",
+        "K4b",
+        "K5",
+        "K6",
+        "K7"
       ],
-      "_note": "Every fixture range names its class by uid, so nothing resolves and nothing is in scope. Same set as G11 in *.guard by construction (scope AND form are both needed for a refusal)."
+      "_note": "Every fixture range names its class by uid, so nothing resolves and nothing is in scope. Same set as G11 in *.guard by construction (scope AND form are both needed for a refusal). Round 2: nothing in scope ⇒ every new refusal axis reddens."
     },
     "V8_empty_range_counts_as_a_class": {
       "from": "    if (range.length === 0) return false;\n    return range.every((value) => {",
@@ -95,7 +104,8 @@
     "V9_some_range_instead_of_every": {
       "from": "    return range.every((value) => {",
       "to": "    return range.some((value) => {",
-      "expect": ["K10g"]
+      "expect": ["K10g", "K41"],
+      "_note": "K41: some-range is satisfied by the second value (Thing) of Mixed_rev."
     },
     "V10_uppercase_range_uid_unresolved": {
       "from": "      const cls = classIndex.get(head) ?? classIndex.get(head.toLowerCase());",
@@ -117,6 +127,12 @@
       "from": "      return !(cls.label !== null && /^(xsd|rdf|rdfs)__/.test(cls.label));",
       "to": "      return !(cls.label !== null && /^(xsd)__/.test(cls.label));",
       "expect": ["K10h"]
+    },
+    "V14_only_the_last_range_judged": {
+      "from": "    return range.every((value) => {",
+      "to": "    return [range[range.length - 1]].every((value) => {",
+      "expect": ["K41"],
+      "_note": "Mixed_value lists the class first (a first-only mutant reddens K10g); Mixed_rev lists the datatype first, so a last-only check pulls it into scope."
     }
   }
 }
