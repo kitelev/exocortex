@@ -95,20 +95,23 @@ function buildResolver(
       `ExoSync refused before the first request: ${refusals.join("; ")}`,
     );
   }
-  const { token } = bindHost({
+  const { token, remote } = bindHost({
     vaultPath,
     hosts,
     opts,
     env: deps.env ?? process.env,
     resolveGitHubToken: () => resolveToken(opts, deps),
     err: deps.err ?? ((line: string): void => console.error(line)),
-  });
-  const pushService = new RestPushService({
-    token,
     ...(opts.apiBase !== undefined ? { apiBase: opts.apiBase } : {}),
   });
+  // RFC abf58840 Ф3 — a GitLab binding reads through the GitLab provider.
+  const pushService = new RestPushService({
+    token,
+    platform: remote.transport.platform,
+    ...(remote.transport.apiBase !== undefined ? { apiBase: remote.transport.apiBase } : {}),
+  });
   const rawTransport =
-    deps.transportFactory?.(token, opts.apiBase) ?? pushService.transport();
+    deps.transportFactory?.(token, remote.transport.apiBase) ?? pushService.transport();
 
   const configDir = opts.configDir ?? ".obsidian";
   // req af002ec4 — same conditional reads as sync/parity; a resolve re-reads
@@ -128,14 +131,21 @@ function buildResolver(
   const { transport: conditionalTransport } = wireConditionalRequests(
     rawTransport,
     {
-      ...(opts.conditionalRequests !== undefined
-        ? { enabled: opts.conditionalRequests }
-        : {}),
+      // GitHub URL shapes only — a GitLab run bypasses the ETag store.
+      ...(remote.gitlab
+        ? { enabled: false }
+        : opts.conditionalRequests !== undefined
+          ? { enabled: opts.conditionalRequests }
+          : {}),
       io: nodeConditionalStoreIO(etagPath),
     },
   );
   const { transport } = wireObjectCache(conditionalTransport, {
-    ...(opts.objectCache !== undefined ? { enabled: opts.objectCache } : {}),
+    ...(remote.gitlab
+      ? { enabled: false }
+      : opts.objectCache !== undefined
+        ? { enabled: opts.objectCache }
+        : {}),
     sha1: nodeSha1,
   });
   const watermarkPath = path.join(
@@ -174,7 +184,8 @@ function buildResolver(
     localFilesFor: (spec) =>
       nodeLocalFilesPort(path.join(vaultPath, spec.localPath)),
     sha1: nodeSha1,
-    ...(opts.apiBase !== undefined ? { baseURL: opts.apiBase } : {}),
+    ...(!remote.gitlab && opts.apiBase !== undefined ? { baseURL: opts.apiBase } : {}),
+    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),
     redact: (m) => pushService.redact(m),
     conflictCache,
     outbox,

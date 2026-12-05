@@ -578,6 +578,7 @@ async function runExosyncSyncUnsettled(
     resolveGitHubToken: () => resolveToken(opts, deps),
     out: opts.json !== true ? out : () => undefined,
     err: errOut,
+    ...(opts.apiBase !== undefined ? { apiBase: opts.apiBase } : {}),
   });
   if (bound === null) {
     // A distinct local, as for the pull-only refusal above: the vacuous-exit
@@ -595,13 +596,21 @@ async function runExosyncSyncUnsettled(
     );
     return 2;
   }
-  const { token } = bound;
+  // RFC abf58840 Ф3 — a GitLab binding talks through the GitLab provider of the
+  // remote port, over a GitLab-shaped transport on https://<host>/api/v4.
+  const { token, remote } = bound;
   const pushService = new RestPushService({
     token,
-    ...(opts.apiBase !== undefined ? { apiBase: opts.apiBase } : {}),
+    platform: remote.transport.platform,
+    ...(remote.transport.apiBase !== undefined ? { apiBase: remote.transport.apiBase } : {}),
   });
   const rawTransport =
-    deps.transportFactory?.(token, opts.apiBase) ?? pushService.transport();
+    deps.transportFactory?.(token, remote.transport.apiBase) ?? pushService.transport();
+  if (remote.gitlab) {
+    diag(
+      "[ExoSync GitLab] history-base recovery is not on the remote port yet — skipped for this run (no request to github.com)",
+    );
+  }
 
   for (const w of warnings) {
     // The helper has already put the pull-only warnings on stderr.
@@ -711,11 +720,15 @@ async function runExosyncSyncUnsettled(
   // request at all, so it must answer before a conditional request is even
   // built. Conditional reads sit INSIDE, for what the cache cannot serve —
   // mutable `git/refs`, and a SHA it has not seen.
+  // The ETag store and the SHA cache key on GitHub URL shapes; a GitLab run
+  // bypasses both (caches above the port are a later change).
   const { transport: conditionalTransport, cache: conditionalCache } =
     wireConditionalRequests(rawTransport, {
-      ...(opts.conditionalRequests !== undefined
-        ? { enabled: opts.conditionalRequests }
-        : {}),
+      ...(remote.gitlab
+        ? { enabled: false }
+        : opts.conditionalRequests !== undefined
+          ? { enabled: opts.conditionalRequests }
+          : {}),
       io: nodeConditionalStoreIO(
         path.join(
           vaultPath,
@@ -729,7 +742,11 @@ async function runExosyncSyncUnsettled(
   const { transport: readTransport, cache: objectCache } = wireObjectCache(
     conditionalTransport,
     {
-      ...(opts.objectCache !== undefined ? { enabled: opts.objectCache } : {}),
+      ...(remote.gitlab
+        ? { enabled: false }
+        : opts.objectCache !== undefined
+          ? { enabled: opts.objectCache }
+          : {}),
       sha1: nodeSha1,
     },
   );
@@ -755,7 +772,10 @@ async function runExosyncSyncUnsettled(
     mergeLayer: new GatedStructuredMerger(new StructuredMerger(coreSchemaYaml)),
     quarantine,
     outbox,
-    ...(opts.apiBase !== undefined ? { baseURL: opts.apiBase } : {}),
+    ...(!remote.gitlab && opts.apiBase !== undefined ? { baseURL: opts.apiBase } : {}),
+    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),
+    // The history-base probes build GitHub URLs themselves (not on the port yet).
+    ...(remote.gitlab ? { historyBaseRequestBudget: 0 } : {}),
   });
 
   diag(

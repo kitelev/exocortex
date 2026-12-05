@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for req bd51bdfc, subject = exosyncHostBinding.ts (expected-host binding, token per platform, hosts line).",
+  "_doc": "Revert-verify for req bd51bdfc, subject = exosyncHostBinding.ts (expected-host binding, token per platform, hosts line). Ф3 (req 10ae04a4): HB2 now locks that a GitLab binding gets GitLab transport deps (the Ф2 refusal is lifted), HB6 the --api-base host guard (H12).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/exosyncHostBinding.ts",
   "symlink_node_modules": [
@@ -17,11 +17,6 @@
       "to": "  if (declared.host === \"\\u0000\") {\n",
       "expect": ["H5", "H7"]
     },
-    "HB2_gitlab_platform_not_refused": {
-      "from": "  if (binding.platform !== \"github\") {\n    throw new HostBindingRefusal(unsupportedPlatformMessage(binding));\n",
-      "to": "  if (binding.platform === \"\\u0000\") {\n    throw new HostBindingRefusal(unsupportedPlatformMessage(binding));\n",
-      "expect": ["H6"]
-    },
     "HB3_github_token_falls_back_for_gitlab": {
       "from": "  const token = opts.token || env[GITLAB_TOKEN_ENV] || \"\";\n",
       "to": "  const token = opts.token || env[GITLAB_TOKEN_ENV] || env.GITHUB_TOKEN || \"\";\n",
@@ -37,6 +32,18 @@
       "from": "  args.err(formatHostsLine(args.hosts, binding));\n",
       "to": "  void formatHostsLine;\n",
       "expect": ["H1", "H6"]
+    },
+    "HB2_gitlab_takes_github_deps": {
+      "_note": "RFC abf58840 Ф3 (req 10ae04a4): a GitLab binding gets the GitHub transport options and no remote factory — its requests would go to the GitHub default. Replaces the Ф2 mutant on the refusal that Ф3 lifts. H12 too: on the GitHub branch the --api-base host guard is never reached, so an api.github.com base is accepted for the GitLab set.",
+      "from": "  if (binding.platform === \"github\") {\n    return { transport: { platform: \"github\"",
+      "to": "  if (binding.platform !== \"\\u0000\") {\n    return { transport: { platform: \"github\"",
+      "expect": ["H6", "H12"]
+    },
+    "HB6_api_base_host_unchecked": {
+      "_note": "An --api-base off the bound GitLab host is accepted (the GitLab token would go there).",
+      "from": "  if (baseHost !== binding.host) {",
+      "to": "  if (baseHost === \"\\u0000\") {",
+      "expect": ["H12"]
     }
   }
 }
