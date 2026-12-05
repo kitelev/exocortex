@@ -416,7 +416,10 @@ export class FakeGitLabRepo {
       if (touched) chain.push(c);
       cur = parent;
     }
-    const perPage = Math.min(Math.max(Number(query.get("per_page") ?? "20") || 20, 1), 100);
+    // Same 1..100 clamp and default 20 as the tree, written apart so the tree's
+    // mutant anchors (M5, M38) stay unique.
+    const requested = Number(query.get("per_page") ?? 20);
+    const perPage = Number.isFinite(requested) && requested >= 1 ? Math.min(Math.floor(requested), 100) : 20;
     const page = Math.max(Math.floor(Number(query.get("page") ?? "1")) || 1, 1);
     const start = (page - 1) * perPage;
     const slice = chain.slice(start, start + perPage);
