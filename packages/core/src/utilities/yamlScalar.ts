@@ -815,6 +815,13 @@ export function isUnquotedWikilink(value: string): boolean {
  * `string`-typed (`substitutedValue: string`, `resolvedValue: string`), so the
  * list and null branches are unreachable there and an axis over them would be
  * vacuous. Their own `=== ""` refusal stays as it is.
+ * ⛔ That argument does NOT cover the quoted-empty branch (ems__Bug 230bd5d6):
+ * it IS a string and reachable there. `property_set` deliberately keeps a
+ * RAW `=== ""` and writes an authored two-character `""` as a deliberate
+ * quoted-empty scalar (see its comment in `executePropertySet`), so since
+ * 230bd5d6 the writers DISAGREE on exactly that one value: this predicate's two
+ * writers refuse it, `property_set` writes it. The disagreement is named, not
+ * closed — closing it changes the grounding contract and is its own decision.
  */
 export function emptyPropertyValueForm(value: unknown): string | undefined {
   if (value === "") {
@@ -833,7 +840,7 @@ export function emptyPropertyValueForm(value: unknown): string | undefined {
     isCompleteDoubleQuotedScalar(value) &&
     decodeYamlQuotedScalar(value) === ""
   ) {
-    return 'a pair of quotes `""` (written verbatim as `prop: ""`, which a YAML reader sees as an empty string)';
+    return 'a quoted scalar that decodes to an empty string (e.g. `""`, written verbatim — a YAML reader sees an empty string)';
   }
   if (value === null) {
     return "null (writes `prop: null`, which a YAML reader sees as null)";

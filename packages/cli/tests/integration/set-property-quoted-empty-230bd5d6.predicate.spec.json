@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for ems__Bug 230bd5d6 (req 501cdf2c-5b1a-4cd7-8b4b-c76445ae48f9 §Границы): the SHARED predicate `emptyPropertyValueForm` refuses a complete double-quoted scalar whose DECODED value is empty (`\"\"`), because both writers pass such a scalar to the file verbatim and it lands as `prop: \"\"`. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (both absolute; committed as placeholders because a machine-absolute path in a committed spec is reported as a DEAD anchor by scripts/check-spec-anchors.mjs). The subject is in packages/core, the axes in packages/cli: the cli jest config is run whole by the required test-coverage-cli and its moduleNameMapper resolves core and services to SOURCE. Axes: Q1–Q5 in packages/cli/tests/integration/set-property.empty-value.integration.test.ts (writer `cli set-property`), V7–V8 in packages/cli/tests/unit/services/updateProperty-empty-value-4513.test.ts (writer `service_call updateProperty`).",
+  "_doc": "Revert-verify mutants for ems__Bug 230bd5d6 (req 501cdf2c-5b1a-4cd7-8b4b-c76445ae48f9 §Границы): the SHARED predicate `emptyPropertyValueForm` refuses a complete double-quoted scalar whose DECODED value is empty (`\"\"`), because both writers pass such a scalar to the file verbatim and it lands as `prop: \"\"`. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (both absolute; committed as placeholders because a machine-absolute path in a committed spec is reported as a DEAD anchor by scripts/check-spec-anchors.mjs). The subject is in packages/core, the axes in packages/cli: the cli jest config is run whole by the required test-coverage-cli and its moduleNameMapper resolves core and services to SOURCE. Axes: Q1–Q6 in packages/cli/tests/integration/set-property.empty-value.integration.test.ts (writer `cli set-property`), V7–V9 in packages/cli/tests/unit/services/updateProperty-empty-value-4513.test.ts (writer `service_call updateProperty`).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/utilities/yamlScalar.ts",
   "symlink_node_modules": [
@@ -19,7 +19,8 @@
       "expect": [
         "Q1",
         "Q2",
-        "V7"
+        "V7",
+        "V9"
       ],
       "_note": "The fix itself: without the branch the quote pair passes on both writers."
     },
@@ -41,6 +42,12 @@
         "V8"
       ],
       "_note": "Refusing every quoted scalar loses the decoded-value boundary: `\"x\"` and `\" \"` are refused."
+    },
+    "Z6_raw_text_instead_of_decoded": {
+      "from": "    isCompleteDoubleQuotedScalar(value) &&\n    decodeYamlQuotedScalar(value) === \"\"\n",
+      "to": "    value === '\"\"'\n",
+      "expect": ["V9"],
+      "_note": "Review LOW-3: the boundary is the DECODED value. A raw-text match catches the plain quote pair but not `\"\\\u23ce\"` (an escaped line break folds to nothing)."
     },
     "Z4_single_quotes_refused_too": {
       "from": "    isCompleteDoubleQuotedScalar(value) &&\n    decodeYamlQuotedScalar",

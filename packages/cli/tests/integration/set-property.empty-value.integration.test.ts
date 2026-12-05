@@ -319,7 +319,7 @@ describe(`req 501cdf2c: \`set-property\` refuses an EMPTY value (junk \`prop: ""
     expectRefused(out.exit);
     const message = `${out.stdout}\n${out.stderr}\n${out.errorLog}`;
     expect(message).toContain("EMPTY value");
-    expect(message).toContain("pair of quotes");
+    expect(message).toContain("quoted scalar that decodes to an empty string");
     expect(message).toContain("remove-property");
     expect(out.content).toBe(before);
   });
@@ -372,5 +372,29 @@ describe(`req 501cdf2c: \`set-property\` refuses an EMPTY value (junk \`prop: ""
 
     expectNaturalExit(out.exit);
     expect(parseFrontmatter(out.content).youtube__Video_description).toBe("x");
+  });
+
+  // Review MEDIUM-1: on `--remove-value` the value is the RAW identity of a
+  // stored item, so `'""'` names an item that IS the two-character string. The
+  // quoted-empty refusal must not reach this path — base removed the item.
+  it(`Q6 ${REQ} control — --remove-value '""' still removes an item that IS the quote pair`, async () => {
+    const file = path.join(vault, assetRel);
+    fs.writeFileSync(
+      file,
+      fs
+        .readFileSync(file, "utf-8")
+        .replace("---\nbody", `concept__Movie_tags:\n  - '""'\n  - a\n---\nbody`),
+    );
+
+    const out = await run([
+      "--property",
+      "concept__Movie_tags",
+      "--value",
+      '""',
+      "--remove-value",
+    ]);
+
+    expectNaturalExit(out.exit);
+    expect(parseFrontmatter(out.content).concept__Movie_tags).toEqual(["a"]);
   });
 });
