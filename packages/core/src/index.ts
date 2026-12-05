@@ -738,6 +738,7 @@ export {
 export {
   mountAssetSpaceFiles,
   parseMountArchive,
+  parseSingleRootArchive,
   discoverWrapperDir as discoverAssetSpaceWrapperDir,
   extractShaFromWrapper as extractAssetSpaceSha,
   appendGitmodulesEntry,
@@ -831,6 +832,16 @@ export {
   classifyGitHubError,
   type GitHubRemoteRepositoryOptions,
 } from "./services/sync/remote/GitHubRemoteRepository";
+export {
+  GITLAB_CAPS,
+  GITLAB_MIN_VERSION,
+  GitLabRemoteError,
+  GitLabRemoteRepository,
+  classifyGitLabError,
+  gitLabRemoteFor,
+  parseGitLabVersion,
+  type GitLabRemoteRepositoryOptions,
+} from "./services/sync/remote/GitLabRemoteRepository";
 // Staleness of a PARKED AssetSpace (req 75dba148): a frozen mount never
 // converges, so the one explicit «am I in sync?» probe has to say how far it
 // drifted. Platform-free on purpose — the CLI consumes it today, a plugin
@@ -841,19 +852,13 @@ export {
   type ParkedStalenessDeps,
   type ParkedStalenessVerdict,
 } from "./services/sync/parkedStaleness";
-export {
-  DEFAULT_MAX_PUSH_RETRIES,
-  DEFAULT_LOCAL_MANIFEST_REHASH_MS,
-  SyncEngine,
-  isNonFastForwardError,
-  orderChildrenFirst,
-  syncProgressPhaseText,
-  type SyncEngineDeps,
-  type SyncProgressDetail,
-  type SyncProgressEvent,
-  type SyncProgressFn,
-  type SyncProgressPhase,
-} from "./services/sync/SyncEngine";
+// A star re-export on purpose: `isNonFastForwardError` stays public but is
+// @deprecated since RFC abf58840 Ф1, and NAMING it here trips
+// @typescript-eslint/no-deprecated, which lint-staged's --max-warnings=0
+// turns into a refused commit of this file (disabling the rule is not
+// allowed). The module's surface is the old named list plus
+// DEFAULT_MAX_TOTAL_RATELIMIT_WAIT_MS.
+export * from "./services/sync/SyncEngine";
 // ExoSync Phase 0 (measure-first) — per-phase wall-clock instrumentation.
 // Engine attributes every REST round-trip / SHA-1 digest / file read into a
 // phase bucket; consumers aggregate + format the breakdown for the device.

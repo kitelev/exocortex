@@ -211,6 +211,29 @@ export async function parseMountArchive(
 }
 
 /**
+ * Parse a gzipped archive whose content sits under ONE root folder of any name
+ * into the root-stripped, zip-slip checked file list (RFC abf58840 §Ч2 «Архив»,
+ * req d72584ab). GitLab's `repository/archive.tar.gz` names that folder in an
+ * undocumented way (GitLab work item 297471), so — unlike
+ * {@link parseMountArchive} — NO commit SHA is read from it: the caller already
+ * knows the SHA it asked the archive for. Same wrapper discovery and the same
+ * security checks (links refused, every entry under the root, no `..`).
+ *
+ * @param label `host/group/repo@sha`, named in the empty-archive error.
+ */
+export async function parseSingleRootArchive(
+  blob: Uint8Array,
+  label: string,
+): Promise<MountFile[]> {
+  const entries = await parseTarballGzip(blob);
+  if (entries.length === 0) {
+    throw new Error(`tarball empty for ${label}`);
+  }
+  const root = discoverWrapperDir(entries);
+  return buildMountFiles(entries, root);
+}
+
+/**
  * Sub-phase of a single AssetSpace mount (#al-activitylog-progress). A mount
  * proceeds `fetch` (download tarball — the long network step) → `extract`
  * (gunzip + parse entries) → `materialize` (write files to disk). Surfaced so a
