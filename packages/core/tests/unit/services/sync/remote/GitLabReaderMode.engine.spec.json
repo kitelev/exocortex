@@ -1,0 +1,16 @@
+{
+  "_doc": "Revert-verify for req ee0da967 (RFC abf58840 Ф3), subject SyncEngine.ts — a server-refused write (read-only kind) ends the unit with the write-right and reader-mode hint. Axis R2 (both refusals).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/SyncEngine.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/services/sync/remote/GitLabReaderMode.test.ts --verbose 2>&1",
+  "red_re": "› (R\\d+) ",
+  "mutants": {
+    "MR3_read_only_branch_dropped": {
+      "_note": "A read-only refusal falls to the generic error: no write-right or reader-mode words.",
+      "from": "      if (kind === \"read-only\") {",
+      "to": "      if (kind === \"read-only\" && spec.repo === \"\\u0000\") {",
+      "expect": ["R2"]
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req ee0da967 (RFC abf58840 Ф3), subject spaceSpecCore.ts — the pull-only list admits a dot in the owner after its first character. Axes R1 (dot admitted) and R3 (leading dot refused).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/spaceSpecCore.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/services/sync/remote/GitLabReaderMode.test.ts --verbose 2>&1",
+  "red_re": "› (R\\d+) ",
+  "mutants": {
+    "MR1_owner_dot_refused": {
+      "_note": "The pre-Ф3 charset: a GitLab group with a dot cannot be listed.",
+      "from": "const PULL_ONLY_LINE_RE = /^([A-Za-z0-9_-][A-Za-z0-9_.-]*)\\/([A-Za-z0-9_.-]+)$/;",
+      "to": "const PULL_ONLY_LINE_RE = /^([A-Za-z0-9_-]+)\\/([A-Za-z0-9_.-]+)$/;",
+      "expect": ["R1"]
+    },
+    "MR2_leading_dot_admitted": {
+      "_note": "A leading dot (and so `..`) in the owner is admitted.",
+      "from": "const PULL_ONLY_LINE_RE = /^([A-Za-z0-9_-][A-Za-z0-9_.-]*)\\/([A-Za-z0-9_.-]+)$/;",
+      "to": "const PULL_ONLY_LINE_RE = /^([A-Za-z0-9_.-]+)\\/([A-Za-z0-9_.-]+)$/;",
+      "expect": ["R3"]
+    }
+  }
+}

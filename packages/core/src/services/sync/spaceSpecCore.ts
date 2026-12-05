@@ -431,8 +431,12 @@ export function classifySpaceDeclaration(
  */
 export const PULL_ONLY_LIST_PATH = ".exocortex/exosync-pull-only";
 
-/** The `owner/repo` shape a list line must have — the sync-unit charset. */
-const PULL_ONLY_LINE_RE = /^([A-Za-z0-9_-]+)\/([A-Za-z0-9_.-]+)$/;
+/**
+ * The `owner/repo` shape a list line must have — the sync-unit charset. The
+ * owner admits a dot after its first character: a GitLab group may be named
+ * `my.group` (RFC abf58840 §Ч5, req ee0da967); a leading dot stays refused.
+ */
+const PULL_ONLY_LINE_RE = /^([A-Za-z0-9_-][A-Za-z0-9_.-]*)\/([A-Za-z0-9_.-]+)$/;
 
 /**
  * A malformed line in the pull-only list. Fail-LOUD on purpose: a line that
@@ -479,7 +483,7 @@ export function parsePullOnlyList(text: string): PullOnlyListEntry[] {
     const m = PULL_ONLY_LINE_RE.exec(line);
     const repo = m === null ? "" : m[2].replace(/\.git$/i, "");
     // `repo.startsWith(".")` also refuses `..` and a bare `.git` (the owner
-    // charset admits no dot at all) — the same traversal guard as
+    // cannot start with a dot either) — the same traversal guard as
     // `parseStrictGitHubRepoURL`.
     if (m === null || repo.length === 0 || repo.startsWith(".")) {
       throw new PullOnlyListError(i + 1, raw);

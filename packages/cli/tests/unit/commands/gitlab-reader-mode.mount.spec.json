@@ -1,0 +1,40 @@
+{
+  "_doc": "Revert-verify for req ee0da967 (RFC abf58840 Ф3), subject platformMount.ts — the pull-only line written by --pull-only. Axes U1-U7 in gitlab-reader-mode.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/platformMount.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-reader-mode.test.ts 2>&1",
+  "red_re": "› (U\\d+) ",
+  "mutants": {
+    "MU1_duplicate_line": {
+      "_note": "A listed repository is appended again.",
+      "from": "  if (text !== null && parsePullOnlyList(text).some((e) => e.key === line.toLowerCase())) {",
+      "to": "  if (text !== null && parsePullOnlyList(text).some((e) => e.key === \"\\u0000\")) {",
+      "expect": ["U8"]
+    },
+    "MU2_lines_glued": {
+      "_note": "A list without a final newline gets the new line glued to its last one.",
+      "from": "  const prefix = text === null || text.length === 0 || text.endsWith(\"\\n\") ? \"\" : \"\\n\";",
+      "to": "  const prefix = \"\";",
+      "expect": ["U2"]
+    },
+    "MU3_malformed_list_unchecked": {
+      "_note": "A malformed list is found only after the mount.",
+      "from": "  try {\n    parsePullOnlyList(text);\n  } catch (e) {\n    if (e instanceof PullOnlyListError) {",
+      "to": "  try {\n    void text;\n  } catch (e) {\n    if (e instanceof PullOnlyListError) {",
+      "expect": ["U4", "U9"]
+    },
+    "MU4_github_url_unparsed": {
+      "_note": "A GitHub URL that is not a repository address is taken as o/r.",
+      "from": "  const parsed = parseStrictGitHubRepoURL(url.replace(/\\.git$/i, \"\"));",
+      "to": "  const parsed = parseStrictGitHubRepoURL(\"https://github.com/o/r\");",
+      "expect": ["U7"]
+    }
+  }
+}
