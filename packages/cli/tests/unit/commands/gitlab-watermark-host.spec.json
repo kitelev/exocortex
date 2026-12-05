@@ -17,6 +17,12 @@
       "to": "",
       "expect": ["C2"],
       "_note": "The CLI no longer tells the engine where its watermarks live: the refusal says «the device watermark store» instead of the file path."
+    },
+    "MX2_pins_of_foreign_counted": {
+      "_note": "Review r1 L1: the run summary counts the pins of a refused record of another host, which `quarantine list` does not show.",
+      "from": "      if (record === undefined || foreignWatermarkHost(spec, record) !== null) continue;\n",
+      "to": "      if (record === undefined) continue;\n",
+      "expect": ["C4"]
     }
   }
 }

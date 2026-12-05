@@ -236,6 +236,7 @@ describe("watermark host label (req bd51bdfc п. 11)", () => {
     expect(r.status).toBe("error");
     expect(r.detail).toContain(`written for host ${GL}`);
     expect(r.detail).toContain("now points at github.com");
+    expect(r.detail).not.toContain("no host label");
     expect(s.requests).toEqual([]);
   });
 
@@ -404,5 +405,140 @@ describe("watermark host label (req bd51bdfc п. 11)", () => {
     const gl = { ...rec, host: GL };
     expect(labelWatermark({ host: GL }, gl)).toBe(gl);
     expect(labelWatermark({ host: GL }, rec)).toEqual(gl);
+  });
+
+  // ── Review r1 M2: the refusal holds on every path, before every request ──
+
+  it(`W21 ${R} a pull-only repo with a record of another host is refused before any request`, async () => {
+    const s = setup();
+    await s.engine.sync(s.gh.spec());
+    s.requests.length = 0;
+    const r = await s.engine.sync({ ...labelled(s.gh), pullOnly: true }, "pull");
+    expect(r.status).toBe("error");
+    expect(r.detail).toContain(`now points at ${GL}`);
+    expect(s.requests).toEqual([]);
+  });
+
+  it(`W22 ${R} a queued outbox entry is not flushed to a repo whose record is of another host`, async () => {
+    const s = setup({ [FILE]: BASE }, { mergeLayer: forceQuarantine });
+    const gh = s.gh.spec();
+    await s.engine.sync(gh);
+    s.gh.commitDirect("main", { [FILE]: mdAsset("u1", "REMOTE") }, "device B");
+    s.disk.files.set(FILE, mdAsset("u1", "LOCAL"));
+    expect((await s.engine.sync(gh)).quarantinedCount).toBe(1);
+    const resolver = new QuarantineResolver({
+      transport: s.gh.transport(),
+      watermarkStore: s.watermarks,
+      localFilesFor: () => s.disk,
+      sha1: sha1Hex,
+      conflictCache: s.cache,
+      outbox: s.outbox,
+    });
+    expect((await resolver.resolve(gh, FILE, { take: "local" })).awaitingPush).toBe(true);
+    s.requests.length = 0;
+
+    const r = await s.engine.sync(labelled(s.gh));
+
+    expect(r.status).toBe("error");
+    expect(r.outboxPushedCount ?? 0).toBe(0);
+    expect(s.requests).toEqual([]);
+    expect(await s.outbox.listForRepo(gh.repoKey)).toHaveLength(1);
+  });
+
+  it(`W23 ${R} a file-mode repo with a record of another host is refused before any request`, async () => {
+    const s = setup({});
+    await s.engine.sync(s.gh.spec("file"));
+    s.requests.length = 0;
+    const r = await s.engine.sync({ ...s.gh.spec("file"), host: GL });
+    expect(r.status).toBe("error");
+    expect(r.detail).toContain(`now points at ${GL}`);
+    expect(s.requests).toEqual([]);
+  });
+
+  it(`W24 ${R} two GitLab hosts are two hosts: a record of gitlab.a is refused for a declaration on gitlab.b`, async () => {
+    const s = setup();
+    await s.engine.sync(labelled(s.gh, "gitlab.a.example"));
+    s.requests.length = 0;
+    const r = await s.engine.sync(labelled(s.gh, "gitlab.b.example"));
+    expect(r.status).toBe("error");
+    expect(r.detail).toContain("written for host gitlab.a.example, but the declaration now points at gitlab.b.example");
+    expect(s.requests).toEqual([]);
+  });
+
+  /** A store another process writes into: from the n-th read on it hands back a record of `host`. */
+  class FlipStore extends SpyWatermarkStore {
+    reads = 0;
+    constructor(
+      private readonly flipAt: number,
+      private readonly host: string | undefined,
+    ) {
+      super();
+    }
+    override async get(repoKey: string): Promise<WatermarkRecord | null> {
+      this.reads++;
+      const record = await super.get(repoKey);
+      if (record === null || this.reads < this.flipAt) return record;
+      const flipped: WatermarkRecord = { ...record };
+      if (this.host === undefined) delete flipped.host;
+      else flipped.host = this.host;
+      return flipped;
+    }
+  }
+
+  it(`W25 ${R} a record of another host written by another process after the guard is refused at the base read — never taken as a base`, async () => {
+    const store = new FlipStore(Number.MAX_SAFE_INTEGER, undefined);
+    const s = setup({ [FILE]: BASE }, { watermarkStore: store });
+    const spec = labelled(s.gh);
+    await s.engine.sync(spec);
+    s.gh.commitDirect("main", { [FILE]: mdAsset("u1", "remote edit") }, "device B");
+    // The guard's read sees this repo's record; the next read sees one of
+    // github.com, as if the plugin wrote it in between.
+    store.reads = 0;
+    (store as unknown as { flipAt: number }).flipAt = 2;
+    store.writes.length = 0;
+
+    const r = await s.engine.sync(spec);
+
+    expect(r.status).toBe("error");
+    expect(r.detail).toContain(`now points at ${GL}`);
+    expect(s.disk.files.get(FILE)).toBe(BASE);
+    expect(store.writes).toEqual([]);
+  });
+
+  it(`W26 ${R} the outbox snap never relabels a record of another host into this repo's base`, async () => {
+    const store = new FlipStore(Number.MAX_SAFE_INTEGER, undefined);
+    const s = setup({ [FILE]: BASE }, { watermarkStore: store, mergeLayer: forceQuarantine });
+    const spec = labelled(s.gh);
+    await s.engine.sync(spec);
+    s.gh.commitDirect("main", { [FILE]: mdAsset("u1", "REMOTE") }, "device B");
+    s.disk.files.set(FILE, mdAsset("u1", "LOCAL"));
+    expect((await s.engine.sync(spec)).quarantinedCount).toBe(1);
+    const resolver = new QuarantineResolver({
+      transport: s.gh.transport(),
+      watermarkStore: store,
+      localFilesFor: () => s.disk,
+      sha1: sha1Hex,
+      conflictCache: s.cache,
+      outbox: s.outbox,
+    });
+    expect((await resolver.resolve(spec, FILE, { take: "local" })).awaitingPush).toBe(true);
+    // The guard (read 1) sees this repo's record; the flush's snap (read 2)
+    // sees one of github.com written in between.
+    store.reads = 0;
+    (store as unknown as { flipAt: number }).flipAt = 2;
+    store.writes.length = 0;
+
+    await s.engine.sync(spec);
+
+    expect(store.writes.filter((w) => w.host === GL && w.lastSyncedSha !== undefined)).toEqual([]);
+    expect(store.writes).toEqual([]);
+  });
+
+  it(`W27 ${R} the refusal of a record without a label says it reads as github.com and that a GitLab sync before the label wrote such records too`, async () => {
+    const s = setup();
+    await s.engine.sync(s.gh.spec());
+    const r = await s.engine.sync(labelled(s.gh));
+    expect(r.detail).toContain("carries no host label and reads as github.com");
+    expect(r.detail).toContain("by a GitLab sync too");
   });
 });

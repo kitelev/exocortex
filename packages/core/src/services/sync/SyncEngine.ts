@@ -822,6 +822,20 @@ export class SyncEngine {
   }
 
   /**
+   * The refusal of a record written for another host (req bd51bdfc п. 11):
+   * both hosts, and the way to start over. A record without a label reads as
+   * github.com — say so, because a GitLab sync before the label wrote such
+   * records too.
+   */
+  private foreignHostDetail(spec: SyncRepoSpec, recordedHost: string, unlabelled: boolean): string {
+    const expected = specSourceHost(spec);
+    const label = unlabelled
+      ? " (the record carries no host label and reads as github.com — records written before the label, by a GitLab sync too, read the same way)"
+      : "";
+    return `watermark of ${spec.repoKey} was written for host ${recordedHost}${label}, but the declaration now points at ${expected} — refusing before any request (one sync key on two hosts); to start this AssetSpace over on ${expected}, delete the "${spec.repoKey}" entry from ${this.deps.watermarkLocation ?? "the device watermark store"} and re-run`;
+  }
+
+  /**
    * The remote repository of `spec`, over the decorated transport. Stateless,
    * so a fresh instance per call is as good as a cached one.
    */
@@ -1189,13 +1203,11 @@ export class SyncEngine {
       // a record written for another host is another repository's base. Refuse
       // BEFORE the first request for this repo (no outbox flush, no head read),
       // like a key on two hosts in one set (п. 3), and name the way out.
-      const foreignHost = foreignWatermarkHost(
-        spec,
-        await this.deps.watermarkStore.get(spec.repoKey),
-      );
+      const stored = await this.deps.watermarkStore.get(spec.repoKey);
+      const foreignHost = foreignWatermarkHost(spec, stored);
       if (foreignHost !== null) {
         return result("error", {
-          detail: `watermark of ${spec.repoKey} was written for host ${foreignHost}, but the declaration now points at ${specSourceHost(spec)} — refusing before any request (one sync key on two hosts); to start this AssetSpace over on ${specSourceHost(spec)}, delete the "${spec.repoKey}" entry from ${this.deps.watermarkLocation ?? "the device watermark store"} and re-run`,
+          detail: this.foreignHostDetail(spec, foreignHost, stored?.host === undefined),
         });
       }
 
@@ -1266,6 +1278,15 @@ export class SyncEngine {
       // first-sync) needs the FULL disk snapshot, so a null watermark forces a
       // read+hash of every file (status quo). (Reordered from after the loop.)
       let watermark = await this.deps.watermarkStore.get(spec.repoKey);
+      // req bd51bdfc п. 11 — the record is read again after the outbox flush;
+      // another process may have written a record of another host since the
+      // guard above (CLI and plugin share the file). Never take it as a base.
+      const foreignNow = foreignWatermarkHost(spec, watermark);
+      if (foreignNow !== null) {
+        return result("error", {
+          detail: this.foreignHostDetail(spec, foreignNow, watermark?.host === undefined),
+        });
+      }
       // Kind-flip guard (reviewer MEDIUM — makes the documented downgrade
       // marker operational): a file-mode watermark read by an asset-mode
       // sync would md-filter the head tree and infer phantom deletes for
@@ -2361,6 +2382,10 @@ export class SyncEngine {
   ): Promise<void> {
     const record = await this.deps.watermarkStore.get(spec.repoKey);
     if (record === null) return;
+    // req bd51bdfc п. 11 — fail closed: a record of another host (written by
+    // another process after this sync's guard) is never relabelled into this
+    // repo's base. The pin stays; the detect read right after refuses the repo.
+    if (foreignWatermarkHost(spec, record) !== null) return;
     // Unpin the resolved path AND any stale sibling paths consolidated away
     // (#3729) — their remote copies were deleted in the resolution commit, so
     // they must not keep re-deriving the conflict.
@@ -2378,10 +2403,10 @@ export class SyncEngine {
     const idx = base.findIndex((f) => f.path === path);
     const files =
       idx >= 0 ? base.map((f, i) => (i === idx ? entry : f)) : [...base, entry];
-    // req bd51bdfc п. 11 — DEFENSIVE label: `record` passed the host guard
-    // of this sync, so it already carries this spec's label and the spread
-    // keeps it (mutant MH3 reddens nothing). Kept so that every write of the
-    // engine goes through the one labelling point.
+    // req bd51bdfc п. 11 — DEFENSIVE label: `record` was checked just above
+    // to be of this spec's host, so it already carries the label and the
+    // spread keeps it (mutant MH3 reddens nothing). Kept so that every write
+    // of the engine goes through the one labelling point.
     await this.deps.watermarkStore.set(
       spec.repoKey,
       labelWatermark(spec, {

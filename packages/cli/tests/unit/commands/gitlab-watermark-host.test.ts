@@ -116,7 +116,8 @@ describe("watermark host label through the CLI (req bd51bdfc п. 11)", () => {
     const code = await runExosyncSync("pull", { vault }, deps);
     expect(code).not.toBe(0);
     const text = out.join("\n");
-    expect(text).toContain(`watermark of ${EXO_KEY} was written for host github.com, but the declaration now points at ${HOST}`);
+    expect(text).toContain(`watermark of ${EXO_KEY} was written for host github.com (the record carries no host label`);
+    expect(text).toContain(`but the declaration now points at ${HOST}`);
     expect(text).toContain(`delete the "${EXO_KEY}" entry from ${watermarkFile()}`);
     // Nothing reached the refused repo's project (the version probe of the
     // host has no project segment; the stand answers it, so it is filtered).
@@ -137,5 +138,18 @@ describe("watermark host label through the CLI (req bd51bdfc п. 11)", () => {
     out.length = 0;
     expect(await runExosyncSync("pull", { vault }, deps)).toBe(0);
     expect(records()[EXO_KEY].host).toBe(HOST);
+  });
+
+  it(`C4 ${R} the run summary does not count the pins of a refused record of another host`, async () => {
+    await mountAndPull();
+    rewrite((repos) => {
+      delete repos[EXO_KEY].host;
+      (repos[EXO_KEY] as { pinnedPaths?: string[] }).pinnedPaths = ["exo/a.md"];
+    });
+    out.length = 0;
+    expect(await runExosyncSync("pull", { vault }, deps)).not.toBe(0);
+    const summary = out.find((l) => l.startsWith("Summary:"));
+    expect(summary).toBeDefined();
+    expect(summary).not.toContain("pinned");
   });
 });

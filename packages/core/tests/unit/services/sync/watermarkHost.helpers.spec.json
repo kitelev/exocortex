@@ -21,8 +21,20 @@
     "MW2_never_labels": {
       "from": "  return record.host === host ? record : { ...record, host };\n",
       "to": "  return record.host === host || host !== \"\" ? record : { ...record, host };\n",
-      "expect": ["W1", "W2", "W3", "W4", "W5", "W8", "W9", "W11", "W17"],
-      "_note": "No write ever carries the host. W8 reddens too (measured): its labelled first sync writes an unlabelled record, so the following GitHub sync of the same key is not refused."
+      "expect": [
+        "W1",
+        "W2",
+        "W3",
+        "W4",
+        "W5",
+        "W8",
+        "W9",
+        "W11",
+        "W17",
+        "W24",
+        "W26"
+      ],
+      "_note": "No write ever carries the host. W8 reddens too (measured): its labelled first sync writes an unlabelled record, so the following GitHub sync of the same key is not refused. W24 and W26 redden too (measured), by the mechanism of MH5: an unlabelled first write."
     },
     "MW3_never_foreign": {
       "from": "  return recorded === specSourceHost(spec) ? null : recorded;\n",
@@ -38,9 +50,21 @@
         "W17",
         "W18",
         "W19",
-        "W20"
+        "W20",
+        "W21",
+        "W22",
+        "W23",
+        "W24",
+        "W25",
+        "W26"
       ],
-      "_note": "No record is ever foreign: every reader takes another host's base."
+      "_note": "No record is ever foreign: every reader takes another host's base. W21–W26 redden too (measured): they are refusal axes added in review r1."
+    },
+    "MW4_presence_not_host": {
+      "_note": "Review r1 M2.4: «foreign» judged by the PRESENCE of a label, not by its value — a record of gitlab.a reads as the base of gitlab.b.",
+      "from": "  return recorded === specSourceHost(spec) ? null : recorded;\n",
+      "to": "  return (record.host === undefined) === (spec.host === undefined) ? null : recorded;\n",
+      "expect": ["W24"]
     }
   }
 }
