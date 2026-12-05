@@ -35,8 +35,9 @@ export interface CredentialStorePort {
  * KNOWN BLIND SPOT: a fine-grained PAT whose repository allowlist omits the
  * repo gets **404** from GitHub on private-repo refs (existence-hiding),
  * indistinguishable from repo-not-found — so it is NOT `auth-required`.
- * `SyncEngine` / `ParityValidator` recognise that head-ref 404
- * (`isRefNotFoundError`, #4236) and report `error` with
+ * `SyncEngine` / `ParityValidator` recognise that head-ref 404 (the
+ * remote-repository port's `classify` → `ref-not-found`, #4236; on GitHub it
+ * agrees with `isRefNotFoundError`) and report `error` with
  * {@link REF_NOT_FOUND_HINT}; documented in user-facing troubleshooting (R8).
  */
 export function isAuthError(err: unknown): boolean {
