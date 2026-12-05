@@ -1,0 +1,40 @@
+{
+  "_doc": "Revert-verify for ems__Bug 68b1c4a1-1957-4914-8143-98112c32df7f, subject nodeHttpFetch.ts — a fetch-shaped GET over node:http(s): headers as given, bytes as stored, abort by signal, http(s) only, no redirect follow. Axes W1-W10 run against a real local HTTP server.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/nodeHttpFetch.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/services/RestPushService.gitlab-archive-client.test.ts 2>&1",
+  "red_re": "› (W\\d+) ",
+  "mutants": {
+    "NH1_abort_not_wired": {
+      "_note": "The timeout signal no longer aborts the request.",
+      "from": "    signal?.addEventListener(\"abort\", onAbort, { once: true });\n",
+      "to": "",
+      "expect": ["W9"]
+    },
+    "NH2_any_scheme": {
+      "_note": "A non-HTTP scheme goes to node:http instead of being refused.",
+      "from": "const client = url.protocol === \"https:\" ? https : url.protocol === \"http:\" ? http : null;",
+      "to": "const client = url.protocol === \"https:\" ? https : http;",
+      "expect": ["W9"]
+    },
+    "NH3_headers_dropped": {
+      "_note": "The caller's headers are not sent.",
+      "from": "{ method: init.method ?? \"GET\", headers: init.headers ?? {} }",
+      "to": "{ method: init.method ?? \"GET\", headers: {} }",
+      "expect": ["W1", "W2"]
+    },
+    "NH4_body_decoded_as_text": {
+      "_note": "The body is decoded as UTF-8 and re-encoded — bytes of a binary archive change.",
+      "from": "resolve(new Response(bodyless ? null : Buffer.concat(chunks), { status, headers }));",
+      "to": "resolve(new Response(bodyless ? null : Buffer.from(Buffer.concat(chunks).toString(\"utf8\")), { status, headers }));",
+      "expect": ["W1"]
+    }
+  }
+}
