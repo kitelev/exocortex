@@ -13,15 +13,15 @@
   "red_re": "› (P\\d+) ",
   "mutants": {
     "SW1_engine_without_provider": {
-      "_note": "The engine falls back to the GitHub provider for a GitLab set.",
-      "from": "    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n    // The history-base probes",
-      "to": "    // The history-base probes",
-      "expect": ["P4", "P5", "P6", "P7", "P8", "P9", "P20", "P23"]
+      "_note": "The engine falls back to the GitHub provider for a GitLab set. Re-anchored 2026-12-05 (req 10ae04a4 п. 6 changed): the comment that followed the line moved above it with the history-base skip gone; expect measured again. P35 reddens too (measured): it shares P20's setup, whose GitLab pull fails without the provider.",
+      "from": "    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n  });\n",
+      "to": "  });\n",
+      "expect": ["P4", "P5", "P6", "P7", "P8", "P9", "P20", "P23", "P35"]
     },
-    "SW2_history_probes_on": {
-      "_note": "History-base probes run on a GitLab set (they build github.com URLs). The transport's origin guard refuses them before fetch (no request leaves — Q5/RG5), and the engine then prints «history base recovery: … a probe request failed» — P7 reds on that line. (A first version of this note claimed the engine swallows the failure silently and declared a zero; review PR2 r2 showed the warning.)",
-      "from": "    ...(remote.gitlab ? { historyBaseRequestBudget: 0 } : {}),\n",
-      "to": "",
+    "SW2_history_probes_off_on_gitlab": {
+      "_note": "req 10ae04a4 п. 6 (changed 2026-12-05): the history-base probes ride the GitLab provider on a GitLab set. The mutant puts the old skip back (historyBaseRequestBudget 0): P7 sees no raw-blob probe on the GitLab project. Replaces SW2_history_probes_on, which guarded the skip itself.",
+      "from": "    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n  });\n",
+      "to": "    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n    ...(remote.gitlab ? { historyBaseRequestBudget: 0 } : {}),\n  });\n",
       "expect": ["P7"]
     },
     "SW3_github_shaped_transport": {

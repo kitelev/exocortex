@@ -17,7 +17,9 @@
  * the control flow — not a defensive `if` a later edit could invert.
  *
  * ## Cost
- * At most **one** `GET git/refs/heads/{branch}` per parked repo, and none at all
+ * At most **one** `GET git/refs/heads/{branch}` per parked repo on GitHub (on a
+ * GitLab provider: its `/version` and project lookup, then the branch — three),
+ * and none at all
  * when the device has no watermark for it (nothing to compare against, so the
  * call would buy nothing). Callers drive this from an explicit probe, never from
  * a `metadataCache` event — an un-debounced whole-vault traversal on a cache
@@ -31,9 +33,10 @@
  */
 
 import type { RestCommitTransport } from "../../infrastructure/github/restCommit";
-import { getHeadSha } from "./githubRepoReader";
+import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
+import type { RemoteRepository } from "./remote/RemoteRepository";
 import type { SyncRepoSpec, WatermarkStorePort } from "./syncTypes";
-import { foreignWatermarkHost, specSourceHost } from "./watermarkHost";
+import { foreignWatermarkHost, specSourceHost, unlabelledRecordNote } from "./watermarkHost";
 
 /**
  * `behind` — the device copy is pinned to a commit that is no longer the remote
@@ -67,6 +70,12 @@ export interface ParkedStalenessDeps {
   readonly watermarks: Pick<WatermarkStorePort, "get">;
   readonly baseURL?: string;
   /**
+   * The remote-repository port of the parked repo (req 8523b2d5): the head is
+   * read through it. Absent ⇒ the GitHub provider over `transport` with
+   * `baseURL` — the same one refs request as before.
+   */
+  readonly remote?: RemoteRepository;
+  /**
    * Strip secrets from transport error text before it lands in a report.
    * Defence in depth: the transport redacts its own messages, but a verdict
    * `reason` is printed and serialised into `--json` output too.
@@ -90,12 +99,14 @@ export async function checkParkedStaleness(
 
   let lastSyncedSha: string | null = null;
   let foreignHost: string | null = null;
+  let foreignNote = "";
   try {
     const record = await deps.watermarks.get(spec.repoKey);
     // req bd51bdfc п. 11 — a record written for another host pins a commit
     // of another repository: comparing it with this host's head would answer
     // `behind` for the wrong reason.
     foreignHost = foreignWatermarkHost(spec, record);
+    foreignNote = foreignHost === null ? "" : unlabelledRecordNote(record);
     const sha = foreignHost === null ? (record?.lastSyncedSha ?? "") : "";
     if (sha.length > 0) lastSyncedSha = sha;
   } catch (error) {
@@ -120,19 +131,21 @@ export async function checkParkedStaleness(
       reason:
         foreignHost === null
           ? "never synced on this device (no watermark)"
-          : `the watermark on this device was written for host ${foreignHost}, not ${specSourceHost(spec)}`,
+          : `the watermark on this device was written for host ${foreignHost}${foreignNote}, not ${specSourceHost(spec)}`,
     };
   }
 
   let remoteHeadSha: string;
   try {
-    remoteHeadSha = await getHeadSha(
-      deps.transport,
-      spec.owner,
-      spec.repo,
-      spec.branch,
-      deps.baseURL,
-    );
+    const remote =
+      deps.remote ??
+      new GitHubRemoteRepository({
+        transport: deps.transport,
+        owner: spec.owner,
+        repo: spec.repo,
+        ...(deps.baseURL !== undefined ? { baseURL: deps.baseURL } : {}),
+      });
+    remoteHeadSha = await remote.headSha(spec.branch);
   } catch (error) {
     return {
       ...base,

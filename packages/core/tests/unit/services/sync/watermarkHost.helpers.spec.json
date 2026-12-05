@@ -33,9 +33,10 @@
         "W17",
         "W24",
         "W26",
-        "W28"
+        "W28",
+        "W31"
       ],
-      "_note": "No write ever carries the host. W8 reddens too (measured): its labelled first sync writes an unlabelled record, so the following GitHub sync of the same key is not refused. W24 and W26 redden too (measured), by the mechanism of MH5: an unlabelled first write. W28 reddens with W26 (measured): shared setup."
+      "_note": "No write ever carries the host. W8 reddens too (measured): its labelled first sync writes an unlabelled record, so the following GitHub sync of the same key is not refused. W24 and W26 redden too (measured), by the mechanism of MH5: an unlabelled first write. W28 reddens with W26 (measured): shared setup. W31 reddens too (measured): its control needs a labelled seed."
     },
     "MW3_never_foreign": {
       "from": "  return recorded === specSourceHost(spec) ? null : recorded;\n",
@@ -60,15 +61,18 @@
         "W28",
         "W7",
         "W8",
-        "W9"
+        "W9",
+        "W29",
+        "W30",
+        "W31"
       ],
-      "_note": "No record is ever foreign: every reader takes another host's base. W21–W26 redden too (measured): they are refusal axes added in review r1. W23b and W27 redden too (measured): refusal axes added in review r2. W28 reddens too (measured): nothing is ever refused."
+      "_note": "No record is ever foreign: every reader takes another host's base. W21–W26 redden too (measured): they are refusal axes added in review r1. W23b and W27 redden too (measured): refusal axes added in review r2. W28 reddens too (measured): nothing is ever refused. W29 reddens too (measured, review r2 of #4706): it reads the same foreign-record branch of parity's report. W30 reddens too (measured, review r2 of #4706): it reads the same foreign-record branch of the parked reason. W31 reddens too (measured): nothing is ever foreign."
     },
     "MW4_presence_not_host": {
-      "_note": "Review r1 M2.4: «foreign» judged by the PRESENCE of a label, not by its value — a record of gitlab.a reads as the base of gitlab.b.",
+      "_note": "Review r1 M2.4: «foreign» judged by the PRESENCE of a label, not by its value — a record of gitlab.a reads as the base of gitlab.b. W30 reddens too (measured, review r2 of #4706): it reads the same foreign-record branch of the parked reason. W31 reddens too (measured): two labelled records of different hosts read as the same host.",
       "from": "  return recorded === specSourceHost(spec) ? null : recorded;\n",
       "to": "  return (record.host === undefined) === (spec.host === undefined) ? null : recorded;\n",
-      "expect": ["W24"]
+      "expect": ["W24", "W30", "W31"]
     }
   }
 }

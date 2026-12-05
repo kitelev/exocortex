@@ -20,8 +20,8 @@
     },
     "M3_no_existence_precheck": {
       "_note": "Without the git/blobs pre-check a real local edit walks the whole path history on every sync (cost, not correctness): H3 asserts no commit-list / contents request for a local edit. H10b reddens too: its failure is injected on that very pre-check, which no longer runs.",
-      "from": "    await getBlobText(q.transport, q.owner, q.repo, localSha, q.baseURL);\n",
-      "to": "    void getBlobText;\n",
+      "from": "    await remote.blobText(localSha);\n",
+      "to": "    void remote.blobText;\n",
       "expect": ["H10b", "H3"]
     },
     "M4_budget_not_spent": {
@@ -31,7 +31,7 @@
     },
     "M5_list_failure_propagates": {
       "_note": "A failing commit-list request must leave the conflict to the merge layer, never fail the sync (H6: 502; H10a: 429).",
-      "from": "    return abortUnlessNotFound(err) ?? { kind: \"not-found\" };\n  }\n\n  for (const commitSha",
+      "from": "    return abortUnlessNotFound(remote, err) ?? { kind: \"not-found\" };\n  }\n\n  for (const commitSha",
       "to": "    throw err;\n  }\n\n  for (const commitSha",
       "expect": ["H10a", "H6"]
     },
@@ -54,8 +54,8 @@
     },
     "M16_rate_limit_read_as_not_found": {
       "_note": "Rate limit no longer told apart: a 429 still aborts (it is not a 404) but is reported as a request failure, so the three rate-limit axes see the wrong reason.",
-      "from": "  if (isRateLimitError(err)) return { kind: \"aborted\", reason: \"rate-limit\" };\n",
-      "to": "  void isRateLimitError;\n",
+      "from": "  if (kind === \"rate-limit\") return { kind: \"aborted\", reason: \"rate-limit\" };\n",
+      "to": "  if (kind === \"rate-limit\" && kind.length < 0) return { kind: \"aborted\", reason: \"rate-limit\" };\n",
       "expect": ["H10a", "H10b", "H10c"]
     },
     "M17_failure_read_as_missing_version": {
@@ -66,8 +66,8 @@
     },
     "M18_404_not_recognized": {
       "_note": "A definite 404 read as a failure aborts the walk at the commit that deleted the path (H9). H3's 404 on the pre-check still ends in quarantine, as it should.",
-      "from": "  return /→ HTTP 404\\b/.test(msg);\n",
-      "to": "  return msg.length < 0;\n",
+      "from": "  return kind === \"not-found\" || kind === \"commit-unknown\";\n",
+      "to": "  return kind.length < 0;\n",
       "expect": ["H9"]
     }
   }

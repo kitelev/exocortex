@@ -15,14 +15,20 @@
     "MK1_foreign_compared": {
       "from": "    const sha = foreignHost === null ? (record?.lastSyncedSha ?? \"\") : \"\";\n",
       "to": "    const sha = foreignHost === null || spec.owner !== \"\" ? (record?.lastSyncedSha ?? \"\") : \"\";\n",
-      "expect": ["W14", "W20"],
-      "_note": "Parked staleness compares the head of this host with a commit pinned for another host."
+      "expect": ["W14", "W20", "W30"],
+      "_note": "Parked staleness compares the head of this host with a commit pinned for another host. W30 reddens too (measured, review r2 of #4706): it reads the same foreign-record branch of the parked reason."
     },
     "MK2_reason_unnamed": {
       "from": "        foreignHost === null\n          ? \"never synced on this device (no watermark)\"",
       "to": "        foreignHost === null || spec.owner !== \"\"\n          ? \"never synced on this device (no watermark)\"",
-      "expect": ["W20"],
-      "_note": "The unknown verdict of a foreign record says «never synced» instead of naming the host."
+      "expect": ["W20", "W30"],
+      "_note": "The unknown verdict of a foreign record says «never synced» instead of naming the host. W30 reddens too (measured, review r2 of #4706): it reads the same foreign-record branch of the parked reason."
+    },
+    "MK3_unlabelled_note_dropped": {
+      "_note": "Review r2 of #4706 (LOW): parked staleness — reachable on GitLab since the parked head moved onto the port — says «written for host github.com» for an unlabelled record with no word why.",
+      "from": "    foreignNote = foreignHost === null ? \"\" : unlabelledRecordNote(record);\n",
+      "to": "    foreignNote = \"\";\n",
+      "expect": ["W30"]
     }
   }
 }

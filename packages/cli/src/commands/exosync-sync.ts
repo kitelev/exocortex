@@ -607,11 +607,6 @@ async function runExosyncSyncUnsettled(
   });
   const rawTransport =
     deps.transportFactory?.(token, remote.transport.apiBase) ?? pushService.transport();
-  if (remote.gitlab) {
-    diag(
-      "[ExoSync GitLab] history-base recovery is not on the remote port yet — skipped for this run (no request to github.com)",
-    );
-  }
 
   for (const w of warnings) {
     // The helper has already put the pull-only warnings on stderr.
@@ -773,9 +768,9 @@ async function runExosyncSyncUnsettled(
     quarantine,
     outbox,
     ...(!remote.gitlab && opts.apiBase !== undefined ? { baseURL: opts.apiBase } : {}),
+    // On a GitLab binding the history-base probes ride the same provider
+    // (req 10ae04a4 п. 6, over the engine's backoff-free probe transport).
     ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),
-    // The history-base probes build GitHub URLs themselves (not on the port yet).
-    ...(remote.gitlab ? { historyBaseRequestBudget: 0 } : {}),
   });
 
   diag(

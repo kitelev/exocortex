@@ -17,8 +17,10 @@
 
 import { execFileSync } from "node:child_process";
 import {
-  restCreateCommit,
+  GitHubRemoteRepository,
+  GitLabRemoteRepository,
   enrichRateLimitError,
+  type RemoteRepository,
   type RestCommitTransport,
   type RestCommitResponse,
   type HeaderGetter,
@@ -205,8 +207,11 @@ export class RestPushService {
   }
 
   /**
-   * Commit+push the given files to `owner/repo@branch` via the shared 4-call
-   * REST core. Returns the new commit SHA.
+   * Commit+push the given files to `owner/repo@branch` through the
+   * remote-repository port (req 8523b2d5): GitHub — the shared 4-call REST
+   * core, request for request as before; GitLab — the GitLab provider, which
+   * refuses a write until phase Ф4 without sending one. Returns the new
+   * commit SHA.
    */
   async push(
     owner: string,
@@ -215,12 +220,24 @@ export class RestPushService {
     files: Map<string, string>,
     message: string,
   ): Promise<string> {
-    return restCreateCommit(this.buildTransport(), {
+    return this.remote(owner, repo).commitBatch({ branch, writes: files, message });
+  }
+
+  /** The remote-repository port of `owner/repo` on this service's platform. */
+  private remote(owner: string, repo: string): RemoteRepository {
+    const transport = this.buildTransport();
+    if (this.platform === "gitlab") {
+      return new GitLabRemoteRepository({
+        transport,
+        host: new URL(this.apiBase).host,
+        projectPath: `${owner}/${repo}`,
+        baseURL: this.apiBase,
+      });
+    }
+    return new GitHubRemoteRepository({
+      transport,
       owner,
       repo,
-      branch,
-      files,
-      message,
       baseURL: this.apiBase,
       redact: (m) => this.redact(m),
     });

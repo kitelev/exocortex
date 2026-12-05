@@ -1,0 +1,52 @@
+{
+  "_doc": "Revert-verify for req 8523b2d5 п. 5, subject BootstrapAssetSpaceService: the GitHub mount's tarball request comes from the provider and keeps the bootstrap's own shape. (That the mount goes through `archive` at all is Y1's spy; the golden recording holds the request bytes.)",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/BootstrapAssetSpaceService.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/services/remotePort.cli-consumers.test.ts 2>&1",
+  "red_re": "› (Y\\d+) ",
+  "mutants": {
+    "MB1_url_not_from_provider": {
+      "_note": "The transport rebuilds the raw URL instead of sending the provider's: the ref reaches GitHub unencoded.",
+      "from": "      const tarballUrl = req.url;\n",
+      "to": "      const tarballUrl = decodeURIComponent(req.url);\n",
+      "expect": ["Y2"]
+    },
+    "MB2_header_lost": {
+      "_note": "The authenticated tarball request loses the API-version header.",
+      "from": "          \"X-GitHub-Api-Version\": \"2022-11-28\",\n        };\n      }\n      let response",
+      "to": "        };\n      }\n      let response",
+      "expect": ["Y1"]
+    },
+    "MB3_timeout_signal_lost": {
+      "_note": "Review r1 L4: the tarball transport drops the bootstrap's 60-s timeout — a hung GitHub answer hangs the bootstrap. Y8 reddens too: without the signal no 60-s timeout is created (measured after the split of Y5, review r2 of #4706).",
+      "from": "      const init: RequestInit = { signal: AbortSignal.timeout(60_000) };\n",
+      "to": "      const init: RequestInit = {};\n",
+      "expect": ["Y5", "Y8"]
+    },
+    "MB4_rate_limit_text_lost": {
+      "_note": "Review r1 L4: an anonymous 403 rate limit falls through to the generic status text — the actionable «wait or use authenticated CLI» is lost.",
+      "from": "          if (remaining === \"0\" || (resetEpoch !== null && resetEpoch !== undefined)) {\n",
+      "to": "          if (remaining === \"never\") {\n",
+      "expect": ["Y6"]
+    },
+    "MB5_status_text_lost": {
+      "_note": "Review r1 L4: any other failing status loses its status line in the error text.",
+      "from": "            `pullAssetSpace: fetch failed (${response.status} ${response.statusText}) for ${tarballUrl}`,\n",
+      "to": "            `pullAssetSpace: fetch failed for ${tarballUrl}`,\n",
+      "expect": ["Y7"]
+    },
+    "MB6_timeout_bound_changed": {
+      "_note": "Review r2 of #4706 (LOW): the tarball request keeps a timeout signal, but not the bootstrap's 60-s bound — Y5 asserts the bound, not only the signal's presence.",
+      "from": "      const init: RequestInit = { signal: AbortSignal.timeout(60_000) };\n",
+      "to": "      const init: RequestInit = { signal: AbortSignal.timeout(6_000_000) };\n",
+      "expect": ["Y8"]
+    }
+  }
+}

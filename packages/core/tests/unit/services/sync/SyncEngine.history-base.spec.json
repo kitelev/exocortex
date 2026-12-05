@@ -56,9 +56,9 @@
       "expect": ["H10a", "H10b", "H10c", "H12", "H13"]
     },
     "M12_probe_through_backoff": {
-      "_note": "Probes through the backoff transport wait out the rate limit and spend the per-sync wait budget the push needs (reviewer probe PH).",
-      "from": "              transport: this.probeTransport,\n",
-      "to": "              transport: this.transport,\n",
+      "_note": "Probes through the backoff transport wait out the rate limit and spend the per-sync wait budget the push needs (reviewer probe PH). Re-anchored when the probes moved onto the remote port (req 8523b2d5 п. 5): the probes now reach the transport through `remote`, so the old `transport:` argument is only the fallback for a caller without a port — mutating it was vacuous (measured: 0 red).",
+      "from": "              remote: this.remoteOver(spec, this.probeTransport),\n",
+      "to": "              remote: this.remoteOver(spec, this.transport),\n",
       "expect": ["H10a", "H10b", "H10c"]
     },
     "M13_rate_limit_does_not_stop_pass": {

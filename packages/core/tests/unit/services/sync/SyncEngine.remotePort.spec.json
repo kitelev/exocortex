@@ -14,13 +14,13 @@
   "mutants": {
     "ME1_injected_port_ignored": {
       "_note": "The engine builds the default GitHub provider even when a port is injected: the injected port sees no call. Type-preserving form: a literal `undefined ??` is a TS compile error (always nullish). E2 stays green by mechanism: the default provider rides on the same decorated transport, so the 429 is waited out either way — E2 discriminates WHICH transport the injected port gets (ME2). E4 reddens too (round 1 axes): its failing commitBatch lives in the injected port. E6 stays green by mechanism: the default provider has no injected failure. E7 reddens too (round 2): its failing headSha lives in the injected port, the default provider reads fine.",
-      "from": "      this.deps.remoteFor?.(spec, this.transport) ??\n",
-      "to": "      (spec.owner === \"\" ? this.deps.remoteFor?.(spec, this.transport) : undefined) ??\n",
+      "from": "      this.deps.remoteFor?.(spec, transport) ??\n",
+      "to": "      (spec.owner === \"\" ? this.deps.remoteFor?.(spec, transport) : undefined) ??\n",
       "expect": ["E1", "E3", "E4", "E7"]
     },
     "ME2_port_gets_raw_transport": {
       "_note": "The injected port is handed the RAW transport instead of the decorated one: the 429 escapes the backoff.",
-      "from": "      this.deps.remoteFor?.(spec, this.transport) ??\n",
+      "from": "      this.deps.remoteFor?.(spec, transport) ??\n",
       "to": "      this.deps.remoteFor?.(spec, this.deps.transport) ??\n",
       "expect": ["E2"]
     },

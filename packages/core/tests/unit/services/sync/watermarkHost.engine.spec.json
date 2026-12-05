@@ -50,9 +50,10 @@
         "W11",
         "W24",
         "W26",
-        "W28"
+        "W28",
+        "W31"
       ],
-      "_note": "The clean-mount first sync seeds its record without the host. The seed is the FIRST write of most scenarios (measured): W2/W4/W5/W11 then run a second sync of the labelled spec, which the host guard refuses because the seeded record reads as github.com; W8 seeds through the labelled spec and expects the GitHub spec to be refused, which no longer happens (both read github.com); W9 re-seeds after deleting the entry and finds that record unlabelled. W24 and W26 redden too (measured): W24 seeds through gitlab.a and then names the host the record was written for, which the unlabelled seed turns into github.com; W26's labelled second sync is refused at the guard, so its conflict is never quarantined. W28 reddens with W26 (measured): both share the setup whose second sync is refused at the guard."
+      "_note": "The clean-mount first sync seeds its record without the host. The seed is the FIRST write of most scenarios (measured): W2/W4/W5/W11 then run a second sync of the labelled spec, which the host guard refuses because the seeded record reads as github.com; W8 seeds through the labelled spec and expects the GitHub spec to be refused, which no longer happens (both read github.com); W9 re-seeds after deleting the entry and finds that record unlabelled. W24 and W26 redden too (measured): W24 seeds through gitlab.a and then names the host the record was written for, which the unlabelled seed turns into github.com; W26's labelled second sync is refused at the guard, so its conflict is never quarantined. W28 reddens with W26 (measured): both share the setup whose second sync is refused at the guard. W31 reddens too (measured): its control seeds a labelled record of gitlab.a, which this mutant writes unlabelled."
     },
     "MH6_location_ignored": {
       "from": "${this.deps.watermarkLocation ?? \"the device watermark store\"}",
@@ -92,8 +93,8 @@
     },
     "MH12_unlabelled_note_dropped": {
       "_note": "Review r1 M1: the refusal of a record without a label stops saying that such a record may come from a GitLab sync before the label.",
-      "from": "    const label = unlabelled\n",
-      "to": "    const label = unlabelled && spec.owner === \"\"\n",
+      "from": "    const label = unlabelled ? UNLABELLED_RECORD_NOTE : \"\";\n",
+      "to": "    const label = unlabelled && spec.owner === \"\" ? UNLABELLED_RECORD_NOTE : \"\";\n",
       "expect": ["W27"]
     },
     "MH13_recheck_says_before_any_request": {
@@ -101,6 +102,12 @@
       "from": "          detail: this.foreignHostDetail(spec, foreignNow, watermark?.host === undefined, \"before the base read\"),\n",
       "to": "          detail: this.foreignHostDetail(spec, foreignNow, watermark?.host === undefined),\n",
       "expect": ["W28"]
+    },
+    "MH14_note_on_every_foreign_record": {
+      "_note": "Review r4 of #4706 (LOW): the engine's refusal carries the «no host label» note on every record of another host, labelled or not. W24 holds it: a labelled gitlab.a record read for gitlab.b must say «written for host gitlab.a.example, but …» with nothing in between. W8 holds it too (measured): a labelled record of another host read for a GitHub repo.",
+      "from": "    const label = unlabelled ? UNLABELLED_RECORD_NOTE : \"\";\n",
+      "to": "    const label = unlabelled || spec.owner !== \"\" ? UNLABELLED_RECORD_NOTE : \"\";\n",
+      "expect": ["W8", "W24"]
     }
   }
 }

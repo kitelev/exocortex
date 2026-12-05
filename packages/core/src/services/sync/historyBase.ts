@@ -24,25 +24,32 @@
  * quarantines exactly as before. Only a definite 404 lets the probe go on; a
  * rate limit, a 5xx or a timeout aborts it (and the caller's pass).
  *
- * Cost is paid only on the no-base conflict path: one `git/blobs` existence
- * check (a real local edit was usually never pushed → stops here), then one
- * commit-list page and one `contents?ref=` per version, newest first.
+ * Cost is paid only on the no-base conflict path: one blob existence check
+ * (a real local edit was usually never pushed → stops here), then one
+ * commit-list page and one path-blob lookup per version, newest first.
+ *
+ * The probes go through the remote-repository port (req 8523b2d5, RFC
+ * abf58840 §Ч1): `blobText`, `pathHistory`, `blobIdAt`, and the port's
+ * `classify` decides what an error means. On GitHub the provider issues the
+ * very requests of the helpers it wraps (`git/blobs`, `commits?path=`,
+ * `contents?ref=`) — the golden recording of req f54823ff holds them byte for
+ * byte; on GitLab the same probes ride the GitLab provider (req 10ae04a4 п. 6).
  */
 
 import type { RestCommitTransport } from "../../infrastructure/github/restCommit";
 import type { Sha1Fn } from "./syncTypes";
 import { gitBlobSha } from "./gitBlobSha";
-import {
-  getBlobText,
-  getPathBlobShaAt,
-  listPathCommitShas,
-} from "./githubRepoReader";
-import { isRateLimitError } from "./transportBackoff";
+import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
+import type { RemoteErrorKind, RemoteRepository } from "./remote/RemoteRepository";
 
 /** Versions of one path inspected at most (one commit-list page). */
 export const HISTORY_BASE_MAX_VERSIONS = 30;
 
-/** REST requests base recovery may spend per conflict-resolution pass. */
+/**
+ * Probe requests base recovery may spend per conflict-resolution pass. A GitLab
+ * provider adds its own `/version` and project lookup once per repo and pass —
+ * outside this budget.
+ */
 export const HISTORY_BASE_REQUEST_BUDGET = 60;
 
 /**
@@ -65,6 +72,12 @@ export interface HistoryBaseQuery {
   owner: string;
   repo: string;
   baseURL?: string;
+  /**
+   * The remote-repository port of the repo, over the SAME backoff-free
+   * transport (req 8523b2d5). Absent ⇒ the GitHub provider over `transport`
+   * with `baseURL` — request for request what the probes issued before.
+   */
+  remote?: RemoteRepository;
   sha1: Sha1Fn;
   /** Repo-relative path (same on both sides). */
   path: string;
@@ -89,16 +102,26 @@ export type HistoryBaseResult =
    */
   | { kind: "aborted"; reason: "rate-limit" | "request-failure" };
 
-/** Transport error contract: `GitHub request {METHOD} {url} → HTTP {status}: {body}`. */
-function isNotFoundError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
-  return /→ HTTP 404\b/.test(msg);
+/**
+ * The port's kinds of a definite «not there» — an answer, not a failure. On
+ * GitHub every 404 the probes can meet is one of them (the endpoint decides
+ * which), exactly the old `→ HTTP 404` reading of the transport error.
+ * `ref-not-found` is NOT one: the probes never read a branch, so on GitHub it
+ * cannot arise, and on GitLab it means the PROJECT is gone or unreadable
+ * («404 Project Not Found») — a failed probe, not a missing version.
+ */
+function isNotFoundKind(kind: RemoteErrorKind): boolean {
+  return kind === "not-found" || kind === "commit-unknown";
 }
 
 /** `undefined` for a definite 404 (an answer); an abort for anything else. */
-function abortUnlessNotFound(err: unknown): HistoryBaseResult | undefined {
-  if (isRateLimitError(err)) return { kind: "aborted", reason: "rate-limit" };
-  if (isNotFoundError(err)) return undefined;
+function abortUnlessNotFound(
+  remote: RemoteRepository,
+  err: unknown,
+): HistoryBaseResult | undefined {
+  const kind = remote.classify(err);
+  if (kind === "rate-limit") return { kind: "aborted", reason: "rate-limit" };
+  if (isNotFoundKind(kind)) return undefined;
   return { kind: "aborted", reason: "request-failure" };
 }
 
@@ -110,46 +133,39 @@ export async function recoverBaseFromHistory(
     q.budget.remaining -= 1;
     return true;
   };
+  const remote =
+    q.remote ??
+    new GitHubRemoteRepository({
+      transport: q.transport,
+      owner: q.owner,
+      repo: q.repo,
+      ...(q.baseURL !== undefined ? { baseURL: q.baseURL } : {}),
+    });
   const localSha = await gitBlobSha(q.local, q.sha1);
 
   if (!spend()) return { kind: "budget-exhausted" };
   try {
-    await getBlobText(q.transport, q.owner, q.repo, localSha, q.baseURL);
+    await remote.blobText(localSha);
   } catch (err) {
     // 404: never on the remote — the usual real local edit.
-    return abortUnlessNotFound(err) ?? { kind: "not-found" };
+    return abortUnlessNotFound(remote, err) ?? { kind: "not-found" };
   }
 
   if (!spend()) return { kind: "budget-exhausted" };
   let commits: string[];
   try {
-    commits = await listPathCommitShas(
-      q.transport,
-      q.owner,
-      q.repo,
-      q.path,
-      q.head,
-      HISTORY_BASE_MAX_VERSIONS,
-      q.baseURL,
-    );
+    commits = await remote.pathHistory(q.path, q.head, HISTORY_BASE_MAX_VERSIONS);
   } catch (err) {
-    return abortUnlessNotFound(err) ?? { kind: "not-found" };
+    return abortUnlessNotFound(remote, err) ?? { kind: "not-found" };
   }
 
   for (const commitSha of commits.slice(0, HISTORY_BASE_MAX_VERSIONS)) {
     if (!spend()) return { kind: "budget-exhausted" };
     let blobSha: string;
     try {
-      blobSha = await getPathBlobShaAt(
-        q.transport,
-        q.owner,
-        q.repo,
-        q.path,
-        commitSha,
-        q.baseURL,
-      );
+      blobSha = await remote.blobIdAt(q.path, commitSha);
     } catch (err) {
-      const aborted = abortUnlessNotFound(err);
+      const aborted = abortUnlessNotFound(remote, err);
       if (aborted !== undefined) return aborted;
       continue; // 404: the commit that deleted the path — no version there
     }

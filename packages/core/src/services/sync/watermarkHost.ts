@@ -60,3 +60,17 @@ export function labelWatermark(
   }
   return record.host === host ? record : { ...record, host };
 }
+
+/**
+ * The note a report of a record of another host adds when the record carries
+ * no label: it reads as github.com, and a GitLab sync before the label wrote
+ * such records too — without the note «written for host github.com» on a
+ * GitLab-only device reads as nonsense.
+ */
+export function unlabelledRecordNote(record: Pick<WatermarkRecord, "host"> | null): string {
+  return record !== null && record.host === undefined ? UNLABELLED_RECORD_NOTE : "";
+}
+
+/** The note itself — one text for the engine's refusal, parity and parked staleness. */
+export const UNLABELLED_RECORD_NOTE =
+  " (the record carries no host label and reads as github.com — records written before the label, by a GitLab sync too, read the same way)";
