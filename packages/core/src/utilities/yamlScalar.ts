@@ -778,9 +778,15 @@ export function isUnquotedWikilink(value: string): boolean {
  * path — reads the STRING `"null"`. That fabricates a literal nobody wrote; on
  * a reference-typed property it is a dangling literal instead of an edge.
  *
- * ⛔ The predicate refuses ONLY THE EMPTY list, never a populated one: a
- * multi-value write is legitimate and measured working (`["a","b"]` → `prop:`
- * plus two `- ` items). And it is STRICT on strings — `=== ""`, never
+ * ⛔ The predicate refuses the EMPTY list and a list of SCALARS whose STRING
+ * item is itself an empty value (ems__Bug 9519c786 — `["", "a"]` wrote an empty
+ * item), never a populated list of real items: a multi-value write is
+ * legitimate and measured working (`["a","b"]` → `prop:` plus two `- ` items).
+ * Each item of such a list (string, number, boolean) is judged by this same
+ * predicate — numbers and booleans are never empty — so the item boundary is
+ * the scalar one (`" "` is a real item, the quote pair `""` is not). A list with
+ * ANY non-scalar item (`null`, a nested array, an object) is left to the
+ * non-scalar refusal (req 394389b1, #4527). And it is STRICT on strings — `=== ""`, never
  * `trim() === ""`: a measurement of all three canonical vaults (55 429 files /
  * 572 162 keys, 2026-10-03) found 22 live WHITESPACE-only carriers
  * (`exo__DisplayNameSpec_separator` 13, `exo__PrintedLiteral_literal` 9), and a
@@ -848,12 +854,37 @@ export function emptyPropertyValueForm(value: unknown): string | undefined {
   if (Array.isArray(value) && value.length === 0) {
     return "an empty list (writes a BARE `prop:` key, which a YAML reader sees as null)";
   }
+  // ems__Bug 9519c786 — the same junk one level down: a POPULATED list whose
+  // STRING item is empty (`""`, or the quote pair `""` handed over verbatim)
+  // writes an empty item. The branch above refuses only `[]`; each item is
+  // judged by this predicate (numbers and booleans are never empty), so the
+  // item boundary stays the scalar one.
+  // ⛔ A list with ANY non-scalar item (`null`, nested array, object) is left
+  // alone (review rounds 1–2): it is refused with its own corruption wording
+  // (req 394389b1, #4527) by `nonScalarValueForm` / `assertScalarOrScalarArray`,
+  // even when it also carries an empty string (`[null, ""]`).
+  // Measured 2026-12-05 over all three canonical vaults (104 320 files): 0 live
+  // `- ""` / `- ''` items, so the refusal strands no carrier.
+  if (Array.isArray(value)) {
+    const isScalarItem = (v: unknown): boolean =>
+      typeof v === "string" || typeof v === "number" || typeof v === "boolean";
+    if (!value.every(isScalarItem)) return undefined;
+    for (let i = 0; i < value.length; i += 1) {
+      const item: unknown = value[i];
+      const itemForm = emptyPropertyValueForm(item);
+      if (itemForm !== undefined) {
+        return `a list whose item ${i + 1} is empty — ${item === "" ? "an empty string" : "a quoted scalar that decodes to an empty string"}`;
+      }
+    }
+  }
   return undefined;
 }
 
 /**
  * Boolean face of {@link emptyPropertyValueForm} — see its doc for the measured
- * boundary (strict on strings, empty list only, `{}` excluded on purpose).
+ * boundary (strict on strings, the empty list and a list of scalars with an
+ * empty string item; a list with a non-scalar item is left to the #4527
+ * refusal; `{}` excluded on purpose).
  */
 export function isEmptyPropertyValue(value: unknown): boolean {
   return emptyPropertyValueForm(value) !== undefined;

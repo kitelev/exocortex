@@ -47,6 +47,8 @@ const { setPropertyCommand } = await import(
 );
 
 const REQ = "@req:501cdf2c-5b1a-4cd7-8b4b-c76445ae48f9";
+// ems__Bug 9519c786 amends req 5d2c7ede §Границы (an EMPTY ITEM of a populated list).
+const REQ_ITEM = "@req:5d2c7ede-b053-4dac-a667-7c4f5e4b22da";
 
 const ASSETS_DIR = "assetspaces/kitelev/exoas-my/assets";
 const ANCHOR_UID = "a0a0a0a0-0000-4000-8000-000000000001";
@@ -420,6 +422,137 @@ describe(`req 501cdf2c: \`set-property\` refuses an EMPTY value (junk \`prop: ""
 
     expectRefused(out.exit);
     expect(`${out.stdout}\n${out.stderr}\n${out.errorLog}`).toContain("EMPTY value");
+    expect(out.content).toBe(before);
+  });
+
+  // ── ems__Bug 9519c786 — the same junk one level down: an EMPTY ITEM of a list ──
+  //
+  // The empty-list branch refused only `[]`; a populated list whose item is an
+  // empty value wrote a junk `- ""` item. Every item is now judged by the same
+  // predicate, so the item boundary is the scalar one (Q10 keeps it strict).
+  // Mutants: `set-property-empty-item-9519c786.predicate.spec.json` and
+  // `set-property-empty-item-9519c786.setproperty-wiring.spec.json`.
+
+  it(`Q8 ${REQ_ITEM} --input with an EMPTY ITEM in a list is REFUSED and writes nothing`, async () => {
+    const before = fs.readFileSync(path.join(vault, assetRel), "utf-8");
+
+    const out = await run([
+      "--input",
+      '{"property":"concept__Movie_tags","value":["","a"]}',
+    ]);
+
+    expectRefused(out.exit);
+    const message = `${out.stdout}\n${out.stderr}\n${out.errorLog}`;
+    expect(message).toContain("EMPTY value");
+    expect(message).toContain("item 1 is empty");
+    expect(out.content).toBe(before);
+  });
+
+  it(`Q9 ${REQ_ITEM} --input with a QUOTE-PAIR item (not first) is REFUSED and writes nothing`, async () => {
+    const before = fs.readFileSync(path.join(vault, assetRel), "utf-8");
+
+    const out = await run([
+      "--input",
+      '{"property":"concept__Movie_tags","value":["a","\\"\\""]}',
+    ]);
+
+    expectRefused(out.exit);
+    const message = `${out.stdout}\n${out.stderr}\n${out.errorLog}`;
+    expect(message).toContain("item 2 is empty");
+    expect(message).toContain("quoted scalar that decodes to an empty string");
+    expect(out.content).toBe(before);
+  });
+
+  it(`Q10 ${REQ_ITEM} control — a list whose items are real (a space included) IS written`, async () => {
+    const out = await run([
+      "--input",
+      '{"property":"concept__Movie_tags","value":[" ","a"]}',
+    ]);
+
+    expectNaturalExit(out.exit);
+    expect(parseFrontmatter(out.content).concept__Movie_tags).toEqual([" ", "a"]);
+  });
+
+  // `--remove-value` with an ARRAY keeps its own refusal ("removes ONE value"),
+  // as in base: the empty-item branch must not take that message over.
+  it(`Q11 ${REQ_ITEM} control — --remove-value with an array keeps the "removes ONE value" refusal`, async () => {
+    const file = path.join(vault, assetRel);
+    fs.writeFileSync(
+      file,
+      fs
+        .readFileSync(file, "utf-8")
+        .replace("---\nbody", `concept__Movie_tags:\n  - a\n---\nbody`),
+    );
+    const before = fs.readFileSync(file, "utf-8");
+
+    const out = await run([
+      "--input",
+      '{"property":"concept__Movie_tags","value":["","a"]}',
+      "--remove-value",
+    ]);
+
+    expectRefused(out.exit);
+    const message = `${out.stdout}\n${out.stderr}\n${out.errorLog}`;
+    expect(message).toContain("removes ONE value");
+    expect(message).not.toContain("EMPTY value");
+    expect(out.content).toBe(before);
+  });
+
+  // Review MEDIUM-1: `--append` with an ARRAY keeps ITS base refusal too
+  // ("adds ONE value"), not the empty-item wording.
+  it(`Q12 ${REQ_ITEM} control — --append with an array keeps the "adds ONE value" refusal`, async () => {
+    const before = fs.readFileSync(path.join(vault, assetRel), "utf-8");
+
+    const out = await run([
+      "--input",
+      '{"property":"concept__Movie_tags","value":["","b"]}',
+      "--append",
+    ]);
+
+    expectRefused(out.exit);
+    const message = `${out.stdout}\n${out.stderr}\n${out.errorLog}`;
+    expect(message).toContain("adds ONE value");
+    expect(message).not.toContain("EMPTY value");
+    expect(out.content).toBe(before);
+  });
+
+  // Review LOW: the exemption is for a POPULATED array only — `[]` on
+  // `--remove-value` is still refused by the empty-list branch, as before.
+  it(`Q13 ${REQ_ITEM} --remove-value with an EMPTY list is still refused as an EMPTY value`, async () => {
+    const file = path.join(vault, assetRel);
+    fs.writeFileSync(
+      file,
+      fs
+        .readFileSync(file, "utf-8")
+        .replace("---\nbody", `concept__Movie_tags:\n  - a\n---\nbody`),
+    );
+    const before = fs.readFileSync(file, "utf-8");
+
+    const out = await run([
+      "--input",
+      '{"property":"concept__Movie_tags","value":[]}',
+      "--remove-value",
+    ]);
+
+    expectRefused(out.exit);
+    expect(`${out.stdout}\n${out.stderr}\n${out.errorLog}`).toContain("EMPTY value");
+    expect(out.content).toBe(before);
+  });
+
+  // Review round 3, MEDIUM: a BOOLEAN item is a scalar, so the empty string
+  // next to it is still refused (mutant Y9 narrows the scalar guard to strings).
+  it(`Q14 ${REQ_ITEM} --input with a BOOLEAN item and an EMPTY item is REFUSED and writes nothing`, async () => {
+    const before = fs.readFileSync(path.join(vault, assetRel), "utf-8");
+
+    const out = await run([
+      "--input",
+      '{"property":"concept__Movie_tags","value":[true,""]}',
+    ]);
+
+    expectRefused(out.exit);
+    const message = `${out.stdout}\n${out.stderr}\n${out.errorLog}`;
+    expect(message).toContain("EMPTY value");
+    expect(message).toContain("item 2 is empty");
     expect(out.content).toBe(before);
   });
 });
