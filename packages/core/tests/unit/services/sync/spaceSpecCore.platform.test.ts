@@ -152,6 +152,23 @@ describe("classifySpaceDeclaration — platform and host (req bd51bdfc)", () => 
     expect(readSpacePlatform({ exo__AssetSpace_platform: [] })).toEqual({ ok: true, platform: null });
   });
 
+  it(`C14 ${R} GitHub only when proven: no readable host (schemeless, protocol-relative, backslash) is refused`, () => {
+    for (const src of [
+      "gitlab.example.org/g/r",
+      "//gitlab.example.org/g/r",
+      "https://gl.corp\\@github.com/o/r",
+    ]) {
+      expect(reason(classifySpaceDeclaration(fm(src), "d.md"))).toContain("is not github.com");
+    }
+  });
+
+  it(`C15 ${R} a trailing DNS root dot is the same host: GitLab on github.com. is refused`, () => {
+    expect(reason(classifySpaceDeclaration(fm("https://github.com./g/r", GITLAB_LINK), "d.md"))).toContain(
+      "GitLab but the source host is github.com",
+    );
+    expect(sourceHostOf("https://GL.corp./g/r")).toBe("gl.corp");
+  });
+
   it(`C13 ${R} sourceHostOf reads URL and scp forms, lower-cased, no port or user`, () => {
     expect(sourceHostOf("https://user@GL.corp:8443/g/r")).toBe("gl.corp");
     expect(sourceHostOf("git@github.com:o/r.git")).toBe("github.com");

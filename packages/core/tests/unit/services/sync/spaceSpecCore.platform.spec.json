@@ -13,9 +13,9 @@
   "red_re": "› ([CAEHTKP]\\d+\\w*) ",
   "mutants": {
     "PM1_foreign_host_without_platform_skipped": {
-      "from": "    if (sourceHost !== null && sourceHost !== GITHUB_HOST) {\n",
-      "to": "    if (sourceHost !== null && sourceHost !== GITHUB_HOST && sourceHost === \"\\u0000\") {\n",
-      "expect": ["C2", "C3", "C7", "H2", "K2"],
+      "from": "    if (sourceHost !== GITHUB_HOST) {\n",
+      "to": "    if (sourceHost !== GITHUB_HOST && sourceHost === \"\\u0000\") {\n",
+      "expect": ["C2", "C3", "C7", "C14", "H2", "K2"],
       "_note": "Type-preserving: a `false &&` form broke TS narrowing (BROKEN)."
     },
     "PM2_host_recorded_after_dedupe": {
@@ -44,6 +44,28 @@
       "from": "    if (sourceHost === GITHUB_HOST) {\n",
       "to": "    if (sourceHost === \"\\u0000\") {\n",
       "expect": ["C6"]
+    },
+    "PM7_unreadable_host_taken_as_github": {
+      "_note": "Review MEDIUM-1: `host !== null &&` let a schemeless / protocol-relative / backslash address be read as GitHub.",
+      "from": "    if (sourceHost !== GITHUB_HOST) {\n",
+      "to": "    if (sourceHost !== null && sourceHost !== GITHUB_HOST) {\n",
+      "expect": ["C14"]
+    },
+    "PM8_trailing_dot_kept": {
+      "from": "  return host.toLowerCase().replace(/\\.$/, \"\");\n",
+      "to": "  return host.toLowerCase();\n",
+      "expect": ["C15"]
+    },
+    "PM9_zero_expected_hosts_accepted": {
+      "_note": "Zero host lines then reach hosts[0] (undefined) and throw a TypeError, not the named refusal.",
+      "from": "  if (hosts.length !== 1) {\n",
+      "to": "  if (hosts.length > 1) {\n",
+      "expect": ["E2"]
+    },
+    "PM10_expected_host_shape_unchecked": {
+      "from": "  if (!HOST_LINE_RE.test(host)) {\n",
+      "to": "  if (!HOST_LINE_RE.test(host) && host === \"\\u0000\") {\n",
+      "expect": ["E2", "H8"]
     }
   }
 }

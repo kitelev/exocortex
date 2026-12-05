@@ -179,13 +179,22 @@ export function readSpacePlatform(
  */
 export function sourceHostOf(source: string): string | null {
   const s = source.trim();
-  const url = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@]*@)?([^/:?#@\s]+)/i.exec(s);
-  if (url !== null) return url[1].toLowerCase();
+  // A backslash or whitespace anywhere makes the authority ambiguous between
+  // parsers (`https://gl.corp\@github.com/…` is host gl.corp for a WHATWG
+  // parser): no host is read, and the caller refuses.
+  if (/[\\\s]/.test(s)) return null;
+  const url = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@]*@)?([^/:?#@]+)/i.exec(s);
+  if (url !== null) return canonicalHost(url[1]);
   if (!s.includes("://")) {
-    const scp = /^[^/@\s]+@([^/:\s]+):/.exec(s);
-    if (scp !== null) return scp[1].toLowerCase();
+    const scp = /^[^/@]+@([^/:]+):/.exec(s);
+    if (scp !== null) return canonicalHost(scp[1]);
   }
   return null;
+}
+
+/** Lower-cased, one trailing DNS root dot removed (`github.com.` ≡ `github.com`). */
+function canonicalHost(host: string): string {
+  return host.toLowerCase().replace(/\.$/, "");
 }
 
 // GitLab project address: one group, no subgroups (RFC abf58840 §Ч3
@@ -210,7 +219,7 @@ export function parseHostedRepoURL(
   if (m === null) return null;
   const [, host, owner, repo] = m;
   if (owner.startsWith(".") || repo.startsWith(".")) return null;
-  return { host: host.toLowerCase(), owner, repo };
+  return { host: canonicalHost(host), owner, repo };
 }
 
 // Strict allowlist — anchored, no paths/queries/fragments, no scheme
@@ -333,16 +342,17 @@ export function classifySpaceDeclaration(
   let parsed: { owner: string; repo: string } | null;
   let host: string;
   if (platform === "github") {
-    // A host other than github.com is never taken as GitHub: without the
-    // platform property it is a refusal (RFC abf58840 AC6), not the old
-    // silent skip — and with platform GitHub it is a contradiction.
-    if (sourceHost !== null && sourceHost !== GITHUB_HOST) {
+    // GitHub only when PROVEN: a host other than github.com — or no readable
+    // host at all (`gl.corp/g/r`, `//gl.corp/g/r`) — is never taken as
+    // GitHub. Without the platform property it is a refusal (RFC abf58840
+    // AC6), not the old silent skip; with platform GitHub, a contradiction.
+    if (sourceHost !== GITHUB_HOST) {
       return {
         kind: "refuse",
         reason:
           platformRead.platform === null
-            ? `${declPath}: source host ${sourceHost} is not ${GITHUB_HOST} and the declaration carries no exo__AssetSpace_platform — set the platform explicitly`
-            : `${declPath}: exo__AssetSpace_platform is GitHub but the source host is ${sourceHost}`,
+            ? `${declPath}: source host ${sourceHost ?? "(unreadable)"} is not ${GITHUB_HOST} and the declaration carries no exo__AssetSpace_platform — set the platform explicitly`
+            : `${declPath}: exo__AssetSpace_platform is GitHub but the source host is ${sourceHost ?? "(unreadable)"}`,
       };
     }
     parsed = parseStrictGitHubRepoURL(normalized);
