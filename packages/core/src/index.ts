@@ -852,13 +852,23 @@ export {
   type ParkedStalenessDeps,
   type ParkedStalenessVerdict,
 } from "./services/sync/parkedStaleness";
-// A star re-export on purpose: `isNonFastForwardError` stays public but is
-// @deprecated since RFC abf58840 Ф1, and NAMING it here trips
-// @typescript-eslint/no-deprecated, which lint-staged's --max-warnings=0
-// turns into a refused commit of this file (disabling the rule is not
-// allowed). The module's surface is the old named list plus
-// DEFAULT_MAX_TOTAL_RATELIMIT_WAIT_MS.
-export * from "./services/sync/SyncEngine";
+// `isNonFastForwardError` is NOT re-exported any more: it is @deprecated since
+// RFC abf58840 Ф1 (#4695 — the engine decides a push retry by the port's
+// classify), and naming it here tripped @typescript-eslint/no-deprecated, so
+// lint-staged (--max-warnings=0) refused every commit to this file. No CLI,
+// plugin or services code imports it; core tests take it from the module.
+export {
+  DEFAULT_MAX_PUSH_RETRIES,
+  DEFAULT_LOCAL_MANIFEST_REHASH_MS,
+  SyncEngine,
+  orderChildrenFirst,
+  syncProgressPhaseText,
+  type SyncEngineDeps,
+  type SyncProgressDetail,
+  type SyncProgressEvent,
+  type SyncProgressFn,
+  type SyncProgressPhase,
+} from "./services/sync/SyncEngine";
 // ExoSync Phase 0 (measure-first) — per-phase wall-clock instrumentation.
 // Engine attributes every REST round-trip / SHA-1 digest / file read into a
 // phase bucket; consumers aggregate + format the breakdown for the device.
