@@ -185,6 +185,38 @@ describe("ParityValidator — the remote-repository port", () => {
   });
 });
 
+describe("ParityValidator — a port that throws while classifying", () => {
+  it("V4 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a ends the repo in error, it does not reject the round", async () => {
+    const { gh, local, watermarks } = await divergedBench();
+    const validator = new ParityValidator({
+      transport: gh.transport(),
+      sha1: sha1Hex,
+      localFilesFor: () => local,
+      watermarks,
+      yaml: codec,
+      now: NOW,
+      remoteFor: (spec, transport) => {
+        const real = githubOver(spec, transport);
+        return new Proxy(real, {
+          get(target, prop, receiver) {
+            if (prop === "headSha") return async () => { throw new Error("read failed 2c7d"); };
+            if (prop === "classify") return () => { throw new Error("classifier failed"); };
+            const value: unknown = Reflect.get(target, prop, receiver);
+            return typeof value === "function"
+              ? (value as (...a: unknown[]) => unknown).bind(target)
+              : value;
+          },
+        });
+      },
+    });
+
+    const [report] = (await validator.runRound([gh.spec()], { trigger: "standalone" })).repos;
+
+    expect(report.status).toBe("error");
+    expect(report.detail).toMatch(/2c7d/);
+  });
+});
+
 describe("QuarantineResolver — the remote-repository port", () => {
   it("Q1 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a an injected port carries the resolver's reads and its commit", async () => {
     const base = mdAsset("uid-1", "base body");

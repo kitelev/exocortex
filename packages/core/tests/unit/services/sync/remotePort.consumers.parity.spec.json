@@ -13,10 +13,10 @@
   "red_re": "● .*› ([VQ]\\d+) ",
   "mutants": {
     "MV1_injected_port_ignored": {
-      "_note": "The validator builds the default GitHub provider even when a port is injected. V3 stays green by mechanism: the default provider rides on the same backoff-wrapped transport. Type-preserving form (a literal `undefined ??` is a TS error).",
+      "_note": "The validator builds the default GitHub provider even when a port is injected. V3 stays green by mechanism: the default provider rides on the same backoff-wrapped transport. Type-preserving form (a literal `undefined ??` is a TS error). V4 reddens too: its failing headSha lives in the injected port, the default provider reads fine.",
       "from": "      this.deps.remoteFor?.(spec, this.transport) ??\n",
       "to": "      (spec.owner === \"\" ? this.deps.remoteFor?.(spec, this.transport) : undefined) ??\n",
-      "expect": ["V1", "V2"]
+      "expect": ["V1", "V2", "V4"]
     },
     "MV2_port_gets_raw_transport": {
       "_note": "The injected port is handed the raw transport: the 429 escapes the backoff.",
@@ -26,9 +26,15 @@
     },
     "MV3_classified_by_github_regardless": {
       "_note": "The error branches classify with the GitHub provider whatever port is injected.",
-      "from": "      const kind = this.remote(spec).classify(err);\n",
-      "to": "      const kind = new GitHubRemoteRepository({ transport: this.transport, owner: spec.owner, repo: spec.repo }).classify(err);\n",
+      "from": "        kind = this.remote(spec).classify(err);\n",
+      "to": "        kind = new GitHubRemoteRepository({ transport: this.transport, owner: spec.owner, repo: spec.repo }).classify(err);\n",
       "expect": ["V2"]
+    },
+    "MV4_classify_unguarded": {
+      "_note": "A port that throws while classifying rejects the whole parity round.",
+      "from": "      let kind: RemoteErrorKind;\n      try {\n        kind = this.remote(spec).classify(err);\n      } catch {\n        kind = \"fatal\";\n      }\n",
+      "to": "      const kind: RemoteErrorKind = this.remote(spec).classify(err);\n",
+      "expect": ["V4"]
     }
   }
 }

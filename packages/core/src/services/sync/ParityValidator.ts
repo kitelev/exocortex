@@ -51,7 +51,7 @@ import type { RestCommitTransport } from "../../infrastructure/github/restCommit
 import type { RemoteTreeEntry } from "./githubRepoReader";
 import { gitBlobSha } from "./gitBlobSha";
 import { REF_NOT_FOUND_HINT } from "./CredentialStore";
-import type { RemoteRepository } from "./remote/RemoteRepository";
+import type { RemoteErrorKind, RemoteRepository } from "./remote/RemoteRepository";
 import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
 import { withRateLimitBackoff, type BackoffOptions } from "./transportBackoff";
 import {
@@ -544,7 +544,13 @@ export class ParityValidator {
           : {}),
       });
     } catch (err) {
-      const kind = this.remote(spec).classify(err);
+      // A port that throws while classifying must not abort the whole round.
+      let kind: RemoteErrorKind;
+      try {
+        kind = this.remote(spec).classify(err);
+      } catch {
+        kind = "fatal";
+      }
       if (kind === "auth") {
         return report("auth-required", {
           detail: redact(
