@@ -656,9 +656,12 @@ npx @kitelev/exocortex-cli bootstrap \
 | `--ref <branch>` | `main`       | Branch ref to pull from                                                                     |
 | `--token <pat>`  | —            | GitHub PAT for private repos (or env `GITHUB_TOKEN` / `GH_TOKEN`)                           |
 | `--platform <p>` | `github`     | `gitlab` for a self-hosted GitLab project `https://<host>/<group>/<repo>` (see below)       |
+| `--pull-only`    | off          | Reader mode: list the repository in `.exocortex/exosync-pull-only` after the mount          |
 | `--json`         | off          | Emit result as JSON                                                                         |
 
 **GitLab (`--platform gitlab`).** The project must be `https://<host>/<group>/<repo>` (one group, no subgroups) on GitLab 15.10 or newer, with a `main` branch that has at least one commit. The token is `--token` or `GITLAB_TOKEN` (`GITHUB_TOKEN` / `GH_TOKEN` are never sent to it). The mount goes through GitLab REST v4; its commit SHA becomes the base of the first `exosync sync`. The device's expected host is pinned in `.exocortex/exosync-host` on the first GitLab mount (another pinned host is refused before any request). A GitLab address without `--platform gitlab` is refused, never rewritten to github.com. Writing to GitLab (`exosync push`) arrives in a later release.
+
+**Reader mode (`--pull-only`).** The mounted repository is listed in `.exocortex/exosync-pull-only` (created if absent; a repository already listed is not added twice). `exosync` never pushes a listed repository, and a pull overwrites its local edits with the remote version, naming each path on stderr. A list that does not parse refuses the flag before any request. A group name may contain a dot (`my.group/repo`), but not as its first character.
 
 ### assetspace-add
 
@@ -678,6 +681,7 @@ npx @kitelev/exocortex-cli assetspace-add \
 | `--ref <branch>`  | `main`       | Branch ref to pull from                                           |
 | `--token <pat>`   | —            | GitHub PAT for private repos (or env `GITHUB_TOKEN` / `GH_TOKEN`) |
 | `--platform <p>`  | `github`     | `gitlab` for a self-hosted GitLab project — as for `bootstrap`    |
+| `--pull-only`     | off          | Reader mode — as for `bootstrap`                                  |
 | `--json`          | off          | Emit result as JSON                                               |
 
 ### assetspace-remove

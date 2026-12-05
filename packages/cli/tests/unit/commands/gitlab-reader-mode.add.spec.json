@@ -1,0 +1,28 @@
+{
+  "_doc": "Revert-verify for req ee0da967 (RFC abf58840 Ф3), subject assetspace-add.ts — --pull-only checks the list before the first request and writes it after the mount.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/assetspace-add.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-reader-mode.test.ts 2>&1",
+  "red_re": "› (U\\d+) ",
+  "mutants": {
+    "MA_U1_line_not_written": {
+      "_note": "assetspace add --pull-only writes no line.",
+      "from": "  if (pullOnlyRepo !== null) {\n    const mark = recordPullOnlyRepo(",
+      "to": "  if (pullOnlyRepo !== null && options.vault === \"\\u0000\") {\n    const mark = recordPullOnlyRepo(",
+      "expect": ["U2"]
+    },
+    "MA_U2_list_not_checked_first": {
+      "_note": "A malformed list is not checked before the first request.",
+      "from": "  if (pullOnlyRepo !== null) checkPullOnlyListForMount(vaultPath);",
+      "to": "  if (pullOnlyRepo !== null) void vaultPath;",
+      "expect": ["U4"]
+    }
+  }
+}

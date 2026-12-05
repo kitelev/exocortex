@@ -1868,6 +1868,16 @@ export class SyncEngine {
         warnings.push(`sync failed: ${detail}`);
         return result("error", { detail });
       }
+      if (kind === "read-only") {
+        // req ee0da967 — the server refused the WRITE (a read-only token, a
+        // protected branch): the token reads fine, so no token advice; name
+        // the missing write right and the reader mode instead.
+        const detail = redact(
+          `${spec.owner}/${spec.repo}@${spec.branch}: the server refused the write — ${errMsg(err)} — this token may read but not push to the repository (a read-only token or a protected branch); to only read it, mark it pull-only: a "${spec.owner}/${spec.repo}" line in ${PULL_ONLY_LIST_PATH}`,
+        );
+        warnings.push(`sync failed: ${detail}`);
+        return result("error", { detail });
+      }
       warnings.push(`sync failed: ${redact(errMsg(err))}`);
       return result("error", { detail: redact(errMsg(err)) });
     } finally {
