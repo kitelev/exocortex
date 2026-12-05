@@ -10,7 +10,7 @@
   ],
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/ParityValidator.ts",
   "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/remotePort.consumers.test.ts --verbose 2>&1",
-  "red_re": "● .*› ([VQ]\\d+) ",
+  "red_re": "● .*› ([VQ]\\d+[a-z]?) ",
   "mutants": {
     "MV1_injected_port_ignored": {
       "_note": "The validator builds the default GitHub provider even when a port is injected. V3 stays green by mechanism: the default provider rides on the same backoff-wrapped transport. Type-preserving form (a literal `undefined ??` is a TS error). V4 reddens too: its failing headSha lives in the injected port, the default provider reads fine.",
@@ -35,6 +35,24 @@
       "from": "      let kind: RemoteErrorKind;\n      try {\n        kind = this.remote(spec).classify(err);\n      } catch {\n        kind = \"fatal\";\n      }\n",
       "to": "      const kind: RemoteErrorKind = this.remote(spec).classify(err);\n",
       "expect": ["V4"]
+    },
+    "MV5_default_provider_raw_transport": {
+      "_note": "The DEFAULT provider is built over the raw transport (review round 1, MEDIUM): the 429 escapes the backoff on the path CLI and plugin take.",
+      "from": "        transport: this.transport,\n",
+      "to": "        transport: this.deps.transport,\n",
+      "expect": ["V3b"]
+    },
+    "MV6_text_matcher_kept_beside_port": {
+      "_note": "A hybrid keeps the old whole-message matcher next to the port (review round 1, LOW-3): a non-transport error quoting HTTP 401 would read as auth again.",
+      "from": "      if (kind === \"auth\") {\n",
+      "to": "      if (kind === \"auth\" || /HTTP 40[13]/.test(errMsg(err))) {\n",
+      "expect": ["V5"]
+    },
+    "MV7_guard_head_read_bypasses_port": {
+      "_note": "The moved-head guard reads the head with the GitHub provider directly (review round 1, LOW-1).",
+      "from": "      const headAfter = await this.remote(spec).headSha(spec.branch);\n",
+      "to": "      const headAfter = await new GitHubRemoteRepository({ transport: this.transport, owner: spec.owner, repo: spec.repo }).headSha(spec.branch);\n",
+      "expect": ["V1"]
     }
   }
 }

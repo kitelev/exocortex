@@ -10,12 +10,24 @@
   ],
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/QuarantineResolver.ts",
   "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/remotePort.consumers.test.ts --verbose 2>&1",
-  "red_re": "● .*› ([VQ]\\d+) ",
+  "red_re": "● .*› ([VQ]\\d+[a-z]?) ",
   "mutants": {
     "MQ1_injected_port_ignored": {
-      "_note": "The resolver builds the default GitHub provider even when a port is injected. Type-preserving form.",
+      "_note": "The resolver builds the default GitHub provider even when a port is injected. Type-preserving form. Q2 reddens too: its commitBatch recorder lives in the injected port.",
       "from": "      this.deps.remoteFor?.(spec, this.deps.transport) ??\n",
       "to": "      (spec.owner === \"\" ? this.deps.remoteFor?.(spec, this.deps.transport) : undefined) ??\n",
+      "expect": ["Q1", "Q2"]
+    },
+    "MQ2_resolution_commit_with_cas": {
+      "_note": "The resolution commit gains a compare-and-swap (review round 1, LOW-2): no extra request on GitHub, so the golden cannot see it. Q1 reddens too: the mutant's CAS value (the branch name) is never the head SHA, so the chain refuses and the choice does not land.",
+      "from": "      writes: new Map([[path, chosen]]),\n      message,\n",
+      "to": "      writes: new Map([[path, chosen]]),\n      message,\n      requireHead: spec.branch,\n",
+      "expect": ["Q1", "Q2"]
+    },
+    "MQ3_blob_read_bypasses_port": {
+      "_note": "The resolver's blob read goes to the GitHub provider directly (review round 1, LOW-2).",
+      "from": "    return this.remote(spec).blobText(blobSha);\n",
+      "to": "    return new GitHubRemoteRepository({ transport: this.deps.transport, owner: spec.owner, repo: spec.repo }).blobText(blobSha);\n",
       "expect": ["Q1"]
     }
   }

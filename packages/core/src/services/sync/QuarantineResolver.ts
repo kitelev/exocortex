@@ -32,7 +32,8 @@
  *
  *  - **Resolution is one action that converges both sides** (interview Q4):
  *    write the chosen content to disk AND commit it to the AssetSpace remote
- *    through the existing `restCreateCommit` (D3 — no new write path), then
+ *    through the remote-repository port's `commitBatch` (on GitHub the
+ *    existing `restCreateCommit` — D3, no new write path), then
  *    snap the watermark entry to the chosen blob and unpin the path. Committing
  *    to the remote is the step that bypasses the "conflicting local is never
  *    pushed" constraint (the 2-pass root cause). A subsequent Sync sees
@@ -524,7 +525,7 @@ export class QuarantineResolver {
    *     to the choice + unpin + markResolved (converged locally, nothing to send).
    *
    * **Synchronous (legacy/online, no outbox):** fetch the live remote, commit
-   * the choice immediately (`restCreateCommit`), snap the watermark + unpin +
+   * the choice immediately (the port's `commitBatch`), snap the watermark + unpin +
    * markResolved — the original one-action convergence.
    *
    * Order matters for M1 in both modes: the backup precedes the disk overwrite,
