@@ -31,6 +31,14 @@ export interface RestPushServiceOptions {
   fetchImpl?: typeof fetch;
   /** Override GitHub API base. Defaults to https://api.github.com. */
   apiBase?: string;
+  /**
+   * Hosting platform of the host the run is bound to (RFC abf58840 Ф3, req
+   * 10ae04a4). Absent ⇒ GitHub, byte-identical to before. `gitlab`: a plain
+   * JSON `Accept`, no GitHub headers, errors read `GitLab request …`, the exact
+   * token value is masked in error text, and `apiBase` is REQUIRED — there is
+   * no GitLab default, so no request can fall back to api.github.com.
+   */
+  platform?: "github" | "gitlab";
 }
 
 /**
@@ -69,6 +77,15 @@ function isSpawnTimeout(err: unknown): boolean {
   );
 }
 
+/** The origin of a URL, or null when it does not parse. */
+function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Monotonic milliseconds for the reported wait: a wall-clock step (NTP, manual
  * change) during the attempts must not shrink or negate it (axis G28).
@@ -87,10 +104,17 @@ export class RestPushService {
   private readonly fetchImpl: typeof fetch;
   private readonly token: string;
   private readonly apiBase: string;
+  private readonly platform: "github" | "gitlab";
 
   constructor(opts: RestPushServiceOptions = {}) {
     this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
     this.token = opts.token ?? "";
+    this.platform = opts.platform ?? "github";
+    if (this.platform === "gitlab" && (opts.apiBase === undefined || opts.apiBase.length === 0)) {
+      throw new Error(
+        "RestPushService: a GitLab transport needs apiBase (https://<host>/api/v4) — there is no GitLab default",
+      );
+    }
     this.apiBase = (opts.apiBase ?? "https://api.github.com").replace(
       /\/$/,
       "",
@@ -170,7 +194,14 @@ export class RestPushService {
   /** Replace any PAT-shaped substring with ***REDACTED***. Idempotent. */
   redact(message: unknown): string {
     const s = typeof message === "string" ? message : String(message);
-    return s.replace(RestPushService.PAT_REGEX, "***REDACTED***");
+    const masked = s.replace(RestPushService.PAT_REGEX, "***REDACTED***");
+    // GitLab token families and an administrator-chosen prefix have no single
+    // shape (RFC abf58840 §Ч5): mask the configured value itself. Phase Ф4
+    // adds the GitLab families; GitHub stays byte-identical.
+    if (this.platform === "gitlab" && this.token.length >= 8) {
+      return masked.split(this.token).join("***REDACTED***");
+    }
+    return masked;
   }
 
   /**
@@ -215,16 +246,35 @@ export class RestPushService {
     const token = this.token;
     const fetchImpl = this.fetchImpl;
     const redact = (m: string): string => this.redact(m);
+    const gitlab = this.platform === "gitlab";
+    // The platform word of the error contract `<Platform> request {METHOD}
+    // {url} → HTTP {status}: {body}` — each provider's classifier reads it.
+    const label = gitlab ? "GitLab" : "GitHub";
+    // A GitLab transport is bound to the origin of its API base: a consumer
+    // that builds a GitHub URL (or any other) is refused before fetch, so the
+    // GitLab token cannot leave its host whatever the caller does.
+    const boundOrigin = gitlab ? new URL(this.apiBase).origin : undefined;
     return async (req): Promise<RestCommitResponse> => {
+      if (boundOrigin !== undefined && originOf(req.url) !== boundOrigin) {
+        throw new Error(
+          redact(`${label} request ${req.method} ${req.url} refused — not on ${boundOrigin}; no request was made`),
+        );
+      }
       // Caller headers FIRST, the ones this transport owns after — a callsite
       // must not be able to override `Authorization` through `req.headers`
       // (plugin parity: `GitHubRestClient.request` spreads in the same order).
-      const headers: Record<string, string> = {
-        ...(req.headers ?? {}),
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "exocortex-cli",
-      };
+      const headers: Record<string, string> = gitlab
+        ? {
+            ...(req.headers ?? {}),
+            Accept: "application/json",
+            "User-Agent": "exocortex-cli",
+          }
+        : {
+            ...(req.headers ?? {}),
+            Accept: "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "exocortex-cli",
+          };
       if (token.length > 0) {
         headers.Authorization = `Bearer ${token}`;
       }
@@ -240,7 +290,7 @@ export class RestPushService {
           signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         });
       } catch (err) {
-        throw new Error(redact(`GitHub request failed: ${errMsg(err)}`));
+        throw new Error(redact(`${label} request failed: ${errMsg(err)}`));
       }
       const headerGetter: HeaderGetter = (name) =>
         resp.headers?.get?.(name) ?? undefined;
@@ -265,7 +315,7 @@ export class RestPushService {
           try {
             buffer = await resp.arrayBuffer();
           } catch (err) {
-            throw new Error(redact(`GitHub request failed: ${errMsg(err)}`));
+            throw new Error(redact(`${label} request failed: ${errMsg(err)}`));
           }
           return { status: resp.status, bytes: new Uint8Array(buffer), headers: headerGetter };
         }
@@ -281,7 +331,7 @@ export class RestPushService {
           new Error(
             truncate(
               redact(
-                `GitHub request ${req.method} ${req.url} → HTTP ${resp.status}: ${text}`,
+                `${label} request ${req.method} ${req.url} → HTTP ${resp.status}: ${text}`,
               ),
               512,
             ),

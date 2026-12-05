@@ -76,6 +76,8 @@ interface Run {
   err: string[];
   events: string[];
   factoryCalls: number;
+  /** `[token, apiBase]` of each transport-factory call. */
+  factoryArgs: Array<[string, string | undefined]>;
   ghCalls: number;
   reads: string[];
 }
@@ -84,7 +86,7 @@ async function runCmd(
   which: "push" | "parity",
   vault: string,
   envValues: Record<string, string>,
-  extra: { token?: string; tokenFromGh?: boolean } = {},
+  extra: { token?: string; tokenFromGh?: boolean; apiBase?: string } = {},
 ): Promise<Run> {
   const gh = new FakeGitHubRepo({ "assets/a.md": mdAsset("u-remote") });
   const inner = gh.transport();
@@ -92,10 +94,12 @@ async function runCmd(
   const out: string[] = [];
   const err: string[] = [];
   let factoryCalls = 0;
+  const factoryArgs: Array<[string, string | undefined]> = [];
   let ghCalls = 0;
   const { env, reads } = recordingEnv(envValues);
-  const transportFactory = (): RestCommitTransport => {
+  const transportFactory = (token: string, apiBase?: string): RestCommitTransport => {
     factoryCalls += 1;
+    factoryArgs.push([token, apiBase]);
     return async (req) => {
       events.push(`REQ ${req.url}`);
       return inner(req);
@@ -119,7 +123,7 @@ async function runCmd(
     which === "push"
       ? await runExosyncSync("push", opts, deps)
       : await runExosyncParity(opts, deps);
-  return { code, out, err, events, factoryCalls, ghCalls, reads };
+  return { code, out, err, events, factoryCalls, factoryArgs, ghCalls, reads };
 }
 
 const TOKEN_KEYS = ["GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN"];
@@ -207,19 +211,67 @@ describe("exosync host binding (req bd51bdfc)", () => {
     }
   });
 
-  it(`H6 ${R} a GitLab set on its expected host: hosts line, then refused until the GitLab provider exists — no token read`, async () => {
+  it(`H6 ${R} @req:10ae04a4-080d-457e-9575-de1376fc459f a GitLab set on its expected host: hosts line, then the GitLab transport on https://<host>/api/v4 with GITLAB_TOKEN — GITHUB_TOKEN never read`, async () => {
     const fx = vaultWith(
       [{ source: "https://gl.corp/g/r", platform: GITLAB, mount: "assetspaces/g/r" }],
       "gl.corp\n",
     );
     try {
       const r = await runCmd("parity", fx.vault, { GITHUB_TOKEN: FAKE_PAT, GITLAB_TOKEN: "glpat-x" });
+      expect(r.factoryArgs).toEqual([["glpat-x", "https://gl.corp/api/v4"]]);
+      expect(tokenReads(r)).toEqual(["GITLAB_TOKEN"]);
+      const text = r.err.join("\n");
+      expect(text).toContain("[ExoSync hosts] gl.corp (gitlab, 1 declaration(s)); bound to gl.corp (.exocortex/exosync-host)");
+      const firstReq = r.events.find((e) => e.startsWith("REQ "));
+      expect(firstReq).toBe("REQ https://gl.corp/api/v4/version");
+      expect(r.events.filter((e) => e.startsWith("REQ ")).every((e) => e.startsWith("REQ https://gl.corp/api/v4/"))).toBe(true);
+      expect(r.events.findIndex((e) => e.startsWith("ERR [ExoSync hosts]"))).toBeLessThan(r.events.indexOf(firstReq!));
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it(`H12 @req:10ae04a4-080d-457e-9575-de1376fc459f an --api-base off the bound GitLab host is refused before the token is read`, async () => {
+    const fx = vaultWith(
+      [{ source: "https://gl.corp/g/r", platform: GITLAB, mount: "assetspaces/g/r" }],
+      "gl.corp\n",
+    );
+    try {
+      const r = await runCmd("push", fx.vault, { GITLAB_TOKEN: "glpat-x" }, { apiBase: "https://api.github.com" });
       expect(r.code).toBe(2);
       expect(r.factoryCalls).toBe(0);
       expect(tokenReads(r)).toEqual([]);
-      const text = r.err.join("\n");
-      expect(text).toContain("[ExoSync hosts] gl.corp (gitlab, 1 declaration(s)); bound to gl.corp (.exocortex/exosync-host)");
-      expect(text).toContain("ExoSync over gitlab (gl.corp) is not available in this CLI version yet");
+      expect(r.err.join("\n")).toContain("--api-base https://api.github.com is not an https address on the bound host gl.corp");
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it(`H13 @req:10ae04a4-080d-457e-9575-de1376fc459f an http --api-base on the bound host is refused — the token never travels in clear text`, async () => {
+    const fx = vaultWith(
+      [{ source: "https://gl.corp/g/r", platform: GITLAB, mount: "assetspaces/g/r" }],
+      "gl.corp\n",
+    );
+    try {
+      const r = await runCmd("push", fx.vault, { GITLAB_TOKEN: "glpat-x" }, { apiBase: "http://gl.corp/api/v4" });
+      expect(r.code).toBe(2);
+      expect(r.factoryCalls).toBe(0);
+      expect(tokenReads(r)).toEqual([]);
+      expect(r.err.join("\n")).toContain("--api-base http://gl.corp/api/v4 is not an https address on the bound host gl.corp");
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it(`H14 @req:10ae04a4-080d-457e-9575-de1376fc459f a bound host written with the default port is the same host — no refusal, the base drops the port`, async () => {
+    const fx = vaultWith(
+      [{ source: "https://gl.corp:443/g/r", platform: GITLAB, mount: "assetspaces/g/r" }],
+      "gl.corp:443\n",
+    );
+    try {
+      const r = await runCmd("push", fx.vault, { GITLAB_TOKEN: "glpat-x" });
+      expect(r.err.join("\n")).not.toContain("--api-base");
+      expect(r.factoryArgs).toEqual([["glpat-x", "https://gl.corp/api/v4"]]);
     } finally {
       fx.cleanup();
     }

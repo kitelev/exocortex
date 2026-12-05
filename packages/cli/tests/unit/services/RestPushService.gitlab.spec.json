@@ -1,0 +1,52 @@
+{
+  "_doc": "Revert-verify for req 10ae04a4 (RFC abf58840 Ф3), subject RestPushService.ts — the GitLab transport: headers, error word, apiBase required, token value masked. Axes Q1-Q4.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/RestPushService.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/services/RestPushService.gitlab.test.ts 2>&1",
+  "red_re": "› (Q\\d+) ",
+  "mutants": {
+    "RG1_github_headers_for_gitlab": {
+      "_note": "A GitLab request carries the GitHub Accept.",
+      "from": "            Accept: \"application/json\",\n",
+      "to": "            Accept: \"application/vnd.github+json\",\n",
+      "expect": ["Q1"]
+    },
+    "RG2_error_word_github": {
+      "_note": "A GitLab error reads «GitHub request».",
+      "from": "    const label = gitlab ? \"GitLab\" : \"GitHub\";",
+      "to": "    const label = gitlab ? \"GitHub\" : \"GitHub\";",
+      "expect": ["Q2"]
+    },
+    "RG3_api_base_optional": {
+      "_note": "A GitLab transport defaults to api.github.com.",
+      "from": "    if (this.platform === \"gitlab\" && (opts.apiBase === undefined || opts.apiBase.length === 0)) {",
+      "to": "    if (this.platform === \"gitlab\" && opts.apiBase === \"\\u0000\") {",
+      "expect": ["Q3"]
+    },
+    "RG4_token_not_masked": {
+      "_note": "The GitLab token value leaks into error text.",
+      "from": "    if (this.platform === \"gitlab\" && this.token.length >= 8) {",
+      "to": "    if (this.platform === \"gitlab\" && this.token.length >= 8000) {",
+      "expect": ["Q4"]
+    },
+    "RG5_origin_unbound": {
+      "_note": "Review PR2 r1 H2(b): the GitLab transport sends to any origin.",
+      "from": "      if (boundOrigin !== undefined && originOf(req.url) !== boundOrigin) {",
+      "to": "      if (boundOrigin !== undefined && req.url === \"\\u0000\") {",
+      "expect": ["Q5"]
+    },
+    "RG6_token_masked_once": {
+      "_note": "Review PR2 r1 LOW: only the first occurrence of the token is masked.",
+      "from": "      return masked.split(this.token).join(\"***REDACTED***\");",
+      "to": "      return masked.replace(this.token, \"***REDACTED***\");",
+      "expect": ["Q4"]
+    }
+  }
+}

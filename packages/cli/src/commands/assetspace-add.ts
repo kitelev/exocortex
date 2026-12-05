@@ -3,17 +3,35 @@ import { resolve, join } from "node:path";
 import { existsSync } from "node:fs";
 import { derivePath } from "@kitelev/exocortex-core";
 import { BootstrapAssetSpaceService } from "../services/BootstrapAssetSpaceService.js";
+import {
+  checkExpectedHostForMount,
+  checkGitHubMountHost,
+  gitLabMountRemote,
+  gitLabMountToken,
+  recordExpectedHost,
+  resolveMountPlatform,
+} from "../services/platformMount.js";
 import { nodeMountBaseStore } from "./exosync-sync.js";
 import { ErrorHandler } from "../utils/ErrorHandler.js";
 import { InvalidArgumentsError, VaultNotFoundError } from "../utils/errors/index.js";
 
-interface AssetSpaceAddOptions {
+export interface AssetSpaceAddOptions {
   vault: string;
   url: string;
   folder?: string;
   ref?: string;
   json?: boolean;
   token?: string;
+  /** `github` (default) or `gitlab` — RFC abf58840 Ф3, req 10ae04a4. */
+  platform?: string;
+}
+
+/** Injection points of {@link runAssetSpaceAdd} (tests). */
+export interface AssetSpaceAddDeps {
+  env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
+  stdout?: (text: string) => void;
+  stderr?: (text: string) => void;
 }
 
 /**
@@ -75,73 +93,117 @@ export function assetSpaceAddCommand(): Command {
     .option("--ref <branch>", "Branch ref к pull from", "main")
     .option(
       "--token <pat>",
-      "GitHub PAT for private repos (or env GITHUB_TOKEN / GH_TOKEN). Optional — anonymous for public repos.",
+      "GitHub PAT for private repos (or env GITHUB_TOKEN / GH_TOKEN). Optional — anonymous for public repos. With --platform gitlab: the GitLab token (or env GITLAB_TOKEN), required.",
+    )
+    .option(
+      "--platform <platform>",
+      "github (default) or gitlab — a self-hosted GitLab project https://<host>/<group>/<repo>",
     )
     .option("--json", "Emit result as JSON", false)
     .action(async (options: AssetSpaceAddOptions) => {
       try {
-        if (!options.vault) {
-          throw new InvalidArgumentsError("--vault is required");
-        }
-        if (!options.url) {
-          throw new InvalidArgumentsError("--url is required");
-        }
-        const vaultPath = resolve(options.vault);
-        if (!existsSync(vaultPath)) {
-          throw new VaultNotFoundError(vaultPath);
-        }
-
-        // Token precedence: --token flag > GITHUB_TOKEN env > GH_TOKEN env.
-        // `||` (not `??`) so an empty-string env var (`GITHUB_TOKEN=""`) falls
-        // through to the next source instead of pinning anonymous mode.
-        // All-empty → undefined → anonymous mode (public repos), unchanged.
-        const token = options.token || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined;
-        // #3590 — record the mounted commit SHA as the first-sync 3-way merge
-        // base (same device-local file `exosync sync` reads).
-        const svc = new BootstrapAssetSpaceService({
-          token,
-          mountBaseStore: nodeMountBaseStore(vaultPath),
-        });
-        const ref = options.ref ?? "main";
-        // #3538: default to the canonical Maven path `assetspaces/<owner>/<repo>`
-        // (parity with bootstrap + apply-profile). `--folder` still overrides to
-        // a flat `assetspaces/<folder>`.
-        const assetspaceRel = resolveAddAssetSpacePath(options.url, options.folder);
-        const targetDir = join(vaultPath, assetspaceRel);
-
-        process.stderr.write(`[assetspace-add] Pulling ${options.url}@${ref} → ${assetspaceRel}/...\n`);
-        const result = await svc.pullAssetSpace(options.url, ref, targetDir);
-        const gitmodulesResult = svc.ensureGitmodulesEntry(
-          vaultPath,
-          assetspaceRel,
-          options.url,
-        );
-
-        if (options.json) {
-          process.stdout.write(
-            JSON.stringify(
-              {
-                vault: vaultPath,
-                folder: assetspaceRel,
-                url: options.url,
-                sha: result.sha,
-                fileCount: result.fileCount,
-                gitmodulesEntryAdded: gitmodulesResult.added,
-              },
-              null,
-              2,
-            ) + "\n",
-          );
-        } else {
-          process.stdout.write(`\n✓ AssetSpace added\n`);
-          process.stdout.write(`  Folder: ${assetspaceRel}\n`);
-          process.stdout.write(`  URL: ${options.url}\n`);
-          process.stdout.write(`  SHA: ${result.sha} (${result.fileCount} files)\n`);
-          process.stdout.write(`  .gitmodules: ${gitmodulesResult.added ? "entry added" : "entry already present"}\n`);
-        }
-        process.exit(0);
+        process.exit(await runAssetSpaceAdd(options));
       } catch (e) {
         ErrorHandler.handle(e as Error);
       }
     });
+}
+
+/**
+ * The body of `exocortex assetspace-add`; returns the exit code, throws on a
+ * refusal (the command hands it to ErrorHandler). The GitHub path is the
+ * historical one; `--platform gitlab` mounts through the GitLab provider.
+ */
+export async function runAssetSpaceAdd(
+  options: AssetSpaceAddOptions,
+  deps: AssetSpaceAddDeps = {},
+): Promise<number> {
+  const env = deps.env ?? process.env;
+  const stdout = deps.stdout ?? ((t: string): void => void process.stdout.write(t));
+  const stderr = deps.stderr ?? ((t: string): void => void process.stderr.write(t));
+  if (!options.vault) {
+    throw new InvalidArgumentsError("--vault is required");
+  }
+  if (!options.url) {
+    throw new InvalidArgumentsError("--url is required");
+  }
+  const vaultPath = resolve(options.vault);
+  if (!existsSync(vaultPath)) {
+    throw new VaultNotFoundError(vaultPath);
+  }
+
+  // RFC abf58840 Ф3 — the platform of the bare URL, the device's expected
+  // host and the token are all decided before the first request.
+  const gitlab = resolveMountPlatform(options.url, options.platform);
+  const hostCheck =
+    gitlab !== null ? checkExpectedHostForMount(vaultPath, gitlab.host) : null;
+  if (gitlab === null) checkGitHubMountHost(vaultPath);
+  const gitlabToken =
+    gitlab !== null ? gitLabMountToken(gitlab, options, env) : undefined;
+
+  // Token precedence: --token flag > GITHUB_TOKEN env > GH_TOKEN env.
+  // `||` (not `??`) so an empty-string env var (`GITHUB_TOKEN=""`) falls
+  // through to the next source instead of pinning anonymous mode.
+  // All-empty → undefined → anonymous mode (public repos), unchanged.
+  const token =
+    gitlab !== null
+      ? gitlabToken
+      : options.token || env.GITHUB_TOKEN || env.GH_TOKEN || undefined;
+  // #3590 — record the mounted commit SHA as the first-sync 3-way merge
+  // base (same device-local file `exosync sync` reads).
+  const svc = new BootstrapAssetSpaceService({
+    token,
+    mountBaseStore: nodeMountBaseStore(vaultPath),
+    ...(deps.fetchImpl !== undefined ? { fetchImpl: deps.fetchImpl } : {}),
+  });
+  const ref = options.ref ?? "main";
+  // #3538: default to the canonical Maven path `assetspaces/<owner>/<repo>`
+  // (parity with bootstrap + apply-profile). `--folder` still overrides to
+  // a flat `assetspaces/<folder>`.
+  const assetspaceRel = resolveAddAssetSpacePath(options.url, options.folder);
+  const targetDir = join(vaultPath, assetspaceRel);
+
+  stderr(`[assetspace-add] Pulling ${options.url}@${ref} → ${assetspaceRel}/...\n`);
+  const result =
+    gitlab !== null
+      ? await svc.pullAssetSpaceFromRemote(
+          gitLabMountRemote(gitlab, gitlabToken!, deps.fetchImpl),
+          gitlab.owner,
+          gitlab.repo,
+          ref,
+          targetDir,
+        )
+      : await svc.pullAssetSpace(options.url, ref, targetDir);
+  const gitmodulesResult = svc.ensureGitmodulesEntry(
+    vaultPath,
+    assetspaceRel,
+    options.url,
+  );
+  if (gitlab !== null && hostCheck?.writeAfter === true) {
+    recordExpectedHost(vaultPath, gitlab.host);
+  }
+
+  if (options.json) {
+    stdout(
+      JSON.stringify(
+        {
+          vault: vaultPath,
+          folder: assetspaceRel,
+          url: options.url,
+          sha: result.sha,
+          fileCount: result.fileCount,
+          gitmodulesEntryAdded: gitmodulesResult.added,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+  } else {
+    stdout(`\n✓ AssetSpace added\n`);
+    stdout(`  Folder: ${assetspaceRel}\n`);
+    stdout(`  URL: ${options.url}\n`);
+    stdout(`  SHA: ${result.sha} (${result.fileCount} files)\n`);
+    stdout(`  .gitmodules: ${gitmodulesResult.added ? "entry added" : "entry already present"}\n`);
+  }
+  return 0;
 }

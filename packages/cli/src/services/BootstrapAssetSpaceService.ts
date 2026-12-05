@@ -46,6 +46,7 @@ import {
   type AssetSpaceHttpClient,
   type MountBaseStorePort,
   type MountFile,
+  type RemoteRepository,
 } from "@kitelev/exocortex-core";
 
 const REPO_URL_REGEX = /^https:\/\/github\.com\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?$/;
@@ -184,6 +185,51 @@ export class BootstrapAssetSpaceService {
     }
 
     return result;
+  }
+
+  /**
+   * Mount through the remote-repository port (RFC abf58840 Ф3, req 10ae04a4) —
+   * the GitLab path of `bootstrap` / `assetspace add --platform gitlab`. The
+   * provider's `archive` reads the head first and hands back its FULL commit
+   * SHA (GitLab's archive root name is never parsed); the files go through the
+   * same atomic fs port as the GitHub path, under the same 50 MB cap, and that
+   * SHA is recorded as the first-sync 3-way base (AC8).
+   */
+  async pullAssetSpaceFromRemote(
+    remote: RemoteRepository,
+    owner: string,
+    repo: string,
+    ref: string,
+    targetDir: string,
+  ): Promise<PullResult> {
+    // Refuse-non-empty BEFORE the archive is fetched (as pullAssetSpace).
+    if (existsSync(targetDir) && readdirSync(targetDir).length > 0) {
+      throw new Error(
+        `pullAssetSpace: target ${targetDir} exists и not empty — refusing к overwrite`,
+      );
+    }
+    let archive: { commitSha: string; files: MountFile[] };
+    try {
+      archive = await remote.archive(ref, { maxBytes: MAX_TARBALL_BYTES });
+    } catch (err) {
+      throw new Error(
+        this.redact(
+          `pullAssetSpace: ${owner}/${repo}@${ref}: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      );
+    }
+    const fileCount = await this.fsPort().materialize(targetDir, archive.files);
+    if (this.mountBaseStore !== undefined) {
+      try {
+        await this.mountBaseStore.set(
+          `${owner}/${repo}#${SYNC_BRANCH}`,
+          archive.commitSha,
+        );
+      } catch {
+        /* non-fatal — first-sync falls back to full-conflict, never a loss */
+      }
+    }
+    return { sha: archive.commitSha, fileCount };
   }
 
   /**

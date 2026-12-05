@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req 10ae04a4 (RFC abf58840 Ф3, review PR2 r1), subject exosync-quarantine.ts — a GitLab run uses the GitLab transport.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/exosync-quarantine.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-read-chain.test.ts 2>&1",
+  "red_re": "› (P\\d+) ",
+  "mutants": {
+    "QW1_quarantine_github_shaped_transport": {
+      "_note": "Review PR2 r1 M2: quarantine talks to GitLab with GitHub headers.",
+      "from": "    platform: remote.transport.platform,\n",
+      "to": "",
+      "expect": ["P23"]
+    }
+  }
+}

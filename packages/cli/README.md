@@ -655,7 +655,10 @@ npx @kitelev/exocortex-cli bootstrap \
 | `--exocmd <url>` | —            | Optional GitHub URL of the exocmd UI-command AssetSpace; omit for a bare SDK/headless vault |
 | `--ref <branch>` | `main`       | Branch ref to pull from                                                                     |
 | `--token <pat>`  | —            | GitHub PAT for private repos (or env `GITHUB_TOKEN` / `GH_TOKEN`)                           |
+| `--platform <p>` | `github`     | `gitlab` for a self-hosted GitLab project `https://<host>/<group>/<repo>` (see below)       |
 | `--json`         | off          | Emit result as JSON                                                                         |
+
+**GitLab (`--platform gitlab`).** The project must be `https://<host>/<group>/<repo>` (one group, no subgroups) on GitLab 15.10 or newer, with a `main` branch that has at least one commit. The token is `--token` or `GITLAB_TOKEN` (`GITHUB_TOKEN` / `GH_TOKEN` are never sent to it). The mount goes through GitLab REST v4; its commit SHA becomes the base of the first `exosync sync`. The device's expected host is pinned in `.exocortex/exosync-host` on the first GitLab mount (another pinned host is refused before any request). A GitLab address without `--platform gitlab` is refused, never rewritten to github.com. Writing to GitLab (`exosync push`) arrives in a later release.
 
 ### assetspace-add
 
@@ -674,6 +677,7 @@ npx @kitelev/exocortex-cli assetspace-add \
 | `--folder <name>` | URL-derived  | Local folder name under `assetspaces/`                            |
 | `--ref <branch>`  | `main`       | Branch ref to pull from                                           |
 | `--token <pat>`   | —            | GitHub PAT for private repos (or env `GITHUB_TOKEN` / `GH_TOKEN`) |
+| `--platform <p>`  | `github`     | `gitlab` for a self-hosted GitLab project — as for `bootstrap`    |
 | `--json`          | off          | Emit result as JSON                                               |
 
 ### assetspace-remove

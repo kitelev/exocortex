@@ -1,0 +1,34 @@
+{
+  "_doc": "Revert-verify for req 10ae04a4 (RFC abf58840 Ф3, AC1), subject exosync-sync.ts — a GitLab binding drives the engine through the GitLab provider over a GitLab-shaped transport, with the history-base probes off.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/exosync-sync.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-read-chain.test.ts 2>&1",
+  "red_re": "› (P\\d+) ",
+  "mutants": {
+    "SW1_engine_without_provider": {
+      "_note": "The engine falls back to the GitHub provider for a GitLab set.",
+      "from": "    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n    // The history-base probes",
+      "to": "    // The history-base probes",
+      "expect": ["P4", "P5", "P6", "P7", "P8", "P9", "P20", "P23"]
+    },
+    "SW2_history_probes_on": {
+      "_note": "History-base probes run on a GitLab set (they build github.com URLs). The transport's origin guard refuses them before fetch (no request leaves — Q5/RG5), and the engine then prints «history base recovery: … a probe request failed» — P7 reds on that line. (A first version of this note claimed the engine swallows the failure silently and declared a zero; review PR2 r2 showed the warning.)",
+      "from": "    ...(remote.gitlab ? { historyBaseRequestBudget: 0 } : {}),\n",
+      "to": "",
+      "expect": ["P7"]
+    },
+    "SW3_github_shaped_transport": {
+      "_note": "The sync transport is GitHub-shaped for a GitLab set.",
+      "from": "    platform: remote.transport.platform,\n",
+      "to": "",
+      "expect": ["P9", "P23"]
+    }
+  }
+}

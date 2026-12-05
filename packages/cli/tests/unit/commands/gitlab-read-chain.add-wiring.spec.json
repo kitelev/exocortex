@@ -1,0 +1,92 @@
+{
+  "_doc": "Revert-verify for req 10ae04a4 (RFC abf58840 Ф3), subject assetspace-add.ts — --platform gitlab mounts through the GitLab provider and pins the host on a fresh vault.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/assetspace-add.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-read-chain.test.ts 2>&1",
+  "red_re": "› (P\\d+) ",
+  "mutants": {
+    "AW1_pin_not_written": {
+      "_note": "assetspace add on a fresh vault does not pin the host.",
+      "from": "  if (gitlab !== null && hostCheck?.writeAfter === true) {",
+      "to": "  if (gitlab !== null && hostCheck?.writeAfter === false) {",
+      "expect": ["P17", "P27"]
+    },
+    "AW2_github_mount_for_gitlab": {
+      "_note": "assetspace add takes the GitHub tarball path for a GitLab project. P3 too: the inverted choice also sends the GitHub control into the GitLab arm (no remote ⇒ the mount throws). Review PR2 r1 axes too: P21 (a GitHub add takes the GitLab arm, no tarball request) and P22 (a failed GitLab add takes the GitHub arm).",
+      "from": "    gitlab !== null\n      ? await svc.pullAssetSpaceFromRemote(",
+      "to": "    gitlab === null\n      ? await svc.pullAssetSpaceFromRemote(",
+      "expect": [
+        "P3",
+        "P4",
+        "P5",
+        "P6",
+        "P7",
+        "P8",
+        "P15",
+        "P16",
+        "P17",
+        "P20",
+        "P21",
+        "P22",
+        "P23",
+        "P25",
+        "P26",
+        "P27",
+        "P28",
+        "P30",
+        "P32",
+        "P33",
+        "P34"
+      ]
+    },
+    "AW3_github_host_unchecked": {
+      "_note": "assetspace add does not check the device's pinned host before a GitHub mount.",
+      "from": "  if (gitlab === null) checkGitHubMountHost(vaultPath);",
+      "to": "  if (gitlab === null) void vaultPath;",
+      "expect": ["P24"]
+    },
+    "AW4_gh_token_first": {
+      "_note": "Review PR2 r2 H-B: GH_TOKEN wins over GITHUB_TOKEN on the GitHub path of add.",
+      "from": "      : options.token || env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
+      "to": "      : options.token || env.GH_TOKEN || env.GITHUB_TOKEN || undefined;",
+      "expect": ["P25"]
+    },
+    "AW5_token_flag_dropped": {
+      "_note": "Review PR2 r2 H-B: --token is ignored on the GitHub path of add.",
+      "from": "      : options.token || env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
+      "to": "      : env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
+      "expect": ["P26"]
+    },
+    "AW6_json_sha_wrong": {
+      "_note": "Review PR2 r3 H-D: the JSON result carries the file count as the SHA (GitLab and GitHub paths share the block).",
+      "from": "          sha: result.sha,",
+      "to": "          sha: String(result.fileCount),",
+      "expect": ["P28", "P30"]
+    },
+    "AW7_json_gitmodules_flag_wrong": {
+      "_note": "Review PR2 r3 H-D: the JSON result always says the .gitmodules entry was added.",
+      "from": "          gitmodulesEntryAdded: gitmodulesResult.added,",
+      "to": "          gitmodulesEntryAdded: true,",
+      "expect": ["P32"]
+    },
+    "AW8_text_sha_line_dropped": {
+      "_note": "Review PR2 r3 H-D: the text result of add loses its SHA line.",
+      "from": "    stdout(`  SHA: ${result.sha} (${result.fileCount} files)\\n`);\n",
+      "to": "",
+      "expect": ["P33"]
+    },
+    "AW9_text_gitmodules_always_added": {
+      "_note": "Review PR2 r4 LOW: the text result always says the .gitmodules entry was added.",
+      "from": "    stdout(`  .gitmodules: ${gitmodulesResult.added ? \"entry added\" : \"entry already present\"}\\n`);",
+      "to": "    stdout(`  .gitmodules: ${\"entry added\"}\\n`);",
+      "expect": ["P34"]
+    }
+  }
+}

@@ -505,6 +505,7 @@ async function runExosyncParityUnsettled(
     resolveGitHubToken: () => resolveToken(opts, deps),
     out: opts.json !== true ? out : () => undefined,
     err: errOut,
+    ...(opts.apiBase !== undefined ? { apiBase: opts.apiBase } : {}),
   });
   if (bound === null) {
     await appendSyncRunLog(
@@ -519,13 +520,15 @@ async function runExosyncParityUnsettled(
     );
     return 2;
   }
-  const { token } = bound;
+  // RFC abf58840 Ф3 — a GitLab binding reads through the GitLab provider.
+  const { token, remote } = bound;
   const pushService = new RestPushService({
     token,
-    ...(opts.apiBase !== undefined ? { apiBase: opts.apiBase } : {}),
+    platform: remote.transport.platform,
+    ...(remote.transport.apiBase !== undefined ? { apiBase: remote.transport.apiBase } : {}),
   });
   const rawTransport =
-    deps.transportFactory?.(token, opts.apiBase) ?? pushService.transport();
+    deps.transportFactory?.(token, remote.transport.apiBase) ?? pushService.transport();
 
   const { specs, parked, warnings } = collected;
   for (const w of warnings) {
@@ -558,15 +561,18 @@ async function runExosyncParityUnsettled(
   // mutable `git/refs`, and a SHA it has not seen.
   const { transport: conditionalTransport, cache: conditionalCache } =
     wireConditionalRequests(rawTransport, {
+      // GitHub URL shapes only — a GitLab run bypasses the ETag store.
       ...(opts.conditionalRequests !== undefined
         ? { enabled: opts.conditionalRequests }
         : {}),
+      ...(remote.gitlab ? { enabled: false } : {}),
       io: nodeConditionalStoreIO(etagPath),
     });
   const { transport, cache: objectCache } = wireObjectCache(
     conditionalTransport,
     {
       ...(opts.objectCache !== undefined ? { enabled: opts.objectCache } : {}),
+      ...(remote.gitlab ? { enabled: false } : {}),
       sha1: nodeSha1,
     },
   );
@@ -631,7 +637,15 @@ async function runExosyncParityUnsettled(
   // behalf of an active one (they never enter this loop). Sequential so the
   // report order is deterministic and the call budget is countable.
   const parkedVerdicts: ParkedStalenessVerdict[] = [];
-  for (const spec of parked) {
+  // Parked staleness builds GitHub URLs itself (not on the remote port yet): a
+  // GitLab run names the parked repos and skips the check — no request to
+  // github.com.
+  if (remote.gitlab && parked.length > 0) {
+    diag(
+      `[ExoSync GitLab] staleness of ${parked.length} parked AssetSpace(s) is not on the remote port yet — not checked (${parked.map((s) => s.repoKey.split("#")[0]).join(", ")})`,
+    );
+  }
+  for (const spec of remote.gitlab ? [] : parked) {
     parkedVerdicts.push(
       await checkParkedStaleness(spec, {
         transport: countedTransport,
@@ -670,7 +684,8 @@ async function runExosyncParityUnsettled(
     // Defence-in-depth: the transport already redacts its own error
     // strings, but validator warnings land in the report/--json output too.
     redact: (m) => pushService.redact(m),
-    ...(opts.apiBase !== undefined ? { baseURL: opts.apiBase } : {}),
+    ...(!remote.gitlab && opts.apiBase !== undefined ? { baseURL: opts.apiBase } : {}),
+    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),
   });
 
   diag(`ExoSync parity check: ${specs.length} repo(s), vault ${vaultPath}`);

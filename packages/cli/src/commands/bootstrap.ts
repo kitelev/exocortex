@@ -3,16 +3,34 @@ import { resolve, join } from "node:path";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { derivePath } from "@kitelev/exocortex-core";
 import { BootstrapAssetSpaceService } from "../services/BootstrapAssetSpaceService.js";
+import {
+  checkExpectedHostForMount,
+  checkGitHubMountHost,
+  gitLabMountRemote,
+  gitLabMountToken,
+  recordExpectedHost,
+  resolveMountPlatform,
+} from "../services/platformMount.js";
 import { nodeMountBaseStore } from "./exosync-sync.js";
 import { ErrorHandler } from "../utils/ErrorHandler.js";
 import { InvalidArgumentsError } from "../utils/errors/index.js";
 
-interface BootstrapOptions {
+export interface BootstrapOptions {
   vault: string;
   exo?: string;
   ref?: string;
   json?: boolean;
   token?: string;
+  /** `github` (default) or `gitlab` — RFC abf58840 Ф3, req 10ae04a4. */
+  platform?: string;
+}
+
+/** Injection points of {@link runBootstrap} (tests). */
+export interface BootstrapDeps {
+  env?: NodeJS.ProcessEnv;
+  fetchImpl?: typeof fetch;
+  stdout?: (text: string) => void;
+  stderr?: (text: string) => void;
 }
 
 /**
@@ -52,84 +70,133 @@ export function bootstrapCommand(): Command {
     .option("--ref <branch>", "Branch ref к pull from", "main")
     .option(
       "--token <pat>",
-      "GitHub PAT for private repos (or env GITHUB_TOKEN / GH_TOKEN). Optional — anonymous for public repos.",
+      "GitHub PAT for private repos (or env GITHUB_TOKEN / GH_TOKEN). Optional — anonymous for public repos. With --platform gitlab: the GitLab token (or env GITLAB_TOKEN), required.",
+    )
+    .option(
+      "--platform <platform>",
+      "github (default) or gitlab — a self-hosted GitLab project https://<host>/<group>/<repo>",
     )
     .option("--json", "Emit result as JSON", false)
     .action(async (options: BootstrapOptions) => {
       try {
-        if (!options.vault) {
-          throw new InvalidArgumentsError("--vault is required");
-        }
-        const vaultPath = resolve(options.vault);
-        mkdirSync(vaultPath, { recursive: true });
-
-        // Refuse к bootstrap if vault already has .gitmodules entries or AS folders.
-        const gitmodulesPath = join(vaultPath, ".gitmodules");
-        const assetspacesPath = join(vaultPath, "assetspaces");
-        if (existsSync(gitmodulesPath)) {
-          throw new InvalidArgumentsError(
-            `Vault ${vaultPath} already has .gitmodules — refusing к re-bootstrap. Use \`assetspace add\` для individual AS.`,
-          );
-        }
-        if (existsSync(assetspacesPath) && readdirSync(assetspacesPath).length > 0) {
-          throw new InvalidArgumentsError(
-            `Vault ${vaultPath}/assetspaces/ already has content — refusing к re-bootstrap.`,
-          );
-        }
-
-        // Token precedence: --token flag > GITHUB_TOKEN env > GH_TOKEN env.
-        // `||` (not `??`) so an empty-string env var (`GITHUB_TOKEN=""`) falls
-        // through to the next source instead of pinning anonymous mode.
-        // All-empty → undefined → anonymous mode (public repos), unchanged.
-        const token = options.token || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined;
-        // #3590 — record each mounted commit SHA as the first-sync 3-way merge
-        // base (same device-local file `exosync sync` reads).
-        const svc = new BootstrapAssetSpaceService({
-          token,
-          mountBaseStore: nodeMountBaseStore(vaultPath),
-        });
-        const ref = options.ref ?? "main";
-
-        const results: Array<{ folder: string; url: string; sha: string; fileCount: number }> = [];
-
-        // Pull exo → Maven mount path `assetspaces/<owner>/<repo>` (RFC 5aa2a73a
-        // B4). MUST match `derivePath`, which is what `apply-profile` derives —
-        // otherwise a later `apply-profile` re-materializes exo at the Maven path
-        // alongside the flat one (double mount of the same AssetSpace UID).
-        // Fallback to flat `assetspaces/exo` only if the URL is un-derivable.
-        const exoRel = derivePath(options.exo!) ?? "assetspaces/exo";
-        const exoTarget = join(vaultPath, exoRel);
-        process.stderr.write(`[bootstrap] Pulling ${options.exo}@${ref} → ${exoRel}/...\n`);
-        const exoResult = await svc.pullAssetSpace(options.exo!, ref, exoTarget);
-        svc.ensureGitmodulesEntry(vaultPath, exoRel, options.exo!);
-        results.push({
-          folder: exoRel,
-          url: options.exo!,
-          sha: exoResult.sha,
-          fileCount: exoResult.fileCount,
-        });
-
-        // exocmd and all other AssetSpaces are NOT bootstrap concerns (req
-        // e0e5ad0f, Andrey interview 2026-06-27): bootstrap installs only the
-        // SDK floor (exo). Add exocmd later via `exocortex assetspace add`.
-
-        if (options.json) {
-          process.stdout.write(JSON.stringify({ vault: vaultPath, materialized: results }, null, 2) + "\n");
-        } else {
-          process.stdout.write(`\n✓ Bootstrap complete\n`);
-          process.stdout.write(`  Vault: ${vaultPath}\n`);
-          for (const r of results) {
-            process.stdout.write(`  ${r.folder} ← ${r.url}@${r.sha} (${r.fileCount} files)\n`);
-          }
-          process.stdout.write(`\nNext steps:\n`);
-          process.stdout.write(`  1. cd ${vaultPath} && git init (if not initialized)\n`);
-          process.stdout.write(`  2. git add . && git commit -m "feat: bootstrap vault"\n`);
-          process.stdout.write(`  3. (optional) Add the exocmd UI-command library: \`exocortex assetspace add --vault ${vaultPath} --url https://github.com/kitelev/exoas-exocmd\`\n`);
-          process.stdout.write(`  4. Add additional AssetSpaces via \`exocortex assetspace add --vault ${vaultPath} --url <github-url>\`\n`);
-        }
-        process.exit(0);
+        process.exit(await runBootstrap(options));
       } catch (e) {
         ErrorHandler.handle(e as Error);
       }
     });
+}
+
+/**
+ * The body of `exocortex bootstrap`; returns the exit code, throws on a refusal
+ * (the command hands it to ErrorHandler). The GitHub path is the historical one;
+ * `--platform gitlab` mounts through the GitLab provider of the remote port.
+ */
+export async function runBootstrap(
+  options: BootstrapOptions,
+  deps: BootstrapDeps = {},
+): Promise<number> {
+  const env = deps.env ?? process.env;
+  const stdout = deps.stdout ?? ((t: string): void => void process.stdout.write(t));
+  const stderr = deps.stderr ?? ((t: string): void => void process.stderr.write(t));
+  if (!options.vault) {
+    throw new InvalidArgumentsError("--vault is required");
+  }
+  const vaultPath = resolve(options.vault);
+  mkdirSync(vaultPath, { recursive: true });
+
+  // Refuse к bootstrap if vault already has .gitmodules entries or AS folders.
+  const gitmodulesPath = join(vaultPath, ".gitmodules");
+  const assetspacesPath = join(vaultPath, "assetspaces");
+  if (existsSync(gitmodulesPath)) {
+    throw new InvalidArgumentsError(
+      `Vault ${vaultPath} already has .gitmodules — refusing к re-bootstrap. Use \`assetspace add\` для individual AS.`,
+    );
+  }
+  if (existsSync(assetspacesPath) && readdirSync(assetspacesPath).length > 0) {
+    throw new InvalidArgumentsError(
+      `Vault ${vaultPath}/assetspaces/ already has content — refusing к re-bootstrap.`,
+    );
+  }
+
+  // RFC abf58840 Ф3 — the platform of the bare URL, the device's expected
+  // host and the token are all decided before the first request.
+  const gitlab = resolveMountPlatform(options.exo!, options.platform);
+  const hostCheck =
+    gitlab !== null ? checkExpectedHostForMount(vaultPath, gitlab.host) : null;
+  if (gitlab === null) checkGitHubMountHost(vaultPath);
+  const gitlabToken =
+    gitlab !== null ? gitLabMountToken(gitlab, options, env) : undefined;
+
+  // Token precedence: --token flag > GITHUB_TOKEN env > GH_TOKEN env.
+  // `||` (not `??`) so an empty-string env var (`GITHUB_TOKEN=""`) falls
+  // through to the next source instead of pinning anonymous mode.
+  // All-empty → undefined → anonymous mode (public repos), unchanged.
+  const token =
+    gitlab !== null
+      ? gitlabToken
+      : options.token || env.GITHUB_TOKEN || env.GH_TOKEN || undefined;
+  // #3590 — record each mounted commit SHA as the first-sync 3-way merge
+  // base (same device-local file `exosync sync` reads).
+  const svc = new BootstrapAssetSpaceService({
+    token,
+    mountBaseStore: nodeMountBaseStore(vaultPath),
+    ...(deps.fetchImpl !== undefined ? { fetchImpl: deps.fetchImpl } : {}),
+  });
+  const ref = options.ref ?? "main";
+
+  const results: Array<{ folder: string; url: string; sha: string; fileCount: number }> = [];
+
+  // Pull exo → Maven mount path `assetspaces/<owner>/<repo>` (RFC 5aa2a73a
+  // B4). MUST match `derivePath`, which is what `apply-profile` derives —
+  // otherwise a later `apply-profile` re-materializes exo at the Maven path
+  // alongside the flat one (double mount of the same AssetSpace UID).
+  // Fallback to flat `assetspaces/exo` only if the URL is un-derivable.
+  const exoRel = derivePath(options.exo!) ?? "assetspaces/exo";
+  const exoTarget = join(vaultPath, exoRel);
+  stderr(`[bootstrap] Pulling ${options.exo}@${ref} → ${exoRel}/...\n`);
+  const exoResult =
+    gitlab !== null
+      ? await svc.pullAssetSpaceFromRemote(
+          gitLabMountRemote(gitlab, gitlabToken!, deps.fetchImpl),
+          gitlab.owner,
+          gitlab.repo,
+          ref,
+          exoTarget,
+        )
+      : await svc.pullAssetSpace(options.exo!, ref, exoTarget);
+  svc.ensureGitmodulesEntry(vaultPath, exoRel, options.exo!);
+  if (gitlab !== null && hostCheck?.writeAfter === true) {
+    recordExpectedHost(vaultPath, gitlab.host);
+  }
+  results.push({
+    folder: exoRel,
+    url: options.exo!,
+    sha: exoResult.sha,
+    fileCount: exoResult.fileCount,
+  });
+
+  // exocmd and all other AssetSpaces are NOT bootstrap concerns (req
+  // e0e5ad0f, Andrey interview 2026-06-27): bootstrap installs only the
+  // SDK floor (exo). Add exocmd later via `exocortex assetspace add`.
+
+  if (options.json) {
+    stdout(JSON.stringify({ vault: vaultPath, materialized: results }, null, 2) + "\n");
+  } else {
+    stdout(`\n✓ Bootstrap complete\n`);
+    stdout(`  Vault: ${vaultPath}\n`);
+    for (const r of results) {
+      stdout(`  ${r.folder} ← ${r.url}@${r.sha} (${r.fileCount} files)\n`);
+    }
+    stdout(`\nNext steps:\n`);
+    stdout(`  1. cd ${vaultPath} && git init (if not initialized)\n`);
+    stdout(`  2. git add . && git commit -m "feat: bootstrap vault"\n`);
+    if (gitlab !== null) {
+      // One vault syncs with one host: the next AssetSpaces come from the same GitLab.
+      stdout(`  3. Add AssetSpaces from the same GitLab via \`exocortex assetspace add --vault ${vaultPath} --platform gitlab --url https://${gitlab.host}/<group>/<repo>\`\n`);
+    } else {
+      stdout(`  3. (optional) Add the exocmd UI-command library: \`exocortex assetspace add --vault ${vaultPath} --url https://github.com/kitelev/exoas-exocmd\`\n`);
+      stdout(`  4. Add additional AssetSpaces via \`exocortex assetspace add --vault ${vaultPath} --url <github-url>\`\n`);
+    }
+  }
+  return 0;
 }

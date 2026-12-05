@@ -13,10 +13,11 @@
  *     GitLab — `--token` or `GITLAB_TOKEN` only. `GITHUB_TOKEN` / `GH_TOKEN`
  *     never go to a non-GitHub host and `--token-from-gh` is refused there.
  *
- * The CLI has no GitLab provider yet (reading arrives with RFC abf58840 Ф3), so
- * a GitLab set that passes the binding is still refused — by the command, with
- * its own message — before a transport is built. Nothing in this module talks
- * to the network.
+ * A GitLab-bound run goes through the GitLab provider of the remote port (RFC
+ * abf58840 Ф3, req 10ae04a4): {@link remoteDepsFor} gives the command its
+ * transport options and remote factory. Writing to GitLab arrives with Ф4 — the
+ * provider refuses it without a request. Nothing in this module talks to the
+ * network.
  */
 
 import { readFileSync } from "node:fs";
@@ -24,9 +25,13 @@ import * as path from "node:path";
 import {
   EXPECTED_HOST_PATH,
   GITHUB_HOST,
+  gitLabRemoteFor,
   parseExpectedHostText,
+  type RemoteRepository,
+  type RestCommitTransport,
   type SourcePlatform,
   type SpaceHost,
+  type SyncRepoSpec,
 } from "@kitelev/exocortex-core";
 
 /** The platform-specific environment variable for a GitLab token. */
@@ -156,13 +161,62 @@ export function formatHostsLine(
   return `[ExoSync hosts] ${declared}; bound to ${binding.host} (${binding.expectedHostSource === "device" ? EXPECTED_HOST_PATH : "default"})`;
 }
 
+/** What a command needs to talk to the bound host (RFC abf58840 Ф3). */
+export interface RemoteDeps {
+  /** `RestPushService` options: platform and API base of the bound host. */
+  transport: { platform: "github" | "gitlab"; apiBase?: string };
+  /**
+   * The remote factory for the engine / validator / resolver. Absent ⇒ their
+   * GitHub default (unchanged); a GitLab binding always sets it, so no consumer
+   * falls back to the GitHub provider (and api.github.com).
+   */
+  remoteFor?: (spec: SyncRepoSpec, transport: RestCommitTransport) => RemoteRepository;
+  /**
+   * A GitLab run skips what has not moved to the port yet and would build
+   * GitHub URLs itself (history-base probes, parked staleness).
+   */
+  gitlab: boolean;
+}
+
+/** `host[:port]` as URL parsing prints it, or null when it is not a host. */
+function urlHost(host: string): string | null {
+  try {
+    return new URL(`https://${host}`).host;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * The refusal a GitLab-bound run gets until the CLI has a GitLab provider
- * (RFC abf58840 Ф3). Exists so the binding never ends in a GitHub transport
- * aimed at a GitLab set.
+ * Transport options and remote factory for a bound host. GitHub ⇒ the
+ * command's historical options (`--api-base` as given) and no factory. GitLab
+ * ⇒ `https://<host>/api/v4`; `--api-base` (a stand flag) is honoured only on
+ * the bound host — anywhere else it is refused, so no request leaves it.
  */
-export function unsupportedPlatformMessage(binding: HostBinding): string {
-  return `ExoSync over ${binding.platform} (${binding.host}) is not available in this CLI version yet — no request is made (RFC abf58840: the GitLab provider arrives with phase Ф3)`;
+export function remoteDepsFor(binding: HostBinding, apiBase: string | undefined): RemoteDeps {
+  if (binding.platform === "github") {
+    return { transport: { platform: "github", ...(apiBase !== undefined ? { apiBase } : {}) }, gitlab: false };
+  }
+  // Compared as URL parsing prints a host (`gl.corp:443` is `gl.corp`) — the
+  // provider normalises the same way, so a default port is not a refusal.
+  const boundHost = urlHost(binding.host);
+  const base = apiBase ?? `https://${boundHost ?? binding.host}/api/v4`;
+  let baseUrl: URL | null = null;
+  try {
+    baseUrl = new URL(base);
+  } catch {
+    baseUrl = null;
+  }
+  if (baseUrl === null || baseUrl.protocol !== "https:" || boundHost === null || baseUrl.host !== boundHost) {
+    throw new HostBindingRefusal(
+      `--api-base ${base} is not an https address on the bound host ${binding.host} — no request is made`,
+    );
+  }
+  return {
+    transport: { platform: "gitlab", apiBase: base },
+    remoteFor: gitLabRemoteFor({ host: binding.host, baseURL: base }),
+    gitlab: true,
+  };
 }
 
 /** Arguments of {@link bindHost} / {@link bindHostOrRefuse}. */
@@ -174,31 +228,33 @@ export interface BindHostArgs {
   resolveGitHubToken: () => string;
   /** stderr sink for the hosts line. */
   err: (line: string) => void;
+  /** `--api-base` of the command (a stand flag); see {@link remoteDepsFor}. */
+  apiBase?: string;
 }
 
 /**
- * The whole binding step of a command (RFC abf58840 Ф2), between collection
- * and the first request: bind the host, print the hosts line on stderr,
- * refuse a platform the CLI cannot talk to yet, resolve the token for the
- * bound host. Throws {@link HostBindingRefusal} — no request made, no token
- * read for a host it does not belong to.
+ * The whole binding step of a command (RFC abf58840 Ф2, Ф3), between
+ * collection and the first request: bind the host, print the hosts line on
+ * stderr, resolve the token for the bound host. Throws
+ * {@link HostBindingRefusal} — no request made, no token read for a host it
+ * does not belong to.
  */
 export function bindHost(args: BindHostArgs): {
   binding: HostBinding;
   token: string;
+  remote: RemoteDeps;
 } {
   const binding = bindRunHost(args.hosts, readExpectedHostText(args.vaultPath));
   args.err(formatHostsLine(args.hosts, binding));
-  if (binding.platform !== "github") {
-    throw new HostBindingRefusal(unsupportedPlatformMessage(binding));
-  }
+  // Before the token: a refused --api-base must not read a credential.
+  const remote = remoteDepsFor(binding, args.apiBase);
   const token = resolveBoundToken(
     binding,
     args.opts,
     args.env,
     args.resolveGitHubToken,
   );
-  return { binding, token };
+  return { binding, token, remote };
 }
 
 /**
@@ -208,7 +264,7 @@ export function bindHost(args: BindHostArgs): {
  */
 export function bindHostOrRefuse(
   args: BindHostArgs & { out: (line: string) => void },
-): { binding: HostBinding; token: string } | null {
+): { binding: HostBinding; token: string; remote: RemoteDeps } | null {
   try {
     return bindHost(args);
   } catch (e) {

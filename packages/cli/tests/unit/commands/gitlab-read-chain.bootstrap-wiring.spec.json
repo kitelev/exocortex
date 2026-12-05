@@ -1,0 +1,40 @@
+{
+  "_doc": "Revert-verify for req 10ae04a4 (RFC abf58840 Ф3, review PR2 r1), subject bootstrap.ts — a GitHub bootstrap into a vault pinned to a GitLab host is refused before the first request.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/bootstrap.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-read-chain.test.ts 2>&1",
+  "red_re": "› (P\\d+) ",
+  "mutants": {
+    "BW1_github_host_unchecked": {
+      "_note": "bootstrap does not check the device's pinned host before a GitHub mount.",
+      "from": "  if (gitlab === null) checkGitHubMountHost(vaultPath);",
+      "to": "  if (gitlab === null) void vaultPath;",
+      "expect": ["P24"]
+    },
+    "BW2_gh_token_first": {
+      "_note": "Review PR2 r2 H-B: GH_TOKEN wins over GITHUB_TOKEN on the GitHub path of bootstrap.",
+      "from": "      : options.token || env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
+      "to": "      : options.token || env.GH_TOKEN || env.GITHUB_TOKEN || undefined;",
+      "expect": ["P25"]
+    },
+    "BW3_token_flag_dropped": {
+      "_note": "Review PR2 r2 H-B: --token is ignored on the GitHub path of bootstrap.",
+      "from": "      : options.token || env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
+      "to": "      : env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
+      "expect": ["P26"]
+    },
+    "BW4_text_sha_dropped": {
+      "_note": "Review PR2 r3 H-D: the text result of bootstrap loses the mounted SHA.",
+      "from": "      stdout(`  ${r.folder} ← ${r.url}@${r.sha} (${r.fileCount} files)\\n`);",
+      "to": "      stdout(`  ${r.folder} ← ${r.url} (${r.fileCount} files)\\n`);",
+      "expect": ["P29"]
+    }
+  }
+}

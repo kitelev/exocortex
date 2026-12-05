@@ -1,0 +1,28 @@
+{
+  "_doc": "Revert-verify for req 10ae04a4 (RFC abf58840 Ф3, AC8), subject BootstrapAssetSpaceService.ts — mount through the remote port: the archive's head SHA is the first-sync base, non-empty target refused before the fetch.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/BootstrapAssetSpaceService.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-read-chain.test.ts 2>&1",
+  "red_re": "› (P\\d+) ",
+  "mutants": {
+    "MB1_base_not_the_head_sha": {
+      "_note": "The first-sync base recorded at mount is not the mounted commit. P4 too: its first pull follows a remote commit, so with no ancestor base it takes the conservative full-conflict path instead of pulling the change (the AC8 base matters whenever the remote moved after the mount).",
+      "from": "          `${owner}/${repo}#${SYNC_BRANCH}`,\n          archive.commitSha,",
+      "to": "          `${owner}/${repo}#${SYNC_BRANCH}`,\n          \"0\".repeat(40),",
+      "expect": ["P1", "P4", "P5", "P17"]
+    },
+    "MB2_non_empty_target_accepted": {
+      "_note": "A GitLab mount into a non-empty folder fetches the archive.",
+      "from": "    if (existsSync(targetDir) && readdirSync(targetDir).length > 0) {",
+      "to": "    if (existsSync(targetDir) && readdirSync(targetDir).length < 0) {",
+      "expect": ["P16"]
+    }
+  }
+}
