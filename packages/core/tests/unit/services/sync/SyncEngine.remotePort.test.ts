@@ -172,16 +172,19 @@ describe("SyncEngine — the remote-repository port", () => {
    * is retried (a second commitBatch, the sync lands); every other kind
    * stops the push after exactly one commitBatch.
    */
-  it.each<[RemoteErrorKind, number, string]>([
-    ["race", 2, "synced"],
-    ["rejected", 1, "error"],
-    ["auth", 1, "auth-required"],
-    ["rate-limit", 1, "error"],
-    ["not-found", 1, "error"],
-    ["fatal", 1, "error"],
+  // Every row has all four cells: a shorter row would hand jest's `done`
+  // callback to the test as its fourth argument.
+  it.each<[RemoteErrorKind, number, string, RegExp | null]>([
+    ["race", 2, "synced", null],
+    ["rejected", 1, "error", null],
+    ["auth", 1, "auth-required", /authentication failed/],
+    ["ref-not-found", 1, "error", /is not reachable/],
+    ["rate-limit", 1, "error", null],
+    ["not-found", 1, "error", null],
+    ["fatal", 1, "error", null],
   ])(
     "E4 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a a push failure the port classifies %s → %i commitBatch call(s)",
-    async (kind, batches, status) => {
+    async (kind, batches, status, detail) => {
       const seed = { [A]: mdAsset("u1"), [B]: mdAsset("u2") };
       const gh = new FakeGitHubRepo(seed);
       const files = new FakeLocalFiles(seed);
@@ -219,8 +222,39 @@ describe("SyncEngine — the remote-repository port", () => {
 
       expect(calls).toBe(batches);
       expect(result.status).toBe(status);
+      if (detail !== null) expect(result.detail).toMatch(detail);
     },
   );
+
+  it("E7 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a a port that throws while classifying ends the repo in error, it does not reject the sync", async () => {
+    const seed = { [A]: mdAsset("u1") };
+    const gh = new FakeGitHubRepo(seed);
+    const files = new FakeLocalFiles(seed);
+    let armed = false;
+    const engine = engineFor(gh, files, {
+      remoteFor: (spec, transport) => {
+        const real = githubOver(spec, transport);
+        return new Proxy(real, {
+          get(target, prop, receiver) {
+            if (armed && prop === "headSha") return async () => { throw new Error("read failed 61d0"); };
+            if (armed && prop === "classify") return () => { throw new Error("classifier failed"); };
+            const value: unknown = Reflect.get(target, prop, receiver);
+            return typeof value === "function"
+              ? (value as (...a: unknown[]) => unknown).bind(target)
+              : value;
+          },
+        });
+      },
+    });
+    expect((await engine.sync(gh.spec())).status).toBe("synced");
+    await files.write(A, mdAsset("u1", "local edit"));
+    armed = true;
+
+    const result = await engine.sync(gh.spec());
+
+    expect(result.status).toBe("error");
+    expect(result.detail).toMatch(/61d0/);
+  });
 
   it("E6 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a an unknown watermark base is what the port classifies commit-unknown", async () => {
     const seed = { [A]: mdAsset("u1"), [B]: mdAsset("u2") };
@@ -269,21 +303,34 @@ describe("SyncEngine — the remote-repository port", () => {
     expect(result.status).not.toBe("error");
   });
 
-  it("E5 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a the engine imports no GitHub helper as a value — every remote call goes through the port", () => {
+  it("E5 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a the engine binds no GitHub helper as a value and calls no transport directly — every remote call goes through the port", () => {
     const source = readFileSync(
       path.resolve(__dirname, "../../../../src/services/sync/SyncEngine.ts"),
       "utf-8",
     );
-    const valueImports = [...source.matchAll(/^import\s+(?!type\b)\{([^}]*)\}\s+from\s+"([^"]+)";/gm)]
-      .filter(([, , from]) => from.endsWith("/githubRepoReader") || from.endsWith("/restCommit"))
-      .map(([, names, from]) => [
-        from,
-        names
+    const githubModule = (from: string): boolean =>
+      /\/(?:githubRepoReader|restCommit)$/.test(from) || /^(?:\.\.\/)+(?:index)?$/.test(from);
+    const offenders: string[] = [];
+    // Every static import, any quoting, with or without a semicolon.
+    for (const m of source.matchAll(/^\s*import\s+(?!type\s)([\s\S]*?)\s+from\s+["']([^"']+)["']/gm)) {
+      const clause = m[1];
+      const from = m[2];
+      if (!githubModule(from)) continue;
+      const braced = /\{([^}]*)\}/.exec(clause);
+      const outside = clause.replace(/\{[^}]*\}/, "").replace(/,/g, " ").trim();
+      const valueNames = [
+        ...(braced?.[1] ?? "")
           .split(",")
           .map((n) => n.trim())
           .filter((n) => n.length > 0 && !n.startsWith("type ")),
-      ])
-      .filter(([, names]) => (names as string[]).length > 0);
-    expect(valueImports).toEqual([]);
+        ...(outside.length > 0 ? [outside] : []),
+      ];
+      if (valueNames.length > 0) offenders.push(`${from}: ${valueNames.join(", ")}`);
+    }
+    if (/\bimport\s*\(/.test(source)) offenders.push("dynamic import()");
+    if (/\bthis\.(?:transport|probeTransport|deps\.transport)\s*\(/.test(source)) {
+      offenders.push("a direct transport call");
+    }
+    expect(offenders).toEqual([]);
   });
 });

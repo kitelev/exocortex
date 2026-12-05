@@ -13,10 +13,10 @@
   "red_re": "● .*› (E\\d+) ",
   "mutants": {
     "ME1_injected_port_ignored": {
-      "_note": "The engine builds the default GitHub provider even when a port is injected: the injected port sees no call. Type-preserving form: a literal `undefined ??` is a TS compile error (always nullish). E2 stays green by mechanism: the default provider rides on the same decorated transport, so the 429 is waited out either way — E2 discriminates WHICH transport the injected port gets (ME2). E4 reddens too (round 1 axes): its failing commitBatch lives in the injected port. E6 stays green by mechanism: the default provider has no injected failure.",
+      "_note": "The engine builds the default GitHub provider even when a port is injected: the injected port sees no call. Type-preserving form: a literal `undefined ??` is a TS compile error (always nullish). E2 stays green by mechanism: the default provider rides on the same decorated transport, so the 429 is waited out either way — E2 discriminates WHICH transport the injected port gets (ME2). E4 reddens too (round 1 axes): its failing commitBatch lives in the injected port. E6 stays green by mechanism: the default provider has no injected failure. E7 reddens too (round 2): its failing headSha lives in the injected port, the default provider reads fine.",
       "from": "      this.deps.remoteFor?.(spec, this.transport) ??\n",
       "to": "      (spec.owner === \"\" ? this.deps.remoteFor?.(spec, this.transport) : undefined) ??\n",
-      "expect": ["E1", "E3", "E4"]
+      "expect": ["E1", "E3", "E4", "E7"]
     },
     "ME2_port_gets_raw_transport": {
       "_note": "The injected port is handed the RAW transport instead of the decorated one: the 429 escapes the backoff.",
@@ -52,6 +52,24 @@
       "_note": "A GitHub helper is imported as a value again (review round 1, M2) — the first step of a call that bypasses the port.",
       "from": "import type { RemoteTreeEntry } from \"./githubRepoReader\";\n",
       "to": "import { getBlobText, type RemoteTreeEntry } from \"./githubRepoReader\";\n",
+      "expect": ["E5"]
+    },
+    "ME8_ref_not_found_branch_ignores_port": {
+      "_note": "The sync's ref-not-found branch never fires on the port's verdict (review round 2, LOW-3).",
+      "from": "      if (kind === \"ref-not-found\") {\n",
+      "to": "      if ((kind as string) === \"ref-not-found-x\") {\n",
+      "expect": ["E4"]
+    },
+    "ME9_classify_unguarded": {
+      "_note": "A port that throws while classifying rejects the whole sync (review round 2, LOW-1).",
+      "from": "      let kind: RemoteErrorKind;\n      try {\n        kind = this.remote(spec).classify(err);\n      } catch {\n        kind = \"fatal\";\n      }\n",
+      "to": "      const kind: RemoteErrorKind = this.remote(spec).classify(err);\n",
+      "expect": ["E7"]
+    },
+    "ME10_namespace_import": {
+      "_note": "A GitHub helper module imported as a namespace, single-quoted, no semicolon (review round 2, LOW-2): the regex of round 1 missed this form.",
+      "from": "import type { RemoteTreeEntry } from \"./githubRepoReader\";\n",
+      "to": "import type { RemoteTreeEntry } from \"./githubRepoReader\";\nimport * as githubReader from './githubRepoReader'\nvoid githubReader;\n",
       "expect": ["E5"]
     }
   }

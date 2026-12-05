@@ -70,7 +70,11 @@ import {
   type NowFn,
 } from "./SyncPhaseTimer";
 import type { RemoteTreeEntry } from "./githubRepoReader";
-import type { RemoteCommit, RemoteRepository } from "./remote/RemoteRepository";
+import type {
+  RemoteCommit,
+  RemoteErrorKind,
+  RemoteRepository,
+} from "./remote/RemoteRepository";
 import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
 import { detectChanges, extractAssetUid } from "./ChangeDetector";
 import { bytesToBase64 } from "../../utilities/base64";
@@ -1841,7 +1845,13 @@ export class SyncEngine {
       if (inFlightDeletionPaths.length > 0) {
         deferredDeletes.push(...inFlightDeletionPaths);
       }
-      const kind = this.remote(spec).classify(err);
+      // A port that throws while classifying must not abort the whole set.
+      let kind: RemoteErrorKind;
+      try {
+        kind = this.remote(spec).classify(err);
+      } catch {
+        kind = "fatal";
+      }
       if (kind === "auth") {
         return result("auth-required", {
           detail: redact(
