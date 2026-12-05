@@ -8,7 +8,10 @@ import {
   checkGitHubMountHost,
   gitLabMountRemote,
   gitLabMountToken,
+  checkPullOnlyListForMount,
+  pullOnlyRepoOf,
   recordExpectedHost,
+  recordPullOnlyRepo,
   resolveMountPlatform,
 } from "../services/platformMount.js";
 import { nodeMountBaseStore } from "./exosync-sync.js";
@@ -23,6 +26,8 @@ export interface BootstrapOptions {
   token?: string;
   /** `github` (default) or `gitlab` — RFC abf58840 Ф3, req 10ae04a4. */
   platform?: string;
+  /** Mark the mounted repository pull-only (req ee0da967). */
+  pullOnly?: boolean;
 }
 
 /** Injection points of {@link runBootstrap} (tests). */
@@ -76,6 +81,11 @@ export function bootstrapCommand(): Command {
       "--platform <platform>",
       "github (default) or gitlab — a self-hosted GitLab project https://<host>/<group>/<repo>",
     )
+    .option(
+      "--pull-only",
+      "Reader mode: list the mounted repository in .exocortex/exosync-pull-only — exosync never pushes it, pull restores its local edits",
+      false,
+    )
     .option("--json", "Emit result as JSON", false)
     .action(async (options: BootstrapOptions) => {
       try {
@@ -124,6 +134,9 @@ export async function runBootstrap(
   const hostCheck =
     gitlab !== null ? checkExpectedHostForMount(vaultPath, gitlab.host) : null;
   if (gitlab === null) checkGitHubMountHost(vaultPath);
+  // req ee0da967 — the reader-mode line is decided before the first request too.
+  const pullOnlyRepo = options.pullOnly === true ? pullOnlyRepoOf(options.exo!, gitlab) : null;
+  if (pullOnlyRepo !== null) checkPullOnlyListForMount(vaultPath);
   const gitlabToken =
     gitlab !== null ? gitLabMountToken(gitlab, options, env) : undefined;
 
@@ -167,6 +180,12 @@ export async function runBootstrap(
   svc.ensureGitmodulesEntry(vaultPath, exoRel, options.exo!);
   if (gitlab !== null && hostCheck?.writeAfter === true) {
     recordExpectedHost(vaultPath, gitlab.host);
+  }
+  if (pullOnlyRepo !== null) {
+    const mark = recordPullOnlyRepo(vaultPath, pullOnlyRepo.owner, pullOnlyRepo.repo);
+    stderr(
+      `[bootstrap] reader mode: ${pullOnlyRepo.owner}/${pullOnlyRepo.repo} ${mark === "added" ? "listed in" : "already in"} .exocortex/exosync-pull-only — exosync never pushes it\n`,
+    );
   }
   results.push({
     folder: exoRel,

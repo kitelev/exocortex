@@ -20,14 +20,18 @@
  * archive's commit SHA comes from the head read and becomes the first-sync base.
  */
 
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import * as path from "node:path";
 import {
   EXPECTED_HOST_PATH,
   GITHUB_HOST,
   GitLabRemoteRepository,
+  PULL_ONLY_LIST_PATH,
+  PullOnlyListError,
   parseExpectedHostText,
   parseHostedRepoURL,
+  parsePullOnlyList,
+  parseStrictGitHubRepoURL,
 } from "@kitelev/exocortex-core";
 import {
   HostBindingRefusal,
@@ -225,4 +229,69 @@ export function gitLabMountRemote(
     projectPath: `${target.owner}/${target.repo}`,
     baseURL: apiBase,
   });
+}
+
+/**
+ * `owner/repo` of the AssetSpace a `--pull-only` mount marks (req ee0da967):
+ * the GitLab project, or the GitHub repository of the URL. Throws before any
+ * request when the GitHub URL is not a plain repository address.
+ */
+export function pullOnlyRepoOf(url: string, gitlab: GitLabMountTarget | null): { owner: string; repo: string } {
+  if (gitlab !== null) return { owner: gitlab.owner, repo: gitlab.repo };
+  const parsed = parseStrictGitHubRepoURL(url.replace(/\.git$/i, ""));
+  if (parsed === null) {
+    throw new InvalidArgumentsError(
+      `--pull-only needs a plain https://github.com/<owner>/<repo> URL, got ${url} (no request was made)`,
+    );
+  }
+  return { owner: parsed.owner, repo: parsed.repo };
+}
+
+function readPullOnlyText(vaultPath: string): string | null {
+  try {
+    return readFileSync(path.join(vaultPath, PULL_ONLY_LIST_PATH), "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+/**
+ * Before the first request of a `--pull-only` mount: an existing list must
+ * parse — a malformed one would be refused by every later sync anyway, and
+ * the mount must not succeed only to leave the repository two-way.
+ */
+export function checkPullOnlyListForMount(vaultPath: string): void {
+  const text = readPullOnlyText(vaultPath);
+  if (text === null) return;
+  try {
+    parsePullOnlyList(text);
+  } catch (e) {
+    if (e instanceof PullOnlyListError) {
+      throw new InvalidArgumentsError(`${e.message} — fix the list before --pull-only (no request was made)`);
+    }
+    throw e;
+  }
+}
+
+/**
+ * Mark a mounted repository pull-only (req ee0da967): append `owner/repo` to
+ * the device-local list, creating it when absent; a repository already listed
+ * (case-insensitively, as the list matches) is left as is.
+ */
+export function recordPullOnlyRepo(vaultPath: string, owner: string, repo: string): "added" | "present" {
+  const line = `${owner}/${repo}`;
+  const text = readPullOnlyText(vaultPath);
+  if (text !== null && parsePullOnlyList(text).some((e) => e.key === line.toLowerCase())) {
+    return "present";
+  }
+  const file = path.join(vaultPath, PULL_ONLY_LIST_PATH);
+  mkdirSync(path.dirname(file), { recursive: true });
+  const prefix = text === null || text.length === 0 || text.endsWith("\n") ? "" : "\n";
+  // Append only the new line: rewriting the whole file would lose a line
+  // another command added between our read and our write (and a crash mid
+  // write would leave an empty list). A race on the duplicate check costs a
+  // repeated line at worst — harmless, the list marks the repo twice.
+  appendFileSync(file, `${prefix}${line}\n`, "utf8");
+  return "added";
 }
