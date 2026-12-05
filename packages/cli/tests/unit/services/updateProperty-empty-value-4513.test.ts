@@ -191,4 +191,25 @@ describe("createUpdatePropertyService — empty-value refusal (#4513)", () => {
     ).rejects.toThrow(/quoted scalar that decodes to an empty string/);
     expect(fs.writes).toHaveLength(0);
   });
+
+  // ems__Bug 9519c786 — the shared predicate now judges every ITEM of a list.
+  it("V10 @req:5d2c7ede-b053-4dac-a667-7c4f5e4b22da refuses a list with an EMPTY item and writes NOTHING", async () => {
+    const fs = makeFsStub({ [TARGET]: FM });
+    await expect(
+      makeService(fs).execute("any-iri", {
+        property: "concept__Movie_tags",
+        value: ["a", ""],
+      }),
+    ).rejects.toThrow(/concept__Movie_tags[\s\S]*item 2 is empty/);
+    expect(fs.writes).toHaveLength(0);
+  });
+
+  it("V11 @req:5d2c7ede-b053-4dac-a667-7c4f5e4b22da control — a list of real items is still written", async () => {
+    const fs = makeFsStub({ [TARGET]: FM });
+    await makeService(fs).execute("any-iri", {
+      property: "concept__Movie_tags",
+      value: ["a", "b"],
+    });
+    expect(fs.writes).toHaveLength(1);
+  });
 });

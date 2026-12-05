@@ -778,9 +778,12 @@ export function isUnquotedWikilink(value: string): boolean {
  * path — reads the STRING `"null"`. That fabricates a literal nobody wrote; on
  * a reference-typed property it is a dangling literal instead of an edge.
  *
- * ⛔ The predicate refuses ONLY THE EMPTY list, never a populated one: a
- * multi-value write is legitimate and measured working (`["a","b"]` → `prop:`
- * plus two `- ` items). And it is STRICT on strings — `=== ""`, never
+ * ⛔ The predicate refuses the EMPTY list and a populated list whose ITEM is
+ * itself an empty value (ems__Bug 9519c786 — `["", "a"]` wrote a junk `- ""`
+ * item), never a populated list of real items: a multi-value write is
+ * legitimate and measured working (`["a","b"]` → `prop:` plus two `- ` items).
+ * Each item is judged by this same predicate, so the item boundary is the
+ * scalar one (`" "` is a real item, the quote pair `""` is not). And it is STRICT on strings — `=== ""`, never
  * `trim() === ""`: a measurement of all three canonical vaults (55 429 files /
  * 572 162 keys, 2026-10-03) found 22 live WHITESPACE-only carriers
  * (`exo__DisplayNameSpec_separator` 13, `exo__PrintedLiteral_literal` 9), and a
@@ -847,6 +850,20 @@ export function emptyPropertyValueForm(value: unknown): string | undefined {
   }
   if (Array.isArray(value) && value.length === 0) {
     return "an empty list (writes a BARE `prop:` key, which a YAML reader sees as null)";
+  }
+  // ems__Bug 9519c786 — the same junk one level down: a POPULATED list whose
+  // item is an empty value writes a `- ""` item (a quote pair is handed to the
+  // item verbatim, exactly as to a scalar). The branch above refuses only `[]`;
+  // every item is judged by this predicate, so the item boundary stays the
+  // scalar one. Measured 2026-12-05 over all three canonical vaults (104 320
+  // files): 0 live `- ""` / `- ''` items, so the refusal strands no carrier.
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const itemForm = emptyPropertyValueForm(value[i]);
+      if (itemForm !== undefined) {
+        return `a list whose item ${i + 1} is empty — ${itemForm}; an item like that writes a junk \`- ""\``;
+      }
+    }
   }
   return undefined;
 }

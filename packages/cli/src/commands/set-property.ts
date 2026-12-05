@@ -120,6 +120,11 @@ function assertNonEmptyValue(
   // form at all (base removed it). Only the quoted-empty form is exempt — the
   // plain empty string is still refused on this path, as before the bug.
   if (removing && typeof value === "string" && value !== "") return;
+  // ems__Bug 9519c786 — a POPULATED array on `--remove-value` already has its
+  // own refusal below (`SetPropertyListRefusal`: "removes ONE value"); the new
+  // empty-item branch must not take that message over. `[]` stays refused here,
+  // as before the bug.
+  if (removing && Array.isArray(value) && value.length > 0) return;
   throw new Error(
     `Refusing to set "${property}" to an EMPTY value — ${form} ` +
       `rather than clearing the property. To delete it use:  exocortex remove-property <path> --property ${property} --vault <v>`,

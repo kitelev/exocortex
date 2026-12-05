@@ -19,10 +19,11 @@
       "expect": [
         "Q1",
         "Q2",
+        "Q9",
         "V7",
         "V9"
       ],
-      "_note": "The fix itself: without the branch the quote pair passes on both writers."
+      "_note": "The fix itself: without the branch the quote pair passes on both writers. Q9 (ems__Bug 9519c786) reddens too: a quote-pair ITEM is judged by the same branch, so without it that item passes as well — driver-observed 2026-12-05."
     },
     "Z2_quoted_branch_widened_to_trim": {
       "from": "    decodeYamlQuotedScalar(value) === \"\"\n  ) {",
