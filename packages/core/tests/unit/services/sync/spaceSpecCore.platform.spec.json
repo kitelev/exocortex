@@ -43,7 +43,8 @@
     "PM6_gitlab_on_github_accepted": {
       "from": "    if (sourceHost === GITHUB_HOST) {\n",
       "to": "    if (sourceHost === \"\\u0000\") {\n",
-      "expect": ["C6"]
+      "expect": ["C6", "C15"],
+      "_note": "C15 reddens too (measured 05.12, ems__Bug bd28a94c): it feeds GitLab on github.com. with the trailing DNS root dot, sourceHostOf strips the dot, so the source host is github.com and C15 asserts the same GitLab-on-github.com refusal that this mutant removes."
     },
     "PM7_unreadable_host_taken_as_github": {
       "_note": "Review MEDIUM-1: `host !== null &&` let a schemeless / protocol-relative / backslash address be read as GitHub.",
