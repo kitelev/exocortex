@@ -9,9 +9,15 @@
  *
  *   - `globalThis.fetch` — counted by hostname; a host with a registered stand
  *     (`route`) is answered by that stand, every other host is BLOCKED
- *     (`fetch` rejects with `SpyBlockedError`);
- *   - `http.request/get`, `https.request/get` — counted by hostname and ALWAYS
- *     blocked (`error` on the request); routing to a stand is `fetch`-only;
+ *     (`fetch` rejects with `SpyBlockedError`). The stand receives the request
+ *     headers WITH `sec-fetch-mode: cors` added, as Node's `fetch` (undici)
+ *     adds it on the wire whatever the caller set (ems__Bug 68b1c4a1: gitlab.com
+ *     refuses the repository archive with 406 to it — a stand that never saw
+ *     the header could not show that);
+ *   - `http.request/get`, `https.request/get` — counted by hostname; a routed
+ *     host is answered by the same stand (it receives exactly the headers the
+ *     caller set — `node:http` adds no `sec-fetch-mode`), every other host is
+ *     blocked (`error` on the request);
  *   - `net.Socket.prototype.connect` — every TCP/TLS client socket (net.connect,
  *     createConnection, tls.connect, `new Socket().connect`, http2, Node's own
  *     fetch) is counted by host and destroyed with `SpyBlockedError` (`error`,
@@ -44,6 +50,7 @@
  */
 
 import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { promisify } from "node:util";
 // Type-only views of the builtins (the values come from `nodeRequire` below, so patches reach the shared module objects).
@@ -68,6 +75,25 @@ const tls = nodeRequire("node:tls") as typeof import("node:tls");
 const ACTIVE = Symbol.for("exocortex.tests.httpSpy.active");
 const sharedSlots = net as unknown as Record<symbol, unknown>;
 const cp = nodeRequire("node:child_process") as ChildProcessNs;
+
+/**
+ * The headers of a `fetch` call as an object, with `sec-fetch-mode: cors` set
+ * the way undici sets it on the wire (it replaces any caller value). Read from
+ * `init.headers`, else from a `Request` input — as `new Request(input, init)`.
+ */
+function wireFetchHeaders(input: unknown, init: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  const given = (init as { headers?: unknown } | undefined)?.headers ?? (input instanceof Request ? input.headers : undefined);
+  if (Array.isArray(given)) for (const [k, v] of given as Array<[string, string]>) out[String(k).toLowerCase()] = String(v);
+  else if (given !== undefined && given !== null && typeof (given as { forEach?: unknown }).forEach === "function")
+    (given as { forEach: (cb: (v: string, k: string) => void) => void }).forEach((v, k) => {
+      out[k.toLowerCase()] = v;
+    });
+  else if (given !== undefined && given !== null)
+    for (const [k, v] of Object.entries(given as Record<string, unknown>)) out[k.toLowerCase()] = String(v);
+  out["sec-fetch-mode"] = "cors";
+  return out;
+}
 
 /** Any `fetch`-shaped handler (a stand's own narrower signature is accepted). */
 export type SpyFetch = (input: never, init?: never) => Promise<Response>;
@@ -127,7 +153,7 @@ export class HttpSpy {
   private saved: Array<{ target: Patched; key: string; value: unknown }> = [];
   private installed = false;
 
-  /** Answer `fetch` requests for `host` (hostname, case-insensitive) with a stand. */
+  /** Answer `fetch` and `http(s).request` for `host` (hostname, case-insensitive) with a stand. */
   route(host: string, handler: SpyFetch): this {
     this.routes.set(host.toLowerCase(), handler);
     return this;
@@ -189,7 +215,7 @@ export class HttpSpy {
 
   private record(via: SpiedRequest["via"], method: string, url: URL): SpiedRequest {
     const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    const entry: SpiedRequest = { via, method, url: url.href, host, routed: via === "fetch" && this.routes.has(host) };
+    const entry: SpiedRequest = { via, method, url: url.href, host, routed: via !== "net" && via !== "tls" && this.routes.has(host) };
     this.requests.push(entry);
     return entry;
   }
@@ -207,8 +233,65 @@ export class HttpSpy {
       const entry = this.record("fetch", method, new URL(href));
       const handler = this.routes.get(entry.host);
       if (handler === undefined) throw new SpyBlockedError(`fetch ${method} ${href}`);
-      return (handler as unknown as AnyFetch)(input, init);
+      const wireInit = { ...((init as Record<string, unknown> | undefined) ?? {}), headers: wireFetchHeaders(input, init) };
+      return (handler as unknown as AnyFetch)(input, wireInit);
     };
+  }
+
+  /**
+   * A routed `http(s).request`: a ClientRequest stand-in that collects the
+   * body, calls the stand with the caller's headers on `end()`, and answers
+   * with an IncomingMessage-like stream (status, lower-case headers, body).
+   */
+  private routedRequest(handler: SpyFetch, url: URL, method: string, args: unknown[]): ClientRequest {
+    const opts = (args.find((a) => a !== null && typeof a === "object" && !(a instanceof URL)) ?? {}) as Record<string, unknown>;
+    const cb = args.find((a) => typeof a === "function") as ((res: unknown) => void) | undefined;
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries((opts.headers as Record<string, unknown> | undefined) ?? {})) headers[k.toLowerCase()] = String(v);
+    const chunks: Buffer[] = [];
+    const em = new EventEmitter() as EventEmitter & Record<string, unknown>;
+    let done = false;
+    const self = (): unknown => em;
+    for (const m of ["setHeader", "setTimeout", "setNoDelay", "setKeepAlive", "flushHeaders", "ref", "unref"]) em[m] = self;
+    em.write = (chunk: unknown): boolean => {
+      if (chunk !== undefined && chunk !== null) chunks.push(Buffer.from(chunk as string));
+      return true;
+    };
+    em.destroy = (err?: Error): unknown => {
+      if (!done) {
+        done = true;
+        if (err !== undefined) process.nextTick(() => em.emit("error", err));
+      }
+      return em;
+    };
+    em.abort = em.destroy;
+    em.end = (chunk?: unknown): unknown => {
+      if (chunk !== undefined && chunk !== null && typeof chunk !== "function") chunks.push(Buffer.from(chunk as string));
+      const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+      void (handler as unknown as AnyFetch)(url.href, { method, headers, ...(body !== undefined ? { body: new Uint8Array(body) } : {}) })
+        .then(async (resp) => {
+          const bytes = Buffer.from(await resp.arrayBuffer());
+          if (done) return;
+          done = true;
+          const res = Readable.from(bytes.length > 0 ? [bytes] : []) as Readable & Record<string, unknown>;
+          res.statusCode = resp.status;
+          res.statusMessage = resp.statusText;
+          const h: Record<string, string> = {};
+          resp.headers.forEach((v, k) => {
+            h[k.toLowerCase()] = v;
+          });
+          res.headers = h;
+          if (cb !== undefined) cb(res);
+          em.emit("response", res);
+        })
+        .catch((err: unknown) => {
+          if (done) return;
+          done = true;
+          em.emit("error", err);
+        });
+      return em;
+    };
+    return em as unknown as ClientRequest;
   }
 
   private target(via: "http" | "https", args: unknown[]): { url: URL; method: string } {
@@ -239,7 +322,9 @@ export class HttpSpy {
   private spyRequest(via: "http" | "https"): (...args: unknown[]) => ClientRequest {
     return (...args: unknown[]) => {
       const { url, method } = this.target(via, args);
-      this.record(via, method, url);
+      const entry = this.record(via, method, url);
+      const handler = this.routes.get(entry.host);
+      if (handler !== undefined) return this.routedRequest(handler, url, method, args);
       return this.blocked(`${via}.request ${method} ${url.href}`) as unknown as ClientRequest;
     };
   }
@@ -247,7 +332,9 @@ export class HttpSpy {
   private spyGet(via: "http" | "https"): (...args: unknown[]) => ClientRequest {
     return (...args: unknown[]) => {
       const { url } = this.target(via, args);
-      this.record(via, "GET", url);
+      const entry = this.record(via, "GET", url);
+      const handler = this.routes.get(entry.host);
+      if (handler !== undefined) return (this.routedRequest(handler, url, "GET", args) as unknown as { end: () => ClientRequest }).end();
       return this.blocked(`${via}.get ${url.href}`) as unknown as ClientRequest;
     };
   }

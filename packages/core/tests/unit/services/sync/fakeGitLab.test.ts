@@ -743,4 +743,18 @@ describe("FakeGitLabRepo", () => {
     const missing = await call(repo, "/repository/commits?ref_name=nope");
     expect(missing.status).toBe(404);
   });
+
+  // ems__Bug 68b1c4a1: measured on gitlab.com 2026-12-05.
+  it(`G74 ${REQ} the archive is refused with 406 to sec-fetch-mode: cors; without it, and on any other endpoint, the answer is normal`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "a" }, { token: TOKEN });
+    const sha = repo.headSha()!;
+    const ask = (path: string, extra: Record<string, string> = {}) =>
+      repo.handle({ method: "GET", url: `${repo.projectUrl}${path}`, headers: { "PRIVATE-TOKEN": TOKEN, ...extra } });
+    const refused = await ask(`/repository/archive.tar.gz?sha=${sha}`, { "Sec-Fetch-Mode": "cors" });
+    expect(refused.status).toBe(406);
+    expect(JSON.parse(Buffer.from(refused.body).toString())).toEqual({ message: "406 Not Acceptable" });
+    expect((await ask(`/repository/archive.tar.gz?sha=${sha}`)).status).toBe(200);
+    expect((await ask(`/repository/archive.tar.gz?sha=${sha}`, { "Sec-Fetch-Mode": "no-cors" })).status).toBe(200);
+    expect((await ask(`/repository/branches/main`, { "Sec-Fetch-Mode": "cors" })).status).toBe(200);
+  });
 });

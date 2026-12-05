@@ -54,6 +54,12 @@ export const DIRECTORY_EXISTS_TEXT = "A directory with this name already exists"
 export const DIRECTORY_TRAVERSAL_TEXT = "Path cannot include directory traversal";
 /** lib/api/commits.rb:138-144, :194, :199-214 (`validate_commits_attrs!` / `validate_commit_action!`), rendered by `bad_request!` (lib/api/helpers.rb:646). */
 export const badRequestText = (reason: string): string => `400 Bad request - ${reason}`;
+/**
+ * gitlab.com's answer to a repository-archive request carrying
+ * `Sec-Fetch-Mode: cors` (`{"message":"406 Not Acceptable"}`), measured
+ * 2026-12-05 — not from the sources (ems__Bug 68b1c4a1).
+ */
+export const ARCHIVE_SEC_FETCH_CORS_TEXT = "406 Not Acceptable";
 /** rack-oauth2 DEFAULT_DESCRIPTION[:insufficient_scope] (lib/api/api_guard.rb:252 falls back to it). */
 export const INSUFFICIENT_SCOPE_DESCRIPTION =
   "The request requires higher privileges than provided by the access token.";
@@ -301,7 +307,14 @@ export class FakeGitLabRepo {
     if (method === "HEAD" && (r = /^\/repository\/files\/([^/]+)$/.exec(rest))) {
       return this.headFile(decodeURIComponent(r[1]), query);
     }
-    if (method === "GET" && rest === "/repository/archive.tar.gz") return this.getArchive(query);
+    if (method === "GET" && rest === "/repository/archive.tar.gz") {
+      // Measured on gitlab.com 2026-12-05 (ems__Bug 68b1c4a1), not taken from
+      // the sources: the archive is refused with 406 when the request carries
+      // `Sec-Fetch-Mode: cors` — the header Node's `fetch` adds by itself —
+      // while every other endpoint answers it normally.
+      if (headers["sec-fetch-mode"] === "cors") throw message(406, ARCHIVE_SEC_FETCH_CORS_TEXT);
+      return this.getArchive(query);
+    }
     if (method === "POST" && rest === "/repository/commits") return this.postCommits(body);
     throw message(400, `FakeGitLabRepo: ${method} ${rest} is not modelled by the stand`);
   }

@@ -437,6 +437,12 @@
       "from": "if (!known.has(key)) throw",
       "to": "if (key === \"\\u0000\") throw",
       "expect": ["G73"]
+    },
+    "M77_archive_accepts_cors": {
+      "_note": "ems__Bug 68b1c4a1: the stand serves the archive to sec-fetch-mode: cors, which gitlab.com refuses with 406.",
+      "from": "      if (headers[\"sec-fetch-mode\"] === \"cors\") throw message(406, ARCHIVE_SEC_FETCH_CORS_TEXT);\n",
+      "to": "",
+      "expect": ["G74"]
     }
   }
 }

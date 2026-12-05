@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify of the process-level HTTP spy (RFC abf58840 Ф1t), axes P1-P26, P38-P48 in httpSpy (P27-P37 retired with the shell lexer).test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
+  "_doc": "Revert-verify of the process-level HTTP spy (RFC abf58840 Ф1t), axes P1-P26, P38-P51 in httpSpy (P27-P37 retired with the shell lexer).test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/tests/unit/services/sync/httpSpy.ts",
   "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
@@ -13,10 +13,10 @@
       "expect": ["P1"]
     },
     "M2_routed_fetch_blocked": {
-      "_note": "A routed host never reaches its stand.",
-      "from": "return (handler as unknown as AnyFetch)(input, init);",
+      "_note": "A routed host never reaches its stand. P49 reds too (measured 2026-12-05, ems__Bug 68b1c4a1): it reaches its stand through a routed fetch, which the mutant turns into a throw.",
+      "from": "return (handler as unknown as AnyFetch)(input, wireInit);",
       "to": "throw new SpyBlockedError(`routed ${href}`);",
-      "expect": ["P2"]
+      "expect": ["P2", "P49"]
     },
     "M3_hostname_option_ignored": {
       "_note": "request({hostname}) is counted under localhost.",
@@ -25,10 +25,10 @@
       "expect": ["P3"]
     },
     "M4_string_url_ignored": {
-      "_note": "request/get with a URL string is counted under localhost — https.get in P4 and http.get in P22 both pass a string (measured).",
+      "_note": "request/get with a URL string is counted under localhost — https.get in P4 and http.get in P22 both pass a string (measured). P51 reds too (measured 2026-12-05, ems__Bug 68b1c4a1): its https.get passes a string URL; ignored, the host falls back to localhost, which is not routed, so the request is blocked.",
       "from": "if (typeof a === \"string\") url = new URL(a);",
       "to": "if (typeof a === (\"\\0\" as string)) url = new URL(String(a));",
-      "expect": ["P4", "P22"]
+      "expect": ["P4", "P22", "P51"]
     },
     "M5_domain_suffix_without_dot": {
       "_note": "countDomain counts notgithub.com as github.com.",
@@ -227,6 +227,30 @@
       "from": "        ...(Array.isArray(opts?.execArgv) ? (opts.execArgv as unknown[]).map(String) : []),\n",
       "to": "",
       "expect": ["P48"]
+    },
+    "M73_fetch_wire_header_not_added": {
+      "_note": "ems__Bug 68b1c4a1: a routed fetch reaches the stand without the sec-fetch-mode undici puts on the wire.",
+      "from": "const wireInit = { ...((init as Record<string, unknown> | undefined) ?? {}), headers: wireFetchHeaders(input, init) };",
+      "to": "const wireInit = init;",
+      "expect": ["P49"]
+    },
+    "M74_routed_https_request_blocked": {
+      "_note": "ems__Bug 68b1c4a1: a routed http(s).request is blocked like an unrouted one.",
+      "from": "      if (handler !== undefined) return this.routedRequest(handler, url, method, args);\n",
+      "to": "",
+      "expect": ["P50"]
+    },
+    "M75_routed_flag_fetch_only": {
+      "_note": "ems__Bug 68b1c4a1: an http(s) request answered by a stand is recorded as not routed.",
+      "from": "routed: via !== \"net\" && via !== \"tls\" && this.routes.has(host)",
+      "to": "routed: via === \"fetch\" && this.routes.has(host)",
+      "expect": ["P50", "P51"]
+    },
+    "M76_routed_https_get_blocked": {
+      "_note": "ems__Bug 68b1c4a1: a routed http(s).get is blocked.",
+      "from": "      if (handler !== undefined) return (this.routedRequest(handler, url, \"GET\", args) as unknown as { end: () => ClientRequest }).end();\n",
+      "to": "",
+      "expect": ["P51"]
     }
   }
 }
