@@ -36,6 +36,7 @@ import type { RestCommitTransport } from "../../infrastructure/github/restCommit
 import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
 import type { RemoteRepository } from "./remote/RemoteRepository";
 import type { SyncRepoSpec, WatermarkStorePort } from "./syncTypes";
+import { foreignWatermarkHost, specSourceHost } from "./watermarkHost";
 
 /**
  * `behind` — the device copy is pinned to a commit that is no longer the remote
@@ -97,9 +98,14 @@ export async function checkParkedStaleness(
   const redact = deps.redact ?? ((m: string): string => m);
 
   let lastSyncedSha: string | null = null;
+  let foreignHost: string | null = null;
   try {
     const record = await deps.watermarks.get(spec.repoKey);
-    const sha = record?.lastSyncedSha ?? "";
+    // req bd51bdfc п. 11 — a record written for another host pins a commit
+    // of another repository: comparing it with this host's head would answer
+    // `behind` for the wrong reason.
+    foreignHost = foreignWatermarkHost(spec, record);
+    const sha = foreignHost === null ? (record?.lastSyncedSha ?? "") : "";
     if (sha.length > 0) lastSyncedSha = sha;
   } catch (error) {
     return {
@@ -120,7 +126,10 @@ export async function checkParkedStaleness(
       freshness: "unknown",
       lastSyncedSha: null,
       remoteHeadSha: null,
-      reason: "never synced on this device (no watermark)",
+      reason:
+        foreignHost === null
+          ? "never synced on this device (no watermark)"
+          : `the watermark on this device was written for host ${foreignHost}, not ${specSourceHost(spec)}`,
     };
   }
 

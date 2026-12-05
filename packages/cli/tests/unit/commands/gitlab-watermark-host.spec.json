@@ -1,0 +1,28 @@
+{
+  "_doc": "Revert-verify for req bd51bdfc п. 11 (RFC abf58840 §Ч3), subject exosync-sync.ts — the CLI names the watermark file in the refusal of a record written for another host: deleting the repo's entry there is the CLI's way to start over.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/exosync-sync.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-watermark-host.test.ts 2>&1",
+  "red_re": "› (C\\d+) ",
+  "mutants": {
+    "MX1_location_not_wired": {
+      "from": "    watermarkLocation: watermarkPath,\n",
+      "to": "",
+      "expect": ["C2"],
+      "_note": "The CLI no longer tells the engine where its watermarks live: the refusal says «the device watermark store» instead of the file path."
+    },
+    "MX2_pins_of_foreign_counted": {
+      "_note": "Review r1 L1: the run summary counts the pins of a refused record of another host, which `quarantine list` does not show.",
+      "from": "      if (record === undefined || foreignWatermarkHost(spec, record) !== null) continue;\n",
+      "to": "      if (record === undefined) continue;\n",
+      "expect": ["C4"]
+    }
+  }
+}

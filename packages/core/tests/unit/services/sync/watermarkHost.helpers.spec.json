@@ -1,0 +1,74 @@
+{
+  "_doc": "Revert-verify for req bd51bdfc п. 11, subject watermarkHost: absent label = github.com, labels only non-GitHub hosts, foreign = another host.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/watermarkHost.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/watermarkHost.test.ts --verbose 2>&1",
+  "red_re": "● .*› (W\\d+[a-z]?) ",
+  "mutants": {
+    "MW1_github_keeps_stray": {
+      "from": "    if (record.host === undefined) return record;\n",
+      "to": "    if (record.host === undefined || record.host !== \"\") return record;\n",
+      "expect": ["W17"],
+      "_note": "A GitHub write keeps a stray label instead of dropping it."
+    },
+    "MW2_never_labels": {
+      "from": "  return record.host === host ? record : { ...record, host };\n",
+      "to": "  return record.host === host || host !== \"\" ? record : { ...record, host };\n",
+      "expect": [
+        "W1",
+        "W2",
+        "W3",
+        "W4",
+        "W5",
+        "W8",
+        "W9",
+        "W11",
+        "W17",
+        "W24",
+        "W26",
+        "W28"
+      ],
+      "_note": "No write ever carries the host. W8 reddens too (measured): its labelled first sync writes an unlabelled record, so the following GitHub sync of the same key is not refused. W24 and W26 redden too (measured), by the mechanism of MH5: an unlabelled first write. W28 reddens with W26 (measured): shared setup."
+    },
+    "MW3_never_foreign": {
+      "from": "  return recorded === specSourceHost(spec) ? null : recorded;\n",
+      "to": "  return recorded === specSourceHost(spec) || recorded !== \"\" ? null : recorded;\n",
+      "expect": [
+        "W10",
+        "W12",
+        "W13",
+        "W14",
+        "W17",
+        "W18",
+        "W19",
+        "W20",
+        "W21",
+        "W22",
+        "W23",
+        "W23b",
+        "W24",
+        "W25",
+        "W26",
+        "W27",
+        "W28",
+        "W7",
+        "W8",
+        "W9"
+      ],
+      "_note": "No record is ever foreign: every reader takes another host's base. W21–W26 redden too (measured): they are refusal axes added in review r1. W23b and W27 redden too (measured): refusal axes added in review r2. W28 reddens too (measured): nothing is ever refused."
+    },
+    "MW4_presence_not_host": {
+      "_note": "Review r1 M2.4: «foreign» judged by the PRESENCE of a label, not by its value — a record of gitlab.a reads as the base of gitlab.b.",
+      "from": "  return recorded === specSourceHost(spec) ? null : recorded;\n",
+      "to": "  return (record.host === undefined) === (spec.host === undefined) ? null : recorded;\n",
+      "expect": ["W24"]
+    }
+  }
+}

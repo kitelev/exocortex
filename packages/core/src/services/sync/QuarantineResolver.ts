@@ -61,6 +61,7 @@ import type { RestCommitTransport } from "../../infrastructure/github/restCommit
 import type { RemoteRepository } from "./remote/RemoteRepository";
 import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
 import { gitBlobSha } from "./gitBlobSha";
+import { foreignWatermarkHost, labelWatermark } from "./watermarkHost";
 import { extractAssetUid } from "./ChangeDetector";
 import type {
   ConflictCacheReadPort,
@@ -75,6 +76,7 @@ import type {
   QuarantinePort,
   Sha1Fn,
   SyncRepoSpec,
+  WatermarkRecord,
   WatermarkStorePort,
 } from "./syncTypes";
 
@@ -284,7 +286,7 @@ export class QuarantineResolver {
 
   private async classifyRepoPins(spec: SyncRepoSpec): Promise<PinClassification> {
     const none: PinClassification = { conflicts: [], pinned: [] };
-    const watermark = await this.deps.watermarkStore.get(spec.repoKey);
+    const watermark = await this.watermarkOf(spec);
     let pinned = watermark?.pinnedPaths ?? [];
     if (pinned.length === 0) return none;
     // Asset-mode only: a file-mode FileSpace conflict is opaque binary resolved
@@ -479,7 +481,7 @@ export class QuarantineResolver {
       remote =
         remoteSha !== undefined ? await this.blobText(spec, remoteSha) : undefined;
 
-      const watermark = await this.deps.watermarkStore.get(spec.repoKey);
+      const watermark = await this.watermarkOf(spec);
       const baseSha = (watermark?.files ?? []).find((f) => f.path === path)
         ?.blobSha;
       // Best-effort: the base blob may have been GC'd / rewritten upstream.
@@ -720,7 +722,7 @@ export class QuarantineResolver {
     path: string,
     chosen: string | undefined,
   ): Promise<void> {
-    const record = await this.deps.watermarkStore.get(spec.repoKey);
+    const record = await this.watermarkOf(spec);
     if (record === null) return; // no base yet ⇒ nothing to unpin (first-sync)
 
     const pinnedPaths = (record.pinnedPaths ?? []).filter((p) => p !== path);
@@ -743,11 +745,29 @@ export class QuarantineResolver {
 
     // Omit `pinnedPaths` entirely when the pin set is now empty (the engine's
     // own convention — `(pinnedPaths?.length ?? 0) === 0` reads either form).
-    await this.deps.watermarkStore.set(spec.repoKey, {
-      ...record,
-      files,
-      ...(pinnedPaths.length > 0 ? { pinnedPaths } : { pinnedPaths: undefined }),
-    });
+    // req bd51bdfc п. 11 — DEFENSIVE label: `record` came through
+    // `watermarkOf`, which hands back only a record of this spec's host, and
+    // the spread keeps its label (mutant MQ2 reddens nothing). Kept so that
+    // every write goes through the one labelling point.
+    await this.deps.watermarkStore.set(
+      spec.repoKey,
+      labelWatermark(spec, {
+        ...record,
+        files,
+        ...(pinnedPaths.length > 0 ? { pinnedPaths } : { pinnedPaths: undefined }),
+      }),
+    );
+  }
+
+  /**
+   * The repo's watermark, or `null` when it was written for another host
+   * (req bd51bdfc п. 11): such a record is another repository's base — its
+   * pins are not this repo's conflicts and it is never snapped or rewritten.
+   * The sync of that repo refuses and names the record (SyncEngine).
+   */
+  private async watermarkOf(spec: SyncRepoSpec): Promise<WatermarkRecord | null> {
+    const record = await this.deps.watermarkStore.get(spec.repoKey);
+    return foreignWatermarkHost(spec, record) === null ? record : null;
   }
 
   /** Path → blobSha of the AssetSpace head tree (one fetch per call). */

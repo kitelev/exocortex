@@ -45,7 +45,11 @@ function isWatermarkRecord(v: unknown): v is WatermarkRecord {
   return (
     typeof r.lastSyncedSha === "string" &&
     typeof r.rootTreeSha === "string" &&
-    Array.isArray(r.files)
+    Array.isArray(r.files) &&
+    // req bd51bdfc п. 11 — the host label is absent (github.com) or a
+    // non-empty string; anything else is a corrupt record (R10), never a
+    // record of an unknown host read as github.com.
+    (r.host === undefined || (typeof r.host === "string" && r.host.length > 0))
   );
 }
 
