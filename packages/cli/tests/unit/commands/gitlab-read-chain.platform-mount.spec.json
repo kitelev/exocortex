@@ -43,7 +43,7 @@
       "expect": ["P14"]
     },
     "PM6_pin_content_wrong": {
-      "_note": "The pin is written with a trailing dot. Every later sync is refused too (P4-P9): the expected host read back is «gitlab.stand.test.», which the run binding does not take as the declared host.",
+      "_note": "The pin is written with a trailing dot. Every later sync is refused too (P4-P9): the expected host read back is «gitlab.stand.test.», which the run binding does not take as the declared host. P35 reddens too (measured 05.12): it shares P20's setup — bootstrap, add and pull on the GitLab stand — which this mutant breaks.",
       "from": "    writeFileSync(file, `${host}\\n`, { encoding: \"utf8\", flag: \"wx\" });",
       "to": "    writeFileSync(file, `${host}.\\n`, { encoding: \"utf8\", flag: \"wx\" });",
       "expect": [
@@ -57,7 +57,8 @@
         "P17",
         "P20",
         "P23",
-        "P27"
+        "P27",
+        "P35"
       ]
     },
     "PM7_token_flag_dropped": {
@@ -67,7 +68,7 @@
       "expect": ["P15"]
     },
     "PM8_wrong_api_base": {
-      "_note": "The mount transport aims at a wrong API path. Locks that the provider gets the same API base as the transport (before the fix the provider rebuilt its own base and this mutant was vacuous).",
+      "_note": "The mount transport aims at a wrong API path. Locks that the provider gets the same API base as the transport (before the fix the provider rebuilt its own base and this mutant was vacuous). P35 reddens too (measured 05.12): it shares P20's setup — bootstrap, add and pull on the GitLab stand — which this mutant breaks.",
       "from": "  const apiBase = `https://${target.host}/api/v4`;",
       "to": "  const apiBase = `https://${target.host}/api/v3`;",
       "expect": [
@@ -86,7 +87,8 @@
         "P28",
         "P29",
         "P32",
-        "P33"
+        "P33",
+        "P35"
       ]
     },
     "PM9_github_port_spelling_accepted": {
