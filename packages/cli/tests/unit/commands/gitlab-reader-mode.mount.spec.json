@@ -16,7 +16,7 @@
       "_note": "A listed repository is appended again.",
       "from": "  if (text !== null && parsePullOnlyList(text).some((e) => e.key === line.toLowerCase())) {",
       "to": "  if (text !== null && parsePullOnlyList(text).some((e) => e.key === \"\\u0000\")) {",
-      "expect": ["U2"]
+      "expect": ["U8"]
     },
     "MU2_lines_glued": {
       "_note": "A list without a final newline gets the new line glued to its last one.",
@@ -28,7 +28,7 @@
       "_note": "A malformed list is found only after the mount.",
       "from": "  try {\n    parsePullOnlyList(text);\n  } catch (e) {\n    if (e instanceof PullOnlyListError) {",
       "to": "  try {\n    void text;\n  } catch (e) {\n    if (e instanceof PullOnlyListError) {",
-      "expect": ["U4"]
+      "expect": ["U4", "U9"]
     },
     "MU4_github_url_unparsed": {
       "_note": "A GitHub URL that is not a repository address is taken as o/r.",

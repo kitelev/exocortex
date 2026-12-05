@@ -90,15 +90,19 @@ describe("GitLab reader mode — CLI (req ee0da967)", () => {
     expect(s.err.join("")).toContain("reader mode: my.group/exoas-exo listed in .exocortex/exosync-pull-only");
   });
 
-  it(`U2 ${R} assetspace add --pull-only appends to an existing list (missing final newline handled) and never duplicates a listed repo`, async () => {
+  it(`U2 ${R} assetspace add --pull-only appends to an existing list — a missing final newline handled`, async () => {
     const { route } = gitlabHost();
     install(route);
     mkdirSync(path.join(vault, ".exocortex"), { recursive: true });
     writeFileSync(path.join(vault, LIST), "# mine\nother/repo");
     expect(await runAssetSpaceAdd({ vault, url: REG_URL, platform: "gitlab", pullOnly: true }, { env, ...sinks().deps })).toBe(0);
     expect(listText()).toBe("# mine\nother/repo\nmy.group/exoas-registry\n");
+  });
 
-    // Already listed (case-insensitively, as the list matches): left as is.
+  it(`U8 ${R} a repo already listed (case-insensitively, as the list matches) is not added twice`, async () => {
+    const { route } = gitlabHost();
+    install(route);
+    mkdirSync(path.join(vault, ".exocortex"), { recursive: true });
     writeFileSync(path.join(vault, LIST), "My.Group/Exoas-Exo\n");
     const s = sinks();
     expect(await runAssetSpaceAdd({ vault, url: EXO_URL, platform: "gitlab", pullOnly: true }, { env, ...s.deps })).toBe(0);
@@ -121,6 +125,15 @@ describe("GitLab reader mode — CLI (req ee0da967)", () => {
     await expect(runAssetSpaceAdd({ vault, url: EXO_URL, platform: "gitlab", pullOnly: true }, { env })).rejects.toThrow(/invalid pull-only list .* line 1.*fix the list before --pull-only/);
     expect(spy.requests).toHaveLength(0);
     expect(existsSync(path.join(vault, "assetspaces/my.group/exoas-exo"))).toBe(false);
+  });
+
+  it(`U9 ${R} bootstrap --pull-only with a malformed list is refused before the first request`, async () => {
+    const { route } = gitlabHost();
+    install(route);
+    mkdirSync(path.join(vault, ".exocortex"), { recursive: true });
+    writeFileSync(path.join(vault, LIST), "#ok\n../bad\n");
+    await expect(runBootstrap({ vault, exo: EXO_URL, platform: "gitlab", pullOnly: true }, { env })).rejects.toThrow(/invalid pull-only list .* line 2/);
+    expect(spy.requests).toHaveLength(0);
   });
 
   it(`U5 ${R} a reader repo is never pushed and a pull restores its local edit, naming the path`, async () => {
