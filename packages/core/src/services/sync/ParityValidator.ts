@@ -50,7 +50,7 @@
 import type { RestCommitTransport } from "../../infrastructure/github/restCommit";
 import type { RemoteTreeEntry } from "./githubRepoReader";
 import { gitBlobSha } from "./gitBlobSha";
-import { REF_NOT_FOUND_HINT } from "./CredentialStore";
+import { refNotFoundHintOf } from "./CredentialStore";
 import type { RemoteErrorKind, RemoteRepository } from "./remote/RemoteRepository";
 import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
 import { withRateLimitBackoff, type BackoffOptions } from "./transportBackoff";
@@ -564,7 +564,7 @@ export class ParityValidator {
         // existence with 404) or a repo without `main` — the hint keeps auth
         // misconfiguration from masquerading as a missing repo indefinitely.
         const detail = redact(
-          `${spec.owner}/${spec.repo}@${spec.branch} is not reachable: ${errMsg(err)} — ${REF_NOT_FOUND_HINT}`,
+          `${spec.owner}/${spec.repo}@${spec.branch} is not reachable: ${errMsg(err)} — ${refNotFoundHintOf(() => this.remote(spec))}`,
         );
         // Short warning; the hint travels in `detail` only (the plugin logs
         // both, so embedding it here printed the ~300-char hint twice).
