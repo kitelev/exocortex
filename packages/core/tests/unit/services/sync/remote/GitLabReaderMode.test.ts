@@ -111,9 +111,10 @@ describe("GitLab reader mode — core (req ee0da967)", () => {
     expect((await engine.sync(spec)).status).toBe("synced");
     local.files.set("assets/a.md", mdAsset("u1", "local edit"));
     const out = await engine.sync(spec, "push");
-    expect(out.detail!.endsWith(
-      ' — this token may read but not push to the repository (a read-only token or a protected branch); to only read it, mark it pull-only: a "group/repo" line in .exocortex/exosync-pull-only',
-    )).toBe(true);
-    expect(out.detail).not.toMatch(/secure storage|update (the|your) (PAT|token)/i);
+    // The whole detail, anchored at both ends: the unit, the server's refusal
+    // as the transport printed it, then the hint — no words anywhere between.
+    expect(out.detail).toMatch(
+      /^group\/repo@main: the server refused the write — GitLab request POST https:\/\/\S+\/repository\/commits → HTTP 403: \{"error":"insufficient_scope"[^{}]*\} — this token may read but not push to the repository \(a read-only token or a protected branch\); to only read it, mark it pull-only: a "group\/repo" line in \.exocortex\/exosync-pull-only$/,
+    );
   });
 });

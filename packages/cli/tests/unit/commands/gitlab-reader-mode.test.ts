@@ -225,8 +225,15 @@ describe("GitLab reader mode — CLI (req ee0da967)", () => {
     const localA = path.join(vault, "assetspaces/my.group/exoas-exo/exo/a.md");
     writeFileSync(localA, mdAsset("u-a", "edited on this device"));
     const sync = sinks();
-    await runExosyncSync("sync", { vault }, { env, ...sync.deps });
+    expect(await runExosyncSync("sync", { vault }, { env, ...sync.deps })).toBe(0);
     expect(readFileSync(localA, "utf8")).toBe(mdAsset("u-a", "alpha"));
     expect(sync.err.join("\n")).toContain("[ExoSync pull-only] my.group/exoas-exo: restored exo/a.md");
+  });
+
+  it(`U13 ${R} the duplicate check compares parsed lines — a commented line or a longer name is not the repository`, () => {
+    mkdirSync(path.join(vault, ".exocortex"), { recursive: true });
+    writeFileSync(path.join(vault, LIST), "# my.group/exoas-exo\nmy.group/exoas-exo-old\n");
+    expect(recordPullOnlyRepo(vault, "my.group", "exoas-exo")).toBe("added");
+    expect(listText()).toBe("# my.group/exoas-exo\nmy.group/exoas-exo-old\nmy.group/exoas-exo\n");
   });
 });

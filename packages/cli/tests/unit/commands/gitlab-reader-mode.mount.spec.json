@@ -47,6 +47,12 @@
       "from": "  if (text !== null && parsePullOnlyList(text).some((e) => e.key === line.toLowerCase())) {",
       "to": "  if (text !== null && parsePullOnlyList(text).some((e) => e.key === line)) {",
       "expect": ["U11"]
+    },
+    "MU7_dedup_by_substring": {
+      "_note": "Review PR3 r2 LOW: the duplicate check matches a substring of the file — a commented line or a longer name reads as already listed and the repo stays two-way.",
+      "from": "  if (text !== null && parsePullOnlyList(text).some((e) => e.key === line.toLowerCase())) {",
+      "to": "  if (text !== null && text.toLowerCase().includes(line.toLowerCase())) {",
+      "expect": ["U13"]
     }
   }
 }
