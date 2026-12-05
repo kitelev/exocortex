@@ -8,7 +8,7 @@
 | --- | ----------------------------- | ----------------- |
 | 1   | The vault is the product      | Shipped           |
 | 2   | Specifications from the graph | Shipped (2026-12) |
-| 3   | Change records                | Next              |
+| 3   | Change records                | Shipped (2026-12) |
 | 4   | Assistants and quick capture  | In progress       |
 | 5   | Reading windows               | Proposed          |
 | 6   | Sync with self-hosted GitLab  | Proposed          |
@@ -34,14 +34,16 @@ Specification documents in `spec/`.
 and a change to a requirement repository produces a new specification without a code change.
 Both hold since December 2026.
 
-## 3. Change records — next
+## 3. Change records — shipped
 
 **Delivers.** Every change — a task, a bug or a design proposal — records what it does to the
 requirements: added, changed, removed or renamed, or explicitly nothing. The record lives on the change
 itself, so the specification's history answers "which changes touched this requirement".
 
 **Done when.** For any merged change the graph answers which requirements it added, changed and
-removed, and for any requirement it lists the changes that touched it.
+removed, and for any requirement it lists the changes that touched it. Both hold since December 2026:
+the record lives on the change in the maintainer's graph, an edit to a requirement without one is
+refused, and a nightly audit reports finished changes that carry no record.
 
 **Depends on** phase 2.
 
