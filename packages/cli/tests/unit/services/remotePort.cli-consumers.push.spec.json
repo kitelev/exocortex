@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req 8523b2d5 п. 5, subject RestPushService: push commits through the provider of the service's platform.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/RestPushService.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/services/remotePort.cli-consumers.test.ts 2>&1",
+  "red_re": "› (Y\\d+) ",
+  "mutants": {
+    "MP1_gitlab_push_on_github_provider": {
+      "_note": "A GitLab service pushes through the GitHub provider: the GitLab provider's commitBatch is never asked.",
+      "from": "    if (this.platform === \"gitlab\") {\n      return new GitLabRemoteRepository({",
+      "to": "    if (this.platform === \"gitlab\" && this.token.length < 0) {\n      return new GitLabRemoteRepository({",
+      "expect": ["Y4"]
+    }
+  }
+}

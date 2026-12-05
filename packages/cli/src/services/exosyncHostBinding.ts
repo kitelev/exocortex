@@ -172,8 +172,9 @@ export interface RemoteDeps {
    */
   remoteFor?: (spec: SyncRepoSpec, transport: RestCommitTransport) => RemoteRepository;
   /**
-   * A GitLab run skips what has not moved to the port yet and would build
-   * GitHub URLs itself (history-base probes, parked staleness).
+   * A GitLab run bypasses what still keys on GitHub URL shapes (the ETag store,
+   * the object cache) and the GitHub `--api-base`. History-base probes and
+   * parked staleness ride the port (req 10ae04a4 п. 6).
    */
   gitlab: boolean;
 }

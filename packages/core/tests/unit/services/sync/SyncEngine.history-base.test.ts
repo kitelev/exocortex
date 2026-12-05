@@ -339,19 +339,19 @@ describe("SyncEngine — no-base conflict: base recovered from the remote histor
       "H10a rate limit on the commit list",
       (u: string) => u.includes("/commits?"),
       RATE_LIMIT,
-      "GitHub rate limit",
+      "rate limit",
     ],
     [
       "H10b rate limit on the blob existence check",
       (u: string) => v1Shas.some((sha) => u.endsWith(`/git/blobs/${sha}`)),
       RATE_LIMIT,
-      "GitHub rate limit",
+      "rate limit",
     ],
     [
       "H10c rate limit on a version lookup",
       (u: string) => u.includes("/contents/"),
       RATE_LIMIT,
-      "GitHub rate limit",
+      "rate limit",
     ],
     [
       "H13 a TIMEOUT on a version lookup",

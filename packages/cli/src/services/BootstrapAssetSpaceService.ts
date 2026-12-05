@@ -8,16 +8,18 @@
  *
  * The mount pipeline (fetch tarball → discover `<owner>-<repo>-<sha>/` wrapper
  * → extract SHA → zip-slip validate → materialise → `.gitmodules` mutation)
- * lives ONCE in `exocortex`'s {@link mountAssetSpaceFiles} + `.gitmodules` text
- * transforms. This service supplies the two Node-coupled ports:
+ * lives ONCE in `exocortex`: the archive of the remote-repository port (req
+ * 8523b2d5 — the GitHub provider's `archive` and its `parseMountArchive`) +
+ * `.gitmodules` text transforms. This service supplies the two Node-coupled
+ * pieces:
  *
  *   - **{@link FileSystemPort}** over Node `fs` — `materialize()` keeps the CLI's
  *     historic **atomic stage-then-rename** strategy (temp dir → `renameSync`,
  *     EXDEV copy fallback), refusing a non-empty target. No partial state on
  *     failure.
- *   - **{@link AssetSpaceHttpClient}** over Node `fetch` — anonymous or
- *     PAT-authenticated tarball pull with 403 rate-limit / 404 hint handling
- *     and a 50 MB size cap.
+ *   - **the tarball transport** of the GitHub provider over Node `fetch` —
+ *     anonymous or PAT-authenticated tarball pull with 403 rate-limit / 404
+ *     hint handling and a 50 MB size cap.
  *
  * Scope (CLI-only, desktop-only):
  *  - Uses Node 18+ native `fetch` (no Obsidian deps)
@@ -37,16 +39,16 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname, basename, resolve, sep } from "node:path";
 import {
-  mountAssetSpaceFiles,
+  GitHubRemoteRepository,
   appendGitmodulesEntry,
   stripGitmodulesEntry as coreStripGitmodulesEntry,
   parkedPathFor,
   SYNC_BRANCH,
   type FileSystemPort,
-  type AssetSpaceHttpClient,
   type MountBaseStorePort,
   type MountFile,
   type RemoteRepository,
+  type RestCommitTransport,
 } from "@kitelev/exocortex-core";
 
 const REPO_URL_REGEX = /^https:\/\/github\.com\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?$/;
@@ -159,14 +161,19 @@ export class BootstrapAssetSpaceService {
       }
     }
 
-    const result = await mountAssetSpaceFiles({
-      http: this.httpPort(),
-      fs: this.fsPort(),
+    // req 8523b2d5 — the GitHub path goes through the remote-repository port
+    // too: `archive` of the GitHub provider over the bootstrap's own tarball
+    // transport (its headers, timeout and messages), then the same parse,
+    // zip-slip checks and atomic materialise as before.
+    const archive = await new GitHubRemoteRepository({
+      transport: this.tarballTransport(),
       owner,
       repo,
-      ref,
-      targetPath: targetDir,
-    });
+    }).archive(ref, { maxBytes: MAX_TARBALL_BYTES });
+    const result: PullResult = {
+      sha: archive.commitSha,
+      fileCount: await this.fsPort().materialize(targetDir, archive.files),
+    };
 
     // #3590 — record the mounted commit SHA (correct-by-construction from the
     // tarball wrapper) as the first-sync 3-way merge base, keyed by the SAME
@@ -233,81 +240,81 @@ export class BootstrapAssetSpaceService {
   }
 
   /**
-   * Node `fetch`-backed tarball port. Anonymous by default; attaches the PAT +
-   * GitHub-required headers ONLY when a token is present (anonymous request
-   * shape stays byte-identical to the pre-token behaviour). Surfaces actionable
-   * 403 rate-limit / 404 hint messages, redacts PATs, and enforces the 50 MB
-   * size cap.
+   * Node `fetch`-backed tarball transport of the GitHub provider's `archive`
+   * (req 8523b2d5). The provider builds the URL — the API tarball endpoint
+   * `https://api.github.com/repos/<owner>/<repo>/tarball/<ref>` (wrapper
+   * `<owner>-<repo>-<sha>`; the codeload tarball's `<repo>-<branch>` loses
+   * the SHA) with each segment URL-encoded. Anonymous by default; attaches
+   * the PAT + GitHub-required headers ONLY when a token is present (anonymous
+   * request shape stays byte-identical to the pre-token behaviour). Surfaces
+   * actionable 403 rate-limit / 404 hint messages, redacts PATs, and enforces
+   * the 50 MB size cap.
    */
-  private httpPort(): AssetSpaceHttpClient {
+  private tarballTransport(): RestCommitTransport {
     const fetchImpl = this.fetchImpl;
     const token = this.token;
     const redact = (m: unknown): string => this.redact(m);
-    return {
-      async fetchTarball(owner, repo, ref): Promise<Uint8Array> {
-        // GitHub API tarball — wrapper format `<owner>-<repo>-<sha>` (codeload
-        // tarball uses `<repo>-<branch>` which loses SHA — use API endpoint).
-        const tarballUrl = `https://api.github.com/repos/${owner}/${repo}/tarball/${ref}`;
-        const init: RequestInit = { signal: AbortSignal.timeout(60_000) };
-        if (token.length > 0) {
-          init.headers = {
-            Authorization: `Bearer ${token}`,
-            "User-Agent": "exocortex-cli",
-            "X-GitHub-Api-Version": "2022-11-28",
-          };
-        }
-        let response: Awaited<ReturnType<typeof fetch>>;
-        try {
-          response = await fetchImpl(tarballUrl, init);
-        } catch (err) {
-          // Redact before re-throw: some fetch implementations embed the request
-          // (incl. Authorization header) in the thrown error.
-          throw new Error(
-            redact(
-              `pullAssetSpace: fetch error for ${tarballUrl}: ${err instanceof Error ? err.message : String(err)}`,
-            ),
-          );
-        }
-        if (!response.ok) {
-          // Surface GitHub anonymous rate-limit (60 req/hour) with actionable
-          // message instead of generic "fetch failed".
-          if (response.status === 403) {
-            const remaining = response.headers?.get?.("x-ratelimit-remaining");
-            const resetEpoch = response.headers?.get?.("x-ratelimit-reset");
-            if (remaining === "0" || (resetEpoch !== null && resetEpoch !== undefined)) {
-              const resetAt = resetEpoch !== null && resetEpoch !== undefined
-                ? new Date(Number(resetEpoch) * 1000).toISOString()
-                : "unknown";
-              throw new Error(
-                `pullAssetSpace: GitHub anonymous API rate-limit exceeded (60 req/hour). Reset at ${resetAt}. Wait or use authenticated CLI.`,
-              );
-            }
-          }
-          // GitHub returns 404 (not 403) for private repos the caller can't see.
-          if (response.status === 404) {
-            const hint = token.length > 0
-              ? "repo not found, or the provided token lacks access to it"
-              : "if this is a private repo, pass --token <pat> (or set GITHUB_TOKEN / GH_TOKEN)";
+    return async (req) => {
+      const tarballUrl = req.url;
+      const init: RequestInit = { signal: AbortSignal.timeout(60_000) };
+      if (token.length > 0) {
+        init.headers = {
+          Authorization: `Bearer ${token}`,
+          "User-Agent": "exocortex-cli",
+          "X-GitHub-Api-Version": "2022-11-28",
+        };
+      }
+      let response: Awaited<ReturnType<typeof fetch>>;
+      try {
+        response = await fetchImpl(tarballUrl, init);
+      } catch (err) {
+        // Redact before re-throw: some fetch implementations embed the request
+        // (incl. Authorization header) in the thrown error.
+        throw new Error(
+          redact(
+            `pullAssetSpace: fetch error for ${tarballUrl}: ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        );
+      }
+      if (!response.ok) {
+        // Surface GitHub anonymous rate-limit (60 req/hour) with actionable
+        // message instead of generic "fetch failed".
+        if (response.status === 403) {
+          const remaining = response.headers?.get?.("x-ratelimit-remaining");
+          const resetEpoch = response.headers?.get?.("x-ratelimit-reset");
+          if (remaining === "0" || (resetEpoch !== null && resetEpoch !== undefined)) {
+            const resetAt = resetEpoch !== null && resetEpoch !== undefined
+              ? new Date(Number(resetEpoch) * 1000).toISOString()
+              : "unknown";
             throw new Error(
-              redact(
-                `pullAssetSpace: fetch failed (404 Not Found) for ${tarballUrl} — ${hint}`,
-              ),
+              `pullAssetSpace: GitHub anonymous API rate-limit exceeded (60 req/hour). Reset at ${resetAt}. Wait or use authenticated CLI.`,
             );
           }
+        }
+        // GitHub returns 404 (not 403) for private repos the caller can't see.
+        if (response.status === 404) {
+          const hint = token.length > 0
+            ? "repo not found, or the provided token lacks access to it"
+            : "if this is a private repo, pass --token <pat> (or set GITHUB_TOKEN / GH_TOKEN)";
           throw new Error(
             redact(
-              `pullAssetSpace: fetch failed (${response.status} ${response.statusText}) for ${tarballUrl}`,
+              `pullAssetSpace: fetch failed (404 Not Found) for ${tarballUrl} — ${hint}`,
             ),
           );
         }
-        const arrayBuf = await response.arrayBuffer();
-        if (arrayBuf.byteLength > MAX_TARBALL_BYTES) {
-          throw new Error(
-            `pullAssetSpace: tarball too large (${arrayBuf.byteLength} bytes > ${MAX_TARBALL_BYTES})`,
-          );
-        }
-        return new Uint8Array(arrayBuf);
-      },
+        throw new Error(
+          redact(
+            `pullAssetSpace: fetch failed (${response.status} ${response.statusText}) for ${tarballUrl}`,
+          ),
+        );
+      }
+      const arrayBuf = await response.arrayBuffer();
+      if (arrayBuf.byteLength > MAX_TARBALL_BYTES) {
+        throw new Error(
+          `pullAssetSpace: tarball too large (${arrayBuf.byteLength} bytes > ${MAX_TARBALL_BYTES})`,
+        );
+      }
+      return { status: response.status, bytes: new Uint8Array(arrayBuf) };
     };
   }
 

@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req 8523b2d5 п. 5, subject historyBase: the probes use the port the caller passes.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/historyBase.ts",
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/unit/services/sync/remotePort.history-parked.test.ts --verbose 2>&1",
+  "red_re": "● .*› (X\\d+) ",
+  "mutants": {
+    "MXH1_port_ignored": {
+      "_note": "The probes ignore the passed port and build the GitHub provider over the transport.",
+      "from": "  const remote =\n    q.remote ??\n",
+      "to": "  const remote =\n    (q.owner === \"\" ? q.remote : undefined) ??\n",
+      "expect": ["X1", "X3"]
+    }
+  }
+}

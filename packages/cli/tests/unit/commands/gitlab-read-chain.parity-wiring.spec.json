@@ -12,10 +12,10 @@
   "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-read-chain.test.ts 2>&1",
   "red_re": "› (P\\d+) ",
   "mutants": {
-    "PW1_parked_checked_on_gitlab": {
-      "_note": "Review PR2 r1 H2: the staleness of parked AssetSpaces is checked on GitLab with GitHub URLs (the transport's origin guard refuses them; without it the token went to api.github.com).",
-      "from": "  for (const spec of remote.gitlab ? [] : parked) {",
-      "to": "  for (const spec of parked) {",
+    "PW1_parked_without_port_on_gitlab": {
+      "_note": "req 10ae04a4 п. 6 (changed 2026-12-05): the staleness of a parked GitLab AssetSpace is read through the GitLab provider. The mutant drops the port: the default GitHub provider builds github.com URLs over the GitLab transport, whose origin guard refuses them — the verdict turns unknown, P20 sees no BEHIND. Replaces PW1_parked_checked_on_gitlab, which guarded the old skip.",
+      "from": "        ...(remote.remoteFor !== undefined\n          ? { remote: remote.remoteFor(spec, countedTransport) }\n          : {}),\n",
+      "to": "",
       "expect": ["P20"]
     },
     "PW2_parity_github_shaped_transport": {

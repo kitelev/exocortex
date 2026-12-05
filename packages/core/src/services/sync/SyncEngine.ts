@@ -235,8 +235,9 @@ export interface SyncEngineDeps {
    *
    * Called once per remote operation, so it must be cheap — a provider with
    * state (a resolved project id, an ETag cache) memoizes behind it. The
-   * history-base probes (`recoverBaseFromHistory`) do not go through the port
-   * yet: they ride the backoff-free probe transport and move separately.
+   * history-base probes (`recoverBaseFromHistory`) ask it too, with the
+   * backoff-free probe transport instead of the decorated one: optional work
+   * never spends the push's rate-limit wait budget.
    */
   remoteFor?: (
     spec: SyncRepoSpec,
@@ -814,10 +815,15 @@ export class SyncEngine {
    * so a fresh instance per call is as good as a cached one.
    */
   private remote(spec: SyncRepoSpec): RemoteRepository {
+    return this.remoteOver(spec, this.transport);
+  }
+
+  /** The remote repository of `spec` over a given transport of this engine. */
+  private remoteOver(spec: SyncRepoSpec, transport: RestCommitTransport): RemoteRepository {
     return (
-      this.deps.remoteFor?.(spec, this.transport) ??
+      this.deps.remoteFor?.(spec, transport) ??
       new GitHubRemoteRepository({
-        transport: this.transport,
+        transport,
         owner: spec.owner,
         repo: spec.repo,
         ...(this.deps.baseURL !== undefined ? { baseURL: this.deps.baseURL } : {}),
@@ -3130,6 +3136,9 @@ export class SyncEngine {
               owner: spec.owner,
               repo: spec.repo,
               baseURL: this.deps.baseURL,
+              // req 8523b2d5 — the probes ride the port, over the backoff-free
+              // probe transport (GitHub: the same requests as before).
+              remote: this.remoteOver(spec, this.probeTransport),
               sha1: this.sha1,
               path: group.local.path,
               head,
@@ -3213,7 +3222,7 @@ export class SyncEngine {
 
     if (historyUnchecked > 0) {
       warnings.push(
-        `history base recovery: ${historyUnchecked} no-base conflict(s) not fully checked this pass (${historyAbort === "rate-limit" ? "GitHub rate limit" : historyAbort === "request-failure" ? "a probe request failed" : "request budget"}) — merged without a base; they re-derive on the next sync`,
+        `history base recovery: ${historyUnchecked} no-base conflict(s) not fully checked this pass (${historyAbort === "rate-limit" ? "rate limit" : historyAbort === "request-failure" ? "a probe request failed" : "request budget"}) — merged without a base; they re-derive on the next sync`,
       );
     }
 

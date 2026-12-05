@@ -637,21 +637,18 @@ async function runExosyncParityUnsettled(
   // behalf of an active one (they never enter this loop). Sequential so the
   // report order is deterministic and the call budget is countable.
   const parkedVerdicts: ParkedStalenessVerdict[] = [];
-  // Parked staleness builds GitHub URLs itself (not on the remote port yet): a
-  // GitLab run names the parked repos and skips the check — no request to
-  // github.com.
-  if (remote.gitlab && parked.length > 0) {
-    diag(
-      `[ExoSync GitLab] staleness of ${parked.length} parked AssetSpace(s) is not on the remote port yet — not checked (${parked.map((s) => s.repoKey.split("#")[0]).join(", ")})`,
-    );
-  }
-  for (const spec of remote.gitlab ? [] : parked) {
+  // On a GitLab binding the head is read through the GitLab provider of the
+  // port (req 10ae04a4 п. 6) — the same one refs-equivalent request.
+  for (const spec of parked) {
     parkedVerdicts.push(
       await checkParkedStaleness(spec, {
         transport: countedTransport,
         watermarks: { get: (repoKey) => watermarks.get(repoKey) },
         redact: (m) => pushService.redact(m),
-        ...(opts.apiBase !== undefined ? { baseURL: opts.apiBase } : {}),
+        ...(!remote.gitlab && opts.apiBase !== undefined ? { baseURL: opts.apiBase } : {}),
+        ...(remote.remoteFor !== undefined
+          ? { remote: remote.remoteFor(spec, countedTransport) }
+          : {}),
       }),
     );
   }

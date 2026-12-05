@@ -31,7 +31,8 @@
  */
 
 import type { RestCommitTransport } from "../../infrastructure/github/restCommit";
-import { getHeadSha } from "./githubRepoReader";
+import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
+import type { RemoteRepository } from "./remote/RemoteRepository";
 import type { SyncRepoSpec, WatermarkStorePort } from "./syncTypes";
 
 /**
@@ -65,6 +66,12 @@ export interface ParkedStalenessDeps {
   /** Read-only watermark access — this check never writes. */
   readonly watermarks: Pick<WatermarkStorePort, "get">;
   readonly baseURL?: string;
+  /**
+   * The remote-repository port of the parked repo (req 8523b2d5): the head is
+   * read through it. Absent ⇒ the GitHub provider over `transport` with
+   * `baseURL` — the same one refs request as before.
+   */
+  readonly remote?: RemoteRepository;
   /**
    * Strip secrets from transport error text before it lands in a report.
    * Defence in depth: the transport redacts its own messages, but a verdict
@@ -117,13 +124,15 @@ export async function checkParkedStaleness(
 
   let remoteHeadSha: string;
   try {
-    remoteHeadSha = await getHeadSha(
-      deps.transport,
-      spec.owner,
-      spec.repo,
-      spec.branch,
-      deps.baseURL,
-    );
+    const remote =
+      deps.remote ??
+      new GitHubRemoteRepository({
+        transport: deps.transport,
+        owner: spec.owner,
+        repo: spec.repo,
+        ...(deps.baseURL !== undefined ? { baseURL: deps.baseURL } : {}),
+      });
+    remoteHeadSha = await remote.headSha(spec.branch);
   } catch (error) {
     return {
       ...base,

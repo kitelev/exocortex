@@ -1,0 +1,34 @@
+{
+  "_doc": "Revert-verify for req 8523b2d5 п. 5 (consumers on the port) and req 10ae04a4 п. 6 (changed 2026-12-05), subject SyncEngine: the history-base probes ride the port over the backoff-free probe transport; an aborted probe says «rate limit» without naming GitHub.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/SyncEngine.ts",
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/unit/services/sync/remotePort.history-parked.test.ts --verbose 2>&1",
+  "red_re": "● .*› (X\\d+) ",
+  "mutants": {
+    "MX1_probes_not_given_the_port": {
+      "_note": "The engine stops handing the port to the history probes: they fall back to the GitHub provider over the probe transport — on the GitLab stand that is GitHub URLs (no recovery, X3); the counting port sees no history call (X1).",
+      "from": "              remote: this.remoteOver(spec, this.probeTransport),\n",
+      "to": "",
+      "expect": ["X1", "X3"]
+    },
+    "MX2_probes_on_decorated_transport": {
+      "_note": "The probes get the DECORATED transport: a rate limit on a probe is waited out (X2: the stand's sleep is called). X5 stays green by mechanism (measured): the stand's limiter refuses every retry, so once the backoff gives up the probe still aborts on the rate limit and prints the same line — X5 is MX3's axis.",
+      "from": "              remote: this.remoteOver(spec, this.probeTransport),\n",
+      "to": "              remote: this.remoteOver(spec, this.transport),\n",
+      "expect": ["X2"]
+    },
+    "MX3_abort_names_github": {
+      "_note": "The abort line names GitHub again — now reachable on a GitLab host.",
+      "from": "historyAbort === \"rate-limit\" ? \"rate limit\" :",
+      "to": "historyAbort === \"rate-limit\" ? \"GitHub rate limit\" :",
+      "expect": ["X5"]
+    }
+  }
+}

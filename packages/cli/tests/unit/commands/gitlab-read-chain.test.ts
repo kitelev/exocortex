@@ -13,6 +13,7 @@
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
+import { createHash } from "node:crypto";
 import { FakeGitLabRepo, writeTarGz } from "../../../../core/tests/unit/services/sync/fakeGitLab";
 import { HttpSpy } from "../../../../core/tests/unit/services/sync/httpSpy";
 import { mdAsset } from "../../../../core/tests/unit/services/sync/fakeGitHub";
@@ -211,7 +212,9 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     expect(spy.ghCalls).toHaveLength(0);
     expect(spy.count(HOST)).toBeGreaterThan(0);
     expect(s.err.join("\n")).toContain(`[ExoSync hosts] ${HOST} (gitlab, 2 declaration(s)); bound to ${HOST} (.exocortex/exosync-host)`);
-    expect(s.out.concat(s.err).join("\n")).toContain("history-base recovery is not on the remote port yet");
+    // req 10ae04a4 п. 6 (changed 05.12): history-base recovery rides the port
+    // on GitLab — no «not on the remote port yet» skip line any more.
+    expect(s.out.concat(s.err).join("\n")).not.toContain("not on the remote port yet");
   });
 
   it(`P5 ${R} AC8: the first sync after bootstrap starts from the mount SHA — local and remote edits of different files both stay, no full conflict`, async () => {
@@ -248,7 +251,7 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     expect(spy.countDomain("github.com")).toBe(0);
   });
 
-  it(`P7 ${R} a conflict with no recorded base does not probe the history on github.com — the recovery is skipped on GitLab`, async () => {
+  it(`P7 ${R} a conflict with no recorded base probes the history through the GitLab provider on the bound host — no request to github.com`, async () => {
     const { exo, route } = gitlabHost();
     install(route);
     const s = sinks();
@@ -258,12 +261,17 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     // Both sides add the same path with different content: no base entry for it.
     writeFileSync(path.join(vault, "assetspaces/group/exoas-exo/exo/new.md"), mdAsset("u-new", "added here"));
     exo.commitDirect({ "exo/new.md": mdAsset("u-new", "added there") });
+    const before = exo.requests.length;
     const run = sinks();
     await runExosyncSync("sync", { vault }, { env, ...run.deps });
-    // Two guards: the probes are off for the run (historyBaseRequestBudget 0),
-    // and the GitLab transport refuses a github.com URL before fetch. With the
-    // budget back on (mutant SW2) the refused probe surfaces as the engine's
-    // «history base recovery: … a probe request failed» warning — no such line.
+    // req 10ae04a4 п. 6 (changed 05.12): the probe of the no-base conflict —
+    // «is the LOCAL blob on the remote?» — goes to the GitLab project as a raw
+    // read of the local copy's blob SHA (the remote version's raw read for the
+    // merge is a different SHA); the local edit was never pushed, so it is a
+    // definite miss and the probe stops there (no failure line, no github.com).
+    const local = Buffer.from(mdAsset("u-new", "added here"), "utf8");
+    const localSha = createHash("sha1").update(`blob ${local.length}\0`).update(local).digest("hex");
+    expect(exo.requests.slice(before).map((r) => r.path)).toContain(`/api/v4/projects/101/repository/blobs/${localSha}/raw`);
     expect(run.out.concat(run.err).join("\n")).not.toContain("history base recovery:");
     expect(spy.countDomain("github.com")).toBe(0);
     expect(spy.ghCalls).toHaveLength(0);
@@ -338,8 +346,8 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     expect(spy.countDomain(HOST)).toBe(0);
   });
 
-  it(`P20 ${R} exosync-parity over a GitLab set with a parked AssetSpace sends nothing to github.com and says the staleness is not checked`, async () => {
-    const { route } = gitlabHost();
+  it(`P20 ${R} exosync-parity over a GitLab set with a parked AssetSpace reads its head through the GitLab provider — a moved head is BEHIND, nothing to github.com`, async () => {
+    const { exo, route } = gitlabHost();
     install(route);
     const s = sinks();
     expect(await runBootstrap({ vault, exo: EXO_URL, platform: "gitlab" }, { env, ...s.deps })).toBe(0);
@@ -347,12 +355,17 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     expect(await runExosyncSync("pull", { vault }, { env, ...s.deps })).toBe(0);
     mkdirSync(path.join(vault, ".exocortex/parked/group"), { recursive: true });
     renameSync(path.join(vault, "assetspaces/group/exoas-exo"), path.join(vault, ".exocortex/parked/group/exoas-exo"));
+    const parkedAt = exo.headSha()!.slice(0, 7);
+    exo.commitDirect({ "exo/b.md": mdAsset("u-b", "moved on without the parked copy") });
+    const before = exo.requests.length;
     const p = sinks();
     await runExosyncParity({ vault }, { env, ...p.deps });
     const text = p.out.concat(p.err).join("\n");
-    expect(text).toContain("staleness of 1 parked AssetSpace(s) is not on the remote port yet");
-    // Two guards: the command skips the check, and the GitLab transport would
-    // refuse a github.com URL anyway — the refusal must not be what kept it off.
+    // req 10ae04a4 п. 6 (changed 05.12): the staleness of a parked GitLab
+    // AssetSpace is checked through the GitLab provider — its branch head.
+    expect(text).toContain(`group/exoas-exo#main: BEHIND — parked at ${parkedAt}, remote head is ${exo.headSha()!.slice(0, 7)}`);
+    expect(exo.requests.slice(before).some((r) => /\/repository\/branches\/main$/.test(r.path))).toBe(true);
+    expect(text).not.toContain("not on the remote port yet");
     expect(text).not.toContain("refused — not on");
     expect(spy.countDomain("github.com")).toBe(0);
   });
