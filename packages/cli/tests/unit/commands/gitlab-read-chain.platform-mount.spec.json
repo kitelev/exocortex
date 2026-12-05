@@ -82,7 +82,11 @@
         "P17",
         "P20",
         "P23",
-        "P27"
+        "P27",
+        "P28",
+        "P29",
+        "P32",
+        "P33"
       ]
     },
     "PM9_github_port_spelling_accepted": {
@@ -104,10 +108,16 @@
       "expect": ["P24"]
     },
     "PM12_host_spelling_kept": {
-      "_note": "Review PR2 r2 LOW: a URL with :443 pins gl.corp:443, and a descriptor without the port is then refused.",
-      "from": "  return { ...hosted, host: new URL(`https://${hosted.host}`).host };",
-      "to": "  return { ...hosted, host: hosted.host };",
-      "expect": ["P27"]
+      "_note": "Review PR2 r2 LOW: a URL with :443 pins gl.corp:443, and a descriptor without the port is then refused. P31 too: without the URL round trip a port out of range reaches the provider, whose own host check throws a non-refusal error.",
+      "from": "    host = new URL(`https://${hosted.host}`).host;",
+      "to": "    host = hosted.host;",
+      "expect": ["P27", "P31"]
+    },
+    "PM13_bad_port_raw_error": {
+      "_note": "Review PR2 r3 LOW: a port out of range escapes as a raw URL error, out of the refusal contract.",
+      "from": "    throw new InvalidArgumentsError(`${url} has no valid host (no request was made)`);",
+      "to": "    throw new Error(\"raw URL error\");",
+      "expect": ["P31"]
     }
   }
 }

@@ -83,7 +83,13 @@ export function resolveMountPlatform(
   }
   // The host as URL parsing prints it (a default port dropped): the pin, the
   // expected-host check and the API base all see one spelling.
-  return { ...hosted, host: new URL(`https://${hosted.host}`).host };
+  let host: string;
+  try {
+    host = new URL(`https://${hosted.host}`).host;
+  } catch {
+    throw new InvalidArgumentsError(`${url} has no valid host (no request was made)`);
+  }
+  return { ...hosted, host };
 }
 
 /** `github.com` or a subdomain of it, whatever the port. */

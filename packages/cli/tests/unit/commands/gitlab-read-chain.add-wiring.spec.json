@@ -38,7 +38,11 @@
         "P23",
         "P25",
         "P26",
-        "P27"
+        "P27",
+        "P28",
+        "P30",
+        "P32",
+        "P33"
       ]
     },
     "AW3_github_host_unchecked": {
@@ -58,6 +62,24 @@
       "from": "      : options.token || env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
       "to": "      : env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
       "expect": ["P26"]
+    },
+    "AW6_json_sha_wrong": {
+      "_note": "Review PR2 r3 H-D: the JSON result carries the file count as the SHA (GitLab and GitHub paths share the block).",
+      "from": "          sha: result.sha,",
+      "to": "          sha: String(result.fileCount),",
+      "expect": ["P28", "P30"]
+    },
+    "AW7_json_gitmodules_flag_wrong": {
+      "_note": "Review PR2 r3 H-D: the JSON result always says the .gitmodules entry was added.",
+      "from": "          gitmodulesEntryAdded: gitmodulesResult.added,",
+      "to": "          gitmodulesEntryAdded: true,",
+      "expect": ["P32"]
+    },
+    "AW8_text_sha_line_dropped": {
+      "_note": "Review PR2 r3 H-D: the text result of add loses its SHA line.",
+      "from": "    stdout(`  SHA: ${result.sha} (${result.fileCount} files)\\n`);\n",
+      "to": "",
+      "expect": ["P33"]
     }
   }
 }

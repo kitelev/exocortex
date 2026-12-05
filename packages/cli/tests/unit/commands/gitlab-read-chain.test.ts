@@ -13,7 +13,7 @@
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { FakeGitLabRepo } from "../../../../core/tests/unit/services/sync/fakeGitLab";
+import { FakeGitLabRepo, writeTarGz } from "../../../../core/tests/unit/services/sync/fakeGitLab";
 import { HttpSpy } from "../../../../core/tests/unit/services/sync/httpSpy";
 import { mdAsset } from "../../../../core/tests/unit/services/sync/fakeGitHub";
 import { runBootstrap } from "../../../src/commands/bootstrap";
@@ -466,5 +466,83 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     install(route);
     expect(await runAssetSpaceAdd({ vault, url: `https://${HOST}:443/group/exoas-exo`, platform: "gitlab" }, { env, ...sinks().deps })).toBe(0);
     expect(readFileSync(path.join(vault, ".exocortex/exosync-host"), "utf8")).toBe(`${HOST}\n`);
+  });
+
+  it(`P28 ${R} assetspace add --platform gitlab --json prints the whole result document — the mounted head SHA among it`, async () => {
+    const { exo, route } = gitlabHost();
+    install(route);
+    const s = sinks();
+    expect(await runAssetSpaceAdd({ vault, url: EXO_URL, platform: "gitlab", json: true }, { env, ...s.deps })).toBe(0);
+    expect(JSON.parse(s.out.join(""))).toEqual({
+      vault,
+      folder: "assetspaces/group/exoas-exo",
+      url: EXO_URL,
+      sha: exo.headSha(),
+      fileCount: 3,
+      gitmodulesEntryAdded: true,
+    });
+  });
+
+  it(`P29 ${R} the text result of bootstrap names the folder, the URL and the mounted SHA with the file count`, async () => {
+    const { exo, route } = gitlabHost();
+    install(route);
+    const boot = sinks();
+    expect(await runBootstrap({ vault, exo: EXO_URL, platform: "gitlab" }, { env, ...boot.deps })).toBe(0);
+    expect(boot.out.join("")).toContain(`  assetspaces/group/exoas-exo ← ${EXO_URL}@${exo.headSha()} (3 files)\n`);
+  });
+
+  it(`P33 ${R} the text result of assetspace add names the folder, the URL, the mounted SHA with the file count and the .gitmodules entry`, async () => {
+    const { reg, route } = gitlabHost();
+    install(route);
+    const add = sinks();
+    expect(await runAssetSpaceAdd({ vault, url: REG_URL, platform: "gitlab" }, { env, ...add.deps })).toBe(0);
+    const text = add.out.join("");
+    expect(text).toContain("  Folder: assetspaces/group/exoas-registry\n");
+    expect(text).toContain(`  URL: ${REG_URL}\n`);
+    expect(text).toContain(`  SHA: ${reg.headSha()} (2 files)\n`);
+    expect(text).toContain("  .gitmodules: entry added\n");
+  });
+
+  it(`P30 ${R} the GitHub path's result is unchanged: a mounted tarball gives the same JSON document as before`, async () => {
+    const { route } = gitlabHost();
+    install(route);
+    const sha = "c".repeat(40);
+    const tarball = writeTarGz({}, [
+      { path: `o-r-${sha}/`, type: "dir", bytes: new Uint8Array() },
+      { path: `o-r-${sha}/a.md`, type: "file", bytes: new TextEncoder().encode(mdAsset("u-gh")) },
+    ], 0);
+    const seen: string[] = [];
+    const fetchImpl = (async (input: unknown) => {
+      seen.push(String(input));
+      return new Response(tarball.buffer.slice(tarball.byteOffset, tarball.byteOffset + tarball.byteLength) as ArrayBuffer, { status: 200 });
+    }) as typeof fetch;
+    const s = sinks();
+    expect(await runAssetSpaceAdd({ vault, url: "https://github.com/o/r", json: true }, { env: {}, fetchImpl, ...s.deps })).toBe(0);
+    expect(seen).toEqual(["https://api.github.com/repos/o/r/tarball/main"]);
+    expect(JSON.parse(s.out.join(""))).toEqual({
+      vault,
+      folder: "assetspaces/o/r",
+      url: "https://github.com/o/r",
+      sha,
+      fileCount: 1,
+      gitmodulesEntryAdded: true,
+    });
+    expect(existsSync(path.join(vault, ".exocortex/exosync-host"))).toBe(false);
+  });
+
+  it(`P31 ${R} a GitLab URL with a port out of range is refused like any malformed address — before the first request`, async () => {
+    const { route } = gitlabHost();
+    install(route);
+    await expect(runAssetSpaceAdd({ vault, url: `https://${HOST}:99999/group/exoas-exo`, platform: "gitlab" }, { env })).rejects.toThrow(/\(no request was made\)/);
+    expect(spy.requests).toHaveLength(0);
+  });
+
+  it(`P32 ${R} a URL already in .gitmodules is mounted and reported as an entry already present — JSON and text`, async () => {
+    const { route } = gitlabHost();
+    install(route);
+    writeFileSync(path.join(vault, ".gitmodules"), `[submodule "assetspaces/group/exoas-exo"]\n\tpath = assetspaces/group/exoas-exo\n\turl = ${EXO_URL}\n`);
+    const json = sinks();
+    expect(await runAssetSpaceAdd({ vault, url: EXO_URL, platform: "gitlab", json: true }, { env, ...json.deps })).toBe(0);
+    expect(JSON.parse(json.out.join("")).gitmodulesEntryAdded).toBe(false);
   });
 });

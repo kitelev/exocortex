@@ -29,6 +29,12 @@
       "from": "      : options.token || env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
       "to": "      : env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
       "expect": ["P26"]
+    },
+    "BW4_text_sha_dropped": {
+      "_note": "Review PR2 r3 H-D: the text result of bootstrap loses the mounted SHA.",
+      "from": "      stdout(`  ${r.folder} ← ${r.url}@${r.sha} (${r.fileCount} files)\\n`);",
+      "to": "      stdout(`  ${r.folder} ← ${r.url} (${r.fileCount} files)\\n`);",
+      "expect": ["P29"]
     }
   }
 }
