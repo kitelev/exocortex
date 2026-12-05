@@ -537,12 +537,21 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     expect(spy.requests).toHaveLength(0);
   });
 
-  it(`P32 ${R} a URL already in .gitmodules is mounted and reported as an entry already present — JSON and text`, async () => {
+  it(`P32 ${R} a URL already in .gitmodules is mounted and reported in the JSON result as an entry already present`, async () => {
     const { route } = gitlabHost();
     install(route);
     writeFileSync(path.join(vault, ".gitmodules"), `[submodule "assetspaces/group/exoas-exo"]\n\tpath = assetspaces/group/exoas-exo\n\turl = ${EXO_URL}\n`);
     const json = sinks();
     expect(await runAssetSpaceAdd({ vault, url: EXO_URL, platform: "gitlab", json: true }, { env, ...json.deps })).toBe(0);
     expect(JSON.parse(json.out.join("")).gitmodulesEntryAdded).toBe(false);
+  });
+
+  it(`P34 ${R} a URL already in .gitmodules is reported in the text result as an entry already present`, async () => {
+    const { route } = gitlabHost();
+    install(route);
+    writeFileSync(path.join(vault, ".gitmodules"), `[submodule "assetspaces/group/exoas-exo"]\n\tpath = assetspaces/group/exoas-exo\n\turl = ${EXO_URL}\n`);
+    const text = sinks();
+    expect(await runAssetSpaceAdd({ vault, url: EXO_URL, platform: "gitlab" }, { env, ...text.deps })).toBe(0);
+    expect(text.out.join("")).toContain("  .gitmodules: entry already present\n");
   });
 });

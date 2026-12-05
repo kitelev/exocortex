@@ -42,7 +42,8 @@
         "P28",
         "P30",
         "P32",
-        "P33"
+        "P33",
+        "P34"
       ]
     },
     "AW3_github_host_unchecked": {
@@ -80,6 +81,12 @@
       "from": "    stdout(`  SHA: ${result.sha} (${result.fileCount} files)\\n`);\n",
       "to": "",
       "expect": ["P33"]
+    },
+    "AW9_text_gitmodules_always_added": {
+      "_note": "Review PR2 r4 LOW: the text result always says the .gitmodules entry was added.",
+      "from": "    stdout(`  .gitmodules: ${gitmodulesResult.added ? \"entry added\" : \"entry already present\"}\\n`);",
+      "to": "    stdout(`  .gitmodules: ${\"entry added\"}\\n`);",
+      "expect": ["P34"]
     }
   }
 }
