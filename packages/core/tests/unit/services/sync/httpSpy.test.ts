@@ -366,4 +366,54 @@ describe("HttpSpy", () => {
     expect(await errorOf(child)).toBeInstanceOf(SpyBlockedError);
     expect(spy.ghCalls).toHaveLength(1);
   });
+
+  // ems__Bug 68b1c4a1: the stand must see what goes on the wire.
+  it(`P49 ${REQ} a routed fetch reaches the stand with sec-fetch-mode: cors, as undici sends it — a caller value is replaced`, async () => {
+    const seen: Array<Record<string, string>> = [];
+    spy = new HttpSpy()
+      .route("stand.test", (async (_input: unknown, init?: { headers?: Record<string, string> }) => {
+        seen.push(init?.headers ?? {});
+        return new Response("{}", { status: 200 });
+      }) as never)
+      .install();
+    await fetch("https://stand.test/x", { headers: { Authorization: "Bearer t", "Sec-Fetch-Mode": "no-cors" } });
+    expect(seen[0]!["sec-fetch-mode"]).toBe("cors");
+    expect(seen[0]!.authorization).toBe("Bearer t");
+  });
+
+  it(`P50 ${REQ} a routed https.request is answered by the stand with the caller's own headers — no sec-fetch-mode added`, async () => {
+    const seen: Array<{ url: string; method?: string; headers?: Record<string, string>; body?: Uint8Array }> = [];
+    spy = new HttpSpy()
+      .route("stand.test", (async (input: string, init?: { method?: string; headers?: Record<string, string>; body?: Uint8Array }) => {
+        seen.push({ url: input, ...init });
+        return new Response(new Uint8Array([0xff, 0x01]), { status: 201, headers: { "x-stand": "yes" } });
+      }) as never)
+      .install();
+    const res = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
+      const req = https.request(new URL("https://stand.test/p?q=1"), { method: "POST", headers: { Authorization: "Bearer t" } }, resolve);
+      req.on("error", reject);
+      req.end("body!");
+    });
+    const chunks: Buffer[] = [];
+    for await (const c of res) chunks.push(c as Buffer);
+    expect(res.statusCode).toBe(201);
+    expect(res.headers["x-stand"]).toBe("yes");
+    expect(Buffer.concat(chunks)).toEqual(Buffer.from([0xff, 0x01]));
+    expect(seen[0]!.url).toBe("https://stand.test/p?q=1");
+    expect(seen[0]!.method).toBe("POST");
+    expect(seen[0]!.headers).toEqual({ authorization: "Bearer t" });
+    expect(Buffer.from(seen[0]!.body!).toString()).toBe("body!");
+    expect(spy.requests).toEqual([
+      { via: "https", method: "POST", url: "https://stand.test/p?q=1", host: "stand.test", routed: true },
+    ]);
+  });
+
+  it(`P51 ${REQ} a routed https.get is answered by the stand without an explicit end()`, async () => {
+    spy = new HttpSpy().route("stand.test", (async () => new Response("ok", { status: 200 })) as never).install();
+    const res = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
+      https.get("https://stand.test/g", resolve).on("error", reject);
+    });
+    expect(res.statusCode).toBe(200);
+    expect(spy.requests[0]!.routed).toBe(true);
+  });
 });

@@ -25,6 +25,7 @@ import {
   type RestCommitResponse,
   type HeaderGetter,
 } from "@kitelev/exocortex-core";
+import { nodeHttpFetch } from "./nodeHttpFetch.js";
 
 export interface RestPushServiceOptions {
   /** GitHub PAT. Empty/undefined → unauthenticated (push WILL fail — auth required). */
@@ -41,6 +42,14 @@ export interface RestPushServiceOptions {
    * no GitLab default, so no request can fall back to api.github.com.
    */
   platform?: "github" | "gitlab";
+  /**
+   * Client of the GitLab repository-archive read only (ems__Bug 68b1c4a1).
+   * Absent ⇒ the injected `fetchImpl` when there is one (a test's fake network
+   * answers every request), otherwise {@link nodeHttpFetch}: the process
+   * `fetch` (undici) adds `Sec-Fetch-Mode: cors`, and gitlab.com answers the
+   * archive with 406 to it. Every other request keeps `fetchImpl`.
+   */
+  archiveFetchImpl?: typeof fetch;
 }
 
 /**
@@ -79,6 +88,23 @@ function isSpawnTimeout(err: unknown): boolean {
   );
 }
 
+/**
+ * A GitLab repository-archive read: `…/projects/:id/repository/archive` with
+ * an optional format suffix (`.tar.gz`, `.zip`, …). Only this endpoint is
+ * refused by gitlab.com for the `Sec-Fetch-Mode: cors` that `fetch` adds
+ * (ems__Bug 68b1c4a1); every other call stays on `fetch`.
+ */
+const GITLAB_ARCHIVE_PATH_RE = /\/projects\/[^/]+\/repository\/archive(?:\.[A-Za-z0-9.]+)?$/;
+
+function isGitLabArchiveRead(method: string, url: string): boolean {
+  if (method !== "GET") return false;
+  try {
+    return GITLAB_ARCHIVE_PATH_RE.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
+}
+
 /** The origin of a URL, or null when it does not parse. */
 function originOf(url: string): string | null {
   try {
@@ -104,12 +130,15 @@ export class RestPushService {
     /(?:gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{22,}_[A-Za-z0-9_]{59,})/g;
 
   private readonly fetchImpl: typeof fetch;
+  private readonly archiveFetchImpl: typeof fetch;
   private readonly token: string;
   private readonly apiBase: string;
   private readonly platform: "github" | "gitlab";
 
   constructor(opts: RestPushServiceOptions = {}) {
     this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
+    this.archiveFetchImpl =
+      opts.archiveFetchImpl ?? opts.fetchImpl ?? (nodeHttpFetch as unknown as typeof fetch);
     this.token = opts.token ?? "";
     this.platform = opts.platform ?? "github";
     if (this.platform === "gitlab" && (opts.apiBase === undefined || opts.apiBase.length === 0)) {
@@ -262,6 +291,7 @@ export class RestPushService {
   private buildTransport(): RestCommitTransport {
     const token = this.token;
     const fetchImpl = this.fetchImpl;
+    const archiveFetchImpl = this.archiveFetchImpl;
     const redact = (m: string): string => this.redact(m);
     const gitlab = this.platform === "gitlab";
     // The platform word of the error contract `<Platform> request {METHOD}
@@ -300,7 +330,11 @@ export class RestPushService {
       }
       let resp: Awaited<ReturnType<typeof fetch>>;
       try {
-        resp = await fetchImpl(req.url, {
+        // A GitLab archive read goes around `fetch` (ems__Bug 68b1c4a1); the
+        // origin check above, the headers, the timeout, redaction and the
+        // error text below are the same for both clients.
+        const client = gitlab && isGitLabArchiveRead(req.method, req.url) ? archiveFetchImpl : fetchImpl;
+        resp = await client(req.url, {
           method: req.method,
           headers,
           body: req.body,

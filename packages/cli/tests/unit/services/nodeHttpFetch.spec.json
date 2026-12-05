@@ -1,0 +1,70 @@
+{
+  "_doc": "Revert-verify for ems__Bug 68b1c4a1-1957-4914-8143-98112c32df7f, subject nodeHttpFetch.ts — a fetch-shaped GET over node:http(s): headers as given, bytes as stored, abort by signal, http(s) only, redirects followed as fetch follows them (20 hops, Authorization dropped off-origin). Axes W1-W14 run against a real local HTTP server.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/nodeHttpFetch.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/services/RestPushService.gitlab-archive-client.test.ts 2>&1",
+  "red_re": "› (W\\d+) ",
+  "mutants": {
+    "NH1_abort_not_wired": {
+      "_note": "The timeout signal no longer aborts the request.",
+      "from": "    signal?.addEventListener(\"abort\", onAbort, { once: true });\n",
+      "to": "",
+      "expect": ["W9"]
+    },
+    "NH2_any_scheme": {
+      "_note": "A non-HTTP scheme goes to node:http instead of being refused.",
+      "from": "const client = url.protocol === \"https:\" ? https : url.protocol === \"http:\" ? http : null;",
+      "to": "const client = url.protocol === \"https:\" ? https : http;",
+      "expect": ["W9"]
+    },
+    "NH3_headers_dropped": {
+      "_note": "The caller's headers are not sent. W11 reds too: its server answers 401 without the token.",
+      "from": "client.request(url, { method, headers }, (res) => {",
+      "to": "client.request(url, { method, headers: {} }, (res) => {",
+      "expect": ["W1", "W2", "W11"]
+    },
+    "NH4_body_decoded_as_text": {
+      "_note": "The body is decoded as UTF-8 and re-encoded — bytes of a binary archive change. W5 reds too: its body holds 0x8b, not valid UTF-8, so the round trip changes it.",
+      "from": "resolve({ status, headers: out, body: Buffer.concat(chunks) });",
+      "to": "resolve({ status, headers: out, body: Buffer.from(Buffer.concat(chunks).toString(\"utf8\")) });",
+      "expect": ["W1", "W5"]
+    },
+    "NH5_cross_origin_keeps_authorization": {
+      "_note": "A redirect to another origin keeps Authorization — fetch drops it.",
+      "from": "    if (next.origin !== startOrigin) headers = withoutHeaders(headers, CROSS_ORIGIN_DROPPED);\n",
+      "to": "",
+      "expect": ["W5"]
+    },
+    "NH6_redirect_not_followed": {
+      "_note": "A 3xx with Location is returned as is — fetch follows it. W13 and W14 red too: unfollowed, the endless 302 body is read until the timeout (W13), and the 302 comes back instead of the credentials refusal (W14).",
+      "from": "if (REDIRECT_STATUSES.has(status) && typeof location === \"string\") {",
+      "to": "if (false && typeof location === \"string\") {",
+      "expect": ["W5", "W11", "W12", "W13", "W14"]
+    },
+    "NH7_redirect_limit_moved": {
+      "_note": "The redirect limit is 25 hops instead of fetch's 20.",
+      "from": "if (redirects >= MAX_REDIRECTS) {",
+      "to": "if (redirects >= MAX_REDIRECTS + 5) {",
+      "expect": ["W12"]
+    },
+    "NH8_redirect_body_awaited": {
+      "_note": "The redirect body is read to its end before the redirect is followed — fetch decides from the headers.",
+      "from": "        res.destroy();\n        resolve({ status, headers: new Headers(), body: Buffer.alloc(0), location });\n",
+      "to": "        res.resume();\n        res.on(\"end\", () => resolve({ status, headers: new Headers(), body: Buffer.alloc(0), location }));\n",
+      "expect": ["W13"]
+    },
+    "NH9_credentials_redirect_followed": {
+      "_note": "A Location with credentials on another origin is followed — fetch refuses it.",
+      "from": "    if ((next.username !== \"\" || next.password !== \"\") && next.origin !== startOrigin) {",
+      "to": "    if (false && (next.username !== \"\" || next.password !== \"\") && next.origin !== startOrigin) {",
+      "expect": ["W14"]
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "_doc": "Revert-verify for ems__Bug 68b1c4a1-1957-4914-8143-98112c32df7f, subject RestPushService.ts — the GitLab repository-archive read goes through the node:http client (no sec-fetch-mode), every other call stays on fetch. Axes W1-W14 run against a real local HTTP server.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/RestPushService.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/services/RestPushService.gitlab-archive-client.test.ts 2>&1",
+  "red_re": "› (W\\d+) ",
+  "mutants": {
+    "RA1_archive_on_fetch": {
+      "_note": "The archive goes through fetch again — the defect itself.",
+      "from": "const client = gitlab && isGitLabArchiveRead(req.method, req.url) ? archiveFetchImpl : fetchImpl;",
+      "to": "const client = fetchImpl;",
+      "expect": ["W1", "W2", "W5", "W7", "W12"]
+    },
+    "RA2_every_gitlab_call_off_fetch": {
+      "_note": "Every GitLab call leaves fetch, not only the archive.",
+      "from": "const client = gitlab && isGitLabArchiveRead(req.method, req.url) ? archiveFetchImpl : fetchImpl;",
+      "to": "const client = gitlab ? archiveFetchImpl : fetchImpl;",
+      "expect": ["W3"]
+    },
+    "RA3_platform_guard_dropped": {
+      "_note": "A GitHub transport also uses the archive client on an archive-shaped path.",
+      "from": "const client = gitlab && isGitLabArchiveRead(req.method, req.url) ? archiveFetchImpl : fetchImpl;",
+      "to": "const client = isGitLabArchiveRead(req.method, req.url) ? archiveFetchImpl : fetchImpl;",
+      "expect": ["W8"]
+    },
+    "RA4_injected_fetch_ignored_for_archive": {
+      "_note": "An injected fetchImpl no longer answers the archive.",
+      "from": "      opts.archiveFetchImpl ?? opts.fetchImpl ?? (nodeHttpFetch as unknown as typeof fetch);",
+      "to": "      opts.archiveFetchImpl ?? (nodeHttpFetch as unknown as typeof fetch);",
+      "expect": ["W7"]
+    }
+  }
+}
