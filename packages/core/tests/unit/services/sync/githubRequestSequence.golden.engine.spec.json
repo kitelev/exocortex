@@ -13,8 +13,8 @@
   "red_re": "● .*› (G\\d+) ",
   "mutants": {
     "MG3_flush_without_cas": {
-      "_note": "The outbox flush commits without expectedHeadSha: under the race the batch is pushed over the racing commit (tree + commit + PATCH appear in G18).",
-      "from": "        expectedHeadSha: head,\n",
+      "_note": "The outbox flush commits without its compare-and-swap (`requireHead` on the port, `expectedHeadSha` on the GitHub chain): under the race the batch is pushed over the racing commit (tree + commit + PATCH appear in G18). Re-anchored when SyncEngine moved onto the remote-repository port (req 8523b2d5).",
+      "from": "        requireHead: head,\n",
       "to": "",
       "expect": ["G0", "G18"]
     },

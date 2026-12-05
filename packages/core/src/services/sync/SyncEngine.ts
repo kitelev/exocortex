@@ -60,7 +60,6 @@
  */
 
 import {
-  restCreateCommit,
   type CommitFileContent,
   type RestCommitRequest,
   type RestCommitTransport,
@@ -70,14 +69,13 @@ import {
   classifyRestPhase,
   type NowFn,
 } from "./SyncPhaseTimer";
-import {
-  getBlobBytes,
-  getBlobText,
-  getCommitInfo,
-  getHeadSha,
-  getTree,
-  type RemoteTreeEntry,
-} from "./githubRepoReader";
+import type { RemoteTreeEntry } from "./githubRepoReader";
+import type {
+  RemoteCommit,
+  RemoteErrorKind,
+  RemoteRepository,
+} from "./remote/RemoteRepository";
+import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
 import { detectChanges, extractAssetUid } from "./ChangeDetector";
 import { bytesToBase64 } from "../../utilities/base64";
 import { gitBlobSha } from "./gitBlobSha";
@@ -91,11 +89,7 @@ import {
   OUTBOX_REMOTE_ABSENT,
   type OutboxStorePort,
 } from "./LocalOutboxStore";
-import {
-  isAuthError,
-  isRefNotFoundError,
-  REF_NOT_FOUND_HINT,
-} from "./CredentialStore";
+import { REF_NOT_FOUND_HINT } from "./CredentialStore";
 import { redactSecrets, scanForSecrets } from "./secretScan";
 import { PULL_ONLY_LIST_PATH } from "./spaceSpecCore";
 import {
@@ -232,6 +226,22 @@ export interface SyncEngineDeps {
    * strings; defaults to identity.
    */
   redact?: (message: string) => string;
+  /**
+   * The remote-repository port (RFC abf58840 §Ч1) for one repo of the set.
+   * It receives the engine's DECORATED transport (rate-limit backoff + phase
+   * timing), so a provider rides on the same chokepoint as before. Absent ⇒
+   * the GitHub provider over that transport with `baseURL` and `redact` —
+   * request for request what the engine issued before the port.
+   *
+   * Called once per remote operation, so it must be cheap — a provider with
+   * state (a resolved project id, an ETag cache) memoizes behind it. The
+   * history-base probes (`recoverBaseFromHistory`) do not go through the port
+   * yet: they ride the backoff-free probe transport and move separately.
+   */
+  remoteFor?: (
+    spec: SyncRepoSpec,
+    transport: RestCommitTransport,
+  ) => RemoteRepository;
   /**
    * A2 merge layer (production composition: `GatedStructuredMerger`). Absent
    * ⇒ A1 behavior: any local/remote overlap returns `conflict`, nothing
@@ -473,6 +483,11 @@ function isTraversalFreeLocalPath(path: string): boolean {
 }
 
 /**
+ * @deprecated Since RFC abf58840 Ф1 the engine decides a push retry with
+ * `RemoteRepository.classify(err) === "race"`; this text matcher stays
+ * exported for external callers and agrees with the GitHub provider on every
+ * error shape the GitHub path throws (#4693 C2).
+ *
  * Non-fast-forward detection. Both production transports (plugin
  * `GitHubRestClient`, CLI `RestPushService`) throw HTTP errors with the
  * message shape `GitHub request {METHOD} {url} → HTTP {status}: {body}` —
@@ -528,25 +543,6 @@ function diffTrees(
   }
   const deleted = base.filter((b) => !headPaths.has(b.path));
   return { changed, deleted };
-}
-
-/**
- * #4234 — «the remote does not know this object»: HTTP 404 (unknown object
- * on the Git Data endpoint `git/commits/{sha}`) or 422 (malformed / bad
- * object state) over the transport error-message contract
- * (`GitHub request {METHOD} {url} → HTTP {status}: {body}`). Anchored on the
- * contract's `→ HTTP` so a status literal inside a response BODY cannot
- * match. Deliberately NOT a catch-all: 401/403 are auth (`isAuthError`),
- * 5xx / network are transient — neither says the commit is gone.
- *
- * ⚠ A 404 here is AMBIGUOUS: GitHub also answers 404 for a private repo
- * that lies outside a fine-grained PAT's repository allowlist
- * (existence-hiding). `resolveBaseTreeSha` disambiguates with one head-ref
- * lookup before trusting it (#4236).
- */
-function isCommitUnknownError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
-  return /→ HTTP (?:404|422)\b/.test(msg);
 }
 
 function errMsg(err: unknown): string {
@@ -814,6 +810,23 @@ export class SyncEngine {
   }
 
   /**
+   * The remote repository of `spec`, over the decorated transport. Stateless,
+   * so a fresh instance per call is as good as a cached one.
+   */
+  private remote(spec: SyncRepoSpec): RemoteRepository {
+    return (
+      this.deps.remoteFor?.(spec, this.transport) ??
+      new GitHubRemoteRepository({
+        transport: this.transport,
+        owner: spec.owner,
+        repo: spec.repo,
+        ...(this.deps.baseURL !== undefined ? { baseURL: this.deps.baseURL } : {}),
+        ...(this.deps.redact !== undefined ? { redact: this.deps.redact } : {}),
+      })
+    );
+  }
+
+  /**
    * Phase 0 — wrap the transport so every REST round-trip is timed into its
    * phase bucket (by URL/method) and counted. Transparent pass-through: same
    * args, same return, same throw; timing accrues in `finally`. No-op when no
@@ -966,28 +979,10 @@ export class SyncEngine {
     mode: ModeOps,
     warnings: string[],
   ): Promise<WatermarkRecord> {
-    const head = await getHeadSha(
-      this.transport,
-      spec.owner,
-      spec.repo,
-      spec.branch,
-      this.deps.baseURL,
-    );
-    const headCommit = await getCommitInfo(
-      this.transport,
-      spec.owner,
-      spec.repo,
-      head,
-      this.deps.baseURL,
-    );
+    const head = await this.remote(spec).headSha(spec.branch);
+    const headCommit = await this.remote(spec).commit(head);
     const headTree = (
-      await getTree(
-        this.transport,
-        spec.owner,
-        spec.repo,
-        headCommit.treeSha,
-        this.deps.baseURL,
-      )
+      await this.remote(spec).listTree(headCommit.treeId)
     ).filter(mode.treeFilter);
 
     const files: WatermarkFileEntry[] = [];
@@ -1003,7 +998,7 @@ export class SyncEngine {
     );
     return {
       lastSyncedSha: head,
-      rootTreeSha: headCommit.treeSha,
+      rootTreeSha: headCommit.treeId,
       files,
       spaceKind: "file",
     };
@@ -1482,13 +1477,7 @@ export class SyncEngine {
       let actualBaseTreeSha: string | null;
       if (canUseCache && !fullRehash) {
         // canUseCache ⇒ watermark !== null (asset-mode steady state).
-        prefetchedHead = await getHeadSha(
-          this.transport,
-          spec.owner,
-          spec.repo,
-          spec.branch,
-          this.deps.baseURL,
-        );
+        prefetchedHead = await this.remote(spec).headSha(spec.branch);
         actualBaseTreeSha =
           prefetchedHead === watermark.lastSyncedSha
             ? watermark.rootTreeSha
@@ -1708,13 +1697,7 @@ export class SyncEngine {
       }
 
       const newHead = pushedSha ?? examinedHead;
-      const newCommit = await getCommitInfo(
-        this.transport,
-        spec.owner,
-        spec.repo,
-        newHead,
-        this.deps.baseURL,
-      );
+      const newCommit = await this.remote(spec).commit(newHead);
 
       if (pushedSha !== undefined && newCommit.parents[0] !== examinedHead) {
         await this.checkRaceWindow(
@@ -1805,7 +1788,7 @@ export class SyncEngine {
       await this.advanceWatermark(
         spec,
         newHead,
-        newCommit.treeSha,
+        newCommit.treeId,
         disk,
         // Merged writes carry their precomputed blob SHA (A2 deferred LOW) —
         // the watermark rebuild must not re-fetch blobs it already knows.
@@ -1862,14 +1845,21 @@ export class SyncEngine {
       if (inFlightDeletionPaths.length > 0) {
         deferredDeletes.push(...inFlightDeletionPaths);
       }
-      if (isAuthError(err)) {
+      // A port that throws while classifying must not abort the whole set.
+      let kind: RemoteErrorKind;
+      try {
+        kind = this.remote(spec).classify(err);
+      } catch {
+        kind = "fatal";
+      }
+      if (kind === "auth") {
         return result("auth-required", {
           detail: redact(
             `authentication failed: ${errMsg(err)} — the PAT is expired, revoked or under-scoped; update it in the per-device secure storage (R8). Never treated as success.`,
           ),
         });
       }
-      if (isRefNotFoundError(err)) {
+      if (kind === "ref-not-found") {
         // #4236 — repo invisible to this token (or gone): name the token,
         // never merge/quarantine advice.
         const detail = redact(
@@ -1933,30 +1923,12 @@ export class SyncEngine {
   ): Promise<RepoSyncResult> {
     const maxBytes = this.deps.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
     this.emitProgress(onProgress, spec.repoKey, "pulling-remote");
-    const head = await getHeadSha(
-      this.transport,
-      spec.owner,
-      spec.repo,
-      spec.branch,
-      this.deps.baseURL,
-    );
-    const headCommit = await getCommitInfo(
-      this.transport,
-      spec.owner,
-      spec.repo,
-      head,
-      this.deps.baseURL,
-    );
+    const head = await this.remote(spec).headSha(spec.branch);
+    const headCommit = await this.remote(spec).commit(head);
     // The sync universe on the remote side: the SAME predicate as the local
     // side (symmetric — a path outside it is invisible in both directions).
     const remote = (
-      await getTree(
-        this.transport,
-        spec.owner,
-        spec.repo,
-        headCommit.treeSha,
-        this.deps.baseURL,
-      )
+      await this.remote(spec).listTree(headCommit.treeId)
     ).filter((e) => mode.syncable(e.path));
     const remotePaths = new Set(remote.map((e) => e.path));
     const localPaths = (await localFiles.list()).filter(mode.syncable);
@@ -2015,22 +1987,10 @@ export class SyncEngine {
       }
       let content: SyncContent;
       if (mode.fileMode) {
-        content = await getBlobBytes(
-          this.transport,
-          spec.owner,
-          spec.repo,
-          entry.blobSha,
-          this.deps.baseURL,
-        );
+        content = await this.remote(spec).blobBytes(entry.blobSha);
         await writeBinaryStrict(localFiles, entry.path, content);
       } else {
-        content = await getBlobText(
-          this.transport,
-          spec.owner,
-          spec.repo,
-          entry.blobSha,
-          this.deps.baseURL,
-        );
+        content = await this.remote(spec).blobText(entry.blobSha);
         await localFiles.write(entry.path, content);
       }
       (local === undefined ? added : restored).push(entry.path);
@@ -2059,7 +2019,7 @@ export class SyncEngine {
     const previous = await this.deps.watermarkStore.get(spec.repoKey);
     await this.deps.watermarkStore.set(spec.repoKey, {
       lastSyncedSha: head,
-      rootTreeSha: headCommit.treeSha,
+      rootTreeSha: headCommit.treeId,
       files: watermarkFiles,
       ...(mode.fileMode ? { spaceKind: "file" as const } : {}),
     });
@@ -2278,19 +2238,16 @@ export class SyncEngine {
     }
     const deletions = [...batchDeletions];
     try {
-      await restCreateCommit(this.transport, {
-        owner: spec.owner,
-        repo: spec.repo,
+      await this.remote(spec).commitBatch({
         branch: spec.branch,
-        files: batchFiles,
+        examinedHead: head,
+        writes: batchFiles,
         ...(deletions.length > 0 ? { deletions } : {}),
         message:
           deletions.length > 0
             ? `chore(exosync): resolve ${pushable.length} keep-local conflict(s) (consolidate ${deletions.length} stale remote path(s))`
             : `chore(exosync): push ${pushable.length} resolved conflict(s)`,
-        expectedHeadSha: head,
-        ...(this.deps.baseURL !== undefined ? { baseURL: this.deps.baseURL } : {}),
-        ...(this.deps.redact !== undefined ? { redact: this.deps.redact } : {}),
+        requireHead: head,
       });
     } catch (err) {
       // The whole batch is deferred — a concurrent external writer moved the
@@ -2342,27 +2299,9 @@ export class SyncEngine {
   private async outboxHeadTreeShas(
     spec: SyncRepoSpec,
   ): Promise<{ head: string; shaByPath: Map<string, string> }> {
-    const head = await getHeadSha(
-      this.transport,
-      spec.owner,
-      spec.repo,
-      spec.branch,
-      this.deps.baseURL,
-    );
-    const commit = await getCommitInfo(
-      this.transport,
-      spec.owner,
-      spec.repo,
-      head,
-      this.deps.baseURL,
-    );
-    const tree = await getTree(
-      this.transport,
-      spec.owner,
-      spec.repo,
-      commit.treeSha,
-      this.deps.baseURL,
-    );
+    const head = await this.remote(spec).headSha(spec.branch);
+    const commit = await this.remote(spec).commit(head);
+    const tree = await this.remote(spec).listTree(commit.treeId);
     const shaByPath = new Map<string, string>();
     for (const e of tree) shaByPath.set(e.path, e.blobSha);
     return { head, shaByPath };
@@ -2431,40 +2370,16 @@ export class SyncEngine {
     const covered = new Set(alreadyQuarantined.map((e) => e.path));
     const remoteByPath = new Map<string, string>();
     try {
-      const head = await getHeadSha(
-        this.transport,
-        spec.owner,
-        spec.repo,
-        spec.branch,
-        this.deps.baseURL,
-      );
+      const head = await this.remote(spec).headSha(spec.branch);
       const headTree = (
-        await getTree(
-          this.transport,
-          spec.owner,
-          spec.repo,
-          (
-            await getCommitInfo(
-              this.transport,
-              spec.owner,
-              spec.repo,
-              head,
-              this.deps.baseURL,
-            )
-          ).treeSha,
-          this.deps.baseURL,
-        )
+        await this.remote(spec).listTree((
+            await this.remote(spec).commit(head)
+          ).treeId)
       ).filter((e) => pushFiles.has(e.path));
       for (const e of headTree) {
         remoteByPath.set(
           e.path,
-          await getBlobText(
-            this.transport,
-            spec.owner,
-            spec.repo,
-            e.blobSha,
-            this.deps.baseURL,
-          ),
+          await this.remote(spec).blobText(e.blobSha),
         );
       }
     } catch {
@@ -2550,7 +2465,7 @@ export class SyncEngine {
    * (genuine GC'd / rewritten base, unchanged behaviour); head ALSO 404 ⇒
    * the repo itself is not visible to this token ⇒ the head error propagates
    * and `sync()` reports `error` with the allowlist hint
-   * (`isRefNotFoundError`), not a phantom base-mismatch. Any other head
+   * (the port's `ref-not-found`), not a phantom base-mismatch. Any other head
    * failure (401/403/5xx/network) propagates as-is so the classifier sees
    * the real cause. Callers that have ALREADY resolved the head this cycle
    * pass `headReachable: true` to skip the probe.
@@ -2562,27 +2477,15 @@ export class SyncEngine {
   ): Promise<string | null> {
     try {
       return (
-        await getCommitInfo(
-          this.transport,
-          spec.owner,
-          spec.repo,
-          watermark.lastSyncedSha,
-          this.deps.baseURL,
-        )
-      ).treeSha;
+        await this.remote(spec).commit(watermark.lastSyncedSha)
+      ).treeId;
     } catch (err) {
-      if (!isCommitUnknownError(err)) throw err;
+      if (this.remote(spec).classify(err) !== "commit-unknown") throw err;
       if (opts.headReachable === true) return null;
       // Head probe: any failure here (404 = repo invisible, 401/403 = auth,
       // 5xx = transient) propagates AS-IS — `sync()`'s catch classifies it
-      // (`isRefNotFoundError` → allowlist hint) in ONE place for every path.
-      await getHeadSha(
-        this.transport,
-        spec.owner,
-        spec.repo,
-        spec.branch,
-        this.deps.baseURL,
-      );
+      // (the port's `ref-not-found` → allowlist hint) in ONE place for every path.
+      await this.remote(spec).headSha(spec.branch);
       return null;
     }
   }
@@ -2729,13 +2632,7 @@ export class SyncEngine {
         pushFilesAll.size === 0 &&
         pushDeletionsAll.size === 0
           ? prefetchedHead
-          : await getHeadSha(
-              this.transport,
-              spec.owner,
-              spec.repo,
-              spec.branch,
-              this.deps.baseURL,
-            );
+          : await this.remote(spec).headSha(spec.branch);
       applyWrites = [];
       applyDeletes = [];
       // Merge resolution is recomputed per iteration — a re-pull changes the
@@ -2944,13 +2841,7 @@ export class SyncEngine {
         // and only when there is something to push (the no-change happy path
         // never gets here); a stale rootTreeSha would 404 here and fail safe.
         headTreeByPath = treeByPath(
-          await getTree(
-            this.transport,
-            spec.owner,
-            spec.repo,
-            watermark.rootTreeSha,
-            this.deps.baseURL,
-          ),
+          await this.remote(spec).listTree(watermark.rootTreeSha),
         );
       }
       if (pushFiles.size > 0 && headTreeByPath !== undefined) {
@@ -3074,11 +2965,10 @@ export class SyncEngine {
       }
 
       try {
-        pushedSha = await restCreateCommit(this.transport, {
-          owner: spec.owner,
-          repo: spec.repo,
+        pushedSha = await this.remote(spec).commitBatch({
           branch: spec.branch,
-          files: new Map(
+          examinedHead,
+          writes: new Map(
             [...pushFiles].map(([p, c]) => [p, toCommitContent(c)]),
           ),
           deletions: [...pushDeletions],
@@ -3089,12 +2979,10 @@ export class SyncEngine {
               pushDeletions.size,
             ) ??
             `chore(exosync): sync ${pushFiles.size} file(s)${pushDeletions.size > 0 ? `, ${pushDeletions.size} deletion(s)` : ""}`,
-          baseURL: this.deps.baseURL,
-          redact: this.deps.redact,
         });
         break;
       } catch (err) {
-        if (!isNonFastForwardError(err)) throw err;
+        if (this.remote(spec).classify(err) !== "race") throw err;
         attempt++;
         if (attempt > maxRetries) {
           return {
@@ -3212,13 +3100,7 @@ export class SyncEngine {
       const baseEntry = baseEntryOf(group);
       let base: string | undefined;
       if (baseEntry !== undefined) {
-        base = await getBlobText(
-          this.transport,
-          spec.owner,
-          spec.repo,
-          baseEntry.blobSha,
-          this.deps.baseURL,
-        );
+        base = await this.remote(spec).blobText(baseEntry.blobSha);
       } else {
         const localForHistory = historyLocal(group);
         if (localForHistory !== undefined) {
@@ -3585,13 +3467,7 @@ export class SyncEngine {
     sizeExcluded: ReadonlySet<string> = new Set(),
   ): Promise<void> {
     const newTree = (
-      await getTree(
-        this.transport,
-        spec.owner,
-        spec.repo,
-        newTreeSha,
-        this.deps.baseURL,
-      )
+      await this.remote(spec).listTree(newTreeSha)
     ).filter((e) => mode.treeFilter(e) && !sizeExcluded.has(e.path));
     const files = applyWatermarkPins(
       await this.buildWatermarkFiles(
@@ -3700,27 +3576,16 @@ export class SyncEngine {
     // base commit (its treeSha) — no extra round-trip. Any transport failure
     // (unresolvable SHA, truncated/GC'd history) → conservative fallback.
     const MAX_ANCESTRY_WALK = 300;
-    let baseCommit: Awaited<ReturnType<typeof getCommitInfo>> | null = null;
+    let baseCommit: RemoteCommit | null = null;
     try {
-      let cur = head;
-      for (let i = 0; i < MAX_ANCESTRY_WALK; i++) {
-        const info = await getCommitInfo(
-          this.transport,
-          spec.owner,
-          spec.repo,
-          cur,
-          this.deps.baseURL,
-        );
-        // `info.sha` is the canonical (full) SHA; the recorded mount SHA may be
-        // an abbreviated tarball-wrapper SHA (anonymous fetches) — match by
-        // prefix so both forms resolve to the same commit.
-        if (info.sha === mountSha || info.sha.startsWith(mountSha)) {
-          baseCommit = info;
-          break;
-        }
-        if (info.parents.length === 0) break; // root reached, not an ancestor
-        cur = info.parents[0];
-      }
+      // The recorded mount SHA may be an abbreviated tarball-wrapper SHA
+      // (anonymous fetches) — the port matches by prefix so both forms resolve
+      // to the same commit.
+      baseCommit = await this.remote(spec).firstParentAncestor(
+        head,
+        mountSha,
+        MAX_ANCESTRY_WALK,
+      );
     } catch {
       return null;
     }
@@ -3731,13 +3596,7 @@ export class SyncEngine {
     let baseTree: RemoteTreeEntry[];
     try {
       baseTree = (
-        await getTree(
-          this.transport,
-          spec.owner,
-          spec.repo,
-          baseCommit.treeSha,
-          this.deps.baseURL,
-        )
+        await this.remote(spec).listTree(baseCommit.treeId)
       ).filter((e) => isSyncablePath(e.path));
     } catch {
       return null;
@@ -3764,22 +3623,10 @@ export class SyncEngine {
     // recorded/backfilled mount is an ancestor and the remote advanced since).
     let headTreeByPath: Map<string, string>;
     try {
-      const headCommit = await getCommitInfo(
-        this.transport,
-        spec.owner,
-        spec.repo,
-        head,
-        this.deps.baseURL,
-      );
+      const headCommit = await this.remote(spec).commit(head);
       headTreeByPath = treeByPath(
         (
-          await getTree(
-            this.transport,
-            spec.owner,
-            spec.repo,
-            headCommit.treeSha,
-            this.deps.baseURL,
-          )
+          await this.remote(spec).listTree(headCommit.treeId)
         ).filter((e) => isSyncablePath(e.path)),
       );
     } catch {
@@ -3817,7 +3664,7 @@ export class SyncEngine {
     }));
     const base: WatermarkRecord = {
       lastSyncedSha: baseCommit.sha,
-      rootTreeSha: baseCommit.treeSha,
+      rootTreeSha: baseCommit.treeId,
       files,
     };
     // #3590 FULL fix — persist the BACKFILLED (now ancestor-VERIFIED) base so a
@@ -3869,13 +3716,7 @@ export class SyncEngine {
       extra?: Partial<RepoSyncResult>,
     ) => RepoSyncResult,
   ): Promise<FirstSyncBootstrap> {
-    const head = await getHeadSha(
-      this.transport,
-      spec.owner,
-      spec.repo,
-      spec.branch,
-      this.deps.baseURL,
-    );
+    const head = await this.remote(spec).headSha(spec.branch);
 
     // #3590 — true merge-base first-sync. If the mount layer recorded the
     // commit this AssetSpace was mounted at, and the remote has ADVANCED since
@@ -3895,21 +3736,9 @@ export class SyncEngine {
     );
     if (mountBootstrap !== null) return mountBootstrap;
 
-    const headCommit = await getCommitInfo(
-      this.transport,
-      spec.owner,
-      spec.repo,
-      head,
-      this.deps.baseURL,
-    );
+    const headCommit = await this.remote(spec).commit(head);
     const headTree = (
-      await getTree(
-        this.transport,
-        spec.owner,
-        spec.repo,
-        headCommit.treeSha,
-        this.deps.baseURL,
-      )
+      await this.remote(spec).listTree(headCommit.treeId)
     ).filter((e) => isSyncablePath(e.path));
 
     // Verify R ⊆ L: every remote-head file must be present on disk with an
@@ -3956,7 +3785,7 @@ export class SyncEngine {
     // absent from the working tree) can never fire on this base.
     const base: WatermarkRecord = {
       lastSyncedSha: head,
-      rootTreeSha: headCommit.treeSha,
+      rootTreeSha: headCommit.treeId,
       files: matchingFiles,
     };
 
@@ -4034,20 +3863,8 @@ export class SyncEngine {
     changes: RemoteChange[];
     headTreeByPath: Map<string, string>;
   }> {
-    const headCommit = await getCommitInfo(
-      this.transport,
-      spec.owner,
-      spec.repo,
-      head,
-      this.deps.baseURL,
-    );
-    const rawTree = await getTree(
-      this.transport,
-      spec.owner,
-      spec.repo,
-      headCommit.treeSha,
-      this.deps.baseURL,
-    );
+    const headCommit = await this.remote(spec).commit(head);
+    const rawTree = await this.remote(spec).listTree(headCommit.treeId);
     // A REMOTE blob over the size cap (file mode) is excluded from the
     // diff symmetrically: dropping it from the head tree alone would make
     // its base entry read as a remote DELETE and destroy the local ≤cap
@@ -4106,22 +3923,10 @@ export class SyncEngine {
     const fetchOne = async (c: RemoteTreeEntry): Promise<RemoteChange> => {
       if (mode.fileMode) {
         // Opaque blobs: byte-exact fetch, no uid identity (D18).
-        const bytes = await getBlobBytes(
-          this.transport,
-          spec.owner,
-          spec.repo,
-          c.blobSha,
-          this.deps.baseURL,
-        );
+        const bytes = await this.remote(spec).blobBytes(c.blobSha);
         return { path: c.path, kind: "change", blobSha: c.blobSha, content: bytes };
       }
-      const content = await getBlobText(
-        this.transport,
-        spec.owner,
-        spec.repo,
-        c.blobSha,
-        this.deps.baseURL,
-      );
+      const content = await this.remote(spec).blobText(c.blobSha);
       return {
         path: c.path,
         kind: "change",
@@ -4395,41 +4200,17 @@ export class SyncEngine {
     mode: ModeOps,
   ): Promise<void> {
     try {
-      const parentCommit = await getCommitInfo(
-        this.transport,
-        spec.owner,
-        spec.repo,
-        actualParent,
-        this.deps.baseURL,
-      );
+      const parentCommit = await this.remote(spec).commit(actualParent);
       const parentTree = (
-        await getTree(
-          this.transport,
-          spec.owner,
-          spec.repo,
-          parentCommit.treeSha,
-          this.deps.baseURL,
-        )
+        await this.remote(spec).listTree(parentCommit.treeId)
       ).filter(mode.treeFilter);
       const examinedFiles: WatermarkFileEntry[] =
         examinedHead === watermark.lastSyncedSha
           ? watermark.files
           : (
-              await getTree(
-                this.transport,
-                spec.owner,
-                spec.repo,
-                (
-                  await getCommitInfo(
-                    this.transport,
-                    spec.owner,
-                    spec.repo,
-                    examinedHead,
-                    this.deps.baseURL,
-                  )
-                ).treeSha,
-                this.deps.baseURL,
-              )
+              await this.remote(spec).listTree((
+                  await this.remote(spec).commit(examinedHead)
+                ).treeId)
             ).filter(mode.treeFilter);
       const { changed, deleted } = diffTrees(examinedFiles, parentTree);
       for (const c of changed) {
@@ -4508,13 +4289,7 @@ export class SyncEngine {
       if (uidByBlobSha.has(entry.blobSha)) {
         uid = uidByBlobSha.get(entry.blobSha);
       } else {
-        const content = await getBlobText(
-          this.transport,
-          spec.owner,
-          spec.repo,
-          entry.blobSha,
-          this.deps.baseURL,
-        );
+        const content = await this.remote(spec).blobText(entry.blobSha);
         uid = extractAssetUid(content);
       }
       files.push({
