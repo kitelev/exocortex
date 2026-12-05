@@ -1,0 +1,21 @@
+{
+  "_doc": "Revert-verify for ems__Bug abe9df57, subject = exosync-quarantine.ts: dedup-uids says its token options are ignored.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/exosync-quarantine.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/unit/commands/exosync-token-help.test.ts --verbose 2>&1",
+  "red_re": "[\u203a\u2715] ([WD]\\d+) ",
+  "mutants": {
+    "TH3_dedup_gets_the_shared_help": {
+      "from": "    DEDUP_TOKEN_IGNORED_HELP,\n    DEDUP_TOKEN_IGNORED_HELP,\n",
+      "to": "",
+      "expect": ["D1"]
+    }
+  }
+}

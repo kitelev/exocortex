@@ -47,7 +47,11 @@ import {
   type SyncRepoSpec,
 } from "@kitelev/exocortex-core";
 import { collectVaultSpecs } from "./exosync-parity.js";
-import { bindHost } from "../services/exosyncHostBinding.js";
+import {
+  EXOSYNC_TOKEN_FROM_GH_HELP,
+  EXOSYNC_TOKEN_HELP,
+  bindHost,
+} from "../services/exosyncHostBinding.js";
 import {
   nodeLocalFilesPort,
   nodeSha1,
@@ -727,8 +731,15 @@ export async function runDedupUids(
   return 0;
 }
 
+const DEDUP_TOKEN_IGNORED_HELP =
+  "Ignored: dedup-uids reads local files only and makes no request";
+
 /** Shared options for the quarantine subcommands (a subset of sync's). */
-function withQuarantineOptions(cmd: Command): Command {
+function withQuarantineOptions(
+  cmd: Command,
+  tokenHelp: string = EXOSYNC_TOKEN_HELP,
+  fromGhHelp: string = EXOSYNC_TOKEN_FROM_GH_HELP,
+): Command {
   return cmd
     .requiredOption("--vault <path>", "Vault root path")
     .option(
@@ -736,11 +747,8 @@ function withQuarantineOptions(cmd: Command): Command {
       "Obsidian config dir name (watermark location)",
       ".obsidian",
     )
-    .option(
-      "--token <pat>",
-      "GitHub PAT (or env GITHUB_TOKEN / GH_TOKEN). Prefer --token-from-gh.",
-    )
-    .option("--token-from-gh", "Resolve the PAT via `gh auth token`")
+    .option("--token <pat>", tokenHelp)
+    .option("--token-from-gh", fromGhHelp)
     .option("--json", "Machine-readable output")
     .option("--api-base <url>", "GitHub API base (testing)");
 }
@@ -799,6 +807,9 @@ export function registerQuarantineCommands(exosync: Command): void {
         "--apply",
         "Execute the --auto plan (without it --auto is a dry-run; a deleted copy's content always survives in the kept file, and if previously synced is recoverable from the git remote)",
       ),
+    // Reads local files only: the token options are accepted and never read.
+    DEDUP_TOKEN_IGNORED_HELP,
+    DEDUP_TOKEN_IGNORED_HELP,
   ).action(
     async (
       options: QuarantineCliOptions & {
