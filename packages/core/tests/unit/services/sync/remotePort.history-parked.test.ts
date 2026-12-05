@@ -11,6 +11,7 @@
  * 05.12: the recovery is no longer skipped on GitLab).
  */
 
+import { createHash } from "node:crypto";
 import * as yaml from "js-yaml";
 
 import {
@@ -182,6 +183,7 @@ describe("history-base probes and parked staleness on the remote port", () => {
       branch: "main",
       repoKey: "group/repo#main",
       localPath: "assetspaces/group/repo",
+      host: stand.host,
     };
     const local = new FakeLocalFiles({ [DESC]: V1 });
     const fetchOf: FetchLike = (url, init) => stand.fetch(url, init);
@@ -199,8 +201,12 @@ describe("history-base probes and parked staleness on the remote port", () => {
     expect(stand.requests.some((r) => /\/repository\/commits\?/.test(r.path) && r.path.includes("path="))).toBe(true);
   });
 
-  /** The X3 stand, with the path-history list of the probes answered by `status` / `body`. */
-  async function gitlabProbeFailure(status: number, body: string): Promise<{ result: RepoSyncResult; quarantined: number }> {
+  /** The X3 stand, with the probe request matched by `probe` (default: the path-history list) answered by `status` / `body`. */
+  async function gitlabProbeFailure(
+    status: number,
+    body: string,
+    probe: (url: string) => boolean = (url) => /\/repository\/commits\?/.test(url) && url.includes("path="),
+  ): Promise<{ result: RepoSyncResult; quarantined: number }> {
     const stand = new FakeGitLabRepo({ [DESC]: V1 });
     stand.commitDirect({ [DESC]: V2 }, "feat(registry): dependsOn");
     const spec: SyncRepoSpec = {
@@ -209,10 +215,11 @@ describe("history-base probes and parked staleness on the remote port", () => {
       branch: "main",
       repoKey: "group/repo#main",
       localPath: "assetspaces/group/repo",
+      host: stand.host,
     };
     const local = new FakeLocalFiles({ [DESC]: V1 });
     const fetchOf: FetchLike = (url, init) =>
-      /\/repository\/commits\?/.test(url) && url.includes("path=")
+      probe(url)
         ? Promise.resolve(new Response(body, { status, headers: { "content-type": "application/json" } }))
         : stand.fetch(url, init);
     const { engine: e, store } = engine(standTransport(fetchOf), local, {
@@ -232,6 +239,21 @@ describe("history-base probes and parked staleness on the remote port", () => {
 
   it(`X7 ${R} ${RG} a probe answered «404 Project Not Found» is a failed probe too — the project, not the version, is missing`, async () => {
     const { result } = await gitlabProbeFailure(404, '{"message":"404 Project Not Found"}');
+    const warnings = result.warnings.join("\n");
+    expect(warnings).not.toMatch(RECOVERED);
+    expect(warnings).toContain("not fully checked this pass (a probe request failed)");
+  });
+
+  it(`X8 ${R} ${RG} an access refusal on the existence check of the local blob is a failed probe too, not «never on the remote»`, async () => {
+    // Only the probe's read of the LOCAL copy's blob — the sync's own reads of
+    // remote blobs must still succeed.
+    const localBytes = Buffer.from(V1, "utf8");
+    const localSha = createHash("sha1")
+      .update(Buffer.concat([Buffer.from(`blob ${localBytes.length}\0`), localBytes]))
+      .digest("hex");
+    const { result } = await gitlabProbeFailure(401, '{"message":"401 Unauthorized"}', (url) =>
+      url.includes(`/repository/blobs/${localSha}/raw`),
+    );
     const warnings = result.warnings.join("\n");
     expect(warnings).not.toMatch(RECOVERED);
     expect(warnings).toContain("not fully checked this pass (a probe request failed)");

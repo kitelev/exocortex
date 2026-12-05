@@ -25,10 +25,10 @@
       "expect": ["Y1"]
     },
     "MB3_timeout_signal_lost": {
-      "_note": "Review r1 L4: the tarball transport drops the bootstrap's 60-s timeout — a hung GitHub answer hangs the bootstrap.",
+      "_note": "Review r1 L4: the tarball transport drops the bootstrap's 60-s timeout — a hung GitHub answer hangs the bootstrap. Y8 reddens too: without the signal no 60-s timeout is created (measured after the split of Y5, review r2 of #4706).",
       "from": "      const init: RequestInit = { signal: AbortSignal.timeout(60_000) };\n",
       "to": "      const init: RequestInit = {};\n",
-      "expect": ["Y5"]
+      "expect": ["Y5", "Y8"]
     },
     "MB4_rate_limit_text_lost": {
       "_note": "Review r1 L4: an anonymous 403 rate limit falls through to the generic status text — the actionable «wait or use authenticated CLI» is lost.",
@@ -41,6 +41,12 @@
       "from": "            `pullAssetSpace: fetch failed (${response.status} ${response.statusText}) for ${tarballUrl}`,\n",
       "to": "            `pullAssetSpace: fetch failed for ${tarballUrl}`,\n",
       "expect": ["Y7"]
+    },
+    "MB6_timeout_bound_changed": {
+      "_note": "Review r2 of #4706 (LOW): the tarball request keeps a timeout signal, but not the bootstrap's 60-s bound — Y5 asserts the bound, not only the signal's presence.",
+      "from": "      const init: RequestInit = { signal: AbortSignal.timeout(60_000) };\n",
+      "to": "      const init: RequestInit = { signal: AbortSignal.timeout(6_000_000) };\n",
+      "expect": ["Y8"]
     }
   }
 }

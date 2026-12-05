@@ -60,15 +60,17 @@
         "W28",
         "W7",
         "W8",
-        "W9"
+        "W9",
+        "W29",
+        "W30"
       ],
-      "_note": "No record is ever foreign: every reader takes another host's base. W21–W26 redden too (measured): they are refusal axes added in review r1. W23b and W27 redden too (measured): refusal axes added in review r2. W28 reddens too (measured): nothing is ever refused."
+      "_note": "No record is ever foreign: every reader takes another host's base. W21–W26 redden too (measured): they are refusal axes added in review r1. W23b and W27 redden too (measured): refusal axes added in review r2. W28 reddens too (measured): nothing is ever refused. W29 reddens too (measured, review r2 of #4706): it reads the same foreign-record branch of parity's report. W30 reddens too (measured, review r2 of #4706): it reads the same foreign-record branch of the parked reason."
     },
     "MW4_presence_not_host": {
-      "_note": "Review r1 M2.4: «foreign» judged by the PRESENCE of a label, not by its value — a record of gitlab.a reads as the base of gitlab.b.",
+      "_note": "Review r1 M2.4: «foreign» judged by the PRESENCE of a label, not by its value — a record of gitlab.a reads as the base of gitlab.b. W30 reddens too (measured, review r2 of #4706): it reads the same foreign-record branch of the parked reason.",
       "from": "  return recorded === specSourceHost(spec) ? null : recorded;\n",
       "to": "  return (record.host === undefined) === (spec.host === undefined) ? null : recorded;\n",
-      "expect": ["W24"]
+      "expect": ["W24", "W30"]
     }
   }
 }

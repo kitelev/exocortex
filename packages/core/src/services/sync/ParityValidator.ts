@@ -50,7 +50,7 @@
 import type { RestCommitTransport } from "../../infrastructure/github/restCommit";
 import type { RemoteTreeEntry } from "./githubRepoReader";
 import { gitBlobSha } from "./gitBlobSha";
-import { foreignWatermarkHost, specSourceHost } from "./watermarkHost";
+import { foreignWatermarkHost, specSourceHost, unlabelledRecordNote } from "./watermarkHost";
 import { refNotFoundHintOf } from "./CredentialStore";
 import type { RemoteErrorKind, RemoteRepository } from "./remote/RemoteRepository";
 import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
@@ -495,7 +495,7 @@ export class ParityValidator {
           detail:
             foreignHost === null
               ? `repo has no sync watermark on this device (${union.size - inParity} raw diff(s)) — run a sync first; not counted toward M1/M2`
-              : `the watermark on this device was written for host ${foreignHost}, not ${specSourceHost(spec)} — not used as a base (${union.size - inParity} raw diff(s)); the sync refuses this repo until its entry is deleted; not counted toward M1/M2`,
+              : `the watermark on this device was written for host ${foreignHost}${unlabelledRecordNote(stored)}, not ${specSourceHost(spec)} — not used as a base (${union.size - inParity} raw diff(s)); the sync refuses this repo until its entry is deleted; not counted toward M1/M2`,
         });
       }
 

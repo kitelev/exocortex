@@ -19,16 +19,22 @@
       "expect": ["X1", "X3"]
     },
     "MXH2_auth_read_as_not_found": {
-      "_note": "Review r1 L1: a probe refused for access (401/403) read as «no such version» — the walk goes on silently instead of saying the conflict was not fully checked.",
+      "_note": "Review r1 L1: a probe refused for access (401/403) read as «no such version» — the walk goes on silently instead of saying the conflict was not fully checked. X8 reddens too (measured): the 401 on the existence check is an auth refusal as well.",
       "from": "  return kind === \"not-found\" || kind === \"commit-unknown\";\n",
       "to": "  return kind === \"not-found\" || kind === \"commit-unknown\" || kind === \"auth\";\n",
-      "expect": ["X6"]
+      "expect": ["X6", "X8"]
     },
     "MXH3_project_gone_read_as_not_found": {
       "_note": "Review r1 L1: GitLab «404 Project Not Found» (ref-not-found) read as «no such version» — the project, not the version, is missing.",
       "from": "  return kind === \"not-found\" || kind === \"commit-unknown\";\n",
       "to": "  return kind === \"not-found\" || kind === \"commit-unknown\" || kind === \"ref-not-found\";\n",
       "expect": ["X7"]
+    },
+    "MXH4_existence_refusal_read_as_missing": {
+      "_note": "Review r2 of #4706 (LOW): only the existence check of the local blob reads an access refusal as «never on the remote» — the conflict goes to quarantine without the «not fully checked» line. X6/X7 inject on the path-history list and stay green.",
+      "from": "    // 404: never on the remote — the usual real local edit.\n    return abortUnlessNotFound(remote, err) ?? { kind: \"not-found\" };\n",
+      "to": "    // 404: never on the remote — the usual real local edit.\n    if (remote.classify(err) === \"auth\") return { kind: \"not-found\" };\n    return abortUnlessNotFound(remote, err) ?? { kind: \"not-found\" };\n",
+      "expect": ["X8"]
     }
   }
 }

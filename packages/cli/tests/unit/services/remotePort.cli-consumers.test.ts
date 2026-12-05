@@ -101,7 +101,7 @@ describe("CLI consumers on the remote-repository port", () => {
       }) as unknown as Response) as unknown as typeof fetch;
   }
 
-  it(`Y5 ${R} the tarball transport keeps the bootstrap's own request bounds — a timeout signal on every request`, async () => {
+  async function bootstrapOnce(): Promise<Array<{ url: string; init: RequestInit | undefined }>> {
     dir = mkdtempSync(path.join(os.tmpdir(), "port-bootstrap-"));
     const { fetchImpl, calls } = recordingFetch(tarball("kitelev", "exoas-exo", "abc1234", { "exo/a.md": "alpha" }));
     await new BootstrapAssetSpaceService({ fetchImpl }).pullAssetSpace(
@@ -109,7 +109,19 @@ describe("CLI consumers on the remote-repository port", () => {
       "main",
       path.join(dir, "exo"),
     );
+    return calls;
+  }
+
+  it(`Y5 ${R} the tarball transport keeps the bootstrap's request bound — a timeout signal on every request`, async () => {
+    const calls = await bootstrapOnce();
     expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it(`Y8 ${R} the bound is the bootstrap's own 60 s — the request carries the signal of that very timeout`, async () => {
+    const timeout = jest.spyOn(AbortSignal, "timeout");
+    const calls = await bootstrapOnce();
+    expect(timeout).toHaveBeenCalledWith(60_000);
+    expect(calls[0].init?.signal).toBe(timeout.mock.results[0].value);
   });
 
   it(`Y6 ${R} the tarball transport keeps the bootstrap's anonymous rate-limit text`, async () => {

@@ -314,7 +314,8 @@ describe("watermark host label (req bd51bdfc п. 11)", () => {
     const { s, validator, spec } = parityHarness();
     await s.engine.sync(s.gh.spec());
     const round = await validator.runRound([spec], { trigger: "standalone" });
-    expect(round.repos[0].detail).toContain(`written for host github.com, not ${GL}`);
+    expect(round.repos[0].detail).toContain("written for host github.com");
+    expect(round.repos[0].detail).toContain(`, not ${GL}`);
   });
 
   it(`W18 ${R} parity takes no conservation snapshot from a record of another host`, async () => {
@@ -356,7 +357,8 @@ describe("watermark host label (req bd51bdfc п. 11)", () => {
 
   it(`W20 ${R} parked staleness names the host the record was written for`, async () => {
     const verdict = await parked([]);
-    expect(verdict.reason).toContain(`written for host github.com, not ${GL}`);
+    expect(verdict.reason).toContain("written for host github.com");
+    expect(verdict.reason).toContain(`, not ${GL}`);
   });
 
   it(`W15 ${R} the store keeps the label through a round trip and rejects a label that is not a non-empty string`, async () => {
@@ -562,5 +564,25 @@ describe("watermark host label (req bd51bdfc п. 11)", () => {
     expect(r.detail).toContain(`now points at ${GL}`);
     expect(r.detail).toContain("refusing before any request");
     expect(s.requests).toEqual([]);
+  });
+
+  it(`W29 ${R} parity says a record without a label reads as github.com — a GitLab sync before the label wrote such records too`, async () => {
+    const { s, validator, spec } = parityHarness();
+    await s.engine.sync(s.gh.spec());
+    const round = await validator.runRound([spec], { trigger: "standalone" });
+    expect(round.repos[0].detail).toContain("carries no host label and reads as github.com");
+  });
+
+  it(`W30 ${R} parked staleness says a record without a label reads as github.com; a labelled record of another host gets no such note`, async () => {
+    const verdict = await parked([]);
+    expect(verdict.reason).toContain("carries no host label and reads as github.com");
+    const labelled = await checkParkedStaleness(PARKED_SPEC, {
+      transport: async () => ({ status: 200, json: { object: { sha: "b".repeat(40) } } }),
+      watermarks: {
+        get: async () => ({ lastSyncedSha: "a".repeat(40), rootTreeSha: "c".repeat(40), files: [], host: "gitlab.a.example" }),
+      },
+    });
+    expect(labelled.reason).toContain(`written for host gitlab.a.example, not ${GL}`);
+    expect(labelled.reason).not.toContain("no host label");
   });
 });
