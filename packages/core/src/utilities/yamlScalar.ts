@@ -782,7 +782,8 @@ export function isUnquotedWikilink(value: string): boolean {
  * item is itself an empty value (ems__Bug 9519c786 — `["", "a"]` wrote an empty
  * item), never a populated list of real items: a multi-value write is
  * legitimate and measured working (`["a","b"]` → `prop:` plus two `- ` items).
- * Each string item is judged by this same predicate, so the item boundary is
+ * Each item of such a list (string, number, boolean) is judged by this same
+ * predicate — numbers and booleans are never empty — so the item boundary is
  * the scalar one (`" "` is a real item, the quote pair `""` is not). A list with
  * ANY non-scalar item (`null`, a nested array, an object) is left to the
  * non-scalar refusal (req 394389b1, #4527). And it is STRICT on strings — `=== ""`, never
@@ -881,8 +882,9 @@ export function emptyPropertyValueForm(value: unknown): string | undefined {
 
 /**
  * Boolean face of {@link emptyPropertyValueForm} — see its doc for the measured
- * boundary (strict on strings, the empty list and a list with an empty STRING
- * item, `{}` excluded on purpose).
+ * boundary (strict on strings, the empty list and a list of scalars with an
+ * empty string item; a list with a non-scalar item is left to the #4527
+ * refusal; `{}` excluded on purpose).
  */
 export function isEmptyPropertyValue(value: unknown): boolean {
   return emptyPropertyValueForm(value) !== undefined;

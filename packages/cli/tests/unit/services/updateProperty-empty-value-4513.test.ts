@@ -213,9 +213,9 @@ describe("createUpdatePropertyService — empty-value refusal (#4513)", () => {
     expect(fs.writes).toHaveLength(1);
   });
 
-  // Review MEDIUM-2: only STRING items are judged by the empty-value predicate.
-  // A `null` or nested-array item is a NON-SCALAR element and keeps the req
-  // 394389b1 (#4527) corruption wording, which must not turn into "clearing".
+  // Review MEDIUM-2 (rounds 1–2): a list with a `null` or nested-array item is
+  // a NON-SCALAR list and keeps the req 394389b1 (#4527) corruption wording,
+  // which must not turn into "clearing". Numbers and booleans ARE scalars (V15).
   it("V12 @req:5d2c7ede-b053-4dac-a667-7c4f5e4b22da control — a NULL item keeps the non-scalar (#4527) refusal", async () => {
     const fs = makeFsStub({ [TARGET]: FM });
     await expect(
@@ -248,6 +248,20 @@ describe("createUpdatePropertyService — empty-value refusal (#4513)", () => {
         value: [null, ""],
       }),
     ).rejects.toThrow(/non-scalar element/);
+    expect(fs.writes).toHaveLength(0);
+  });
+
+  // Review round 3, MEDIUM: numbers and booleans are SCALAR items, so a list
+  // like `[1, ""]` is judged item by item and its empty string refused — the
+  // `number` / `boolean` conjuncts of the scalar guard hold this (mutant Y9).
+  it("V15 @req:5d2c7ede-b053-4dac-a667-7c4f5e4b22da refuses a list of a NUMBER and an EMPTY string and writes NOTHING", async () => {
+    const fs = makeFsStub({ [TARGET]: FM });
+    await expect(
+      makeService(fs).execute("any-iri", {
+        property: "concept__Movie_tags",
+        value: [1, ""],
+      }),
+    ).rejects.toThrow(/concept__Movie_tags[\s\S]*item 2 is empty/);
     expect(fs.writes).toHaveLength(0);
   });
 });

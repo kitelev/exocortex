@@ -538,4 +538,21 @@ describe(`req 501cdf2c: \`set-property\` refuses an EMPTY value (junk \`prop: ""
     expect(`${out.stdout}\n${out.stderr}\n${out.errorLog}`).toContain("EMPTY value");
     expect(out.content).toBe(before);
   });
+
+  // Review round 3, MEDIUM: a BOOLEAN item is a scalar, so the empty string
+  // next to it is still refused (mutant Y9 narrows the scalar guard to strings).
+  it(`Q14 ${REQ_ITEM} --input with a BOOLEAN item and an EMPTY item is REFUSED and writes nothing`, async () => {
+    const before = fs.readFileSync(path.join(vault, assetRel), "utf-8");
+
+    const out = await run([
+      "--input",
+      '{"property":"concept__Movie_tags","value":[true,""]}',
+    ]);
+
+    expectRefused(out.exit);
+    const message = `${out.stdout}\n${out.stderr}\n${out.errorLog}`;
+    expect(message).toContain("EMPTY value");
+    expect(message).toContain("item 2 is empty");
+    expect(out.content).toBe(before);
+  });
 });
