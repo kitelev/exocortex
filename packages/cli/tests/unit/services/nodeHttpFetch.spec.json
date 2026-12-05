@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for ems__Bug 68b1c4a1-1957-4914-8143-98112c32df7f, subject nodeHttpFetch.ts — a fetch-shaped GET over node:http(s): headers as given, bytes as stored, abort by signal, http(s) only, redirects followed as fetch follows them (20 hops, Authorization dropped off-origin). Axes W1-W12 run against a real local HTTP server.",
+  "_doc": "Revert-verify for ems__Bug 68b1c4a1-1957-4914-8143-98112c32df7f, subject nodeHttpFetch.ts — a fetch-shaped GET over node:http(s): headers as given, bytes as stored, abort by signal, http(s) only, redirects followed as fetch follows them (20 hops, Authorization dropped off-origin). Axes W1-W14 run against a real local HTTP server.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -43,16 +43,28 @@
       "expect": ["W5"]
     },
     "NH6_redirect_not_followed": {
-      "_note": "A 3xx with Location is returned as is — fetch follows it.",
-      "from": "if (!REDIRECT_STATUSES.has(answer.status) || location === null) return toResponse(answer);",
-      "to": "return toResponse(answer);",
-      "expect": ["W5", "W11", "W12"]
+      "_note": "A 3xx with Location is returned as is — fetch follows it. W13 and W14 red too: unfollowed, the endless 302 body is read until the timeout (W13), and the 302 comes back instead of the credentials refusal (W14).",
+      "from": "if (REDIRECT_STATUSES.has(status) && typeof location === \"string\") {",
+      "to": "if (false && typeof location === \"string\") {",
+      "expect": ["W5", "W11", "W12", "W13", "W14"]
     },
     "NH7_redirect_limit_moved": {
       "_note": "The redirect limit is 25 hops instead of fetch's 20.",
       "from": "if (redirects >= MAX_REDIRECTS) {",
       "to": "if (redirects >= MAX_REDIRECTS + 5) {",
       "expect": ["W12"]
+    },
+    "NH8_redirect_body_awaited": {
+      "_note": "The redirect body is read to its end before the redirect is followed — fetch decides from the headers.",
+      "from": "        res.destroy();\n        resolve({ status, headers: new Headers(), body: Buffer.alloc(0), location });\n",
+      "to": "        res.resume();\n        res.on(\"end\", () => resolve({ status, headers: new Headers(), body: Buffer.alloc(0), location }));\n",
+      "expect": ["W13"]
+    },
+    "NH9_credentials_redirect_followed": {
+      "_note": "A Location with credentials on another origin is followed — fetch refuses it.",
+      "from": "    if ((next.username !== \"\" || next.password !== \"\") && next.origin !== startOrigin) {",
+      "to": "    if (false && (next.username !== \"\" || next.password !== \"\") && next.origin !== startOrigin) {",
+      "expect": ["W14"]
     }
   }
 }

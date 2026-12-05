@@ -13,15 +13,19 @@
  * Contract, kept narrow on purpose — it serves the GitLab archive read and
  * nothing else — and as close to `fetch` as that read needs:
  *  - `http:` and `https:` URLs only; any other scheme rejects before a request;
- *  - the caller's headers are sent as given; Node itself adds only `Host` and
- *    `Connection` — no `Sec-Fetch-*`, no `Accept-Encoding` (so the body is
- *    returned byte for byte as the server sent it, never decompressed), no
- *    `Accept-Language`, no default `User-Agent`;
+ *  - the caller's headers are sent as given; for a bodyless GET Node itself
+ *    adds only `Host` and `Connection` — no `Sec-Fetch-*`, no `Accept-Encoding`
+ *    (so the body is returned byte for byte as the server sent it, never
+ *    decompressed), no `Accept-Language`, no default `User-Agent`;
  *  - redirects are followed as `fetch` follows them: at most 20, a relative
  *    `Location` resolved against the current URL, a 303 (or a 301/302 after a
  *    POST) turns into a bodyless GET, and `Authorization`, `Cookie` and
  *    `Proxy-Authorization` are dropped once the redirect leaves the origin the
- *    request started on. A `Location` to a non-HTTP scheme rejects;
+ *    request started on (undici's set; the Fetch standard names only
+ *    `Authorization`). The body of a redirect response is not read — the
+ *    decision is taken from its headers, as `fetch` does. A `Location` to a
+ *    non-HTTP scheme rejects, and so does one carrying credentials on another
+ *    origin (`fetch`: «cross origin not allowed»);
  *  - `init.signal` aborts the request (the caller passes its timeout signal)
  *    and the promise rejects with the signal's reason, as `fetch` does;
  *  - the answer is a real `Response`, so status, headers (case-insensitive
@@ -36,7 +40,7 @@ export const MAX_REDIRECTS = 20;
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
-/** Headers a redirect to another origin must not carry (WHATWG Fetch / undici). */
+/** Headers a redirect to another origin must not carry (undici; the Fetch standard names only Authorization). */
 const CROSS_ORIGIN_DROPPED = new Set(["authorization", "cookie", "proxy-authorization"]);
 
 interface NodeHttpInit {
@@ -50,6 +54,8 @@ interface Answer {
   status: number;
   headers: Headers;
   body: Buffer;
+  /** The `Location` of a redirect answer, whose body was not read. */
+  location?: string;
 }
 
 export async function nodeHttpFetch(input: string | URL, init: NodeHttpInit = {}): Promise<Response> {
@@ -60,14 +66,17 @@ export async function nodeHttpFetch(input: string | URL, init: NodeHttpInit = {}
   let body = init.body;
   for (let redirects = 0; ; redirects++) {
     const answer = await requestOnce(url, method, headers, body, init.signal);
-    const location = answer.headers.get("location");
-    if (!REDIRECT_STATUSES.has(answer.status) || location === null) return toResponse(answer);
+    const location = answer.location;
+    if (location === undefined) return toResponse(answer);
     if (redirects >= MAX_REDIRECTS) {
       throw new TypeError(`nodeHttpFetch: redirect count exceeded (${MAX_REDIRECTS})`);
     }
     const next = new URL(location, url);
     if (next.protocol !== "https:" && next.protocol !== "http:") {
       throw new TypeError(`nodeHttpFetch: redirect to unsupported scheme ${next.protocol}`);
+    }
+    if ((next.username !== "" || next.password !== "") && next.origin !== startOrigin) {
+      throw new TypeError("nodeHttpFetch: redirect to a URL with credentials on another origin");
     }
     if (answer.status === 303 || ((answer.status === 301 || answer.status === 302) && method === "POST")) {
       if (method !== "HEAD") method = "GET";
@@ -112,13 +121,22 @@ async function requestOnce(
       reject(err);
     };
     const req = client.request(url, { method, headers }, (res) => {
+      const status = res.statusCode ?? 0;
+      const location = res.headers.location;
+      if (REDIRECT_STATUSES.has(status) && typeof location === "string") {
+        // Decided from the headers: the redirect body is dropped unread.
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        res.destroy();
+        resolve({ status, headers: new Headers(), body: Buffer.alloc(0), location });
+        return;
+      }
       const chunks: Buffer[] = [];
       res.on("data", (chunk: Buffer) => chunks.push(chunk));
       res.on("error", fail);
       res.on("aborted", () => fail(new Error("nodeHttpFetch: response aborted")));
       res.on("end", () => {
         if (settled) return;
-        const status = res.statusCode ?? 0;
         if (status < 200 || status > 599) {
           fail(new Error(`nodeHttpFetch: unsupported HTTP status ${status}`));
           return;

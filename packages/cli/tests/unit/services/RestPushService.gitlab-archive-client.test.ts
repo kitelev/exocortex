@@ -250,4 +250,31 @@ describe("GitLab archive read over node:http — real headers on the wire (ems__
     expect(err.message).toMatch(/^GitLab request failed: .*redirect count exceeded/);
     expect(srv.seen).toHaveLength(21);
   });
+  it("W13 a redirect answer whose body never ends is followed from its headers — the body is not waited for", async () => {
+    const srv = await serve((req, _body, res) => {
+      if (req.url === "/t") {
+        res.writeHead(200);
+        res.end("done");
+        return;
+      }
+      res.writeHead(302, { location: "/t" });
+      const tick = setInterval(() => res.write(Buffer.alloc(1024)), 5);
+      res.on("close", () => clearInterval(tick));
+    });
+    const resp = await nodeHttpFetch(`${srv.origin}/start`, { signal: AbortSignal.timeout(2000) });
+    expect(resp.status).toBe(200);
+    expect(await resp.text()).toBe("done");
+  });
+
+  it("W14 a redirect to a URL with credentials on another origin is refused, as fetch refuses it", async () => {
+    const other = await serve((_req, _body, res) => {
+      res.end("x");
+    });
+    const srv = await serve((_req, _body, res) => {
+      res.writeHead(302, { location: `http://u:p@127.0.0.1:${new URL(other.origin).port}/t` });
+      res.end();
+    });
+    await expect(nodeHttpFetch(`${srv.origin}/start`)).rejects.toThrow(/credentials on another origin/);
+    expect(other.seen).toHaveLength(0);
+  });
 });
