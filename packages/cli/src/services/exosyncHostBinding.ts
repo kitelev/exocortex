@@ -37,6 +37,13 @@ import {
 /** The platform-specific environment variable for a GitLab token. */
 export const GITLAB_TOKEN_ENV = "GITLAB_TOKEN";
 
+/** `--token` help shared by the `exosync` commands and `exosync-parity`. */
+export const EXOSYNC_TOKEN_HELP = `GitHub PAT (or env GITHUB_TOKEN / GH_TOKEN). Prefer --token-from-gh. For a vault bound to a host other than github.com: the GitLab token (or env ${GITLAB_TOKEN_ENV}); GITHUB_TOKEN / GH_TOKEN are not used there.`;
+
+/** `--token-from-gh` help shared by the same commands. */
+export const EXOSYNC_TOKEN_FROM_GH_HELP =
+  "Resolve the PAT via `gh auth token` (github.com only; refused for any other host)";
+
 /** Options of the command that bear on the binding. */
 export interface HostBindingOptions {
   token?: string;

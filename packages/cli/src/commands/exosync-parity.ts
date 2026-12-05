@@ -56,7 +56,11 @@ import {
 } from "@kitelev/exocortex-core";
 import { FileSystemVaultAdapter } from "../adapters/FileSystemVaultAdapter.js";
 import { RestPushService } from "../services/RestPushService.js";
-import { bindHostOrRefuse } from "../services/exosyncHostBinding.js";
+import {
+  EXOSYNC_TOKEN_FROM_GH_HELP,
+  EXOSYNC_TOKEN_HELP,
+  bindHostOrRefuse,
+} from "../services/exosyncHostBinding.js";
 import {
   appendSyncRunLog,
   runLogEntry,
@@ -746,11 +750,8 @@ export function exosyncParityCommand(): Command {
       "--json",
       "Print the full round record as JSON — the only thing on stdout; diagnostics go to stderr",
     )
-    .option(
-      "--token <pat>",
-      "GitHub PAT (or env GITHUB_TOKEN / GH_TOKEN). Prefer --token-from-gh.",
-    )
-    .option("--token-from-gh", "Resolve the PAT via `gh auth token`")
+    .option("--token <pat>", EXOSYNC_TOKEN_HELP)
+    .option("--token-from-gh", EXOSYNC_TOKEN_FROM_GH_HELP)
     .option("--api-base <url>", "GitHub API base (testing)")
     .option(
       "--no-conditional-requests",

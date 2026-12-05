@@ -47,7 +47,11 @@ import {
   type SyncRepoSpec,
 } from "@kitelev/exocortex-core";
 import { collectVaultSpecs } from "./exosync-parity.js";
-import { bindHost } from "../services/exosyncHostBinding.js";
+import {
+  EXOSYNC_TOKEN_FROM_GH_HELP,
+  EXOSYNC_TOKEN_HELP,
+  bindHost,
+} from "../services/exosyncHostBinding.js";
 import {
   nodeLocalFilesPort,
   nodeSha1,
@@ -736,11 +740,8 @@ function withQuarantineOptions(cmd: Command): Command {
       "Obsidian config dir name (watermark location)",
       ".obsidian",
     )
-    .option(
-      "--token <pat>",
-      "GitHub PAT (or env GITHUB_TOKEN / GH_TOKEN). Prefer --token-from-gh.",
-    )
-    .option("--token-from-gh", "Resolve the PAT via `gh auth token`")
+    .option("--token <pat>", EXOSYNC_TOKEN_HELP)
+    .option("--token-from-gh", EXOSYNC_TOKEN_FROM_GH_HELP)
     .option("--json", "Machine-readable output")
     .option("--api-base <url>", "GitHub API base (testing)");
 }

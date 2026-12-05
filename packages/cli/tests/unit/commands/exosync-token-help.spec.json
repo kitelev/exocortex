@@ -1,0 +1,26 @@
+{
+  "_doc": "Revert-verify for ems__Bug abe9df57, subject = exosyncHostBinding.ts (the shared --token / --token-from-gh help of the exosync commands and exosync-parity).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/exosyncHostBinding.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/unit/commands/exosync-token-help.test.ts --verbose 2>&1",
+  "red_re": "[›✕] (W\\d+) ",
+  "mutants": {
+    "TH1_gitlab_token_not_named": {
+      "from": "the GitLab token (or env ${GITLAB_TOKEN_ENV}); GITHUB_TOKEN",
+      "to": "another token; GITHUB_TOKEN",
+      "expect": ["W1", "W2", "W3", "W4", "W5", "W6", "W7"]
+    },
+    "TH2_from_gh_limit_not_named": {
+      "from": "(github.com only; refused for any other host)",
+      "to": "(see --token)",
+      "expect": ["W1", "W2", "W3", "W4", "W5", "W6", "W7"]
+    }
+  }
+}

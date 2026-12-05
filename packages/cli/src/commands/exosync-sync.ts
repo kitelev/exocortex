@@ -74,7 +74,11 @@ import {
   type YamlCodec,
 } from "@kitelev/exocortex-core";
 import { collectVaultSpecsOrRefuse } from "./exosync-parity.js";
-import { bindHostOrRefuse } from "../services/exosyncHostBinding.js";
+import {
+  EXOSYNC_TOKEN_FROM_GH_HELP,
+  EXOSYNC_TOKEN_HELP,
+  bindHostOrRefuse,
+} from "../services/exosyncHostBinding.js";
 import { registerQuarantineCommands } from "./exosync-quarantine.js";
 import { RestPushService } from "../services/RestPushService.js";
 import {
@@ -906,11 +910,8 @@ function withSyncOptions(cmd: Command): Command {
       "Obsidian config dir name (watermark location)",
       ".obsidian",
     )
-    .option(
-      "--token <pat>",
-      "GitHub PAT (or env GITHUB_TOKEN / GH_TOKEN). Prefer --token-from-gh.",
-    )
-    .option("--token-from-gh", "Resolve the PAT via `gh auth token`")
+    .option("--token <pat>", EXOSYNC_TOKEN_HELP)
+    .option("--token-from-gh", EXOSYNC_TOKEN_FROM_GH_HELP)
     .option(
       "--json",
       "Print the full per-repo result array as JSON — the only thing on stdout; diagnostics go to stderr",
