@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for req 8523b2d5-8544-4c09-8e40-c981ac38af7a «потребители идут через порт» — ParityValidator talks to the INJECTED port over its backoff-wrapped transport, and the port's classify decides the auth / ref-not-found branches.",
+  "_doc": "Revert-verify for req 8523b2d5-8544-4c09-8e40-c981ac38af7a «потребители идут через порт» — ParityValidator talks to the INJECTED port over its backoff-wrapped transport, and the port's classify decides the auth / ref-not-found branches. MV5/MV6 cover the DEFAULT construction (no injected port): its provider rides the backoff-wrapped transport, and no message matcher sits beside classify.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -49,7 +49,7 @@
       "expect": ["V5"]
     },
     "MV7_guard_head_read_bypasses_port": {
-      "_note": "The moved-head guard reads the head with the GitHub provider directly (review round 1, LOW-1).",
+      "_note": "The moved-head guard reads the head with the GitHub provider directly (review round 1, LOW-1). V1 reddens, not a new axis: V1 counts the injected port's headSha calls (snapshot + guard), and the bypass drops the count from 2 to 1. V2 and V4 throw on the first head read, before the guard; V3 rides the same backoff-wrapped transport.",
       "from": "      const headAfter = await this.remote(spec).headSha(spec.branch);\n",
       "to": "      const headAfter = await new GitHubRemoteRepository({ transport: this.transport, owner: spec.owner, repo: spec.repo }).headSha(spec.branch);\n",
       "expect": ["V1"]

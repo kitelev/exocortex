@@ -19,10 +19,16 @@
       "expect": ["Q1", "Q2"]
     },
     "MQ2_resolution_commit_with_cas": {
-      "_note": "The resolution commit gains a compare-and-swap (review round 1, LOW-2): no extra request on GitHub, so the golden cannot see it. Q1 reddens too: the mutant's CAS value (the branch name) is never the head SHA, so the chain refuses and the choice does not land.",
+      "_note": "The resolution commit gains a compare-and-swap with the CORRECT head (review round 1, LOW-2; PR #4700 review): the commit still lands, so only Q2's requireHead assertion sees it. The mutant adds one GET (the head read), so it is not invisible to a request recording — Q2 is what pins the absence of CAS. A wrong CAS value (the branch name) would refuse the chain and redden Q1 by a second effect, hiding Q2's assertion.",
       "from": "      writes: new Map([[path, chosen]]),\n      message,\n",
-      "to": "      writes: new Map([[path, chosen]]),\n      message,\n      requireHead: spec.branch,\n",
-      "expect": ["Q1", "Q2"]
+      "to": "      writes: new Map([[path, chosen]]),\n      message,\n      requireHead: await this.remote(spec).headSha(spec.branch),\n",
+      "expect": ["Q2"]
+    },
+    "MQ2c_resolution_commit_claims_examined_head": {
+      "_note": "The resolution commit claims an examined head (PR #4700 review): the GitHub provider ignores examinedHead, so the commit lands and only Q2's examinedHead assertion sees it.",
+      "from": "      writes: new Map([[path, chosen]]),\n      message,\n",
+      "to": "      writes: new Map([[path, chosen]]),\n      message,\n      examinedHead: spec.branch,\n",
+      "expect": ["Q2"]
     },
     "MQ3_blob_read_bypasses_port": {
       "_note": "The resolver's blob read goes to the GitHub provider directly (review round 1, LOW-2).",

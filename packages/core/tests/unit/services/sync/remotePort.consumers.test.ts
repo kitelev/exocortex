@@ -6,6 +6,8 @@
  * the same requests as before the port. These axes prove the other half: an
  * injected port is the one each consumer talks to — its reads, its commit,
  * its error classification — over the transport the consumer decorates.
+ * V3b and V5 cover the default construction itself: its provider rides the
+ * backoff-wrapped transport, and only the port's classify decides auth.
  */
 
 import * as yaml from "js-yaml";
@@ -215,7 +217,7 @@ describe("ParityValidator — default construction and the named verdict change"
     const [report] = (await validator.runRound([gh.spec()], { trigger: "standalone" })).repos;
 
     expect(limited).toBe(true);
-    expect(report.status).not.toBe("error");
+    expect(report.status).toBe("checked");
   });
 
   it("V5 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a a non-transport error that merely quotes HTTP 401 is an error, not auth-required", async () => {
@@ -234,6 +236,7 @@ describe("ParityValidator — default construction and the named verdict change"
     const [report] = (await validator.runRound([gh.spec()], { trigger: "standalone" })).repos;
 
     expect(report.status).toBe("error");
+    expect(report.detail).toMatch(/HTTP 401 screenshot/);
   });
 });
 
