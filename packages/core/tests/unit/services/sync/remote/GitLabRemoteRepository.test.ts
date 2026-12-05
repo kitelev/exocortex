@@ -237,6 +237,10 @@ describe("GitLabRemoteRepository — read half (req d72584ab)", () => {
   it(`L8 ${REQ} an archive larger than maxBytes is refused before it is parsed`, async () => {
     const stand = new FakeGitLabRepo({ "a.md": "a".repeat(5000) });
     await expect(provider(stand).archive("main", { maxBytes: 10 })).rejects.toThrow(/exceeds maxBytes/);
+  });
+
+  it(`L42 ${REQ} the size is checked before the archive is parsed — bytes that are not even gzip get the size refusal`, async () => {
+    const stand = new FakeGitLabRepo({ "a.md": "a".repeat(5000) });
     // Bytes that are not even gzip: a provider that parsed first would fail
     // with a parse error, not the size refusal.
     const inner = standTransport(fetchOf(stand));
@@ -454,6 +458,15 @@ describe("GitLabRemoteRepository — read half (req d72584ab)", () => {
     await expect(p.pathHistory("a.md", head, 50)).resolves.toEqual(touchingA);
   });
 
+  it(`L39 ${REQ} a full commit-list page without headers that already holds what was asked for needs no successor`, async () => {
+    const { stand } = historyStand("18.6.0");
+    const bare = overriding(stand, "/repository/commits?", (resp) => ({ ...resp, headers: undefined }));
+    const p = provider(stand, { transport: bare });
+    const head = stand.headSha()!;
+    await expect(p.pathHistory("b.md", head, 5)).resolves.toHaveLength(5);
+    await expect(p.firstParentAncestor(head, head, 10)).resolves.toMatchObject({ sha: head });
+  });
+
   it(`L25 ${REQ} an archive with a symbolic link or a .. path is refused — the mount's security checks apply`, async () => {
     const stand = new FakeGitLabRepo({ "a.md": "a" });
     const linked = overriding(stand, "/repository/archive.tar.gz", (resp) => ({ ...resp, bytes: tarGzWithLink("weird-root") }));
@@ -496,7 +509,7 @@ describe("GitLabRemoteRepository — read half (req d72584ab)", () => {
     expect((await p.listTree(await p.headSha("main"))).map((e) => e.path)).toEqual(["a.md"]);
   });
 
-  it(`L29 ${REQ} a page chain that repeats its page_token is refused as endless; a link without page_token is refused`, async () => {
+  it(`L29 ${REQ} a page chain that repeats its page_token is refused as endless`, async () => {
     const stand = new FakeGitLabRepo({ "a.md": "a" });
     let treeCalls = 0;
     const inner = standTransport(fetchOf(stand));
@@ -512,6 +525,10 @@ describe("GitLabRemoteRepository — read half (req d72584ab)", () => {
     };
     const p = provider(stand, { transport: looping });
     await expect(p.listTree(await p.headSha("main"))).rejects.toThrow(/does not end/);
+  });
+
+  it(`L41 ${REQ} a next-page link without page_token is refused`, async () => {
+    const stand = new FakeGitLabRepo({ "a.md": "a" });
     const tokenless = overriding(stand, "/repository/tree?", (resp) => ({
       ...resp,
       headers: (n) => (n.toLowerCase() === "link" ? `<https://${stand.host}/api/v4/projects/4242/repository/tree?page=2>; rel="next"` : resp.headers?.(n)),
@@ -549,6 +566,20 @@ describe("GitLabRemoteRepository — read half (req d72584ab)", () => {
       const p = new GitLabRemoteRepository({ transport: standTransport(fetchOf(stand)), host, projectPath: stand.projectPath });
       await expect(p.headSha("main")).resolves.toBe(stand.headSha());
     }
+  });
+
+  it(`L38 ${REQ} a non-default port is part of the host — every request carries it`, async () => {
+    const stand = new FakeGitLabRepo({ "a.md": "a" });
+    const sent: string[] = [];
+    const inner = standTransport(fetchOf(stand));
+    const portAware: RestCommitTransport = async (req) => {
+      sent.push(req.url);
+      return inner({ ...req, url: req.url.replace(`${stand.host}:8443`, stand.host) });
+    };
+    const q = new GitLabRemoteRepository({ transport: portAware, host: `${stand.host}:8443`, projectPath: stand.projectPath });
+    await expect(q.headSha("main")).resolves.toBe(stand.headSha());
+    expect(sent.length).toBeGreaterThan(0);
+    for (const u of sent) expect(u.startsWith(`https://${stand.host}:8443/api/v4/`)).toBe(true);
   });
 
   it(`L33 ${REQ} the remote factory keeps providers per transport — a second consumer's transport is its own`, async () => {
@@ -600,5 +631,59 @@ describe("GitLabRemoteRepository — read half (req d72584ab)", () => {
     expect(round.repos[0].status).toBe("error");
     expect(round.repos[0].detail).toContain(GITLAB_REF_NOT_FOUND_HINT);
     expect(round.repos[0].detail).not.toContain(REF_NOT_FOUND_HINT);
+  });
+
+  it(`L36 ${REQ} a real-shaped page_token (standard base64: + / =, percent-encoded in Link) is decoded and sent back encoded`, async () => {
+    const stand = new FakeGitLabRepo({ "a.md": "a" });
+    const inner = standTransport(fetchOf(stand));
+    const token = "eyJ+/0x==";
+    const treeUrls: string[] = [];
+    const blob = (path: string) => ({ id: path.padEnd(40, "0").slice(0, 40), name: path, type: "blob", path, mode: "100644" });
+    const gitalyShaped: RestCommitTransport = async (req) => {
+      if (!req.url.includes("/repository/tree?")) return inner(req);
+      treeUrls.push(req.url);
+      const sentToken = new URL(req.url).searchParams.get("page_token");
+      if (sentToken === null) {
+        return {
+          status: 200,
+          json: [blob("first.md")],
+          headers: (n) => (n.toLowerCase() === "link" ? `<https://${stand.host}/api/v4/projects/4242/repository/tree?page_token=${encodeURIComponent(token)}&pagination=keyset>; rel="next"` : null),
+        };
+      }
+      if (sentToken !== token) throw new Error(`test: server got page_token ${JSON.stringify(sentToken)}`);
+      return { status: 200, json: [blob("second.md")], headers: () => null };
+    };
+    const p = provider(stand, { transport: gitalyShaped });
+    const tree = await p.listTree(await p.headSha("main"));
+    expect(tree.map((e) => e.path)).toEqual(["first.md", "second.md"]);
+    expect(treeUrls[1]).toContain("page_token=eyJ%2B%2F0x%3D%3D");
+  });
+
+  it(`L37 ${REQ} a host with a path, user info, a query or a fragment is refused at construction — never dropped silently`, () => {
+    for (const host of ["gitlab.corp/gitlab", "someone@gitlab.corp", "gitlab.corp?x=1", "gitlab.corp#top", "user:pw@gitlab.corp"]) {
+      expect(() => new GitLabRemoteRepository({ transport: async () => ({}), host, projectPath: "g/r" })).toThrow(/is not a host name \(host\[:port\] only\)/);
+    }
+  });
+
+  it(`L40 ${REQ} a page_token percent-encoded in the Link is decoded before use — a padding-only token comes back exact`, async () => {
+    const stand = new FakeGitLabRepo({ "a.md": "a" });
+    const inner = standTransport(fetchOf(stand));
+    const token = "eyJ0x==";
+    const blob = (path: string) => ({ id: path.padEnd(40, "0").slice(0, 40), name: path, type: "blob", path, mode: "100644" });
+    const gitalyShaped: RestCommitTransport = async (req) => {
+      if (!req.url.includes("/repository/tree?")) return inner(req);
+      const sentToken = new URL(req.url).searchParams.get("page_token");
+      if (sentToken === null) {
+        return {
+          status: 200,
+          json: [blob("first.md")],
+          headers: (n) => (n.toLowerCase() === "link" ? `<https://${stand.host}/api/v4/projects/4242/repository/tree?page_token=${encodeURIComponent(token)}>; rel="next"` : null),
+        };
+      }
+      if (sentToken !== token) throw new Error(`test: server got page_token ${JSON.stringify(sentToken)}`);
+      return { status: 200, json: [blob("second.md")], headers: () => null };
+    };
+    const p = provider(stand, { transport: gitalyShaped });
+    expect((await p.listTree(await p.headSha("main"))).map((e) => e.path)).toEqual(["first.md", "second.md"]);
   });
 });

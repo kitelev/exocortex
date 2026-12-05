@@ -72,6 +72,12 @@ export function isRefNotFoundError(err: unknown): boolean {
  * `SyncRepoSpec` gets its branch, `spaceSpecCore.ts`) so the hint can never
  * drift from what the engine actually syncs.
  */
+export const REF_NOT_FOUND_HINT =
+  "GitHub answers 404 for a private repo outside a fine-grained PAT's " +
+  "repository allowlist (existence-hiding), for a deleted/renamed repo, and " +
+  `for a visible repo that has no \`${SYNC_BRANCH}\` branch (ExoSync syncs ` +
+  `\`${SYNC_BRANCH}\` only) — check the token's repository allowlist first (R8)`;
+
 /**
  * The hint of a remote's platform: its own wording when the port supplies one,
  * else the GitHub default. A remote factory that throws falls back too — the
@@ -84,9 +90,3 @@ export function refNotFoundHintOf(remote: () => { refNotFoundHint?: string }): s
     return REF_NOT_FOUND_HINT;
   }
 }
-
-export const REF_NOT_FOUND_HINT =
-  "GitHub answers 404 for a private repo outside a fine-grained PAT's " +
-  "repository allowlist (existence-hiding), for a deleted/renamed repo, and " +
-  `for a visible repo that has no \`${SYNC_BRANCH}\` branch (ExoSync syncs ` +
-  `\`${SYNC_BRANCH}\` only) — check the token's repository allowlist first (R8)`;

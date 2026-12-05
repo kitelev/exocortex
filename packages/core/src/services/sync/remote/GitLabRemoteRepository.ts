@@ -150,11 +150,24 @@ function atLeast(v: readonly [number, number], min: readonly [number, number]): 
  * an API base on the same server.
  */
 function normalizeHost(host: string): string {
+  let url: URL | undefined;
   try {
-    return new URL(`https://${host}`).host;
+    url = new URL(`https://${host}`);
   } catch {
-    throw new GitLabRemoteError("fatal", `ExoSync: GitLab host ${JSON.stringify(host)} is not a host name`);
+    url = undefined;
   }
+  // host[:port] only: a path, user info, a query or a fragment would be
+  // dropped silently and the requests would go where the caller did not say.
+  if (
+    url === undefined ||
+    url.pathname !== "/" ||
+    url.username !== "" ||
+    url.password !== "" ||
+    /[?#]/.test(host)
+  ) {
+    throw new GitLabRemoteError("fatal", `ExoSync: GitLab host ${JSON.stringify(host)} is not a host name (host[:port] only)`);
+  }
+  return url.host;
 }
 
 /** The `rel="next"` target of a `Link` header, or undefined. */
@@ -511,12 +524,21 @@ export class GitLabRemoteRepository implements RemoteRepository {
     let yielded = 0;
     let buffer: RemoteCommit[] = [];
     let done = false;
+    // A full page came without headers: its successor is unknowable. Refused
+    // only when the caller needs that successor (limit not reached yet).
+    let blind = false;
     const iterator: AsyncIterableIterator<RemoteCommit> = {
       [Symbol.asyncIterator]() {
         return iterator;
       },
       next: async (): Promise<IteratorResult<RemoteCommit>> => {
         while (buffer.length === 0 && !done && yielded < limit) {
+          if (blind) {
+            throw new GitLabRemoteError(
+              "fatal",
+              `ExoSync: the transport surfaces no response headers — GitLab commit list pagination of ${this.host}/${this.projectPath} is unreadable`,
+            );
+          }
           if (page > MAX_PAGES) {
             throw new GitLabRemoteError(
               "fatal",
@@ -530,15 +552,9 @@ export class GitLabRemoteRepository implements RemoteRepository {
           }
           buffer = resp.json.map((item) => this.toCommit(item, "a listed commit"));
           if (resp.headers === undefined) {
-            // A short page is the last one; a full page without headers says
-            // nothing about the next — refuse rather than cut the list.
-            if (buffer.length >= perPage) {
-              throw new GitLabRemoteError(
-                "fatal",
-                `ExoSync: the transport surfaces no response headers — GitLab commit list pagination of ${this.host}/${this.projectPath} is unreadable`,
-              );
-            }
-            done = true;
+            // A short page is the last one; a full one leaves its successor unknown.
+            blind = buffer.length >= perPage;
+            done = !blind;
           } else {
             const nextPage = resp.headers("x-next-page");
             done = buffer.length === 0 || nextPage === undefined || nextPage === null || nextPage.trim() === "";
