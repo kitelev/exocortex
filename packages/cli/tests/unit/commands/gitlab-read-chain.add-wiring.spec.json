@@ -16,7 +16,7 @@
       "_note": "assetspace add on a fresh vault does not pin the host.",
       "from": "  if (gitlab !== null && hostCheck?.writeAfter === true) {",
       "to": "  if (gitlab !== null && hostCheck?.writeAfter === false) {",
-      "expect": ["P17"]
+      "expect": ["P17", "P27"]
     },
     "AW2_github_mount_for_gitlab": {
       "_note": "assetspace add takes the GitHub tarball path for a GitLab project. P3 too: the inverted choice also sends the GitHub control into the GitLab arm (no remote ⇒ the mount throws). Review PR2 r1 axes too: P21 (a GitHub add takes the GitLab arm, no tarball request) and P22 (a failed GitLab add takes the GitHub arm).",
@@ -35,7 +35,10 @@
         "P20",
         "P21",
         "P22",
-        "P23"
+        "P23",
+        "P25",
+        "P26",
+        "P27"
       ]
     },
     "AW3_github_host_unchecked": {
@@ -43,6 +46,18 @@
       "from": "  if (gitlab === null) checkGitHubMountHost(vaultPath);",
       "to": "  if (gitlab === null) void vaultPath;",
       "expect": ["P24"]
+    },
+    "AW4_gh_token_first": {
+      "_note": "Review PR2 r2 H-B: GH_TOKEN wins over GITHUB_TOKEN on the GitHub path of add.",
+      "from": "      : options.token || env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
+      "to": "      : options.token || env.GH_TOKEN || env.GITHUB_TOKEN || undefined;",
+      "expect": ["P25"]
+    },
+    "AW5_token_flag_dropped": {
+      "_note": "Review PR2 r2 H-B: --token is ignored on the GitHub path of add.",
+      "from": "      : options.token || env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
+      "to": "      : env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
+      "expect": ["P26"]
     }
   }
 }

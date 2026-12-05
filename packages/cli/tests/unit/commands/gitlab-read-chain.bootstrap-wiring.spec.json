@@ -17,6 +17,18 @@
       "from": "  if (gitlab === null) checkGitHubMountHost(vaultPath);",
       "to": "  if (gitlab === null) void vaultPath;",
       "expect": ["P24"]
+    },
+    "BW2_gh_token_first": {
+      "_note": "Review PR2 r2 H-B: GH_TOKEN wins over GITHUB_TOKEN on the GitHub path of bootstrap.",
+      "from": "      : options.token || env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
+      "to": "      : options.token || env.GH_TOKEN || env.GITHUB_TOKEN || undefined;",
+      "expect": ["P25"]
+    },
+    "BW3_token_flag_dropped": {
+      "_note": "Review PR2 r2 H-B: --token is ignored on the GitHub path of bootstrap.",
+      "from": "      : options.token || env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
+      "to": "      : env.GITHUB_TOKEN || env.GH_TOKEN || undefined;",
+      "expect": ["P26"]
     }
   }
 }

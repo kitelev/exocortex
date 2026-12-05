@@ -261,11 +261,10 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     const run = sinks();
     await runExosyncSync("sync", { vault }, { env, ...run.deps });
     // Two guards: the probes are off for the run (historyBaseRequestBudget 0),
-    // and the GitLab transport refuses a github.com URL before fetch. The engine
-    // swallows a failed recovery silently, so only the PAIR is observable here:
-    // mutant SW2 (budget back on) is a declared zero, RG5 (no origin guard) is
-    // locked by Q5 — see gitlab-read-chain.sync-wiring.spec.json.
-    expect(run.out.concat(run.err).join("\n")).not.toContain("refused — not on");
+    // and the GitLab transport refuses a github.com URL before fetch. With the
+    // budget back on (mutant SW2) the refused probe surfaces as the engine's
+    // «history base recovery: … a probe request failed» warning — no such line.
+    expect(run.out.concat(run.err).join("\n")).not.toContain("history base recovery:");
     expect(spy.countDomain("github.com")).toBe(0);
     expect(spy.ghCalls).toHaveLength(0);
   });
@@ -358,6 +357,38 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     expect(spy.countDomain("github.com")).toBe(0);
   });
 
+  /** Authorization headers of the GitHub tarball requests of add and bootstrap under `env` / `token`. */
+  async function githubAuth(env2: NodeJS.ProcessEnv, token?: string): Promise<Array<string | undefined>> {
+    const seen: Array<string | undefined> = [];
+    const fetchImpl = (async (_input: unknown, init?: RequestInit) => {
+      seen.push((init?.headers as Record<string, string> | undefined)?.Authorization);
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+    await expect(runAssetSpaceAdd({ vault, url: "https://github.com/o/r", ...(token !== undefined ? { token } : {}) }, { env: env2, fetchImpl })).rejects.toThrow();
+    const v2 = mkdtempSync(path.join(tmpdir(), "gitlab-read-boot-"));
+    try {
+      await expect(runBootstrap({ vault: v2, exo: "https://github.com/o/exoas-exo", ...(token !== undefined ? { token } : {}) }, { env: env2, fetchImpl })).rejects.toThrow();
+    } finally {
+      rmSync(v2, { recursive: true, force: true });
+    }
+    return seen;
+  }
+
+  it(`P25 ${R} the GitHub path keeps its token order: GITHUB_TOKEN wins over GH_TOKEN for add and bootstrap`, async () => {
+    const { route } = gitlabHost();
+    install(route);
+    const a = "ghp_" + "A".repeat(36);
+    const b = "ghp_" + "B".repeat(36);
+    expect(await githubAuth({ GITHUB_TOKEN: a, GH_TOKEN: b })).toEqual([`Bearer ${a}`, `Bearer ${a}`]);
+  });
+
+  it(`P26 ${R} the GitHub path keeps --token first: the flag wins over the environment for add and bootstrap`, async () => {
+    const { route } = gitlabHost();
+    install(route);
+    const flag = "ghp_" + "F".repeat(36);
+    expect(await githubAuth({ GITHUB_TOKEN: "ghp_" + "A".repeat(36), GH_TOKEN: "ghp_" + "B".repeat(36) }, flag)).toEqual([`Bearer ${flag}`, `Bearer ${flag}`]);
+  });
+
   it(`P21 ${R} the GitHub path is unchanged: GITHUB_TOKEN, then GH_TOKEN, authenticate the tarball request of add and bootstrap`, async () => {
     const { route } = gitlabHost();
     install(route);
@@ -428,5 +459,12 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     await expect(runAssetSpaceAdd({ vault, url: "https://github.com/o/r" }, { env: {} })).rejects.toThrow(/cannot be mounted into it; one vault syncs with one host/);
     await expect(runBootstrap({ vault, exo: "https://github.com/o/exoas-exo" }, { env: {} })).rejects.toThrow(/cannot be mounted into it; one vault syncs with one host/);
     expect(spy.requests).toHaveLength(0);
+  });
+
+  it(`P27 ${R} a GitLab URL written with the default port mounts and pins the host as URL parsing prints it`, async () => {
+    const { route } = gitlabHost();
+    install(route);
+    expect(await runAssetSpaceAdd({ vault, url: `https://${HOST}:443/group/exoas-exo`, platform: "gitlab" }, { env, ...sinks().deps })).toBe(0);
+    expect(readFileSync(path.join(vault, ".exocortex/exosync-host"), "utf8")).toBe(`${HOST}\n`);
   });
 });

@@ -46,7 +46,19 @@
       "_note": "The pin is written with a trailing dot. Every later sync is refused too (P4-P9): the expected host read back is «gitlab.stand.test.», which the run binding does not take as the declared host.",
       "from": "    writeFileSync(file, `${host}\\n`, { encoding: \"utf8\", flag: \"wx\" });",
       "to": "    writeFileSync(file, `${host}.\\n`, { encoding: \"utf8\", flag: \"wx\" });",
-      "expect": ["P1", "P4", "P5", "P6", "P7", "P8", "P9", "P17", "P20", "P23"]
+      "expect": [
+        "P1",
+        "P4",
+        "P5",
+        "P6",
+        "P7",
+        "P8",
+        "P9",
+        "P17",
+        "P20",
+        "P23",
+        "P27"
+      ]
     },
     "PM7_token_flag_dropped": {
       "_note": "--token is ignored; only GITLAB_TOKEN authenticates.",
@@ -69,7 +81,8 @@
         "P15",
         "P17",
         "P20",
-        "P23"
+        "P23",
+        "P27"
       ]
     },
     "PM9_github_port_spelling_accepted": {
@@ -89,6 +102,12 @@
       "from": "  if (expected !== GITHUB_HOST) {",
       "to": "  if (expected === \"\\u0000\") {",
       "expect": ["P24"]
+    },
+    "PM12_host_spelling_kept": {
+      "_note": "Review PR2 r2 LOW: a URL with :443 pins gl.corp:443, and a descriptor without the port is then refused.",
+      "from": "  return { ...hosted, host: new URL(`https://${hosted.host}`).host };",
+      "to": "  return { ...hosted, host: hosted.host };",
+      "expect": ["P27"]
     }
   }
 }

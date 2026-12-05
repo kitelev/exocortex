@@ -19,11 +19,10 @@
       "expect": ["P4", "P5", "P6", "P7", "P8", "P9", "P20", "P23"]
     },
     "SW2_history_probes_on": {
-      "_note": "Declared zero (measured after review PR2 r1): a double guard. The probes build github.com URLs; since the GitLab transport is bound to the origin of its API base (RestPushService, mutant RG5 locked by Q5) they are refused before fetch, and the engine swallows a failed history-base recovery silently — so turning the budget back on changes nothing observable. Before the origin guard this mutant red P7 (a request to github.com). Canary SW3 proves the mutated sync file is the one the axes run.",
+      "_note": "History-base probes run on a GitLab set (they build github.com URLs). The transport's origin guard refuses them before fetch (no request leaves — Q5/RG5), and the engine then prints «history base recovery: … a probe request failed» — P7 reds on that line. (A first version of this note claimed the engine swallows the failure silently and declared a zero; review PR2 r2 showed the warning.)",
       "from": "    ...(remote.gitlab ? { historyBaseRequestBudget: 0 } : {}),\n",
       "to": "",
-      "expect": [],
-      "_canary": "SW3_github_shaped_transport"
+      "expect": ["P7"]
     },
     "SW3_github_shaped_transport": {
       "_note": "The sync transport is GitHub-shaped for a GitLab set.",

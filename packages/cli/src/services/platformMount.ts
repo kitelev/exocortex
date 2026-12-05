@@ -81,7 +81,9 @@ export function resolveMountPlatform(
       `--platform gitlab with a ${GITHUB_HOST} address (${url}) — drop --platform for a GitHub repository (no request was made)`,
     );
   }
-  return hosted;
+  // The host as URL parsing prints it (a default port dropped): the pin, the
+  // expected-host check and the API base all see one spelling.
+  return { ...hosted, host: new URL(`https://${hosted.host}`).host };
 }
 
 /** `github.com` or a subdomain of it, whatever the port. */
