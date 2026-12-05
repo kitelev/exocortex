@@ -237,4 +237,17 @@ describe("createUpdatePropertyService — empty-value refusal (#4513)", () => {
     ).rejects.toThrow(/non-scalar element/);
     expect(fs.writes).toHaveLength(0);
   });
+
+  // Review round 2, LOW: a MIXED list (a non-scalar item AND an empty string)
+  // keeps the #4527 non-scalar refusal, as in base — not the clearing wording.
+  it("V14 @req:5d2c7ede-b053-4dac-a667-7c4f5e4b22da control — a list with a NULL item and an EMPTY string keeps the non-scalar refusal", async () => {
+    const fs = makeFsStub({ [TARGET]: FM });
+    await expect(
+      makeService(fs).execute("any-iri", {
+        property: "concept__Movie_tags",
+        value: [null, ""],
+      }),
+    ).rejects.toThrow(/non-scalar element/);
+    expect(fs.writes).toHaveLength(0);
+  });
 });

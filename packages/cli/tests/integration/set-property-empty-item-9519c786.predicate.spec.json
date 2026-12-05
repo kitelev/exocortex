@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for ems__Bug 9519c786 (req 5d2c7ede-b053-4dac-a667-7c4f5e4b22da §Границы): the SHARED predicate `emptyPropertyValueForm` judges every ITEM of a populated list, so a STRING item `\"\"` (`[\"\", \"a\"]`) and `[\"a\", \"\\\"\\\"\"]` no longer write a junk `- \"\"` item. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (committed as placeholders: a machine-absolute path is a DEAD anchor for scripts/check-spec-anchors.mjs). Axes: Q8–Q10 in packages/cli/tests/integration/set-property.empty-value.integration.test.ts (writer `cli set-property`), V10–V13 in packages/cli/tests/unit/services/updateProperty-empty-value-4513.test.ts (writer `service_call updateProperty`).",
+  "_doc": "Revert-verify mutants for ems__Bug 9519c786 (req 5d2c7ede-b053-4dac-a667-7c4f5e4b22da §Границы): the SHARED predicate `emptyPropertyValueForm` judges every ITEM of a populated list, so a STRING item `\"\"` (`[\"\", \"a\"]`) and `[\"a\", \"\\\"\\\"\"]` no longer write a junk `- \"\"` item. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (committed as placeholders: a machine-absolute path is a DEAD anchor for scripts/check-spec-anchors.mjs). Axes: Q8–Q10 in packages/cli/tests/integration/set-property.empty-value.integration.test.ts (writer `cli set-property`), V10–V14 in packages/cli/tests/unit/services/updateProperty-empty-value-4513.test.ts (writer `service_call updateProperty`).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -39,20 +39,19 @@
         "Q10",
         "Q9",
         "V10",
-        "V11",
-        "V12",
-        "V13"
+        "V11"
       ],
-      "_note": "Refusing every populated list loses the item boundary: real items (a space included) are refused (Q10, V11). Q9 and V10 redden too: the refusal now fires at item 1 and names \"item 1\", while those axes pin the position of the empty item (\"item 2\") — driver-observed, 2026-12-05. V12 and V13 redden as well (after review round 1): a list with a non-scalar item reaches the refusal at its string item and gets the clearing wording instead of the #4527 non-scalar refusal."
+      "_note": "Refusing every populated list of scalars loses the item boundary: real items (a space included) are refused (Q10, V11). Q9 and V10 redden too: the refusal now fires at item 1 and names \"item 1\", while those axes pin the position of the empty item (\"item 2\"). V12–V14 stay green: a list with a non-scalar item is left to the #4527 refusal before the loop (review round 2) — driver-observed 2026-12-05."
     },
-    "Y5_non_string_items_judged": {
-      "from": "      if (typeof item !== \"string\") continue;",
-      "to": "      if (typeof item !== \"string\" && false) continue;",
+    "Y8_non_scalar_list_judged": {
+      "from": "    if (!value.every(isScalarItem)) return undefined;",
+      "to": "    if (!value.every(isScalarItem) && false) return undefined;",
       "expect": [
         "V12",
-        "V13"
+        "V13",
+        "V14"
       ],
-      "_note": "Review MEDIUM-2: without the string guard a `null` or nested-array item is answered with the clearing wording instead of the req 394389b1 (#4527) non-scalar refusal. `cli set-property` is unaffected (assertScalarOrScalarArray runs first)."
+      "_note": "Review rounds 1–2: without the scalar guard a list with a non-scalar item reaches the item loop — `null` is empty by this predicate (V12), a nested `[\"\"]` recurses into an empty item (V13), and a mixed `[null, \"\"]` hits its empty string (V14) — and each gets the clearing wording instead of the #4527 non-scalar refusal (base behaviour). The round-1 string guard (Y5) was dropped: with this guard first, only numbers and booleans remain as non-strings, and the predicate never finds them empty. Driver-observed 2026-12-05."
     }
   }
 }
