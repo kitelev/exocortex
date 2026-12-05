@@ -10,7 +10,7 @@
   ],
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/QuarantineResolver.ts",
   "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/watermarkHost.test.ts --verbose 2>&1",
-  "red_re": "● .*› (W\\d+) ",
+  "red_re": "● .*› (W\\d+[a-z]?) ",
   "mutants": {
     "MQ1_foreign_read_as_base": {
       "from": "    return foreignWatermarkHost(spec, record) === null ? record : null;\n",

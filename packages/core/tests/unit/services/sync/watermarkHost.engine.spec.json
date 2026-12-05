@@ -10,13 +10,13 @@
   ],
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/SyncEngine.ts",
   "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/watermarkHost.test.ts --verbose 2>&1",
-  "red_re": "● .*› (W\\d+) ",
+  "red_re": "● .*› (W\\d+[a-z]?) ",
   "mutants": {
     "MH1_guard_off": {
       "from": "      if (foreignHost !== null) {\n        return result(\"error\", {\n          detail: this.foreignHostDetail(spec, foreignHost, stored?.host === undefined),\n",
       "to": "      if (foreignHost !== null && spec.owner === \"\") {\n        return result(\"error\", {\n          detail: this.foreignHostDetail(spec, foreignHost, stored?.host === undefined),\n",
-      "expect": ["W21", "W22"],
-      "_note": "The host guard of syncLocked never fires: a record of another host is read as this repo's base. Type-preserving: the condition stays a boolean over the same names. Round 2 (measured): since review r1 M3 the base read after the outbox flush re-checks the host and refuses before any request on the two-way path, so the early guard is the only stop on the two paths that re-check cannot reach — the pull-only mirror (W21) and a queued outbox flush (W22). W7–W10 stay green by that mechanism."
+      "expect": ["W21", "W22", "W23b"],
+      "_note": "The host guard of syncLocked never fires: a record of another host is read as this repo's base. Type-preserving: the condition stays a boolean over the same names. Round 2 (measured): since review r1 M3 the base read after the outbox flush re-checks the host and refuses before any request on the two-way path, so the early guard is the only stop on the two paths that re-check cannot reach — the pull-only mirror (W21) and a queued outbox flush (W22). W7–W10 stay green by that mechanism. W23b reddens too (measured): a pull-only FileSpace reaches the mirror before the re-check, like W21."
     },
     "MH2_mirror_unlabelled": {
       "from": "      labelWatermark(spec, {\n        lastSyncedSha: head,\n        rootTreeSha: headCommit.treeId,\n        files: watermarkFiles,\n",
@@ -34,14 +34,25 @@
     "MH4_cycle_unlabelled": {
       "from": "      labelWatermark(spec, {\n        lastSyncedSha: newHead,\n",
       "to": "      ((_s: SyncRepoSpec, r: WatermarkRecord) => r)(spec, {\n        lastSyncedSha: newHead,\n",
-      "expect": ["W2", "W4", "W5"],
-      "_note": "The steady cycle writes its record without the host. W4 and W5 redden too (measured): their quarantine sync writes the cycle record at this site, and the later flush / resolver snap spread that record — an unlabelled cycle record spreads unlabelled into the writes those axes inspect."
+      "expect": ["W2", "W4", "W5", "W28"],
+      "_note": "The steady cycle writes its record without the host. W4 and W5 redden too (measured): their quarantine sync writes the cycle record at this site, and the later flush / resolver snap spread that record — an unlabelled cycle record spreads unlabelled into the writes those axes inspect. W26 reddens too (measured): its labelled first sync writes an unlabelled record, so the second sync is refused at the guard and its conflict is never quarantined. After W26 was split (review r2, §A147), measured: the quarantining sync of W26/W28 writes an unlabelled record, so the next sync is refused at the guard — before the push, saying «before any request» (W28 red) — and writes nothing (W26 green)."
     },
     "MH5_seed_unlabelled": {
       "from": "      await this.deps.watermarkStore.set(spec.repoKey, labelWatermark(spec, base));\n",
       "to": "      await this.deps.watermarkStore.set(spec.repoKey, base);\n",
-      "expect": ["W1", "W2", "W4", "W5", "W8", "W9", "W11", "W24", "W26"],
-      "_note": "The clean-mount first sync seeds its record without the host. The seed is the FIRST write of most scenarios (measured): W2/W4/W5/W11 then run a second sync of the labelled spec, which the host guard refuses because the seeded record reads as github.com; W8 seeds through the labelled spec and expects the GitHub spec to be refused, which no longer happens (both read github.com); W9 re-seeds after deleting the entry and finds that record unlabelled. W24 and W26 redden too (measured): W24 seeds through gitlab.a and then names the host the record was written for, which the unlabelled seed turns into github.com; W26's labelled second sync is refused at the guard, so its conflict is never quarantined."
+      "expect": [
+        "W1",
+        "W2",
+        "W4",
+        "W5",
+        "W8",
+        "W9",
+        "W11",
+        "W24",
+        "W26",
+        "W28"
+      ],
+      "_note": "The clean-mount first sync seeds its record without the host. The seed is the FIRST write of most scenarios (measured): W2/W4/W5/W11 then run a second sync of the labelled spec, which the host guard refuses because the seeded record reads as github.com; W8 seeds through the labelled spec and expects the GitHub spec to be refused, which no longer happens (both read github.com); W9 re-seeds after deleting the entry and finds that record unlabelled. W24 and W26 redden too (measured): W24 seeds through gitlab.a and then names the host the record was written for, which the unlabelled seed turns into github.com; W26's labelled second sync is refused at the guard, so its conflict is never quarantined. W28 reddens with W26 (measured): both share the setup whose second sync is refused at the guard."
     },
     "MH6_location_ignored": {
       "from": "${this.deps.watermarkLocation ?? \"the device watermark store\"}",
@@ -50,10 +61,10 @@
       "_note": "The refusal stops naming the file to edit."
     },
     "MH7_guard_skips_pull_only": {
-      "_note": "Review r1 M2.1: the early guard lets a pull-only repo through; the mirror runs on a record of another host (the base re-check sits after the pull-only branch).",
+      "_note": "Review r1 M2.1: the early guard lets a pull-only repo through; the mirror runs on a record of another host (the base re-check sits after the pull-only branch). W23b reddens too (measured): it is pull-only as well.",
       "from": "      if (foreignHost !== null) {\n        return result(\"error\", {\n          detail: this.foreignHostDetail(spec, foreignHost, stored?.host === undefined),\n",
       "to": "      if (foreignHost !== null && spec.pullOnly !== true) {\n        return result(\"error\", {\n          detail: this.foreignHostDetail(spec, foreignHost, stored?.host === undefined),\n",
-      "expect": ["W21"]
+      "expect": ["W21", "W23b"]
     },
     "MH8_flush_before_guard": {
       "_note": "Review r1 M2.2: the guard comes only after the outbox flush — a queued resolution is pushed to a repo whose record is of another host.",
@@ -62,17 +73,16 @@
       "expect": ["W22"]
     },
     "MH9_guard_skips_file_mode": {
-      "_note": "Review r1 M2.3: the early guard lets a file-mode repo through. DECLARED ZERO (measured): a file-mode repo has no queued outbox entry (the resolver handles asset mode only) and makes no request before the base read, whose host re-check refuses it before any request — W23 holds through the re-check. The early guard's file-mode branch is defensive. The canary MH7 (same subject, same harness) proves the mutation reaches the suite.",
+      "_note": "Review r1 M2.3 / r2 MEDIUM: the early guard lets a file-mode repo through. A two-way FileSpace is still refused at the base re-check (W23 stays green), but a pull-only FileSpace reaches the mirror before that re-check and mirrors on a record of another host (W23b). Measured; the earlier declared zero rested on a false premise and is withdrawn.",
       "from": "      if (foreignHost !== null) {\n        return result(\"error\", {\n          detail: this.foreignHostDetail(spec, foreignHost, stored?.host === undefined),\n",
       "to": "      if (foreignHost !== null && spec.spaceKind !== \"file\") {\n        return result(\"error\", {\n          detail: this.foreignHostDetail(spec, foreignHost, stored?.host === undefined),\n",
-      "expect": [],
-      "_canary": "MH7_guard_skips_pull_only"
+      "expect": ["W23b"]
     },
     "MH10_base_recheck_removed": {
-      "_note": "Review r1 M3: the base read after the outbox flush takes a record of another host written by another process since the guard. W26 reddens too (measured): after the snap leaves the foreign record alone, the base read is the next stop — without the re-check the sync takes that record as its base and writes over it.",
+      "_note": "Review r1 M3: the base read after the outbox flush takes a record of another host written by another process since the guard. W26 reddens too (measured): after the snap leaves the foreign record alone, the base read is the next stop — without the re-check the sync takes that record as its base and writes over it. W28 reddens too (measured): without the re-check the sync goes on and is not refused at all.",
       "from": "      const foreignNow = foreignWatermarkHost(spec, watermark);\n      if (foreignNow !== null) {\n",
       "to": "      const foreignNow = foreignWatermarkHost(spec, watermark);\n      if (foreignNow !== null && spec.owner === \"\") {\n",
-      "expect": ["W25", "W26"]
+      "expect": ["W25", "W26", "W28"]
     },
     "MH11_snap_relabels_foreign": {
       "_note": "Review r1 M3: the outbox snap relabels a record of another host into this repo's base instead of leaving it alone.",
@@ -85,6 +95,12 @@
       "from": "    const label = unlabelled\n",
       "to": "    const label = unlabelled && spec.owner === \"\"\n",
       "expect": ["W27"]
+    },
+    "MH13_recheck_says_before_any_request": {
+      "_note": "Review r2 LOW-a: the base re-check, reached after a queued resolution was already pushed, claims «refusing before any request».",
+      "from": "          detail: this.foreignHostDetail(spec, foreignNow, watermark?.host === undefined, \"before the base read\"),\n",
+      "to": "          detail: this.foreignHostDetail(spec, foreignNow, watermark?.host === undefined),\n",
+      "expect": ["W28"]
     }
   }
 }

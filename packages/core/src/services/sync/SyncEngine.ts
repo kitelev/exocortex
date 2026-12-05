@@ -827,12 +827,17 @@ export class SyncEngine {
    * github.com — say so, because a GitLab sync before the label wrote such
    * records too.
    */
-  private foreignHostDetail(spec: SyncRepoSpec, recordedHost: string, unlabelled: boolean): string {
+  private foreignHostDetail(
+    spec: SyncRepoSpec,
+    recordedHost: string,
+    unlabelled: boolean,
+    stage: "before any request" | "before the base read" = "before any request",
+  ): string {
     const expected = specSourceHost(spec);
     const label = unlabelled
       ? " (the record carries no host label and reads as github.com — records written before the label, by a GitLab sync too, read the same way)"
       : "";
-    return `watermark of ${spec.repoKey} was written for host ${recordedHost}${label}, but the declaration now points at ${expected} — refusing before any request (one sync key on two hosts); to start this AssetSpace over on ${expected}, delete the "${spec.repoKey}" entry from ${this.deps.watermarkLocation ?? "the device watermark store"} and re-run`;
+    return `watermark of ${spec.repoKey} was written for host ${recordedHost}${label}, but the declaration now points at ${expected} — refusing ${stage} (one sync key on two hosts); to start this AssetSpace over on ${expected}, delete the "${spec.repoKey}" entry from ${this.deps.watermarkLocation ?? "the device watermark store"} and re-run`;
   }
 
   /**
@@ -1284,7 +1289,9 @@ export class SyncEngine {
       const foreignNow = foreignWatermarkHost(spec, watermark);
       if (foreignNow !== null) {
         return result("error", {
-          detail: this.foreignHostDetail(spec, foreignNow, watermark?.host === undefined),
+          // Another process wrote the record since the guard; a queued
+          // outbox entry may already have been pushed by now (review r2 LOW-a).
+          detail: this.foreignHostDetail(spec, foreignNow, watermark?.host === undefined, "before the base read"),
         });
       }
       // Kind-flip guard (reviewer MEDIUM — makes the documented downgrade

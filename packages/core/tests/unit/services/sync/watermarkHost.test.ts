@@ -505,7 +505,8 @@ describe("watermark host label (req bd51bdfc п. 11)", () => {
     expect(store.writes).toEqual([]);
   });
 
-  it(`W26 ${R} the outbox snap never relabels a record of another host into this repo's base`, async () => {
+  /** A queued resolution, then a sync whose flush snap (read 2) sees a record of github.com written by another process. */
+  async function snapFlip(): Promise<{ store: FlipStore; r: Awaited<ReturnType<SyncEngine["sync"]>> }> {
     const store = new FlipStore(Number.MAX_SAFE_INTEGER, undefined);
     const s = setup({ [FILE]: BASE }, { watermarkStore: store, mergeLayer: forceQuarantine });
     const spec = labelled(s.gh);
@@ -527,11 +528,21 @@ describe("watermark host label (req bd51bdfc п. 11)", () => {
     store.reads = 0;
     (store as unknown as { flipAt: number }).flipAt = 2;
     store.writes.length = 0;
+    const r = await s.engine.sync(spec);
+    return { store, r };
+  }
 
-    await s.engine.sync(spec);
-
-    expect(store.writes.filter((w) => w.host === GL && w.lastSyncedSha !== undefined)).toEqual([]);
+  it(`W26 ${R} the outbox snap never relabels a record of another host into this repo's base`, async () => {
+    const { store } = await snapFlip();
     expect(store.writes).toEqual([]);
+  });
+
+  it(`W28 ${R} a refusal at the base read after a queued resolution was pushed says «before the base read» and counts the push`, async () => {
+    const { r } = await snapFlip();
+    expect(r.status).toBe("error");
+    expect(r.outboxPushedCount).toBe(1);
+    expect(r.detail).toContain("refusing before the base read");
+    expect(r.detail).not.toContain("refusing before any request");
   });
 
   it(`W27 ${R} the refusal of a record without a label says it reads as github.com and that a GitLab sync before the label wrote such records too`, async () => {
@@ -540,5 +551,16 @@ describe("watermark host label (req bd51bdfc п. 11)", () => {
     const r = await s.engine.sync(labelled(s.gh));
     expect(r.detail).toContain("carries no host label and reads as github.com");
     expect(r.detail).toContain("by a GitLab sync too");
+  });
+
+  it(`W23b ${R} a pull-only FileSpace with a record of another host is refused before any request — the mirror never runs`, async () => {
+    const s = setup({});
+    await s.engine.sync(s.gh.spec("file"));
+    s.requests.length = 0;
+    const r = await s.engine.sync({ ...s.gh.spec("file"), host: GL, pullOnly: true }, "pull");
+    expect(r.status).toBe("error");
+    expect(r.detail).toContain(`now points at ${GL}`);
+    expect(r.detail).toContain("refusing before any request");
+    expect(s.requests).toEqual([]);
   });
 });

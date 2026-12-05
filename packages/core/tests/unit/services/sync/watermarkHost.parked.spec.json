@@ -10,7 +10,7 @@
   ],
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/parkedStaleness.ts",
   "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/watermarkHost.test.ts --verbose 2>&1",
-  "red_re": "● .*› (W\\d+) ",
+  "red_re": "● .*› (W\\d+[a-z]?) ",
   "mutants": {
     "MK1_foreign_compared": {
       "from": "    const sha = foreignHost === null ? (record?.lastSyncedSha ?? \"\") : \"\";\n",

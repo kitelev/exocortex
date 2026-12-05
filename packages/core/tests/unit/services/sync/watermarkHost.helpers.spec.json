@@ -10,7 +10,7 @@
   ],
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/watermarkHost.ts",
   "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/watermarkHost.test.ts --verbose 2>&1",
-  "red_re": "● .*› (W\\d+) ",
+  "red_re": "● .*› (W\\d+[a-z]?) ",
   "mutants": {
     "MW1_github_keeps_stray": {
       "from": "    if (record.host === undefined) return record;\n",
@@ -32,17 +32,15 @@
         "W11",
         "W17",
         "W24",
-        "W26"
+        "W26",
+        "W28"
       ],
-      "_note": "No write ever carries the host. W8 reddens too (measured): its labelled first sync writes an unlabelled record, so the following GitHub sync of the same key is not refused. W24 and W26 redden too (measured), by the mechanism of MH5: an unlabelled first write."
+      "_note": "No write ever carries the host. W8 reddens too (measured): its labelled first sync writes an unlabelled record, so the following GitHub sync of the same key is not refused. W24 and W26 redden too (measured), by the mechanism of MH5: an unlabelled first write. W28 reddens with W26 (measured): shared setup."
     },
     "MW3_never_foreign": {
       "from": "  return recorded === specSourceHost(spec) ? null : recorded;\n",
       "to": "  return recorded === specSourceHost(spec) || recorded !== \"\" ? null : recorded;\n",
       "expect": [
-        "W7",
-        "W8",
-        "W9",
         "W10",
         "W12",
         "W13",
@@ -54,11 +52,17 @@
         "W21",
         "W22",
         "W23",
+        "W23b",
         "W24",
         "W25",
-        "W26"
+        "W26",
+        "W27",
+        "W28",
+        "W7",
+        "W8",
+        "W9"
       ],
-      "_note": "No record is ever foreign: every reader takes another host's base. W21–W26 redden too (measured): they are refusal axes added in review r1."
+      "_note": "No record is ever foreign: every reader takes another host's base. W21–W26 redden too (measured): they are refusal axes added in review r1. W23b and W27 redden too (measured): refusal axes added in review r2. W28 reddens too (measured): nothing is ever refused."
     },
     "MW4_presence_not_host": {
       "_note": "Review r1 M2.4: «foreign» judged by the PRESENCE of a label, not by its value — a record of gitlab.a reads as the base of gitlab.b.",
