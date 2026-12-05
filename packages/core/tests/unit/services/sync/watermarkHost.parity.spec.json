@@ -21,20 +21,26 @@
     "MP2_check_takes_foreign": {
       "from": "      const watermark = foreignHost === null ? stored : null;\n",
       "to": "      const watermark = foreignHost === null || spec.owner !== \"\" ? stored : null;\n",
-      "expect": ["W13", "W19", "W29"],
-      "_note": "The repo check classifies against a record of another host (status no longer no-watermark, so the host-naming detail goes too). W29 reddens too (measured, review r2 of #4706): it reads the same foreign-record branch of parity's report."
+      "expect": ["W13", "W19", "W29", "W31"],
+      "_note": "The repo check classifies against a record of another host (status no longer no-watermark, so the host-naming detail goes too). W29 reddens too (measured, review r2 of #4706): it reads the same foreign-record branch of parity's report. W31 reddens too (measured): the labelled foreign record is taken as a base, so no report names its host."
     },
     "MP3_detail_unnamed": {
       "from": "            foreignHost === null\n              ? `repo has no sync watermark",
       "to": "            foreignHost === null || spec.owner !== \"\"\n              ? `repo has no sync watermark",
-      "expect": ["W19", "W29"],
-      "_note": "The no-watermark report of a foreign record says «never synced» instead of naming the host. W29 reddens too (measured, review r2 of #4706): it reads the same foreign-record branch of parity's report."
+      "expect": ["W19", "W29", "W31"],
+      "_note": "The no-watermark report of a foreign record says «never synced» instead of naming the host. W29 reddens too (measured, review r2 of #4706): it reads the same foreign-record branch of parity's report. W31 reddens too (measured): the report no longer names the host the record was written for."
     },
     "MP4_unlabelled_note_dropped": {
       "_note": "Review r2 of #4706 (LOW): parity's report of an unlabelled record says «written for host github.com» on a GitLab-only device with no word why.",
       "from": "written for host ${foreignHost}${unlabelledRecordNote(stored)}, not ${specSourceHost(spec)}",
       "to": "written for host ${foreignHost}, not ${specSourceHost(spec)}",
       "expect": ["W29"]
+    },
+    "MP5_note_on_every_foreign_record": {
+      "_note": "Review r3 of #4706 (LOW): the «no host label» note on every record of another host, labelled or not — W29 alone could not tell.",
+      "from": "written for host ${foreignHost}${unlabelledRecordNote(stored)}, not ${specSourceHost(spec)}",
+      "to": "written for host ${foreignHost}${unlabelledRecordNote({})}, not ${specSourceHost(spec)}",
+      "expect": ["W31"]
     }
   }
 }

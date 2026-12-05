@@ -77,6 +77,7 @@ import type {
 } from "./remote/RemoteRepository";
 import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
 import {
+  UNLABELLED_RECORD_NOTE,
   foreignWatermarkHost,
   labelWatermark,
   specSourceHost,
@@ -835,9 +836,7 @@ export class SyncEngine {
     stage: "before any request" | "before the base read" = "before any request",
   ): string {
     const expected = specSourceHost(spec);
-    const label = unlabelled
-      ? " (the record carries no host label and reads as github.com — records written before the label, by a GitLab sync too, read the same way)"
-      : "";
+    const label = unlabelled ? UNLABELLED_RECORD_NOTE : "";
     return `watermark of ${spec.repoKey} was written for host ${recordedHost}${label}, but the declaration now points at ${expected} — refusing ${stage} (one sync key on two hosts); to start this AssetSpace over on ${expected}, delete the "${spec.repoKey}" entry from ${this.deps.watermarkLocation ?? "the device watermark store"} and re-run`;
   }
 

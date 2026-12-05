@@ -259,6 +259,13 @@ describe("history-base probes and parked staleness on the remote port", () => {
     expect(warnings).toContain("not fully checked this pass (a probe request failed)");
   });
 
+  it(`X9 ${R} ${RG} an access refusal on the per-version blob read is a failed probe, not a skipped version`, async () => {
+    const { result } = await gitlabProbeFailure(401, "", (url) => /\/repository\/files\//.test(url));
+    const warnings = result.warnings.join("\n");
+    expect(warnings).not.toMatch(RECOVERED);
+    expect(warnings).toContain("not fully checked this pass (a probe request failed)");
+  });
+
   it(`X4 ${R} parked staleness reads the head through an injected port — the transport is not asked`, async () => {
     const record: WatermarkRecord = { lastSyncedSha: "a".repeat(40), rootTreeSha: "c".repeat(40), files: [] };
     const transportCalls: string[] = [];

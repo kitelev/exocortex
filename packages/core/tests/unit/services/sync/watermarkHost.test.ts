@@ -573,6 +573,14 @@ describe("watermark host label (req bd51bdfc п. 11)", () => {
     expect(round.repos[0].detail).toContain("carries no host label and reads as github.com");
   });
 
+  it(`W31 ${R} parity's report of a LABELLED record of another host carries no «no host label» note`, async () => {
+    const c = parityHarness();
+    await c.s.engine.sync(labelled(c.s.gh, "gitlab.a.example"));
+    const other = await c.validator.runRound([labelled(c.s.gh, "gitlab.b.example")], { trigger: "standalone" });
+    expect(other.repos[0].detail).toContain("written for host gitlab.a.example, not gitlab.b.example");
+    expect(other.repos[0].detail).not.toContain("no host label");
+  });
+
   it(`W30 ${R} parked staleness says a record without a label reads as github.com; a labelled record of another host gets no such note`, async () => {
     const verdict = await parked([]);
     expect(verdict.reason).toContain("carries no host label and reads as github.com");

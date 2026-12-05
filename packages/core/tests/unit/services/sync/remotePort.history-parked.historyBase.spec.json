@@ -19,10 +19,10 @@
       "expect": ["X1", "X3"]
     },
     "MXH2_auth_read_as_not_found": {
-      "_note": "Review r1 L1: a probe refused for access (401/403) read as «no such version» — the walk goes on silently instead of saying the conflict was not fully checked. X8 reddens too (measured): the 401 on the existence check is an auth refusal as well.",
+      "_note": "Review r1 L1: a probe refused for access (401/403) read as «no such version» — the walk goes on silently instead of saying the conflict was not fully checked. X8 reddens too (measured): the 401 on the existence check is an auth refusal as well. X9 reddens too (measured, review r3 of #4706): the per-version blob read's 401 is an auth refusal as well.",
       "from": "  return kind === \"not-found\" || kind === \"commit-unknown\";\n",
       "to": "  return kind === \"not-found\" || kind === \"commit-unknown\" || kind === \"auth\";\n",
-      "expect": ["X6", "X8"]
+      "expect": ["X6", "X8", "X9"]
     },
     "MXH3_project_gone_read_as_not_found": {
       "_note": "Review r1 L1: GitLab «404 Project Not Found» (ref-not-found) read as «no such version» — the project, not the version, is missing.",
@@ -35,6 +35,12 @@
       "from": "    // 404: never on the remote — the usual real local edit.\n    return abortUnlessNotFound(remote, err) ?? { kind: \"not-found\" };\n",
       "to": "    // 404: never on the remote — the usual real local edit.\n    if (remote.classify(err) === \"auth\") return { kind: \"not-found\" };\n    return abortUnlessNotFound(remote, err) ?? { kind: \"not-found\" };\n",
       "expect": ["X8"]
+    },
+    "MXH5_version_refusal_skipped": {
+      "_note": "Review r3 of #4706 (LOW): only the per-version blob read (blobIdAt) reads an access refusal as «no version at this commit» and walks on — the pass never says the conflict was not fully checked.",
+      "from": "      const aborted = abortUnlessNotFound(remote, err);\n      if (aborted !== undefined) return aborted;\n      continue; // 404: the commit that deleted the path — no version there\n",
+      "to": "      if (remote.classify(err) === \"auth\") continue;\n      const aborted = abortUnlessNotFound(remote, err);\n      if (aborted !== undefined) return aborted;\n      continue; // 404: the commit that deleted the path — no version there\n",
+      "expect": ["X9"]
     }
   }
 }
