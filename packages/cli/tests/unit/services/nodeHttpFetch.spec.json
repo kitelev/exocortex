@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for ems__Bug 68b1c4a1-1957-4914-8143-98112c32df7f, subject nodeHttpFetch.ts — a fetch-shaped GET over node:http(s): headers as given, bytes as stored, abort by signal, http(s) only, no redirect follow. Axes W1-W10 run against a real local HTTP server.",
+  "_doc": "Revert-verify for ems__Bug 68b1c4a1-1957-4914-8143-98112c32df7f, subject nodeHttpFetch.ts — a fetch-shaped GET over node:http(s): headers as given, bytes as stored, abort by signal, http(s) only, redirects followed as fetch follows them (20 hops, Authorization dropped off-origin). Axes W1-W12 run against a real local HTTP server.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -25,16 +25,34 @@
       "expect": ["W9"]
     },
     "NH3_headers_dropped": {
-      "_note": "The caller's headers are not sent.",
-      "from": "{ method: init.method ?? \"GET\", headers: init.headers ?? {} }",
-      "to": "{ method: init.method ?? \"GET\", headers: {} }",
-      "expect": ["W1", "W2"]
+      "_note": "The caller's headers are not sent. W11 reds too: its server answers 401 without the token.",
+      "from": "client.request(url, { method, headers }, (res) => {",
+      "to": "client.request(url, { method, headers: {} }, (res) => {",
+      "expect": ["W1", "W2", "W11"]
     },
     "NH4_body_decoded_as_text": {
-      "_note": "The body is decoded as UTF-8 and re-encoded — bytes of a binary archive change.",
-      "from": "resolve(new Response(bodyless ? null : Buffer.concat(chunks), { status, headers }));",
-      "to": "resolve(new Response(bodyless ? null : Buffer.from(Buffer.concat(chunks).toString(\"utf8\")), { status, headers }));",
-      "expect": ["W1"]
+      "_note": "The body is decoded as UTF-8 and re-encoded — bytes of a binary archive change. W5 reds too: its body holds 0x8b, not valid UTF-8, so the round trip changes it.",
+      "from": "resolve({ status, headers: out, body: Buffer.concat(chunks) });",
+      "to": "resolve({ status, headers: out, body: Buffer.from(Buffer.concat(chunks).toString(\"utf8\")) });",
+      "expect": ["W1", "W5"]
+    },
+    "NH5_cross_origin_keeps_authorization": {
+      "_note": "A redirect to another origin keeps Authorization — fetch drops it.",
+      "from": "    if (next.origin !== startOrigin) headers = withoutHeaders(headers, CROSS_ORIGIN_DROPPED);\n",
+      "to": "",
+      "expect": ["W5"]
+    },
+    "NH6_redirect_not_followed": {
+      "_note": "A 3xx with Location is returned as is — fetch follows it.",
+      "from": "if (!REDIRECT_STATUSES.has(answer.status) || location === null) return toResponse(answer);",
+      "to": "return toResponse(answer);",
+      "expect": ["W5", "W11", "W12"]
+    },
+    "NH7_redirect_limit_moved": {
+      "_note": "The redirect limit is 25 hops instead of fetch's 20.",
+      "from": "if (redirects >= MAX_REDIRECTS) {",
+      "to": "if (redirects >= MAX_REDIRECTS + 5) {",
+      "expect": ["W12"]
     }
   }
 }

@@ -153,19 +153,21 @@ describe("GitLab archive read over node:http — real headers on the wire (ems__
     expect(classifyGitLabError(err)).toBe("rate-limit");
   });
 
-  it("W5 a redirect of the archive is not followed — the token never reaches the other origin", async () => {
+  it("W5 a redirect of the archive to another origin is followed as fetch follows it — without the Authorization header", async () => {
     const other = await serve((_req, _body, res) => {
-      res.writeHead(200);
-      res.end("leaked");
+      res.writeHead(200, { "content-type": "application/x-gzip" });
+      res.end(Buffer.from([0x1f, 0x8b, 0x00]));
     });
     const srv = await serve((_req, _body, res) => {
       res.writeHead(302, { location: `${other.origin}/archive.tar.gz` });
       res.end();
     });
     const url = `${srv.origin}${archivePath("b".repeat(40))}`;
-    const err = (await transportFor(srv.base)({ method: "GET", url, responseType: "bytes" }).catch((e: unknown) => e)) as Error;
-    expect(err.message.startsWith(`GitLab request GET ${url} → HTTP 302`)).toBe(true);
-    expect(other.seen).toHaveLength(0);
+    const resp = await transportFor(srv.base)({ method: "GET", url, responseType: "bytes" });
+    expect(Array.from(resp.bytes!)).toEqual([0x1f, 0x8b, 0x00]);
+    expect(other.seen).toHaveLength(1);
+    expect(other.seen[0]!.headers.authorization).toBeUndefined();
+    expect(other.seen[0]!.headers["sec-fetch-mode"]).toBeUndefined();
   });
 
   it("W6 an archive URL on another origin is refused before any request", async () => {
@@ -219,5 +221,33 @@ describe("GitLab archive read over node:http — real headers on the wire (ems__
     });
     expect(resp.status).toBe(406);
     expect(srv.seen[0]!.headers["sec-fetch-mode"]).toBe("cors");
+  });
+  it("W11 a redirect of the archive within the same origin is followed with the token, as fetch does", async () => {
+    const srv = await serve((req, _body, res) => {
+      if ((req.url ?? "").startsWith("/gitlab/")) {
+        res.writeHead(308, { location: (req.url ?? "").slice("/gitlab".length) });
+        res.end();
+        return;
+      }
+      const ok = req.headers.authorization === `Bearer ${TOKEN}`;
+      res.writeHead(ok ? 200 : 401);
+      res.end(ok ? Buffer.from([7, 7]) : Buffer.from("no token"));
+    });
+    const url = `${srv.origin}/gitlab${archivePath("f".repeat(40))}`;
+    const resp = await new RestPushService({ token: TOKEN, platform: "gitlab", apiBase: `${srv.origin}/gitlab/api/v4` })
+      .transport()({ method: "GET", url, responseType: "bytes" });
+    expect(Array.from(resp.bytes!)).toEqual([7, 7]);
+    expect(srv.seen.map((s) => s.headers.authorization)).toEqual([`Bearer ${TOKEN}`, `Bearer ${TOKEN}`]);
+  });
+
+  it("W12 a redirect loop of the archive stops after 20 hops with a transport error", async () => {
+    const srv = await serve((req, _body, res) => {
+      res.writeHead(302, { location: req.url ?? "/" });
+      res.end();
+    });
+    const url = `${srv.origin}${archivePath("e".repeat(40))}`;
+    const err = (await transportFor(srv.base)({ method: "GET", url, responseType: "bytes" }).catch((e: unknown) => e)) as Error;
+    expect(err.message).toMatch(/^GitLab request failed: .*redirect count exceeded/);
+    expect(srv.seen).toHaveLength(21);
   });
 });
