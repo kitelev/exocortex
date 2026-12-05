@@ -141,7 +141,8 @@ describe("exosync host binding (req bd51bdfc)", () => {
     } finally {
       fx.cleanup();
     }
-  });
+    // A real push round on the fake remote — slower than the refusal axes.
+  }, 30000);
 
   it(`H2 ${R} a non-GitHub host without the platform property: exit 2, no transport, no token read`, async () => {
     const fx = vaultWith([{ source: "https://gitlab.example.org/g/r", mount: "assetspaces/g/r" }]);
@@ -281,6 +282,34 @@ describe("exosync host binding (req bd51bdfc)", () => {
           err: () => undefined,
         }),
       ).rejects.toThrow("declares sync units on 2 hosts");
+      expect(factoryCalls).toBe(0);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it(`H11 ${R} quarantine refuses a classifier refusal even when the remaining set is single-host GitHub`, async () => {
+    // The two-host case (H10) is also refused by the binding's own check; here
+    // only the classifier refusal stands between the set and a GitHub run.
+    const fx = vaultWith([
+      { source: "https://github.com/o/r", mount: "assetspaces/o/r" },
+      { source: "https://gitlab.example.org/g/r" },
+    ]);
+    try {
+      let factoryCalls = 0;
+      await expect(
+        runQuarantineList({ vault: fx.vault, token: FAKE_PAT }, {
+          transportFactory: () => {
+            factoryCalls += 1;
+            return async () => {
+              throw new Error("no request expected");
+            };
+          },
+          env: {},
+          out: () => undefined,
+          err: () => undefined,
+        }),
+      ).rejects.toThrow("source host gitlab.example.org is not github.com");
       expect(factoryCalls).toBe(0);
     } finally {
       fx.cleanup();

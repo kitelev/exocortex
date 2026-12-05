@@ -131,9 +131,10 @@ export function nonGitHubReasonOf(
   if (platform.platform !== null && platform.platform !== "github") {
     return `exo__AssetSpace_platform is ${platform.platform}`;
   }
+  // GitHub only when proven: an unreadable host is not GitHub either.
   const host = sourceHostOf(source.replace(/\.git$/i, ""));
-  if (host !== null && host !== GITHUB_HOST) {
-    return `source host ${host} is not ${GITHUB_HOST}`;
+  if (host !== GITHUB_HOST) {
+    return `source host ${host ?? "(unreadable)"} is not ${GITHUB_HOST}`;
   }
   return undefined;
 }
@@ -212,13 +213,16 @@ export function toHttpsGitHubUrl(git: string): string {
   // RFC abf58840 Ф2, §Ч4 — a non-GitHub address is refused, never rewritten:
   // `deriveUrl(derivePath(…))` would turn `https://gitlab.corp/g/r` into
   // `https://github.com/g/r`, another repository on another host.
+  // An address whose host is not PROVEN github.com (`gl.corp/g/r`,
+  // `//gl.corp/g/r`) is refused too — only an address that cannot be rewritten
+  // at all (`derivePath` → null) passes through unchanged, as before.
+  const folder = derivePath(git);
   const host = sourceHostOf(git);
-  if (host !== null && host !== GITHUB_HOST) {
+  if (folder !== null && host !== GITHUB_HOST) {
     throw new Error(
-      `refusing to rewrite a non-GitHub address to ${GITHUB_HOST}: ${git} (host ${host})`,
+      `refusing to rewrite a non-GitHub address to ${GITHUB_HOST}: ${git} (host ${host ?? "unreadable"})`,
     );
   }
-  const folder = derivePath(git);
   if (folder === null) return git;
   return deriveUrl(folder) ?? git;
 }

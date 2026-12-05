@@ -18,9 +18,15 @@
       "expect": ["P4"]
     },
     "AP2_non_github_rewritten": {
-      "from": "  if (host !== null && host !== GITHUB_HOST) {\n    throw new Error(\n      `refusing to rewrite",
-      "to": "  if (host !== null && host === \"\\u0000\") {\n    throw new Error(\n      `refusing to rewrite",
+      "from": "  if (folder !== null && host !== GITHUB_HOST) {\n",
+      "to": "  if (folder !== null && host === \"\\u0000\") {\n",
       "expect": ["P1"]
+    },
+    "AP3_unreadable_host_rewritten": {
+      "_note": "Review MEDIUM-1: an unreadable host (schemeless address) was rewritten to github.com.",
+      "from": "  if (host !== GITHUB_HOST) {\n    return `source host",
+      "to": "  if (host !== null && host !== GITHUB_HOST) {\n    return `source host",
+      "expect": ["P3"]
     }
   }
 }

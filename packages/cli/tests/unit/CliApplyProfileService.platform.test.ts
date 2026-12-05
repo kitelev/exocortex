@@ -38,6 +38,9 @@ describe("toHttpsGitHubUrl — refuse, not rewrite (req bd51bdfc)", () => {
       "refusing to rewrite a non-GitHub address to github.com",
     );
     expect(() => toHttpsGitHubUrl("git@gl.corp:g/r.git")).toThrow(/host gl\.corp/);
+    // No readable host is not GitHub either: these used to become github.com.
+    expect(() => toHttpsGitHubUrl("gitlab.example.org/g/r")).toThrow(/host unreadable/);
+    expect(() => toHttpsGitHubUrl("//gitlab.example.org/g/r")).toThrow(/host unreadable/);
   });
 
   it(`P2 ${R} GitHub forms are rewritten exactly as before`, () => {
@@ -51,6 +54,7 @@ describe("toHttpsGitHubUrl — refuse, not rewrite (req bd51bdfc)", () => {
     );
     expect(nonGitHubReasonOf({}, "https://gl.corp/g/r")).toBe("source host gl.corp is not github.com");
     expect(nonGitHubReasonOf({}, "https://github.com/o/r")).toBeUndefined();
+    expect(nonGitHubReasonOf({}, "gitlab.example.org/g/r")).toBe("source host (unreadable) is not github.com");
   });
 });
 
