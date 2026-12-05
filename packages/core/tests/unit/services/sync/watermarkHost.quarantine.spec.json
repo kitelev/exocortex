@@ -1,0 +1,29 @@
+{
+  "_doc": "Revert-verify for req bd51bdfc п. 11, subject QuarantineResolver: a record of another host is never this repo's base; the snap writes the host.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/QuarantineResolver.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/watermarkHost.test.ts --verbose 2>&1",
+  "red_re": "● .*› (W\\d+[a-z]?) ",
+  "mutants": {
+    "MQ1_foreign_read_as_base": {
+      "from": "    return foreignWatermarkHost(spec, record) === null ? record : null;\n",
+      "to": "    return foreignWatermarkHost(spec, record) === null || spec.owner !== \"\" ? record : null;\n",
+      "expect": ["W12"],
+      "_note": "The resolver takes a record of another host as this repo's base."
+    },
+    "MQ2_snap_unlabelled": {
+      "from": "      labelWatermark(spec, {\n        ...record,\n        files,\n        ...(pinnedPaths.length > 0 ? { pinnedPaths } : { pinnedPaths: undefined }),\n",
+      "to": "      ((_s: SyncRepoSpec, r: WatermarkRecord) => r)(spec, {\n        ...record,\n        files,\n        ...(pinnedPaths.length > 0 ? { pinnedPaths } : { pinnedPaths: undefined }),\n",
+      "expect": [],
+      "_note": "The resolver's snap writes its record without the host. DECLARED ZERO (measured): the label at this site is DEFENSIVE — `watermarkOf` hands back only a record of this spec's host, and the spread keeps its label; no reachable input writes a different host here. The canary MQ1 (same subject, same harness) proves the mutation reaches the suite.",
+      "_canary": "MQ1_foreign_read_as_base"
+    }
+  }
+}

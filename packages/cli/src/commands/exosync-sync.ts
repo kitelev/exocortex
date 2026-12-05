@@ -54,6 +54,7 @@ import {
   CONDITIONAL_STORE_FILENAME,
   WATERMARK_STORE_FILENAME,
   aggregateTimings,
+  foreignWatermarkHost,
   formatQuota,
   formatRepoTimings,
   formatTimingsLine,
@@ -749,6 +750,9 @@ async function runExosyncSyncUnsettled(
   const engine = new SyncEngine({
     transport: readTransport,
     watermarkStore,
+    // req bd51bdfc п. 11 — a record of another host is refused by naming this
+    // file: deleting the repo's entry there is the CLI's way to start over.
+    watermarkLocation: watermarkPath,
     // mtime-manifest local-hash skip (perf) — same IO/store family as the
     // watermark; skips reading+re-hashing unchanged asset files each sync.
     localManifestStore: new FileLocalManifestStore(
@@ -833,7 +837,12 @@ async function runExosyncSyncUnsettled(
     const watermarks = await watermarkStore.getAll();
     let pinnedTotal = 0;
     for (const spec of specs) {
-      pinnedTotal += watermarks[spec.repoKey]?.pinnedPaths?.length ?? 0;
+      const record = watermarks[spec.repoKey];
+      // req bd51bdfc п. 11 — a record of another host is refused above and is
+      // not this repo's base: its pins are not counted (`quarantine list`
+      // does not list them either).
+      if (record === undefined || foreignWatermarkHost(spec, record) !== null) continue;
+      pinnedTotal += record.pinnedPaths?.length ?? 0;
     }
     const pinnedTail =
       pinnedTotal > 0 ? `, pinned ${pinnedTotal} (incl. conflicts; see \`exosync quarantine list\`)` : "";

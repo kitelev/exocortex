@@ -65,8 +65,8 @@
       "expect": ["E1", "P12"]
     },
     "M8_watermark_not_at_head": {
-      "from": "      lastSyncedSha: head,\n      rootTreeSha: headCommit.treeId,\n      files: watermarkFiles,\n",
-      "to": "      lastSyncedSha: head.slice(0, 0),\n      rootTreeSha: headCommit.treeId,\n      files: watermarkFiles,\n",
+      "from": "        lastSyncedSha: head,\n        rootTreeSha: headCommit.treeId,\n        files: watermarkFiles,\n",
+      "to": "        lastSyncedSha: head.slice(0, 0),\n        rootTreeSha: headCommit.treeId,\n        files: watermarkFiles,\n",
       "expect": ["E2", "P4", "P19"]
     },
     "M9_local_guard_refuses_backslash": {

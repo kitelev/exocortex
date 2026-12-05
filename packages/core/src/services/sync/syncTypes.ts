@@ -46,6 +46,14 @@ export interface SyncRepoSpec {
    * extras removed, missing files restored. Absent ⇒ ordinary two-way sync.
    */
   pullOnly?: boolean;
+  /**
+   * Lower-cased host of the source repository when it is NOT `github.com`
+   * (RFC abf58840 §Ч3, req bd51bdfc п. 11). Absent ⇒ `github.com`: a GitHub
+   * spec carries no such key, so every GitHub set is byte-identical to the
+   * specs before the label. The engine stamps it into the watermark record
+   * and refuses a record written for another host.
+   */
+  host?: string;
 }
 
 /**
@@ -124,6 +132,15 @@ export interface WatermarkRecord {
    * and refuse that. Additive; absent for asset-mode records.
    */
   spaceKind?: SpaceKind;
+  /**
+   * Host the record was written for when it is NOT `github.com` (RFC abf58840
+   * §Ч3 — by the pattern of `spaceKind`, req bd51bdfc п. 11). The sync key
+   * `owner/repo#branch` carries no host, so this label is what tells a base
+   * of one host from a base of another. Absent ⇒ `github.com`: records
+   * written before the label and every GitHub record keep their bytes. A
+   * value that is not a non-empty string makes the record invalid (R10).
+   */
+  host?: string;
 }
 
 /** Per-device watermark persistence port (D8; production impl is A3 scope). */

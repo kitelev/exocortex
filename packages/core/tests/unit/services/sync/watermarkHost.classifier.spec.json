@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req bd51bdfc п. 11, subject spaceSpecCore: the spec of a non-GitHub source carries its host.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/spaceSpecCore.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/watermarkHost.test.ts --verbose 2>&1",
+  "red_re": "● .*› (W\\d+[a-z]?) ",
+  "mutants": {
+    "MC1_spec_unlabelled": {
+      "from": "        ...(host !== GITHUB_HOST ? { host } : {}),\n",
+      "to": "        ...(host === \"\\u0000\" ? { host } : {}),\n",
+      "expect": ["W16"],
+      "_note": "The classifier stops putting the host on a non-GitHub spec (the engine then labels nothing)."
+    }
+  }
+}

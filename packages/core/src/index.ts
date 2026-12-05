@@ -977,6 +977,12 @@ export {
   type WatermarkFileIO,
 } from "./services/sync/FileWatermarkStore";
 export {
+  foreignWatermarkHost,
+  labelWatermark,
+  specSourceHost,
+  watermarkSourceHost,
+} from "./services/sync/watermarkHost";
+export {
   FileMountBaseStore,
   MOUNT_BASE_STORE_FILENAME,
 } from "./services/sync/FileMountBaseStore";
