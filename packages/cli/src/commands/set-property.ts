@@ -110,6 +110,7 @@ function assertNonEmptyValue(
   property: string,
   value: unknown,
   removing = false,
+  appending = false,
 ): void {
   const form = emptyPropertyValueForm(value);
   if (form === undefined) return;
@@ -120,6 +121,11 @@ function assertNonEmptyValue(
   // form at all (base removed it). Only the quoted-empty form is exempt — the
   // plain empty string is still refused on this path, as before the bug.
   if (removing && typeof value === "string" && value !== "") return;
+  // ems__Bug 9519c786 — a POPULATED array on `--remove-value` / `--append`
+  // already has its own refusal below (`SetPropertyListRefusal`: "removes ONE
+  // value" / "adds ONE value", exit 1); the new empty-item branch must not take
+  // that message over (review, MEDIUM-1). `[]` stays refused here, as before.
+  if ((removing || appending) && Array.isArray(value) && value.length > 0) return;
   throw new Error(
     `Refusing to set "${property}" to an EMPTY value — ${form} ` +
       `rather than clearing the property. To delete it use:  exocortex remove-property <path> --property ${property} --vault <v>`,
@@ -988,7 +994,7 @@ export function setPropertyCommand(): Command {
         // "empty value" and REGRESS a behavior the ticket records as correct.
         // Placing it here also covers BOTH doors (`--input` and `--property/--value`)
         // by construction, since both branches of `resolvePropertyAndValue` land here.
-        assertNonEmptyValue(rawProperty, value, removeValue);
+        assertNonEmptyValue(rawProperty, value, removeValue, append);
 
         // req 0aaee5d2 — the LIST-vs-SCALAR checks. Placed with the other VALUE
         // checks, after every NAME guard (a guarded / immutable / unknown name

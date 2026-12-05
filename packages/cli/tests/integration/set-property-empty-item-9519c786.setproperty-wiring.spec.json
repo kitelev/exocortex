@@ -1,0 +1,41 @@
+{
+  "_doc": "Revert-verify mutants for ems__Bug 9519c786 on `cli set-property`: on `--remove-value` and `--append` a POPULATED array keeps its own refusal (\"removes ONE value\" / \"adds ONE value\", SetPropertyListRefusal), as in base; the new empty-item branch of the shared predicate must not take that message over, and `[]` stays refused as an EMPTY value. Placeholders as in set-property-empty-item-9519c786.predicate.spec.json.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/set-property.empty-value.integration.test.ts packages/cli/tests/unit/services/updateProperty-empty-value-4513.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/set-property.ts",
+  "mutants": {
+    "Y4_remove_array_exemption_dropped": {
+      "from": "  if ((removing || appending) && Array.isArray(value) && value.length > 0) return;",
+      "to": "  if ((appending) && Array.isArray(value) && value.length > 0) return;",
+      "expect": [
+        "Q11"
+      ],
+      "_note": "Without the removal half `--remove-value` with [\"\", \"a\"] answers \"EMPTY value\" instead of the base \"removes ONE value\"."
+    },
+    "Y6_append_array_exemption_dropped": {
+      "from": "  if ((removing || appending) && Array.isArray(value) && value.length > 0) return;",
+      "to": "  if ((removing) && Array.isArray(value) && value.length > 0) return;",
+      "expect": [
+        "Q12"
+      ],
+      "_note": "Review MEDIUM-1: without the append half `--append` with [\"\", \"b\"] answers \"EMPTY value\" instead of the base \"adds ONE value\"."
+    },
+    "Y7_exemption_widened_to_empty_list": {
+      "from": "  if ((removing || appending) && Array.isArray(value) && value.length > 0) return;",
+      "to": "  if ((removing || appending) && Array.isArray(value) && value.length >= 0) return;",
+      "expect": [
+        "Q13"
+      ],
+      "_note": "Review LOW: the exemption is for a POPULATED array; widened to `[]` the empty list on `--remove-value` gets the \"removes ONE value\" message instead of the EMPTY-value refusal."
+    }
+  }
+}
