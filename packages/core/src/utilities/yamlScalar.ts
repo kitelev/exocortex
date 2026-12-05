@@ -840,7 +840,7 @@ export function emptyPropertyValueForm(value: unknown): string | undefined {
     isCompleteDoubleQuotedScalar(value) &&
     decodeYamlQuotedScalar(value) === ""
   ) {
-    return 'a quoted scalar that decodes to an empty string (e.g. `""`, written verbatim — a YAML reader sees an empty string)';
+    return 'a quoted scalar that decodes to an empty string (e.g. `""`, written verbatim — not a real value)';
   }
   if (value === null) {
     return "null (writes `prop: null`, which a YAML reader sees as null)";

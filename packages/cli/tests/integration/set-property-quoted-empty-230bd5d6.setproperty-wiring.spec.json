@@ -20,6 +20,14 @@
         "Q6"
       ],
       "_note": "Without the exemption `--remove-value '\"\"'` is refused and the stored quote-pair item can no longer be removed by any --remove-value form."
+    },
+    "Z7_plain_empty_exempt_on_removal": {
+      "from": "  if (removing && typeof value === \"string\" && value !== \"\") return;\n",
+      "to": "  if (removing && typeof value === \"string\") return;\n",
+      "expect": [
+        "Q7"
+      ],
+      "_note": "Review round 2, LOW-1: without `value !== \"\"` the plain empty string on --remove-value would reach the removal instead of the refusal it always got. ⚠ Expected set PREDICTED, not yet confirmed by the driver: the local run was stopped by the system under memory pressure (2026-12-05). Without the conjunct, `--remove-value \"\"` reaches the removal, which refuses with a different message (no item `\"\"`), so Q7's `EMPTY value` assertion is what reddens."
     }
   }
 }

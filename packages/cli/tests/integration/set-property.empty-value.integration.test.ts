@@ -397,4 +397,29 @@ describe(`req 501cdf2c: \`set-property\` refuses an EMPTY value (junk \`prop: ""
     expectNaturalExit(out.exit);
     expect(parseFrontmatter(out.content).concept__Movie_tags).toEqual(["a"]);
   });
+
+  // Review round 2, LOW-1: the exemption is the quoted-empty form ONLY. The
+  // plain empty string on `--remove-value` is still refused, as before the bug.
+  it(`Q7 ${REQ} --remove-value with a PLAIN empty value is still REFUSED`, async () => {
+    const file = path.join(vault, assetRel);
+    fs.writeFileSync(
+      file,
+      fs
+        .readFileSync(file, "utf-8")
+        .replace("---\nbody", `concept__Movie_tags:\n  - a\n---\nbody`),
+    );
+    const before = fs.readFileSync(file, "utf-8");
+
+    const out = await run([
+      "--property",
+      "concept__Movie_tags",
+      "--value",
+      "",
+      "--remove-value",
+    ]);
+
+    expectRefused(out.exit);
+    expect(`${out.stdout}\n${out.stderr}\n${out.errorLog}`).toContain("EMPTY value");
+    expect(out.content).toBe(before);
+  });
 });
