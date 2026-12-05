@@ -724,11 +724,10 @@ async function runExosyncSyncUnsettled(
   // bypasses both (caches above the port are a later change).
   const { transport: conditionalTransport, cache: conditionalCache } =
     wireConditionalRequests(rawTransport, {
-      ...(remote.gitlab
-        ? { enabled: false }
-        : opts.conditionalRequests !== undefined
-          ? { enabled: opts.conditionalRequests }
-          : {}),
+      ...(opts.conditionalRequests !== undefined
+        ? { enabled: opts.conditionalRequests }
+        : {}),
+      ...(remote.gitlab ? { enabled: false } : {}),
       io: nodeConditionalStoreIO(
         path.join(
           vaultPath,
@@ -742,11 +741,8 @@ async function runExosyncSyncUnsettled(
   const { transport: readTransport, cache: objectCache } = wireObjectCache(
     conditionalTransport,
     {
-      ...(remote.gitlab
-        ? { enabled: false }
-        : opts.objectCache !== undefined
-          ? { enabled: opts.objectCache }
-          : {}),
+      ...(opts.objectCache !== undefined ? { enabled: opts.objectCache } : {}),
+      ...(remote.gitlab ? { enabled: false } : {}),
       sha1: nodeSha1,
     },
   );

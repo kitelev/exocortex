@@ -202,13 +202,11 @@ export class BootstrapAssetSpaceService {
     ref: string,
     targetDir: string,
   ): Promise<PullResult> {
-    if (existsSync(targetDir)) {
-      const contents = readdirSync(targetDir);
-      if (contents.length > 0) {
-        throw new Error(
-          `pullAssetSpace: target ${targetDir} exists и not empty — refusing к overwrite`,
-        );
-      }
+    // Refuse-non-empty BEFORE the archive is fetched (as pullAssetSpace).
+    if (existsSync(targetDir) && readdirSync(targetDir).length > 0) {
+      throw new Error(
+        `pullAssetSpace: target ${targetDir} exists и not empty — refusing к overwrite`,
+      );
     }
     let archive: { commitSha: string; files: MountFile[] };
     try {

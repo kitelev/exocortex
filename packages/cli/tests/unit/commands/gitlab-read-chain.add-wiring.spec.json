@@ -1,0 +1,28 @@
+{
+  "_doc": "Revert-verify for req 10ae04a4 (RFC abf58840 Ф3), subject assetspace-add.ts — --platform gitlab mounts through the GitLab provider and pins the host on a fresh vault.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/assetspace-add.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-read-chain.test.ts 2>&1",
+  "red_re": "› (P\\d+) ",
+  "mutants": {
+    "AW1_pin_not_written": {
+      "_note": "assetspace add on a fresh vault does not pin the host.",
+      "from": "  if (gitlab !== null && hostCheck?.writeAfter === true) {",
+      "to": "  if (gitlab !== null && hostCheck?.writeAfter === false) {",
+      "expect": ["P17"]
+    },
+    "AW2_github_mount_for_gitlab": {
+      "_note": "assetspace add takes the GitHub tarball path for a GitLab project. P3 too: the inverted choice also sends the GitHub control into the GitLab arm (no remote ⇒ the mount throws).",
+      "from": "    gitlab !== null\n      ? await svc.pullAssetSpaceFromRemote(",
+      "to": "    gitlab === null\n      ? await svc.pullAssetSpaceFromRemote(",
+      "expect": ["P3", "P4", "P5", "P6", "P7", "P8", "P15", "P16", "P17"]
+    }
+  }
+}

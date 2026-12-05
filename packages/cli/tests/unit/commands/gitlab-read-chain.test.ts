@@ -20,6 +20,7 @@ import { runBootstrap } from "../../../src/commands/bootstrap";
 import { runAssetSpaceAdd } from "../../../src/commands/assetspace-add";
 import { nodeMountBaseStore, runExosyncSync } from "../../../src/commands/exosync-sync";
 import { runExosyncParity } from "../../../src/commands/exosync-parity";
+import { runQuarantineList } from "../../../src/commands/exosync-quarantine";
 
 const R = "@req:10ae04a4-080d-457e-9575-de1376fc459f";
 const HOST = "gitlab.stand.test";
@@ -117,17 +118,75 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     expect(spy.countDomain("github.com")).toBe(0);
   });
 
-  it(`P2 ${R} refusals before the first request: no --platform for a GitLab address, gitlab with github.com, another pinned host, no token`, async () => {
+  it(`P2 ${R} a GitLab address without --platform is refused before the first request`, async () => {
     const { route } = gitlabHost();
     install(route);
     await expect(runAssetSpaceAdd({ vault, url: EXO_URL }, { env })).rejects.toThrow(/not on github\.com — for a GitLab project pass --platform gitlab/);
+    await expect(runBootstrap({ vault, exo: EXO_URL }, { env })).rejects.toThrow(/not on github\.com — for a GitLab project pass --platform gitlab/);
+    expect(spy.requests).toHaveLength(0);
+  });
+
+  it(`P10 ${R} --platform gitlab with a github.com address is refused before the first request`, async () => {
+    const { route } = gitlabHost();
+    install(route);
     await expect(runAssetSpaceAdd({ vault, url: "https://github.com/o/r", platform: "gitlab" }, { env })).rejects.toThrow(/--platform gitlab with a github\.com address/);
+    expect(spy.requests).toHaveLength(0);
+  });
+
+  it(`P11 ${R} an unknown --platform is refused before the first request`, async () => {
+    const { route } = gitlabHost();
+    install(route);
     await expect(runAssetSpaceAdd({ vault, url: EXO_URL, platform: "bitbucket" }, { env })).rejects.toThrow(/--platform must be github or gitlab/);
-    await expect(runAssetSpaceAdd({ vault, url: EXO_URL, platform: "gitlab" }, { env: { GITHUB_TOKEN: "ghp_x" } })).rejects.toThrow(/GITLAB_TOKEN/);
+    expect(spy.requests).toHaveLength(0);
+  });
+
+  it(`P12 ${R} a GitLab mount without --token or GITLAB_TOKEN is refused — GITHUB_TOKEN is not used`, async () => {
+    const { route } = gitlabHost();
+    install(route);
+    await expect(runAssetSpaceAdd({ vault, url: EXO_URL, platform: "gitlab" }, { env: { GITHUB_TOKEN: "ghp_x", GH_TOKEN: "ghp_y" } })).rejects.toThrow(/GITLAB_TOKEN/);
+    expect(spy.requests).toHaveLength(0);
+  });
+
+  it(`P13 ${R} a device pinned to another host refuses the mount before a request or a token`, async () => {
+    const { route } = gitlabHost();
+    install(route);
     mkdirSync(path.join(vault, ".exocortex"), { recursive: true });
     writeFileSync(path.join(vault, ".exocortex/exosync-host"), "gitlab.other.test\n");
     await expect(runAssetSpaceAdd({ vault, url: EXO_URL, platform: "gitlab" }, { env })).rejects.toThrow(/expects gitlab\.other\.test .* no token was sent/);
     expect(spy.requests).toHaveLength(0);
+  });
+
+  it(`P14 ${R} a vault that already mounts GitHub AssetSpaces and has no host pin is not flipped to GitLab by an add`, async () => {
+    const { route } = gitlabHost();
+    install(route);
+    writeFileSync(path.join(vault, ".gitmodules"), '[submodule "assetspaces/o/r"]\n\tpath = assetspaces/o/r\n\turl = https://github.com/o/r\n');
+    await expect(runAssetSpaceAdd({ vault, url: EXO_URL, platform: "gitlab" }, { env })).rejects.toThrow(/already mounts GitHub AssetSpaces/);
+    expect(spy.requests).toHaveLength(0);
+    expect(existsSync(path.join(vault, ".exocortex/exosync-host"))).toBe(false);
+  });
+
+  it(`P15 ${R} --token alone authenticates a GitLab mount (no environment variable)`, async () => {
+    const { route } = gitlabHost();
+    install(route);
+    expect(await runAssetSpaceAdd({ vault, url: EXO_URL, platform: "gitlab", token: TOKEN }, { env: {}, ...sinks().deps })).toBe(0);
+    expect(existsSync(path.join(vault, "assetspaces/group/exoas-exo/exo/a.md"))).toBe(true);
+  });
+
+  it(`P16 ${R} a GitLab mount into a non-empty folder is refused before the archive is fetched`, async () => {
+    const { exo, route } = gitlabHost();
+    install(route);
+    mkdirSync(path.join(vault, "assetspaces/group/exoas-exo"), { recursive: true });
+    writeFileSync(path.join(vault, "assetspaces/group/exoas-exo/keep.md"), "mine");
+    await expect(runAssetSpaceAdd({ vault, url: EXO_URL, platform: "gitlab" }, { env })).rejects.toThrow(/not empty — refusing/);
+    expect(exo.requests.some((r) => r.path.includes("archive"))).toBe(false);
+  });
+
+  it(`P17 ${R} assetspace add --platform gitlab on a fresh vault pins the device's host`, async () => {
+    const { reg, route } = gitlabHost();
+    install(route);
+    expect(await runAssetSpaceAdd({ vault, url: REG_URL, platform: "gitlab" }, { env, ...sinks().deps })).toBe(0);
+    expect(readFileSync(path.join(vault, ".exocortex/exosync-host"), "utf8")).toBe(`${HOST}\n`);
+    expect(await nodeMountBaseStore(vault).get("group/exoas-registry#main")).toBe(reg.headSha());
   });
 
   it(`P3 ${R} the GitHub path is unchanged: no --platform takes api.github.com (the spy's control) and pins no host`, async () => {
@@ -186,6 +245,58 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     expect(code).not.toBe(0);
     expect(s.out.concat(s.err).join("\n")).toMatch(/phase Ф4 — nothing was sent/);
     expect([...exo.requests, ...reg.requests].some((r) => r.method === "POST")).toBe(false);
+    expect(spy.countDomain("github.com")).toBe(0);
+  });
+
+  it(`P7 ${R} a conflict with no recorded base does not probe the history on github.com — the recovery is skipped on GitLab`, async () => {
+    const { exo, route } = gitlabHost();
+    install(route);
+    const s = sinks();
+    expect(await runBootstrap({ vault, exo: EXO_URL, platform: "gitlab" }, { env, ...s.deps })).toBe(0);
+    expect(await runAssetSpaceAdd({ vault, url: REG_URL, platform: "gitlab" }, { env, ...s.deps })).toBe(0);
+    expect(await runExosyncSync("pull", { vault }, { env, ...s.deps })).toBe(0);
+    // Both sides add the same path with different content: no base entry for it.
+    writeFileSync(path.join(vault, "assetspaces/group/exoas-exo/exo/new.md"), mdAsset("u-new", "added here"));
+    exo.commitDirect({ "exo/new.md": mdAsset("u-new", "added there") });
+    await runExosyncSync("sync", { vault }, { env, ...s.deps });
+    expect(spy.countDomain("github.com")).toBe(0);
+    expect(spy.ghCalls).toHaveLength(0);
+  });
+
+  it(`P8 ${R} exosync quarantine on a GitLab set reads through the provider — no request to github.com`, async () => {
+    const { exo, route } = gitlabHost();
+    install(route);
+    const s = sinks();
+    expect(await runBootstrap({ vault, exo: EXO_URL, platform: "gitlab" }, { env, ...s.deps })).toBe(0);
+    expect(await runAssetSpaceAdd({ vault, url: REG_URL, platform: "gitlab" }, { env, ...s.deps })).toBe(0);
+    expect(await runExosyncSync("pull", { vault }, { env, ...s.deps })).toBe(0);
+    // The same file edited on both sides; a pull defers it and pins the path.
+    writeFileSync(path.join(vault, "assetspaces/group/exoas-exo/exo/a.md"), mdAsset("u-a", "alpha here"));
+    exo.commitDirect({ "exo/a.md": mdAsset("u-a", "alpha there") });
+    expect(await runExosyncSync("pull", { vault }, { env, ...s.deps })).toBe(0);
+    const before = spy.count(HOST);
+    const q = sinks();
+    expect(await runQuarantineList({ vault }, { env, ...q.deps })).toBe(0);
+    expect(spy.count(HOST)).toBeGreaterThan(before);
+    expect(q.out.join("\n")).toContain("exo/a.md");
+    expect(spy.countDomain("github.com")).toBe(0);
+  });
+
+  it(`P9 ${R} a GitLab project the token cannot see is a unit error naming the GitLab request — never a GitHub one`, async () => {
+    const { route } = gitlabHost();
+    install(route);
+    const s = sinks();
+    expect(await runBootstrap({ vault, exo: EXO_URL, platform: "gitlab" }, { env, ...s.deps })).toBe(0);
+    // A descriptor for a project that does not exist on the host, mounted locally.
+    writeFileSync(path.join(vault, "ghost.md"), descriptor("d-ghost", `https://${HOST}/group/ghost`));
+    mkdirSync(path.join(vault, "assetspaces/group/ghost"), { recursive: true });
+    writeFileSync(path.join(vault, "assetspaces/group/ghost/a.md"), mdAsset("u-g"));
+    writeFileSync(path.join(vault, "exo-decl.md"), descriptor("d-exo2", EXO_URL));
+    const sync = sinks();
+    await runExosyncSync("pull", { vault }, { env, ...sync.deps });
+    const text = sync.out.concat(sync.err).join("\n");
+    expect(text).toContain(`GitLab request GET https://${HOST}/api/v4/projects/group%2Fghost → HTTP 404`);
+    expect(text).not.toContain("GitHub request");
     expect(spy.countDomain("github.com")).toBe(0);
   });
 });

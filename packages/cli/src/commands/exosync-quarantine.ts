@@ -132,20 +132,16 @@ function buildResolver(
     rawTransport,
     {
       // GitHub URL shapes only — a GitLab run bypasses the ETag store.
-      ...(remote.gitlab
-        ? { enabled: false }
-        : opts.conditionalRequests !== undefined
-          ? { enabled: opts.conditionalRequests }
-          : {}),
+      ...(opts.conditionalRequests !== undefined
+        ? { enabled: opts.conditionalRequests }
+        : {}),
+      ...(remote.gitlab ? { enabled: false } : {}),
       io: nodeConditionalStoreIO(etagPath),
     },
   );
   const { transport } = wireObjectCache(conditionalTransport, {
-    ...(remote.gitlab
-      ? { enabled: false }
-      : opts.objectCache !== undefined
-        ? { enabled: opts.objectCache }
-        : {}),
+    ...(opts.objectCache !== undefined ? { enabled: opts.objectCache } : {}),
+    ...(remote.gitlab ? { enabled: false } : {}),
     sha1: nodeSha1,
   });
   const watermarkPath = path.join(

@@ -179,9 +179,12 @@ export function gitLabMountRemote(
     apiBase,
     ...(fetchImpl !== undefined ? { fetchImpl } : {}),
   }).transport();
+  // One API base for both: the provider builds every URL from it, the
+  // transport only checks it is set.
   return new GitLabRemoteRepository({
     transport,
     host: target.host,
     projectPath: `${target.owner}/${target.repo}`,
+    baseURL: apiBase,
   });
 }

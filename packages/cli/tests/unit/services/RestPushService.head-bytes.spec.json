@@ -37,8 +37,8 @@
       "expect": ["T7"]
     },
     "MT5_body_read_failure_unwrapped": {
-      "_note": "A body that fails mid-read escapes raw: no transport-failure shape, no redaction.",
-      "from": "            throw new Error(redact(`GitHub request failed: ${errMsg(err)}`));\n          }\n          return { status: resp.status, bytes",
+      "_note": "A body that fails mid-read escapes raw: no transport-failure shape, no redaction. Re-anchored (RFC abf58840 Ф3, PR 2): the platform word of the error contract is ${label} (GitHub for this transport's default).",
+      "from": "            throw new Error(redact(`${label} request failed: ${errMsg(err)}`));\n          }\n          return { status: resp.status, bytes",
       "to": "            throw err;\n          }\n          return { status: resp.status, bytes",
       "expect": ["T8"]
     }
