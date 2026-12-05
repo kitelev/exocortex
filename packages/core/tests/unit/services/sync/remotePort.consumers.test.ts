@@ -6,6 +6,8 @@
  * the same requests as before the port. These axes prove the other half: an
  * injected port is the one each consumer talks to — its reads, its commit,
  * its error classification — over the transport the consumer decorates.
+ * V3b and V5 cover the default construction itself: its provider rides the
+ * backoff-wrapped transport, and only the port's classify decides auth.
  */
 
 import * as yaml from "js-yaml";
@@ -124,6 +126,8 @@ describe("ParityValidator — the remote-repository port", () => {
     for (const op of ["headSha", "commit", "listTree", "blobText"]) {
       expect(calls).toContain(op);
     }
+    // Both head reads — the snapshot and the moved-head guard after the walk.
+    expect(calls.filter((c) => c === "headSha")).toHaveLength(2);
   });
 
   it.each<[string, RemoteErrorKind, string]>([
@@ -182,6 +186,57 @@ describe("ParityValidator — the remote-repository port", () => {
 
     expect(limited).toBe(true);
     expect(report.status).not.toBe("error");
+  });
+});
+
+describe("ParityValidator — default construction and the named verdict change", () => {
+  it("V3b @req:8523b2d5-8544-4c09-8e40-c981ac38af7a WITHOUT an injected port the default provider still rides the backoff-wrapped transport", async () => {
+    const { gh, local, watermarks } = await divergedBench();
+    let limited = false;
+    const inner = gh.transport();
+    const flaky: RestCommitTransport = async (req: RestCommitRequest) => {
+      if (!limited && req.method === "GET" && req.url.includes("/git/refs/heads/")) {
+        limited = true;
+        throw enrichRateLimitError(
+          new Error(`GitHub request GET ${req.url} → HTTP 429: rate limited`),
+          (name) => (name.toLowerCase() === "retry-after" ? "0" : undefined),
+        );
+      }
+      return inner(req);
+    };
+    const validator = new ParityValidator({
+      transport: flaky,
+      sha1: sha1Hex,
+      localFilesFor: () => local,
+      watermarks,
+      yaml: codec,
+      now: NOW,
+      backoff: { sleep: async () => {}, random: () => 0 },
+    });
+
+    const [report] = (await validator.runRound([gh.spec()], { trigger: "standalone" })).repos;
+
+    expect(limited).toBe(true);
+    expect(report.status).toBe("checked");
+  });
+
+  it("V5 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a a non-transport error that merely quotes HTTP 401 is an error, not auth-required", async () => {
+    const { gh, watermarks } = await divergedBench();
+    const validator = new ParityValidator({
+      transport: gh.transport(),
+      sha1: sha1Hex,
+      localFilesFor: () => {
+        throw new Error("cannot read notes/HTTP 401 screenshot.md");
+      },
+      watermarks,
+      yaml: codec,
+      now: NOW,
+    });
+
+    const [report] = (await validator.runRound([gh.spec()], { trigger: "standalone" })).repos;
+
+    expect(report.status).toBe("error");
+    expect(report.detail).toMatch(/HTTP 401 screenshot/);
   });
 });
 
@@ -249,8 +304,56 @@ describe("QuarantineResolver — the remote-repository port", () => {
     await resolver.resolve(spec, "alpha.md", { take: "local" });
 
     expect(gh.headFiles().get("alpha.md")).toBe(mdAsset("uid-1", "LOCAL edit"));
-    for (const op of ["headSha", "commit", "listTree", "commitBatch"]) {
+    for (const op of ["headSha", "commit", "listTree", "blobText", "commitBatch"]) {
       expect(calls).toContain(op);
     }
+  });
+
+  it("Q2 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a the resolution commit carries no compare-and-swap, as before the port", async () => {
+    const base = mdAsset("uid-1", "base body");
+    const gh = new FakeGitHubRepo({ "alpha.md": base });
+    const baseSha = gh.headSha();
+    const baseCommit = gh.commits.get(baseSha);
+    if (baseCommit === undefined) throw new Error("Q2: the seed commit is missing");
+    gh.commitDirect("main", { "alpha.md": mdAsset("uid-1", "REMOTE edit") }, "remote edit");
+    const spec = gh.spec();
+    const disk = new FakeLocalFiles({ "alpha.md": mdAsset("uid-1", "LOCAL edit") });
+    const watermarks = new FakeWatermarkStore();
+    await watermarks.set(spec.repoKey, {
+      lastSyncedSha: baseSha,
+      rootTreeSha: baseCommit.treeSha,
+      files: [{ path: "alpha.md", blobSha: await gitBlobSha(base, sha1Hex), uid: "uid-1" }],
+      pinnedPaths: ["alpha.md"],
+    });
+    const batches: Array<Parameters<RemoteRepository["commitBatch"]>[0]> = [];
+    const resolver = new QuarantineResolver({
+      transport: gh.transport(),
+      watermarkStore: watermarks,
+      localFilesFor: () => disk,
+      sha1: sha1Hex,
+      remoteFor: (s, transport) => {
+        const real = githubOver(s, transport);
+        return new Proxy(real, {
+          get(target, prop, receiver) {
+            if (prop === "commitBatch") {
+              return (params: Parameters<RemoteRepository["commitBatch"]>[0]) => {
+                batches.push(params);
+                return real.commitBatch(params);
+              };
+            }
+            const value: unknown = Reflect.get(target, prop, receiver);
+            return typeof value === "function"
+              ? (value as (...a: unknown[]) => unknown).bind(target)
+              : value;
+          },
+        });
+      },
+    });
+
+    await resolver.resolve(spec, "alpha.md", { take: "local" });
+
+    expect(batches).toHaveLength(1);
+    expect(batches[0].requireHead).toBeUndefined();
+    expect(batches[0].examinedHead).toBeUndefined();
   });
 });

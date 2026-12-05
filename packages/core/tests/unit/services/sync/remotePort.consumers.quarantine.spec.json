@@ -10,12 +10,30 @@
   ],
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/QuarantineResolver.ts",
   "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/remotePort.consumers.test.ts --verbose 2>&1",
-  "red_re": "● .*› ([VQ]\\d+) ",
+  "red_re": "● .*› ([VQ]\\d+[a-z]?) ",
   "mutants": {
     "MQ1_injected_port_ignored": {
-      "_note": "The resolver builds the default GitHub provider even when a port is injected. Type-preserving form.",
+      "_note": "The resolver builds the default GitHub provider even when a port is injected. Type-preserving form. Q2 reddens too: its commitBatch recorder lives in the injected port.",
       "from": "      this.deps.remoteFor?.(spec, this.deps.transport) ??\n",
       "to": "      (spec.owner === \"\" ? this.deps.remoteFor?.(spec, this.deps.transport) : undefined) ??\n",
+      "expect": ["Q1", "Q2"]
+    },
+    "MQ2_resolution_commit_with_cas": {
+      "_note": "The resolution commit gains a compare-and-swap with the CORRECT head (review round 1, LOW-2; PR #4700 review): the commit still lands, so only Q2's requireHead assertion sees it. The mutant adds one GET (the head read), so it is not invisible to a request recording — Q2 is what pins the absence of CAS. A wrong CAS value (the branch name) would refuse the chain and redden Q1 by a second effect, hiding Q2's assertion.",
+      "from": "      writes: new Map([[path, chosen]]),\n      message,\n",
+      "to": "      writes: new Map([[path, chosen]]),\n      message,\n      requireHead: await this.remote(spec).headSha(spec.branch),\n",
+      "expect": ["Q2"]
+    },
+    "MQ2c_resolution_commit_claims_examined_head": {
+      "_note": "The resolution commit claims an examined head (PR #4700 review): the GitHub provider ignores examinedHead, so the commit lands and only Q2's examinedHead assertion sees it.",
+      "from": "      writes: new Map([[path, chosen]]),\n      message,\n",
+      "to": "      writes: new Map([[path, chosen]]),\n      message,\n      examinedHead: spec.branch,\n",
+      "expect": ["Q2"]
+    },
+    "MQ3_blob_read_bypasses_port": {
+      "_note": "The resolver's blob read goes to the GitHub provider directly (review round 1, LOW-2).",
+      "from": "    return this.remote(spec).blobText(blobSha);\n",
+      "to": "    return new GitHubRemoteRepository({ transport: this.deps.transport, owner: spec.owner, repo: spec.repo }).blobText(blobSha);\n",
       "expect": ["Q1"]
     }
   }
