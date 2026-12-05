@@ -82,7 +82,7 @@ describe("GitLabRemoteRepository — read half (req d72584ab)", () => {
     for (const r of rest) expect(r).toMatch(/^(GET|HEAD) \/api\/v4\/projects\/4242\//);
   });
 
-  it(`L3 ${REQ} a tree of 150 files is read over several pages; Cyrillic text, a BOM and a binary file come back exact`, async () => {
+  it(`L3 ${REQ} a tree of 150 files is read over several pages, blobs only, no size`, async () => {
     const files: Record<string, string | Uint8Array> = { ...manyFiles(146) };
     files[CYRILLIC] = CYRILLIC_TEXT;
     files["assets/bom.md"] = BOM_TEXT;
@@ -94,11 +94,21 @@ describe("GitLabRemoteRepository — read half (req d72584ab)", () => {
     const tree = await p.listTree((await p.commit(head)).treeId);
     expect(tree.map((e) => e.path).sort()).toEqual(Object.keys(files).sort());
     expect(stand.requests.filter((r) => r.path.includes("/repository/tree?")).length).toBeGreaterThanOrEqual(2);
-    const byPath = new Map(tree.map((e) => [e.path, e.blobSha]));
+    for (const e of tree) expect(e.size).toBeUndefined();
+  });
+
+  it(`L22 ${REQ} Cyrillic text, a leading BOM and a binary file come back exact`, async () => {
+    const files: Record<string, string | Uint8Array> = {
+      [CYRILLIC]: CYRILLIC_TEXT,
+      "assets/bom.md": BOM_TEXT,
+      "attachments/blob.bin": BINARY,
+    };
+    const stand = new FakeGitLabRepo(files);
+    const p = provider(stand);
+    const byPath = new Map((await p.listTree(await p.headSha("main"))).map((e) => [e.path, e.blobSha]));
     expect(await p.blobText(byPath.get(CYRILLIC)!)).toBe(CYRILLIC_TEXT);
     expect(await p.blobText(byPath.get("assets/bom.md")!)).toBe(BOM_TEXT);
     expect(Array.from(await p.blobBytes(byPath.get("attachments/blob.bin")!))).toEqual(Array.from(BINARY));
-    for (const e of tree) expect(e.size).toBeUndefined();
   });
 
   it(`L4 ${REQ} a next-page link off this project is refused, never followed`, async () => {
@@ -212,28 +222,58 @@ describe("GitLabRemoteRepository — read half (req d72584ab)", () => {
     await expect(provider(stand).archive("main", { maxBytes: 10 })).rejects.toThrow(/exceeds maxBytes/);
   });
 
-  it(`L9 ${REQ} path history and first-parent ancestry walk the commits list within limit and bound`, async () => {
-    const stand = new FakeGitLabRepo({ "a.md": "0", "b.md": "0" }, { version: "18.10.1" });
+  /** A chain of 121 commits; a.md changes at the root and every 10th commit, b.md elsewhere. */
+  function historyStand(version: string): { stand: FakeGitLabRepo; chain: string[]; touchingA: string[] } {
+    const stand = new FakeGitLabRepo({ "a.md": "0", "b.md": "0" }, { version });
     const chain = [stand.headSha()!];
     for (let i = 1; i <= 120; i++) chain.push(stand.commitDirect(i % 10 === 0 ? { "a.md": String(i) } : { "b.md": String(i) }));
-    const head = stand.headSha()!;
-    const p = provider(stand);
     const touchingA = chain.filter((_, i) => i === 0 || i % 10 === 0).reverse();
+    return { stand, chain, touchingA };
+  }
+
+  it(`L9 ${REQ} path history lists the commits of the path newest first, at most limit`, async () => {
+    const { stand, touchingA } = historyStand("18.6.0");
+    const p = provider(stand);
+    const head = stand.headSha()!;
     expect(await p.pathHistory("a.md", head, 3)).toEqual(touchingA.slice(0, 3));
     expect(await p.pathHistory("a.md", head, 100)).toEqual(touchingA);
-    expect(stand.requests.filter((r) => r.path.includes("path=a.md")).every((r) => r.path.includes("follow=false"))).toBe(true);
+    expect(await p.pathHistory("a.md", head, 0)).toEqual([]);
+    // b.md changed in 108 commits: a limit above one page (100) needs the next page.
+    const touchingB = await p.pathHistory("b.md", head, 105);
+    expect(touchingB).toHaveLength(105);
+    expect(new Set(touchingB).size).toBe(105);
+  });
 
+  it(`L17 ${REQ} from GitLab 18.10 path history sends follow=false`, async () => {
+    const { stand } = historyStand("18.10.1");
+    await provider(stand).pathHistory("a.md", stand.headSha()!, 5);
+    const history = stand.requests.filter((r) => r.path.includes("path=a.md"));
+    expect(history.length).toBeGreaterThan(0);
+    expect(history.every((r) => r.path.includes("follow=false"))).toBe(true);
+  });
+
+  it(`L18 ${REQ} below GitLab 18.10 path history sends no follow parameter`, async () => {
+    const { stand } = historyStand("18.9.0");
+    await provider(stand).pathHistory("a.md", stand.headSha()!, 5);
+    expect(stand.requests.some((r) => r.path.includes("follow="))).toBe(false);
+  });
+
+  it(`L19 ${REQ} first-parent ancestry pages through the commits list and stops at bound`, async () => {
+    const { stand, chain } = historyStand("18.6.0");
+    const p = provider(stand);
+    const head = stand.headSha()!;
     const target = chain[10];
-    const found = await p.firstParentAncestor(head, target.slice(0, 12), 150);
-    expect(found).toEqual({ sha: target, parents: [chain[9]], treeId: target });
+    expect(await p.firstParentAncestor(head, target, 150)).toEqual({ sha: target, parents: [chain[9]], treeId: target });
     expect(stand.requests.filter((r) => r.path.includes("first_parent=true")).length).toBeGreaterThanOrEqual(2);
     expect(await p.firstParentAncestor(head, target, 50)).toBeNull();
-    expect(await p.firstParentAncestor(head, "", 150)).toBeNull();
+  });
 
-    const pre = new FakeGitLabRepo({ "a.md": "0" }, { version: "18.6.0" });
-    pre.commitDirect({ "a.md": "1" });
-    await provider(pre).pathHistory("a.md", pre.headSha()!, 5);
-    expect(pre.requests.some((r) => r.path.includes("follow="))).toBe(false);
+  it(`L20 ${REQ} first-parent ancestry matches an abbreviated SHA; an empty candidate is no ancestor`, async () => {
+    const { stand, chain } = historyStand("18.6.0");
+    const p = provider(stand);
+    const head = stand.headSha()!;
+    expect((await p.firstParentAncestor(head, chain[115].slice(0, 7), 10))?.sha).toBe(chain[115]);
+    expect(await p.firstParentAncestor(head, "", 150)).toBeNull();
   });
 
   it(`L10 ${REQ} writing to GitLab in this phase is refused without a single request`, async () => {
@@ -245,25 +285,19 @@ describe("GitLabRemoteRepository — read half (req d72584ab)", () => {
     expect(stand.requests).toHaveLength(0);
   });
 
-  it(`L11 ${REQ} errors are classified by status: auth, read-only on writes, rate-limit, ref-not-found, commit-unknown, not-found, fatal`, async () => {
-    const base = "https://gl.test/api/v4/projects/7";
-    const e = (method: string, path: string, status: number, body = ""): Error =>
-      new Error(`GitLab request ${method} ${base}${path} → HTTP ${status}: ${body}`);
-    const scope = '{"error":"insufficient_scope","error_description":"The request requires higher privileges"}';
+  const glErr = (method: string, path: string, status: number, body = ""): Error =>
+    new Error(`GitLab request ${method} https://gl.test/api/v4/projects/7${path} → HTTP ${status}: ${body}`);
+  const SCOPE = '{"error":"insufficient_scope","error_description":"The request requires higher privileges"}';
+
+  it(`L11 ${REQ} 401 is auth; 403 is read-only on a write and auth on a read; 429 is rate-limit; the rest is fatal`, async () => {
     const corpus: Array<[Error | string, string]> = [
-      [e("GET", "/repository/branches/main", 401, '{"message":"401 Unauthorized"}'), "auth"],
-      [e("POST", "/repository/commits", 403, scope), "read-only"],
-      [e("GET", "/repository/tree?ref=x", 403, scope), "auth"],
-      [e("POST", "/repository/commits", 403, '{"message":"403 Forbidden - You are not allowed to push into this branch"}'), "read-only"],
-      [e("GET", "/repository/tree?ref=x", 403, '{"message":"403 Forbidden"}'), "auth"],
-      [e("GET", "/repository/tree?ref=x", 429, "Retry later"), "rate-limit"],
-      [e("GET", "/repository/branches/main", 404, '{"message":"404 Branch Not Found"}'), "ref-not-found"],
-      [e("GET", "", 404, '{"message":"404 Project Not Found"}'), "ref-not-found"],
-      [e("GET", "/repository/tree?ref=x", 404, '{"message":"404 Project Not Found"}'), "ref-not-found"],
-      [e("GET", "/repository/commits/abc?stats=false", 404, '{"message":"404 Commit Not Found"}'), "commit-unknown"],
-      [e("GET", "/repository/blobs/abc/raw", 404, '{"message":"404 Blob Not Found"}'), "not-found"],
-      [e("HEAD", "/repository/files/a.md?ref=x", 404, ""), "not-found"],
-      [e("GET", "/repository/tree?ref=x", 500, "boom"), "fatal"],
+      [glErr("GET", "/repository/branches/main", 401, '{"message":"401 Unauthorized"}'), "auth"],
+      [glErr("POST", "/repository/commits", 403, SCOPE), "read-only"],
+      [glErr("GET", "/repository/tree?ref=x", 403, SCOPE), "auth"],
+      [glErr("POST", "/repository/commits", 403, '{"message":"403 Forbidden - You are not allowed to push into this branch"}'), "read-only"],
+      [glErr("GET", "/repository/tree?ref=x", 403, '{"message":"403 Forbidden"}'), "auth"],
+      [glErr("GET", "/repository/tree?ref=x", 429, "Retry later"), "rate-limit"],
+      [glErr("GET", "/repository/tree?ref=x", 500, "boom"), "fatal"],
       [new Error("GitLab request failed: fetch failed"), "fatal"],
       ["not an error", "fatal"],
     ];
@@ -280,6 +314,18 @@ describe("GitLabRemoteRepository — read half (req d72584ab)", () => {
       body: JSON.stringify({ branch: "main", commit_message: "m", actions: [{ action: "create", file_path: "b.md", content: "b" }] }),
     }).catch((err: unknown) => err);
     expect(classifyGitLabError(real)).toBe("read-only");
+  });
+
+  it(`L21 ${REQ} 404: branch or invisible project is ref-not-found, a commit is commit-unknown, anything else not-found`, () => {
+    const corpus: Array<[Error, string]> = [
+      [glErr("GET", "/repository/branches/main", 404, '{"message":"404 Branch Not Found"}'), "ref-not-found"],
+      [glErr("GET", "", 404, '{"message":"404 Project Not Found"}'), "ref-not-found"],
+      [glErr("GET", "/repository/tree?ref=x", 404, '{"message":"404 Project Not Found"}'), "ref-not-found"],
+      [glErr("GET", "/repository/commits/abc?stats=false", 404, '{"message":"404 Commit Not Found"}'), "commit-unknown"],
+      [glErr("GET", "/repository/blobs/abc/raw", 404, '{"message":"404 Blob Not Found"}'), "not-found"],
+      [glErr("HEAD", "/repository/files/a.md?ref=x", 404, ""), "not-found"],
+    ];
+    for (const [err, kind] of corpus) expect([String(err), classifyGitLabError(err)]).toEqual([String(err), kind]);
   });
 
   it(`L12 ${REQ} an empty project is refused with the first-commit hint, as ref-not-found`, async () => {
