@@ -102,6 +102,12 @@
       "from": "          detail: this.foreignHostDetail(spec, foreignNow, watermark?.host === undefined, \"before the base read\"),\n",
       "to": "          detail: this.foreignHostDetail(spec, foreignNow, watermark?.host === undefined),\n",
       "expect": ["W28"]
+    },
+    "MH14_note_on_every_foreign_record": {
+      "_note": "Review r4 of #4706 (LOW): the engine's refusal carries the «no host label» note on every record of another host, labelled or not. W24 holds it: a labelled gitlab.a record read for gitlab.b must say «written for host gitlab.a.example, but …» with nothing in between. W8 holds it too (measured): a labelled record of another host read for a GitHub repo.",
+      "from": "    const label = unlabelled ? UNLABELLED_RECORD_NOTE : \"\";\n",
+      "to": "    const label = unlabelled || spec.owner !== \"\" ? UNLABELLED_RECORD_NOTE : \"\";\n",
+      "expect": ["W8", "W24"]
     }
   }
 }
