@@ -1,0 +1,154 @@
+{
+  "_doc": "Revert-verify for req d72584ab-402a-4fa2-a509-61d04543cdd8 — the GitLab provider of the remote-repository port, read half (RFC abf58840 Ф3: AC7, AC9, AC11). Axes L1-L22 in GitLabRemoteRepository.test.ts on the FakeGitLab stand. Expectations written before the run where given; null = measured by the driver.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/remote/GitLabRemoteRepository.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/services/sync/remote/GitLabRemoteRepository.test.ts --verbose 2>&1",
+  "red_re": "› (L\\d+) ",
+  "mutants": {
+    "M1_version_gate_lowered": {
+      "_note": "The minimum version is not enforced: 15.9 passes.",
+      "from": "if (!atLeast(version, GITLAB_MIN_VERSION)) {",
+      "to": "if (!atLeast(version, [0, 0])) {",
+      "expect": ["L1"]
+    },
+    "M2_probe_not_memoized": {
+      "_note": "The version/project probe runs before every operation.",
+      "from": "    if (this.state === undefined) {\n      const probe",
+      "to": "    if (this.state === undefined || this.host !== \"\\u0000\") {\n      const probe",
+      "expect": ["L2", "L16"]
+    },
+    "M3_project_by_path": {
+      "_note": "Requests address the project by its encoded path, not the numeric id. L3 too: the stand's next link names the project by its numeric id, so against a path-addressed first page the link reads as off-project and is refused (the same-project guard working).",
+      "from": "    return `${this.base}/projects/${state.projectId}`;",
+      "to": "    return `${this.base}/projects/${encodeURIComponent(this.projectPath)}`;",
+      "expect": ["L2", "L3"]
+    },
+    "M4_next_link_not_followed": {
+      "_note": "Only the first tree page is read. L4 too: with no link followed the foreign-link refusal never fires, the read resolves.",
+      "from": "      url = next === undefined ? undefined : this.sameProjectPage(next, prefix, treeId);",
+      "to": "      url = next === \"\\u0000\" ? next : undefined;",
+      "expect": ["L3", "L4"]
+    },
+    "M5_next_link_host_unchecked": {
+      "_note": "A next link on another host is followed.",
+      "from": "      target.host.toLowerCase() !== expected.host.toLowerCase() ||",
+      "to": "      target.host.toLowerCase() === \"\\u0000\" ||",
+      "expect": ["L4"]
+    },
+    "M6_tree_id_is_parent": {
+      "_note": "treeId is not the commit SHA. L6: the engine lists the parent's tree and misses the remote edit; L19: the ancestor's treeId.",
+      "from": "    return { sha: id, parents: [...(parents as string[])], treeId: id };",
+      "to": "    return { sha: id, parents: [...(parents as string[])], treeId: (parents as string[])[0] ?? id };",
+      "expect": ["L5", "L6", "L19"]
+    },
+    "M7_bom_stripped": {
+      "_note": "A leading BOM is stripped from blob text (GitHub keeps it).",
+      "from": "    return new TextDecoder(\"utf-8\", { ignoreBOM: true }).decode(await this.blobBytes(blobSha));",
+      "to": "    return new TextDecoder(\"utf-8\").decode(await this.blobBytes(blobSha));",
+      "expect": ["L22"]
+    },
+    "M8_archive_sha_not_resolved": {
+      "_note": "The archive is taken by branch name; commitSha is the ref, not the head SHA.",
+      "from": "const commitSha = /^[0-9a-f]{40}$/i.test(ref) ? ref.toLowerCase() : await this.headSha(ref);",
+      "to": "const commitSha = /^[0-9a-f]{40}$/i.test(ref) ? ref.toLowerCase() : ref;",
+      "expect": ["L7"]
+    },
+    "M9_max_bytes_unchecked": {
+      "_note": "maxBytes is not enforced.",
+      "from": "if (opts.maxBytes !== undefined && resp.bytes.byteLength > opts.maxBytes) {",
+      "to": "if (opts.maxBytes !== undefined && resp.bytes.byteLength < 0) {",
+      "expect": ["L8"]
+    },
+    "M10_follow_false_not_sent": {
+      "_note": "follow=false is never sent, so 18.10+ follows renames.",
+      "from": "    if (state.sendFollowFalse) params.push([\"follow\", \"false\"]);",
+      "to": "    if (state.sendFollowFalse && params.length < 0) params.push([\"follow\", \"false\"]);",
+      "expect": ["L17"]
+    },
+    "M11_follow_sent_always": {
+      "_note": "follow=false is sent to versions that do not know it.",
+      "from": "      sendFollowFalse: atLeast(version, GITLAB_FOLLOW_DEFAULT_VERSION),",
+      "to": "      sendFollowFalse: atLeast(version, [0, 0]),",
+      "expect": ["L18"]
+    },
+    "M12_history_limit_ignored": {
+      "_note": "pathHistory returns more than limit.",
+      "from": "    for await (const c of this.commitPages(state, params, limit)) out.push(c.sha);",
+      "to": "    for await (const c of this.commitPages(state, params, Number.MAX_SAFE_INTEGER)) out.push(c.sha);",
+      "expect": ["L9"]
+    },
+    "M13_ancestry_bound_ignored": {
+      "_note": "firstParentAncestor walks past bound.",
+      "from": "    for await (const c of this.commitPages(state, params, bound)) {",
+      "to": "    for await (const c of this.commitPages(state, params, Number.MAX_SAFE_INTEGER)) {",
+      "expect": ["L19"]
+    },
+    "M14_prefix_not_matched": {
+      "_note": "An abbreviated candidate SHA is not matched.",
+      "from": "      if (c.sha === candidate || c.sha.startsWith(candidate)) return c;",
+      "to": "      if (c.sha === candidate) return c;",
+      "expect": ["L20"]
+    },
+    "M15_commit_pages_stop_after_first": {
+      "_note": "The commits list is read one page only. L9: a limit of 105 needs the second page; L19: the ancestor 110 commits deep sits on page two.",
+      "from": "          done = buffer.length === 0 || nextPage === undefined || nextPage === null || nextPage.trim() === \"\";",
+      "to": "          done = buffer.length === 0 || nextPage !== \"\\u0000\";",
+      "expect": ["L9", "L19"]
+    },
+    "M16_write_kind_fatal": {
+      "_note": "The phase-Ф4 write refusal is classified fatal, not rejected.",
+      "from": "      new GitLabRemoteError(\n        \"rejected\",\n        `ExoSync: writing to GitLab",
+      "to": "      new GitLabRemoteError(\n        \"fatal\",\n        `ExoSync: writing to GitLab",
+      "expect": ["L10"]
+    },
+    "M17_403_read_is_read_only": {
+      "_note": "A 403 insufficient_scope on a READ is read-only instead of auth.",
+      "from": "      WRITE_METHODS.has(method) &&",
+      "to": "      WRITE_METHODS.size > 0 &&",
+      "expect": ["L11"]
+    },
+    "M18_project_not_found_body_ignored": {
+      "_note": "404 Project Not Found on a sub-endpoint is not-found, not ref-not-found.",
+      "from": "    if (endpoint === \"\" || /Project Not Found/.test(body)) return \"ref-not-found\";",
+      "to": "    if (endpoint === \"\") return \"ref-not-found\";",
+      "expect": ["L21"]
+    },
+    "M19_empty_repo_unguarded": {
+      "_note": "An empty project goes to the branch request (404) instead of the first-commit hint.",
+      "from": "    if (state.emptyRepo) {",
+      "to": "    if (state.emptyRepo && branch === \"\\u0000\") {",
+      "expect": ["L12"]
+    },
+    "M20_base_host_unchecked": {
+      "_note": "An API base on another host is accepted.",
+      "from": "    if (baseHost !== this.host) {",
+      "to": "    if (baseHost === \"\\u0000\") {",
+      "expect": ["L14"]
+    },
+    "M21_blob_id_header": {
+      "_note": "blobIdAt reads the commit id header.",
+      "from": "    const id = resp.headers?.(\"x-gitlab-blob-id\");",
+      "to": "    const id = resp.headers?.(\"x-gitlab-commit-id\");",
+      "expect": ["L15"]
+    },
+    "M22_factory_not_memoized": {
+      "_note": "The remote factory builds a new provider per call.",
+      "from": "    let provider = byRepo.get(key);",
+      "to": "    let provider = byRepo.get(`${key}\\u0000`);",
+      "expect": ["L16"]
+    },
+    "M23_tree_dirs_kept": {
+      "_note": "Tree directories are listed as blobs (type-preserving: `rec === undefined` keeps the narrowing a literal comparison would lose).",
+      "from": "        if (rec?.type !== \"blob\") continue;",
+      "to": "        if (rec === undefined) continue;",
+      "expect": ["L3"]
+    },
+    "M24_branch_404_not_ref_not_found": {
+      "_note": "A 404 on repository/branches/… is not-found instead of ref-not-found (the engine would lose its allowlist hint).",
+      "from": "    if (endpoint !== undefined && /^\\/repository\\/branches\\//.test(endpoint)) return \"ref-not-found\";",
+      "to": "    if (endpoint !== undefined && /^\\/repository\\/branches\\//.test(endpoint)) return \"not-found\";",
+      "expect": ["L13", "L21"]
+    }
+  }
+}
