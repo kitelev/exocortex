@@ -14,15 +14,15 @@
   "mutants": {
     "PM1_other_host_on_github_path": {
       "_note": "A GitLab address without --platform falls to the GitHub path (old shape error, no hint).",
-      "from": "    if (hosted !== null && hosted.host !== GITHUB_HOST) {",
-      "to": "    if (hosted !== null && hosted.host === \"\\u0000\") {",
+      "from": "    if (hosted !== null && !onGitHub) {",
+      "to": "    if (hosted !== null && url === \"\\u0000\") {",
       "expect": ["P2"]
     },
     "PM2_github_com_with_gitlab_flag": {
       "_note": "--platform gitlab accepts a github.com address.",
-      "from": "  if (hosted.host === GITHUB_HOST) {",
-      "to": "  if (hosted.host === \"\\u0000\") {",
-      "expect": ["P10"]
+      "from": "  if (onGitHub) {\n",
+      "to": "  if (onGitHub && url === \"\\u0000\") {\n",
+      "expect": ["P10", "P18"]
     },
     "PM3_unknown_platform_accepted": {
       "_note": "An unknown --platform is taken as GitLab.",
@@ -46,7 +46,7 @@
       "_note": "The pin is written with a trailing dot. Every later sync is refused too (P4-P9): the expected host read back is «gitlab.stand.test.», which the run binding does not take as the declared host.",
       "from": "    writeFileSync(file, `${host}\\n`, { encoding: \"utf8\", flag: \"wx\" });",
       "to": "    writeFileSync(file, `${host}.\\n`, { encoding: \"utf8\", flag: \"wx\" });",
-      "expect": ["P1", "P4", "P5", "P6", "P7", "P8", "P9", "P17"]
+      "expect": ["P1", "P4", "P5", "P6", "P7", "P8", "P9", "P17", "P20", "P23"]
     },
     "PM7_token_flag_dropped": {
       "_note": "--token is ignored; only GITLAB_TOKEN authenticates.",
@@ -58,7 +58,37 @@
       "_note": "The mount transport aims at a wrong API path. Locks that the provider gets the same API base as the transport (before the fix the provider rebuilt its own base and this mutant was vacuous).",
       "from": "  const apiBase = `https://${target.host}/api/v4`;",
       "to": "  const apiBase = `https://${target.host}/api/v3`;",
-      "expect": ["P1", "P4", "P5", "P6", "P7", "P8", "P9", "P15", "P17"]
+      "expect": [
+        "P1",
+        "P4",
+        "P5",
+        "P6",
+        "P7",
+        "P8",
+        "P9",
+        "P15",
+        "P17",
+        "P20",
+        "P23"
+      ]
+    },
+    "PM9_github_port_spelling_accepted": {
+      "_note": "Review PR2 r1 H1: github.com:443 is not GitHub — the GitLab token goes to github.com, and without the flag the hint says to pass --platform gitlab.",
+      "from": "  const onGitHub = hosted !== null && isGitHubHostName(hosted.host);",
+      "to": "  const onGitHub = hosted !== null && hosted.host === GITHUB_HOST;",
+      "expect": ["P18", "P19"]
+    },
+    "PM10_subdomain_not_github": {
+      "_note": "Review PR2 r1 H1: api.github.com / www.github.com are taken as a GitLab host.",
+      "from": "  return name === GITHUB_HOST || name.endsWith(`.${GITHUB_HOST}`);",
+      "to": "  return name === GITHUB_HOST;",
+      "expect": ["P18"]
+    },
+    "PM11_github_into_gitlab_vault": {
+      "_note": "Review PR2 r1 LOW: a GitHub repository is mounted into a vault pinned to a GitLab host.",
+      "from": "  if (expected !== GITHUB_HOST) {",
+      "to": "  if (expected === \"\\u0000\") {",
+      "expect": ["P24"]
     }
   }
 }

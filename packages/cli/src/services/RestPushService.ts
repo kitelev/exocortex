@@ -77,6 +77,15 @@ function isSpawnTimeout(err: unknown): boolean {
   );
 }
 
+/** The origin of a URL, or null when it does not parse. */
+function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Monotonic milliseconds for the reported wait: a wall-clock step (NTP, manual
  * change) during the attempts must not shrink or negate it (axis G28).
@@ -241,7 +250,16 @@ export class RestPushService {
     // The platform word of the error contract `<Platform> request {METHOD}
     // {url} → HTTP {status}: {body}` — each provider's classifier reads it.
     const label = gitlab ? "GitLab" : "GitHub";
+    // A GitLab transport is bound to the origin of its API base: a consumer
+    // that builds a GitHub URL (or any other) is refused before fetch, so the
+    // GitLab token cannot leave its host whatever the caller does.
+    const boundOrigin = gitlab ? new URL(this.apiBase).origin : undefined;
     return async (req): Promise<RestCommitResponse> => {
+      if (boundOrigin !== undefined && originOf(req.url) !== boundOrigin) {
+        throw new Error(
+          redact(`${label} request ${req.method} ${req.url} refused — not on ${boundOrigin}; no request was made`),
+        );
+      }
       // Caller headers FIRST, the ones this transport owns after — a callsite
       // must not be able to override `Authorization` through `req.headers`
       // (plugin parity: `GitHubRestClient.request` spreads in the same order).

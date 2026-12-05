@@ -241,7 +241,37 @@ describe("exosync host binding (req bd51bdfc)", () => {
       expect(r.code).toBe(2);
       expect(r.factoryCalls).toBe(0);
       expect(tokenReads(r)).toEqual([]);
-      expect(r.err.join("\n")).toContain("--api-base https://api.github.com is not on the bound host gl.corp");
+      expect(r.err.join("\n")).toContain("--api-base https://api.github.com is not an https address on the bound host gl.corp");
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it(`H13 @req:10ae04a4-080d-457e-9575-de1376fc459f an http --api-base on the bound host is refused — the token never travels in clear text`, async () => {
+    const fx = vaultWith(
+      [{ source: "https://gl.corp/g/r", platform: GITLAB, mount: "assetspaces/g/r" }],
+      "gl.corp\n",
+    );
+    try {
+      const r = await runCmd("push", fx.vault, { GITLAB_TOKEN: "glpat-x" }, { apiBase: "http://gl.corp/api/v4" });
+      expect(r.code).toBe(2);
+      expect(r.factoryCalls).toBe(0);
+      expect(tokenReads(r)).toEqual([]);
+      expect(r.err.join("\n")).toContain("--api-base http://gl.corp/api/v4 is not an https address on the bound host gl.corp");
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it(`H14 @req:10ae04a4-080d-457e-9575-de1376fc459f a bound host written with the default port is the same host — no refusal, the base drops the port`, async () => {
+    const fx = vaultWith(
+      [{ source: "https://gl.corp:443/g/r", platform: GITLAB, mount: "assetspaces/g/r" }],
+      "gl.corp:443\n",
+    );
+    try {
+      const r = await runCmd("push", fx.vault, { GITLAB_TOKEN: "glpat-x" });
+      expect(r.err.join("\n")).not.toContain("--api-base");
+      expect(r.factoryArgs).toEqual([["glpat-x", "https://gl.corp/api/v4"]]);
     } finally {
       fx.cleanup();
     }

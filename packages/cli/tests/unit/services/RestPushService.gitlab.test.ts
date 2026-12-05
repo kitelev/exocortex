@@ -59,11 +59,22 @@ describe("RestPushService — GitLab transport (req 10ae04a4)", () => {
   });
 
   it(`Q4 ${R} the GitLab token value is masked in error text`, async () => {
-    const gl = fetchReturning(401, `{"message":"401 Unauthorized","echo":"${GL_TOKEN}"}`);
+    const gl = fetchReturning(401, `{"message":"401 Unauthorized","echo":"${GL_TOKEN}","again":"${GL_TOKEN}"}`);
     const err = await new RestPushService({ token: GL_TOKEN, platform: "gitlab", apiBase: "https://gitlab.example.test/api/v4", fetchImpl: gl as unknown as typeof fetch })
       .transport()({ method: "GET", url: URL_ })
       .catch((e: unknown) => e as Error);
     expect((err as Error).message).not.toContain(GL_TOKEN);
     expect((err as Error).message).toContain("***REDACTED***");
+  });
+
+  it(`Q5 ${R} a GitLab transport refuses a request off the origin of its API base before fetch — the token cannot reach another host`, async () => {
+    const gl = fetchReturning(200, "{}");
+    const t = new RestPushService({ token: GL_TOKEN, platform: "gitlab", apiBase: "https://gitlab.example.test/api/v4", fetchImpl: gl as unknown as typeof fetch }).transport();
+    for (const url of ["https://api.github.com/repos/o/r/git/refs/heads/main", "http://gitlab.example.test/api/v4/version", "https://gitlab.example.test:8443/api/v4/version", "https://evil.test/x"]) {
+      await expect(t({ method: "GET", url })).rejects.toThrow(/refused — not on https:\/\/gitlab\.example\.test; no request was made/);
+    }
+    expect(gl).not.toHaveBeenCalled();
+    await t({ method: "GET", url: URL_ });
+    expect(gl).toHaveBeenCalledTimes(1);
   });
 });

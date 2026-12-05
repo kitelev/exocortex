@@ -37,13 +37,25 @@
       "_note": "RFC abf58840 Ф3 (req 10ae04a4): a GitLab binding gets the GitHub transport options and no remote factory — its requests would go to the GitHub default. Replaces the Ф2 mutant on the refusal that Ф3 lifts. H12 too: on the GitHub branch the --api-base host guard is never reached, so an api.github.com base is accepted for the GitLab set.",
       "from": "  if (binding.platform === \"github\") {\n    return { transport: { platform: \"github\"",
       "to": "  if (binding.platform !== \"\\u0000\") {\n    return { transport: { platform: \"github\"",
-      "expect": ["H6", "H12"]
+      "expect": ["H6", "H12", "H13", "H14"]
     },
     "HB6_api_base_host_unchecked": {
       "_note": "An --api-base off the bound GitLab host is accepted (the GitLab token would go there).",
-      "from": "  if (baseHost !== binding.host) {",
-      "to": "  if (baseHost === \"\\u0000\") {",
+      "from": "  if (baseUrl === null || baseUrl.protocol !== \"https:\" || boundHost === null || baseUrl.host !== boundHost) {",
+      "to": "  if (baseUrl === null || baseUrl.protocol !== \"https:\" || boundHost === null) {",
       "expect": ["H12"]
+    },
+    "HB7_http_api_base_accepted": {
+      "_note": "Review PR2 r1 LOW: an http --api-base on the bound host is accepted (the token travels in clear text).",
+      "from": "  if (baseUrl === null || baseUrl.protocol !== \"https:\" || boundHost === null || baseUrl.host !== boundHost) {",
+      "to": "  if (baseUrl === null || boundHost === null || baseUrl.host !== boundHost) {",
+      "expect": ["H13"]
+    },
+    "HB8_bound_host_not_normalised": {
+      "_note": "Review PR2 r1 LOW: gl.corp:443 is refused on every run with an --api-base message.",
+      "from": "  const boundHost = urlHost(binding.host);",
+      "to": "  const boundHost: string | null = binding.host;",
+      "expect": ["H14"]
     }
   }
 }

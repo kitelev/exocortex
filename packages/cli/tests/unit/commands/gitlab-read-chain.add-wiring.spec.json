@@ -19,10 +19,30 @@
       "expect": ["P17"]
     },
     "AW2_github_mount_for_gitlab": {
-      "_note": "assetspace add takes the GitHub tarball path for a GitLab project. P3 too: the inverted choice also sends the GitHub control into the GitLab arm (no remote ⇒ the mount throws).",
+      "_note": "assetspace add takes the GitHub tarball path for a GitLab project. P3 too: the inverted choice also sends the GitHub control into the GitLab arm (no remote ⇒ the mount throws). Review PR2 r1 axes too: P21 (a GitHub add takes the GitLab arm, no tarball request) and P22 (a failed GitLab add takes the GitHub arm).",
       "from": "    gitlab !== null\n      ? await svc.pullAssetSpaceFromRemote(",
       "to": "    gitlab === null\n      ? await svc.pullAssetSpaceFromRemote(",
-      "expect": ["P3", "P4", "P5", "P6", "P7", "P8", "P15", "P16", "P17"]
+      "expect": [
+        "P3",
+        "P4",
+        "P5",
+        "P6",
+        "P7",
+        "P8",
+        "P15",
+        "P16",
+        "P17",
+        "P20",
+        "P21",
+        "P22",
+        "P23"
+      ]
+    },
+    "AW3_github_host_unchecked": {
+      "_note": "assetspace add does not check the device's pinned host before a GitHub mount.",
+      "from": "  if (gitlab === null) checkGitHubMountHost(vaultPath);",
+      "to": "  if (gitlab === null) void vaultPath;",
+      "expect": ["P24"]
     }
   }
 }

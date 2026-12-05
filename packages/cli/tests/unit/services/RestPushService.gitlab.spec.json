@@ -35,6 +35,18 @@
       "from": "    if (this.platform === \"gitlab\" && this.token.length >= 8) {",
       "to": "    if (this.platform === \"gitlab\" && this.token.length >= 8000) {",
       "expect": ["Q4"]
+    },
+    "RG5_origin_unbound": {
+      "_note": "Review PR2 r1 H2(b): the GitLab transport sends to any origin.",
+      "from": "      if (boundOrigin !== undefined && originOf(req.url) !== boundOrigin) {",
+      "to": "      if (boundOrigin !== undefined && req.url === \"\\u0000\") {",
+      "expect": ["Q5"]
+    },
+    "RG6_token_masked_once": {
+      "_note": "Review PR2 r1 LOW: only the first occurrence of the token is masked.",
+      "from": "      return masked.split(this.token).join(\"***REDACTED***\");",
+      "to": "      return masked.replace(this.token, \"***REDACTED***\");",
+      "expect": ["Q4"]
     }
   }
 }

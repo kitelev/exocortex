@@ -16,19 +16,20 @@
       "_note": "The engine falls back to the GitHub provider for a GitLab set.",
       "from": "    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n    // The history-base probes",
       "to": "    // The history-base probes",
-      "expect": ["P4", "P5", "P6", "P7", "P8", "P9"]
+      "expect": ["P4", "P5", "P6", "P7", "P8", "P9", "P20", "P23"]
     },
     "SW2_history_probes_on": {
-      "_note": "History-base probes run on a GitLab set (they build GitHub URLs).",
+      "_note": "Declared zero (measured after review PR2 r1): a double guard. The probes build github.com URLs; since the GitLab transport is bound to the origin of its API base (RestPushService, mutant RG5 locked by Q5) they are refused before fetch, and the engine swallows a failed history-base recovery silently — so turning the budget back on changes nothing observable. Before the origin guard this mutant red P7 (a request to github.com). Canary SW3 proves the mutated sync file is the one the axes run.",
       "from": "    ...(remote.gitlab ? { historyBaseRequestBudget: 0 } : {}),\n",
       "to": "",
-      "expect": ["P7"]
+      "expect": [],
+      "_canary": "SW3_github_shaped_transport"
     },
     "SW3_github_shaped_transport": {
       "_note": "The sync transport is GitHub-shaped for a GitLab set.",
       "from": "    platform: remote.transport.platform,\n",
       "to": "",
-      "expect": ["P9"]
+      "expect": ["P9", "P23"]
     }
   }
 }

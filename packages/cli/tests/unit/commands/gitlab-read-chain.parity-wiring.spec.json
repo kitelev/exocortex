@@ -1,0 +1,35 @@
+{
+  "_doc": "Revert-verify for req 10ae04a4 (RFC abf58840 Ф3, review PR2 r1), subject exosync-parity.ts — a GitLab run skips the parked-staleness check, uses the GitLab transport and no conditional requests.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/exosync-parity.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-read-chain.test.ts 2>&1",
+  "red_re": "› (P\\d+) ",
+  "mutants": {
+    "PW1_parked_checked_on_gitlab": {
+      "_note": "Review PR2 r1 H2: the staleness of parked AssetSpaces is checked on GitLab with GitHub URLs (the transport's origin guard refuses them; without it the token went to api.github.com).",
+      "from": "  for (const spec of remote.gitlab ? [] : parked) {",
+      "to": "  for (const spec of parked) {",
+      "expect": ["P20"]
+    },
+    "PW2_parity_github_shaped_transport": {
+      "_note": "Review PR2 r1 M2: parity talks to GitLab with GitHub headers and the GitHub error word.",
+      "from": "    platform: remote.transport.platform,\n",
+      "to": "",
+      "expect": ["P23"]
+    },
+    "PW3_parity_etag_on": {
+      "_note": "Declared zero (measured): the off-switch is defensive — the ETag store keys on GitHub URL shapes, so a GitLab URL never gets a conditional request even with it on, and the stand sends no ETag. Canary PW2 (same spec) proves the mutated parity file is the one the axes run.",
+      "from": "      ...(remote.gitlab ? { enabled: false } : {}),\n      io: nodeConditionalStoreIO(etagPath),",
+      "to": "      io: nodeConditionalStoreIO(etagPath),",
+      "expect": [],
+      "_canary": "PW2_parity_github_shaped_transport"
+    }
+  }
+}

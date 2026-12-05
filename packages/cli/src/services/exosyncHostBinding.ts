@@ -178,6 +178,15 @@ export interface RemoteDeps {
   gitlab: boolean;
 }
 
+/** `host[:port]` as URL parsing prints it, or null when it is not a host. */
+function urlHost(host: string): string | null {
+  try {
+    return new URL(`https://${host}`).host;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Transport options and remote factory for a bound host. GitHub ⇒ the
  * command's historical options (`--api-base` as given) and no factory. GitLab
@@ -188,16 +197,19 @@ export function remoteDepsFor(binding: HostBinding, apiBase: string | undefined)
   if (binding.platform === "github") {
     return { transport: { platform: "github", ...(apiBase !== undefined ? { apiBase } : {}) }, gitlab: false };
   }
-  const base = apiBase ?? `https://${binding.host}/api/v4`;
-  let baseHost: string | null = null;
+  // Compared as URL parsing prints a host (`gl.corp:443` is `gl.corp`) — the
+  // provider normalises the same way, so a default port is not a refusal.
+  const boundHost = urlHost(binding.host);
+  const base = apiBase ?? `https://${boundHost ?? binding.host}/api/v4`;
+  let baseUrl: URL | null = null;
   try {
-    baseHost = new URL(base).host.toLowerCase();
+    baseUrl = new URL(base);
   } catch {
-    baseHost = null;
+    baseUrl = null;
   }
-  if (baseHost !== binding.host) {
+  if (baseUrl === null || baseUrl.protocol !== "https:" || boundHost === null || baseUrl.host !== boundHost) {
     throw new HostBindingRefusal(
-      `--api-base ${base} is not on the bound host ${binding.host} — no request is made`,
+      `--api-base ${base} is not an https address on the bound host ${binding.host} — no request is made`,
     );
   }
   return {

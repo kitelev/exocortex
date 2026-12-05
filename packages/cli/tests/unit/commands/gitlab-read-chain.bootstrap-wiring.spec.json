@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req 10ae04a4 (RFC abf58840 Ф3, review PR2 r1), subject bootstrap.ts — a GitHub bootstrap into a vault pinned to a GitLab host is refused before the first request.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/bootstrap.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-read-chain.test.ts 2>&1",
+  "red_re": "› (P\\d+) ",
+  "mutants": {
+    "BW1_github_host_unchecked": {
+      "_note": "bootstrap does not check the device's pinned host before a GitHub mount.",
+      "from": "  if (gitlab === null) checkGitHubMountHost(vaultPath);",
+      "to": "  if (gitlab === null) void vaultPath;",
+      "expect": ["P24"]
+    }
+  }
+}

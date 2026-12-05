@@ -5,6 +5,7 @@ import { derivePath } from "@kitelev/exocortex-core";
 import { BootstrapAssetSpaceService } from "../services/BootstrapAssetSpaceService.js";
 import {
   checkExpectedHostForMount,
+  checkGitHubMountHost,
   gitLabMountRemote,
   gitLabMountToken,
   recordExpectedHost,
@@ -136,6 +137,7 @@ export async function runAssetSpaceAdd(
   const gitlab = resolveMountPlatform(options.url, options.platform);
   const hostCheck =
     gitlab !== null ? checkExpectedHostForMount(vaultPath, gitlab.host) : null;
+  if (gitlab === null) checkGitHubMountHost(vaultPath);
   const gitlabToken =
     gitlab !== null ? gitLabMountToken(gitlab, options, env) : undefined;
 

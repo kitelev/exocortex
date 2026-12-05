@@ -5,6 +5,7 @@ import { derivePath } from "@kitelev/exocortex-core";
 import { BootstrapAssetSpaceService } from "../services/BootstrapAssetSpaceService.js";
 import {
   checkExpectedHostForMount,
+  checkGitHubMountHost,
   gitLabMountRemote,
   gitLabMountToken,
   recordExpectedHost,
@@ -122,6 +123,7 @@ export async function runBootstrap(
   const gitlab = resolveMountPlatform(options.exo!, options.platform);
   const hostCheck =
     gitlab !== null ? checkExpectedHostForMount(vaultPath, gitlab.host) : null;
+  if (gitlab === null) checkGitHubMountHost(vaultPath);
   const gitlabToken =
     gitlab !== null ? gitLabMountToken(gitlab, options, env) : undefined;
 
@@ -188,8 +190,13 @@ export async function runBootstrap(
     stdout(`\nNext steps:\n`);
     stdout(`  1. cd ${vaultPath} && git init (if not initialized)\n`);
     stdout(`  2. git add . && git commit -m "feat: bootstrap vault"\n`);
-    stdout(`  3. (optional) Add the exocmd UI-command library: \`exocortex assetspace add --vault ${vaultPath} --url https://github.com/kitelev/exoas-exocmd\`\n`);
-    stdout(`  4. Add additional AssetSpaces via \`exocortex assetspace add --vault ${vaultPath} --url <github-url>\`\n`);
+    if (gitlab !== null) {
+      // One vault syncs with one host: the next AssetSpaces come from the same GitLab.
+      stdout(`  3. Add AssetSpaces from the same GitLab via \`exocortex assetspace add --vault ${vaultPath} --platform gitlab --url https://${gitlab.host}/<group>/<repo>\`\n`);
+    } else {
+      stdout(`  3. (optional) Add the exocmd UI-command library: \`exocortex assetspace add --vault ${vaultPath} --url https://github.com/kitelev/exoas-exocmd\`\n`);
+      stdout(`  4. Add additional AssetSpaces via \`exocortex assetspace add --vault ${vaultPath} --url <github-url>\`\n`);
+    }
   }
   return 0;
 }

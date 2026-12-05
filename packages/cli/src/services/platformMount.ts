@@ -60,8 +60,11 @@ export function resolveMountPlatform(
     );
   }
   const hosted = parseHostedRepoURL(url.replace(/\.git$/i, ""));
+  // github.com in any spelling — with a port, a subdomain (api., www.) — is
+  // GitHub: never a GitLab host to send a GitLab token to.
+  const onGitHub = hosted !== null && isGitHubHostName(hosted.host);
   if (p === "github") {
-    if (hosted !== null && hosted.host !== GITHUB_HOST) {
+    if (hosted !== null && !onGitHub) {
       throw new InvalidArgumentsError(
         `${url} is not on ${GITHUB_HOST} — for a GitLab project pass --platform gitlab (no request was made)`,
       );
@@ -73,12 +76,18 @@ export function resolveMountPlatform(
       `--platform gitlab needs a plain https://<host>/<group>/<repo> URL (one group, no subgroups), got ${url} (no request was made)`,
     );
   }
-  if (hosted.host === GITHUB_HOST) {
+  if (onGitHub) {
     throw new InvalidArgumentsError(
       `--platform gitlab with a ${GITHUB_HOST} address (${url}) — drop --platform for a GitHub repository (no request was made)`,
     );
   }
   return hosted;
+}
+
+/** `github.com` or a subdomain of it, whatever the port. */
+function isGitHubHostName(host: string): boolean {
+  const name = host.replace(/:\d+$/, "").replace(/\.$/, "").toLowerCase();
+  return name === GITHUB_HOST || name.endsWith(`.${GITHUB_HOST}`);
 }
 
 /**
@@ -112,6 +121,27 @@ export function checkExpectedHostForMount(
     );
   }
   return { writeAfter: true };
+}
+
+/**
+ * Before a GitHub mount: a device pinned to another host (a GitLab vault)
+ * refuses it — one vault syncs with one host, and the next exosync would
+ * refuse the whole set anyway.
+ */
+export function checkGitHubMountHost(vaultPath: string): void {
+  const text = readExpectedHostText(vaultPath);
+  if (text === null) return;
+  let expected: string;
+  try {
+    expected = parseExpectedHostText(text);
+  } catch (e) {
+    throw new InvalidArgumentsError(`${(e as Error).message} (no request was made)`);
+  }
+  if (expected !== GITHUB_HOST) {
+    throw new InvalidArgumentsError(
+      `this device expects ${expected} (${EXPECTED_HOST_PATH}) — a ${GITHUB_HOST} repository cannot be mounted into it; one vault syncs with one host; no request was made`,
+    );
+  }
 }
 
 function mountsGitHub(vaultPath: string): boolean {
