@@ -430,7 +430,8 @@ describe(`req 501cdf2c: \`set-property\` refuses an EMPTY value (junk \`prop: ""
   // The empty-list branch refused only `[]`; a populated list whose item is an
   // empty value wrote a junk `- ""` item. Every item is now judged by the same
   // predicate, so the item boundary is the scalar one (Q10 keeps it strict).
-  // Mutants: `set-property-empty-item-9519c786.spec.json`.
+  // Mutants: `set-property-empty-item-9519c786.predicate.spec.json` and
+  // `set-property-empty-item-9519c786.setproperty-wiring.spec.json`.
 
   it(`Q8 ${REQ_ITEM} --input with an EMPTY ITEM in a list is REFUSED and writes nothing`, async () => {
     const before = fs.readFileSync(path.join(vault, assetRel), "utf-8");
@@ -494,6 +495,47 @@ describe(`req 501cdf2c: \`set-property\` refuses an EMPTY value (junk \`prop: ""
     const message = `${out.stdout}\n${out.stderr}\n${out.errorLog}`;
     expect(message).toContain("removes ONE value");
     expect(message).not.toContain("EMPTY value");
+    expect(out.content).toBe(before);
+  });
+
+  // Review MEDIUM-1: `--append` with an ARRAY keeps ITS base refusal too
+  // ("adds ONE value"), not the empty-item wording.
+  it(`Q12 ${REQ_ITEM} control — --append with an array keeps the "adds ONE value" refusal`, async () => {
+    const before = fs.readFileSync(path.join(vault, assetRel), "utf-8");
+
+    const out = await run([
+      "--input",
+      '{"property":"concept__Movie_tags","value":["","b"]}',
+      "--append",
+    ]);
+
+    expectRefused(out.exit);
+    const message = `${out.stdout}\n${out.stderr}\n${out.errorLog}`;
+    expect(message).toContain("adds ONE value");
+    expect(message).not.toContain("EMPTY value");
+    expect(out.content).toBe(before);
+  });
+
+  // Review LOW: the exemption is for a POPULATED array only — `[]` on
+  // `--remove-value` is still refused by the empty-list branch, as before.
+  it(`Q13 ${REQ_ITEM} --remove-value with an EMPTY list is still refused as an EMPTY value`, async () => {
+    const file = path.join(vault, assetRel);
+    fs.writeFileSync(
+      file,
+      fs
+        .readFileSync(file, "utf-8")
+        .replace("---\nbody", `concept__Movie_tags:\n  - a\n---\nbody`),
+    );
+    const before = fs.readFileSync(file, "utf-8");
+
+    const out = await run([
+      "--input",
+      '{"property":"concept__Movie_tags","value":[]}',
+      "--remove-value",
+    ]);
+
+    expectRefused(out.exit);
+    expect(`${out.stdout}\n${out.stderr}\n${out.errorLog}`).toContain("EMPTY value");
     expect(out.content).toBe(before);
   });
 });

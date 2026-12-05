@@ -212,4 +212,29 @@ describe("createUpdatePropertyService — empty-value refusal (#4513)", () => {
     });
     expect(fs.writes).toHaveLength(1);
   });
+
+  // Review MEDIUM-2: only STRING items are judged by the empty-value predicate.
+  // A `null` or nested-array item is a NON-SCALAR element and keeps the req
+  // 394389b1 (#4527) corruption wording, which must not turn into "clearing".
+  it("V12 @req:5d2c7ede-b053-4dac-a667-7c4f5e4b22da control — a NULL item keeps the non-scalar (#4527) refusal", async () => {
+    const fs = makeFsStub({ [TARGET]: FM });
+    await expect(
+      makeService(fs).execute("any-iri", {
+        property: "concept__Movie_tags",
+        value: [null, "a"],
+      }),
+    ).rejects.toThrow(/non-scalar element/);
+    expect(fs.writes).toHaveLength(0);
+  });
+
+  it("V13 @req:5d2c7ede-b053-4dac-a667-7c4f5e4b22da control — a NESTED-ARRAY item keeps the non-scalar (#4527) refusal", async () => {
+    const fs = makeFsStub({ [TARGET]: FM });
+    await expect(
+      makeService(fs).execute("any-iri", {
+        property: "concept__Movie_tags",
+        value: [[""], "a"],
+      }),
+    ).rejects.toThrow(/non-scalar element/);
+    expect(fs.writes).toHaveLength(0);
+  });
 });

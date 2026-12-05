@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for ems__Bug 9519c786 (req 501cdf2c-5b1a-4cd7-8b4b-c76445ae48f9): the SHARED predicate `emptyPropertyValueForm` judges every ITEM of a populated list, so `[\"\", \"a\"]` and `[\"a\", \"\\\"\\\"\"]` no longer write a junk `- \"\"` item. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (committed as placeholders: a machine-absolute path is a DEAD anchor for scripts/check-spec-anchors.mjs). Axes: Q8–Q10 in packages/cli/tests/integration/set-property.empty-value.integration.test.ts (writer `cli set-property`), V10–V11 in packages/cli/tests/unit/services/updateProperty-empty-value-4513.test.ts (writer `service_call updateProperty`).",
+  "_doc": "Revert-verify mutants for ems__Bug 9519c786 (req 5d2c7ede-b053-4dac-a667-7c4f5e4b22da §Границы): the SHARED predicate `emptyPropertyValueForm` judges every ITEM of a populated list, so a STRING item `\"\"` (`[\"\", \"a\"]`) and `[\"a\", \"\\\"\\\"\"]` no longer write a junk `- \"\"` item. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (committed as placeholders: a machine-absolute path is a DEAD anchor for scripts/check-spec-anchors.mjs). Axes: Q8–Q10 in packages/cli/tests/integration/set-property.empty-value.integration.test.ts (writer `cli set-property`), V10–V13 in packages/cli/tests/unit/services/updateProperty-empty-value-4513.test.ts (writer `service_call updateProperty`).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -39,9 +39,20 @@
         "Q10",
         "Q9",
         "V10",
-        "V11"
+        "V11",
+        "V12",
+        "V13"
       ],
-      "_note": "Refusing every populated list loses the item boundary: real items (a space included) are refused (Q10, V11). Q9 and V10 redden too: the refusal now fires at item 1 and names \"item 1\", while those axes pin the position of the empty item (\"item 2\") — driver-observed, 2026-12-05."
+      "_note": "Refusing every populated list loses the item boundary: real items (a space included) are refused (Q10, V11). Q9 and V10 redden too: the refusal now fires at item 1 and names \"item 1\", while those axes pin the position of the empty item (\"item 2\") — driver-observed, 2026-12-05. V12 and V13 redden as well (after review round 1): a list with a non-scalar item reaches the refusal at its string item and gets the clearing wording instead of the #4527 non-scalar refusal."
+    },
+    "Y5_non_string_items_judged": {
+      "from": "      if (typeof item !== \"string\") continue;",
+      "to": "      if (typeof item !== \"string\" && false) continue;",
+      "expect": [
+        "V12",
+        "V13"
+      ],
+      "_note": "Review MEDIUM-2: without the string guard a `null` or nested-array item is answered with the clearing wording instead of the req 394389b1 (#4527) non-scalar refusal. `cli set-property` is unaffected (assertScalarOrScalarArray runs first)."
     }
   }
 }

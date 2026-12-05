@@ -852,16 +852,22 @@ export function emptyPropertyValueForm(value: unknown): string | undefined {
     return "an empty list (writes a BARE `prop:` key, which a YAML reader sees as null)";
   }
   // ems__Bug 9519c786 — the same junk one level down: a POPULATED list whose
-  // item is an empty value writes a `- ""` item (a quote pair is handed to the
-  // item verbatim, exactly as to a scalar). The branch above refuses only `[]`;
-  // every item is judged by this predicate, so the item boundary stays the
-  // scalar one. Measured 2026-12-05 over all three canonical vaults (104 320
-  // files): 0 live `- ""` / `- ''` items, so the refusal strands no carrier.
+  // STRING item is empty (`""`, or the quote pair `""` handed over verbatim)
+  // writes an empty item. The branch above refuses only `[]`; each string item
+  // is judged by this predicate, so the item boundary stays the scalar one.
+  // ⛔ Only STRING items (review, MEDIUM-2): a `null` or nested-array item is a
+  // NON-SCALAR element, refused with its own corruption wording (req 394389b1,
+  // #4527) by `nonScalarValueForm` / `assertScalarOrScalarArray`; judging it
+  // here would answer it with the clearing wording instead.
+  // Measured 2026-12-05 over all three canonical vaults (104 320 files): 0 live
+  // `- ""` / `- ''` items, so the refusal strands no carrier.
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i += 1) {
-      const itemForm = emptyPropertyValueForm(value[i]);
+      const item: unknown = value[i];
+      if (typeof item !== "string") continue;
+      const itemForm = emptyPropertyValueForm(item);
       if (itemForm !== undefined) {
-        return `a list whose item ${i + 1} is empty — ${itemForm}; an item like that writes a junk \`- ""\``;
+        return `a list whose item ${i + 1} is empty — ${item === "" ? "an empty string" : "a quoted scalar that decodes to an empty string"}`;
       }
     }
   }
@@ -870,7 +876,8 @@ export function emptyPropertyValueForm(value: unknown): string | undefined {
 
 /**
  * Boolean face of {@link emptyPropertyValueForm} — see its doc for the measured
- * boundary (strict on strings, empty list only, `{}` excluded on purpose).
+ * boundary (strict on strings, the empty list and a list with an empty STRING
+ * item, `{}` excluded on purpose).
  */
 export function isEmptyPropertyValue(value: unknown): boolean {
   return emptyPropertyValueForm(value) !== undefined;
