@@ -292,6 +292,7 @@ export class FakeGitLabRepo {
       return json(200, this.commitEntity(this.store.commit(sha)!));
     }
     if (method === "GET" && rest === "/repository/tree") return this.getTree(query);
+    if (method === "GET" && rest === "/repository/commits") return this.listCommits(query);
     if (method === "GET" && (r = /^\/repository\/blobs\/([^/]+)\/raw$/.exec(rest))) {
       const bytes = this.store.blob(decodeURIComponent(r[1]));
       if (bytes === undefined) throw message(404, "404 Blob Not Found");
@@ -384,6 +385,58 @@ export class FakeGitLabRepo {
       developers_can_push: !this.protectedBranches.has(name),
       web_url: `https://${this.host}/${this.projectPath}/-/tree/${name}`,
     });
+  }
+
+  /**
+   * GET repository/commits (lib/api/commits.rb, list): newest first along the
+   * first-parent chain from `ref_name` (default: the branch), OFFSET pagination
+   * (`page`, `per_page` ≤ 100, default 20) with `x-next-page` empty on the last
+   * page and a `rel="next"` link. `path` keeps the commits whose blob at the
+   * path differs from their first parent's. The stand's history is linear, so
+   * `first_parent` changes nothing and `follow` (rename following, 18.10) is
+   * accepted and ignored; any other parameter is refused as not modelled, so a
+   * provider sending one fails loud.
+   */
+  private listCommits(query: URLSearchParams): StandResponse {
+    const known = new Set(["ref_name", "path", "first_parent", "follow", "per_page", "page"]);
+    for (const key of query.keys()) {
+      if (!known.has(key)) throw message(400, `FakeGitLabRepo: commits list parameter ${key} is not modelled`);
+    }
+    const ref = query.get("ref_name") ?? this.branch;
+    let cur = this.store.resolve(ref);
+    if (cur === undefined) throw message(404, "404 Reference Not Found");
+    const path = query.get("path");
+    const chain: StoredCommit[] = [];
+    while (cur !== undefined) {
+      const c: StoredCommit = this.store.commit(cur)!;
+      const parent = c.parents[0];
+      const touched =
+        path === null ||
+        this.store.blobAt(cur, path) !== (parent === undefined ? undefined : this.store.blobAt(parent, path));
+      if (touched) chain.push(c);
+      cur = parent;
+    }
+    // Same 1..100 clamp and default 20 as the tree, written apart so the tree's
+    // mutant anchors (M5, M38) stay unique.
+    const requested = Number(query.get("per_page") ?? 20);
+    const perPage = Number.isFinite(requested) && requested >= 1 ? Math.min(Math.floor(requested), 100) : 20;
+    const page = Math.max(Math.floor(Number(query.get("page") ?? "1")) || 1, 1);
+    const start = (page - 1) * perPage;
+    const slice = chain.slice(start, start + perPage);
+    const hasNext = start + perPage < chain.length;
+    const headers: Record<string, string> = {
+      "x-page": String(page),
+      "x-per-page": String(perPage),
+      "x-next-page": hasNext ? String(page + 1) : "",
+      "x-prev-page": page > 1 ? String(page - 1) : "",
+    };
+    if (hasNext) {
+      const next = new URLSearchParams(query);
+      next.set("page", String(page + 1));
+      next.set("per_page", String(perPage));
+      headers.link = `<${this.projectUrl}/repository/commits?${next.toString()}>; rel="next"`;
+    }
+    return json(200, slice.map((c) => this.commitEntity(c)), headers);
   }
 
   private getTree(query: URLSearchParams): StandResponse {

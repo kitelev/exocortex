@@ -21,9 +21,10 @@
 
 import {
   SyncEngine,
-  isNonFastForwardError,
   type MergeLayerPort,
 } from "../../../../src";
+// Deprecated since RFC abf58840 Ф1 and no longer re-exported by the package index.
+import { isNonFastForwardError } from "../../../../src/services/sync/SyncEngine";
 import {
   FakeGitHubRepo,
   FakeLocalFiles,

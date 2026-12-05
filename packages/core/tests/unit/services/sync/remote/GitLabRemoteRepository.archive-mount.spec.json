@@ -1,0 +1,16 @@
+{
+  "_doc": "Revert-verify for req d72584ab (RFC abf58840 Ф3, review round 1 HIGH 2a): the GitLab archive goes through the mount's security checks — subject AssetSpaceMount.ts (parseSingleRootArchive), axes in GitLabRemoteRepository.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/assetspace/AssetSpaceMount.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/services/sync/remote/GitLabRemoteRepository.test.ts --verbose 2>&1",
+  "red_re": "› (L\\d+) ",
+  "mutants": {
+    "MA1_archive_bypasses_mount_checks": {
+      "_note": "X3b: the root is stripped by hand — no link refusal, no root check per entry, no .. check. L7 (a well-formed archive) stays green.",
+      "from": "  const root = discoverWrapperDir(entries);\n  return buildMountFiles(entries, root);",
+      "to": "  const root = discoverWrapperDir(entries);\n  return entries\n    .filter((e) => e.data !== undefined && e.type !== \"directory\" && e.name.startsWith(`${root}/`))\n    .map((e) => ({ relPath: e.name.slice(root.length + 1), content: e.data as Uint8Array }));",
+      "expect": ["L25"]
+    }
+  }
+}

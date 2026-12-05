@@ -92,6 +92,13 @@ export async function detectChanges(
       detail: `watermark commit ${watermark.lastSyncedSha} not resolvable on remote`,
     };
   }
+  // D22 by platform (RFC abf58840 AC7, decision tree-id): on GitHub both sides
+  // are content-addressed tree SHAs, so a stored tree that is not the commit's
+  // real tree is caught. A provider without tree ids (GitLab, `caps.realTreeId`
+  // false) answers the COMMIT SHA as `treeId` and records it as `rootTreeSha`:
+  // here the check degenerates to «the watermark is self-consistent
+  // (rootTreeSha = lastSyncedSha) and its commit is still known» — it no longer
+  // fingerprints the base tree content. Deliberate, pinned by a test.
   if (actualBaseTreeSha !== watermark.rootTreeSha) {
     return {
       kind: "full-conflict",

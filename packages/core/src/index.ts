@@ -738,6 +738,7 @@ export {
 export {
   mountAssetSpaceFiles,
   parseMountArchive,
+  parseSingleRootArchive,
   discoverWrapperDir as discoverAssetSpaceWrapperDir,
   extractShaFromWrapper as extractAssetSpaceSha,
   appendGitmodulesEntry,
@@ -831,6 +832,17 @@ export {
   classifyGitHubError,
   type GitHubRemoteRepositoryOptions,
 } from "./services/sync/remote/GitHubRemoteRepository";
+export {
+  GITLAB_CAPS,
+  GITLAB_REF_NOT_FOUND_HINT,
+  GITLAB_MIN_VERSION,
+  GitLabRemoteError,
+  GitLabRemoteRepository,
+  classifyGitLabError,
+  gitLabRemoteFor,
+  parseGitLabVersion,
+  type GitLabRemoteRepositoryOptions,
+} from "./services/sync/remote/GitLabRemoteRepository";
 // Staleness of a PARKED AssetSpace (req 75dba148): a frozen mount never
 // converges, so the one explicit «am I in sync?» probe has to say how far it
 // drifted. Platform-free on purpose — the CLI consumes it today, a plugin
@@ -841,11 +853,15 @@ export {
   type ParkedStalenessDeps,
   type ParkedStalenessVerdict,
 } from "./services/sync/parkedStaleness";
+// `isNonFastForwardError` is NOT re-exported any more: it is @deprecated since
+// RFC abf58840 Ф1 (#4695 — the engine decides a push retry by the port's
+// classify), and naming it here tripped @typescript-eslint/no-deprecated, so
+// lint-staged (--max-warnings=0) refused every commit to this file. No CLI,
+// plugin or services code imports it; core tests take it from the module.
 export {
   DEFAULT_MAX_PUSH_RETRIES,
   DEFAULT_LOCAL_MANIFEST_REHASH_MS,
   SyncEngine,
-  isNonFastForwardError,
   orderChildrenFirst,
   syncProgressPhaseText,
   type SyncEngineDeps,

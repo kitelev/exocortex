@@ -89,7 +89,7 @@ import {
   OUTBOX_REMOTE_ABSENT,
   type OutboxStorePort,
 } from "./LocalOutboxStore";
-import { REF_NOT_FOUND_HINT } from "./CredentialStore";
+import { refNotFoundHintOf } from "./CredentialStore";
 import { redactSecrets, scanForSecrets } from "./secretScan";
 import { PULL_ONLY_LIST_PATH } from "./spaceSpecCore";
 import {
@@ -1863,7 +1863,7 @@ export class SyncEngine {
         // #4236 — repo invisible to this token (or gone): name the token,
         // never merge/quarantine advice.
         const detail = redact(
-          `${spec.owner}/${spec.repo}@${spec.branch} is not reachable: ${errMsg(err)} — ${REF_NOT_FOUND_HINT}`,
+          `${spec.owner}/${spec.repo}@${spec.branch} is not reachable: ${errMsg(err)} — ${refNotFoundHintOf(() => this.remote(spec))}`,
         );
         warnings.push(`sync failed: ${detail}`);
         return result("error", { detail });

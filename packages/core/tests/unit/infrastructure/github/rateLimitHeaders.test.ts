@@ -17,9 +17,10 @@ import {
   enrichRateLimitError,
   isRateLimitError,
   isAuthError,
-  isNonFastForwardError,
   type HeaderGetter,
 } from "../../../../src";
+// Deprecated since RFC abf58840 Ф1 and no longer re-exported by the package index.
+import { isNonFastForwardError } from "../../../../src/services/sync/SyncEngine";
 
 const REQ_URL = "https://api.github.com/repos/o/r/git/trees";
 const http = (status: number, body: string, method = "POST"): string =>

@@ -14,7 +14,6 @@ import {
   SyncEngine,
   gitBlobSha,
   orderChildrenFirst,
-  isNonFastForwardError,
   type MergeConflictInput,
   type MergeDecision,
   type MergeLayerPort,
@@ -23,6 +22,8 @@ import {
   type SyncRepoSpec,
   type YamlCodec,
 } from "../../../../src";
+// Deprecated since RFC abf58840 Ф1 and no longer re-exported by the package index.
+import { isNonFastForwardError } from "../../../../src/services/sync/SyncEngine";
 import {
   FakeGitHubRepo,
   FakeLocalFiles,
