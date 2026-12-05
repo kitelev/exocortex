@@ -658,6 +658,11 @@ export function createUpdatePropertyService(
       // ⇒ strict stays, on a narrower and true ground: it refuses STRICTLY LESS
       // than a trimming predicate and matches both sibling writers byte for
       // byte, so the three writers of this key cannot disagree on a value.
+      // ⛔ (amended by ems__Bug 230bd5d6, 2026-12-05) — they now disagree on
+      // ONE value: a quoted scalar decoding to the empty string (`""`). This
+      // writer and `cli set-property` refuse it through the shared predicate;
+      // `property_set` keeps a raw `=== ""` and writes an authored `""` on
+      // purpose (see `GroundingExecutor.executePropertySet`). Named, not closed.
       //
       // ⛤ THE RESIDUAL HOLE IS NOW CLOSED — req
       // `5d2c7ede-b053-4dac-a667-7c4f5e4b22da` (issue #4516). The predicate
