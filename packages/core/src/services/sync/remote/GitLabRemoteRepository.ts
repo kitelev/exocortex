@@ -48,6 +48,7 @@ import type {
   RemoteRepository,
 } from "./RemoteRepository";
 import type { SyncRepoSpec } from "../syncTypes";
+import { SYNC_BRANCH } from "../spaceSpecCore";
 
 /** The lowest GitLab release the provider talks to (RFC abf58840 §Ч2, AC11). */
 export const GITLAB_MIN_VERSION: readonly [number, number] = [15, 10];
@@ -124,6 +125,14 @@ function asRecord(v: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+/**
+ * The GitLab wording of a `ref-not-found` failure (the engine's default names
+ * GitHub fine-grained tokens): a project the token cannot see answers 404, as
+ * do a deleted or moved project and a missing branch.
+ */
+export const GITLAB_REF_NOT_FOUND_HINT =
+  `GitLab answers 404 for a project this token cannot see, for a deleted or moved project, and for a project that has no \`${SYNC_BRANCH}\` branch (ExoSync syncs \`${SYNC_BRANCH}\` only) — check that the token can read the project first (R8)`;
+
 /** `major.minor` of a GitLab version string (`18.6.0`, `16.11.10-ee`); null when unreadable. */
 export function parseGitLabVersion(raw: unknown): [number, number] | null {
   if (typeof raw !== "string") return null;
@@ -135,6 +144,32 @@ function atLeast(v: readonly [number, number], min: readonly [number, number]): 
   return v[0] > min[0] || (v[0] === min[0] && v[1] >= min[1]);
 }
 
+/**
+ * `host[:port]` as URL parsing prints it: lower case, a default port dropped
+ * (`gitlab.corp:443` is `gitlab.corp`) — so it compares equal to the host of
+ * an API base on the same server.
+ */
+function normalizeHost(host: string): string {
+  let url: URL | undefined;
+  try {
+    url = new URL(`https://${host}`);
+  } catch {
+    url = undefined;
+  }
+  // host[:port] only: a path, user info, a query or a fragment would be
+  // dropped silently and the requests would go where the caller did not say.
+  if (
+    url === undefined ||
+    url.pathname !== "/" ||
+    url.username !== "" ||
+    url.password !== "" ||
+    /[?#]/.test(host)
+  ) {
+    throw new GitLabRemoteError("fatal", `ExoSync: GitLab host ${JSON.stringify(host)} is not a host name (host[:port] only)`);
+  }
+  return url.host;
+}
+
 /** The `rel="next"` target of a `Link` header, or undefined. */
 function nextLink(header: string | undefined): string | undefined {
   if (header === undefined) return undefined;
@@ -143,6 +178,20 @@ function nextLink(header: string | undefined): string | undefined {
     if (m !== null) return m[1];
   }
   return undefined;
+}
+
+/** The `page_token` of a keyset next-page link; a link without one is refused. */
+function pageToken(link: string, what: string): string {
+  let token: string | null;
+  try {
+    token = new URL(link, "https://next.invalid/").searchParams.get("page_token");
+  } catch {
+    token = null;
+  }
+  if (token === null || token.length === 0) {
+    throw new GitLabRemoteError("fatal", `ExoSync: next-page link for ${what} carries no page_token: ${link}`);
+  }
+  return token;
 }
 
 /**
@@ -214,6 +263,7 @@ export function classifyGitLabError(error: unknown): RemoteErrorKind {
 
 export class GitLabRemoteRepository implements RemoteRepository {
   readonly caps: RemoteCaps = GITLAB_CAPS;
+  readonly refNotFoundHint = GITLAB_REF_NOT_FOUND_HINT;
   private readonly t: RestCommitTransport;
   private readonly host: string;
   private readonly projectPath: string;
@@ -222,7 +272,7 @@ export class GitLabRemoteRepository implements RemoteRepository {
 
   constructor(opts: GitLabRemoteRepositoryOptions) {
     this.t = opts.transport;
-    this.host = opts.host.toLowerCase();
+    this.host = normalizeHost(opts.host);
     this.projectPath = opts.projectPath;
     this.base = (opts.baseURL ?? `https://${this.host}/api/v4`).replace(/\/$/, "");
     let baseHost: string;
@@ -298,6 +348,8 @@ export class GitLabRemoteRepository implements RemoteRepository {
   async headSha(branch: string): Promise<string> {
     const state = await this.project();
     if (state.emptyRepo) {
+      // Not remembered: the first commit may land while this provider lives.
+      this.state = undefined;
       throw new GitLabRemoteError(
         "ref-not-found",
         `ExoSync: GitLab project ${this.host}/${this.projectPath} is empty — ExoSync needs a ${branch} branch with at least one commit (create the first commit)`,
@@ -343,24 +395,25 @@ export class GitLabRemoteRepository implements RemoteRepository {
 
   async listTree(treeId: string): Promise<RemoteTreeEntry[]> {
     const state = await this.project();
-    const prefix = `${this.projectBase(state)}/repository/tree`;
-    let url: string | undefined =
-      `${prefix}?ref=${encodeURIComponent(treeId)}&recursive=true&per_page=${PAGE_SIZE}&pagination=keyset`;
-    const seen = new Set<string>();
+    const first = `${this.projectBase(state)}/repository/tree?ref=${encodeURIComponent(treeId)}&recursive=true&per_page=${PAGE_SIZE}&pagination=keyset`;
+    let url: string | undefined = first;
+    const tokens = new Set<string>();
     const entries: RemoteTreeEntry[] = [];
     while (url !== undefined) {
-      if (seen.has(url) || seen.size >= MAX_PAGES) {
-        throw new GitLabRemoteError(
-          "fatal",
-          `ExoSync: tree ${treeId} of ${this.host}/${this.projectPath} does not end — the page chain repeats or exceeds ${MAX_PAGES} pages`,
-        );
-      }
-      seen.add(url);
       const resp = await this.get(url);
       if (!Array.isArray(resp.json)) {
         throw new GitLabRemoteError("fatal", `ExoSync: malformed tree response for ${treeId}`);
       }
-      for (const item of resp.json) {
+      const items: unknown[] = resp.json;
+      // Without headers the next page is unknowable: a partial tree reads as
+      // remote deletions to the engine, so refuse instead (port contract).
+      if (resp.headers === undefined) {
+        throw new GitLabRemoteError(
+          "fatal",
+          `ExoSync: the transport surfaces no response headers — GitLab tree pagination of ${treeId} is unreadable`,
+        );
+      }
+      for (const item of items) {
         const rec = asRecord(item);
         if (rec?.type !== "blob") continue;
         const path = rec.path;
@@ -370,35 +423,24 @@ export class GitLabRemoteRepository implements RemoteRepository {
         }
       }
       const next = nextLink(resp.headers?.("link") ?? undefined);
-      url = next === undefined ? undefined : this.sameProjectPage(next, prefix, treeId);
+      if (next === undefined) {
+        url = undefined;
+        continue;
+      }
+      const token = pageToken(next, treeId);
+      if (tokens.has(token) || tokens.size >= MAX_PAGES) {
+        throw new GitLabRemoteError(
+          "fatal",
+          `ExoSync: tree ${treeId} of ${this.host}/${this.projectPath} does not end — the page chain repeats or exceeds ${MAX_PAGES} pages`,
+        );
+      }
+      tokens.add(token);
+      // Only the token is taken from the server's link; the address is ours —
+      // the server's own idea of its URL (a proxy, another external_url) is
+      // never followed, so the credential cannot leave this project.
+      url = `${first}&page_token=${encodeURIComponent(token)}`;
     }
     return entries;
-  }
-
-  /**
-   * A `rel="next"` link is followed only when it stays on this host and this
-   * project's endpoint — a link elsewhere would carry the credential off.
-   */
-  private sameProjectPage(next: string, prefix: string, what: string): string {
-    let target: URL;
-    let expected: URL;
-    try {
-      target = new URL(next);
-      expected = new URL(prefix);
-    } catch {
-      throw new GitLabRemoteError("fatal", `ExoSync: unreadable next-page link for ${what}: ${next}`);
-    }
-    if (
-      target.protocol !== expected.protocol ||
-      target.host.toLowerCase() !== expected.host.toLowerCase() ||
-      target.pathname !== expected.pathname
-    ) {
-      throw new GitLabRemoteError(
-        "fatal",
-        `ExoSync: next-page link for ${what} leaves ${expected.origin}${expected.pathname} (${target.origin}${target.pathname}) — refused, not followed`,
-      );
-    }
-    return target.href;
   }
 
   async blobBytes(blobSha: string): Promise<Uint8Array> {
@@ -477,16 +519,26 @@ export class GitLabRemoteRepository implements RemoteRepository {
     limit: number,
   ): AsyncIterableIterator<RemoteCommit> {
     const listUrl = `${this.projectBase(state)}/repository/commits`;
+    const perPage = Number(params.find(([k]) => k === "per_page")?.[1] ?? PAGE_SIZE);
     let page = 1;
     let yielded = 0;
     let buffer: RemoteCommit[] = [];
     let done = false;
+    // A full page came without headers: its successor is unknowable. Refused
+    // only when the caller needs that successor (limit not reached yet).
+    let blind = false;
     const iterator: AsyncIterableIterator<RemoteCommit> = {
       [Symbol.asyncIterator]() {
         return iterator;
       },
       next: async (): Promise<IteratorResult<RemoteCommit>> => {
         while (buffer.length === 0 && !done && yielded < limit) {
+          if (blind) {
+            throw new GitLabRemoteError(
+              "fatal",
+              `ExoSync: the transport surfaces no response headers — GitLab commit list pagination of ${this.host}/${this.projectPath} is unreadable`,
+            );
+          }
           if (page > MAX_PAGES) {
             throw new GitLabRemoteError(
               "fatal",
@@ -499,8 +551,14 @@ export class GitLabRemoteRepository implements RemoteRepository {
             throw new GitLabRemoteError("fatal", "ExoSync: malformed commit list response");
           }
           buffer = resp.json.map((item) => this.toCommit(item, "a listed commit"));
-          const nextPage = resp.headers?.("x-next-page");
-          done = buffer.length === 0 || nextPage === undefined || nextPage === null || nextPage.trim() === "";
+          if (resp.headers === undefined) {
+            // A short page is the last one; a full one leaves its successor unknown.
+            blind = buffer.length >= perPage;
+            done = !blind;
+          } else {
+            const nextPage = resp.headers("x-next-page");
+            done = buffer.length === 0 || nextPage === undefined || nextPage === null || nextPage.trim() === "";
+          }
           page++;
         }
         const value = yielded < limit ? buffer.shift() : undefined;
@@ -558,15 +616,20 @@ export class GitLabRemoteRepository implements RemoteRepository {
  * The remote factory of a run bound to a GitLab host (RFC abf58840 §Ч4): one
  * provider per repository — so the version probe and the project id are paid
  * once per repository per run, as the engine calls its factory once per
- * remote operation. The first transport a repository is asked with is the one
- * its provider keeps; build one factory per consumer.
+ * remote operation. Providers are kept per transport: a second consumer
+ * passing its own transport gets its own provider, never the first one's.
  */
 export function gitLabRemoteFor(opts: {
   host: string;
   baseURL?: string;
 }): (spec: SyncRepoSpec, transport: RestCommitTransport) => RemoteRepository {
-  const byRepo = new Map<string, GitLabRemoteRepository>();
+  const byTransport = new WeakMap<RestCommitTransport, Map<string, GitLabRemoteRepository>>();
   return (spec, transport) => {
+    let byRepo = byTransport.get(transport);
+    if (byRepo === undefined) {
+      byRepo = new Map();
+      byTransport.set(transport, byRepo);
+    }
     const key = `${spec.owner}/${spec.repo}`;
     let provider = byRepo.get(key);
     if (provider === undefined) {

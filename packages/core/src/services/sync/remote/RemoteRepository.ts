@@ -115,6 +115,11 @@ export interface RemoteCaps {
 
 export interface RemoteRepository {
   readonly caps: RemoteCaps;
+  /**
+   * What a `ref-not-found` failure means on this platform, appended to the
+   * unit's error. Absent ⇒ the GitHub wording ({@link REF_NOT_FOUND_HINT}).
+   */
+  readonly refNotFoundHint?: string;
   /** The head commit SHA of `branch`. A missing branch throws (`ref-not-found`). */
   headSha(branch: string): Promise<string>;
   commit(sha: string): Promise<RemoteCommit>;

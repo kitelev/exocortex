@@ -77,3 +77,16 @@ export const REF_NOT_FOUND_HINT =
   "repository allowlist (existence-hiding), for a deleted/renamed repo, and " +
   `for a visible repo that has no \`${SYNC_BRANCH}\` branch (ExoSync syncs ` +
   `\`${SYNC_BRANCH}\` only) — check the token's repository allowlist first (R8)`;
+
+/**
+ * The hint of a remote's platform: its own wording when the port supplies one,
+ * else the GitHub default. A remote factory that throws falls back too — the
+ * hint is diagnostics and must never mask the original failure.
+ */
+export function refNotFoundHintOf(remote: () => { refNotFoundHint?: string }): string {
+  try {
+    return remote().refNotFoundHint ?? REF_NOT_FOUND_HINT;
+  } catch {
+    return REF_NOT_FOUND_HINT;
+  }
+}

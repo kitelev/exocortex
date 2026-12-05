@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for req d72584ab-402a-4fa2-a509-61d04543cdd8 — the GitLab provider of the remote-repository port, read half (RFC abf58840 Ф3: AC7, AC9, AC11). Axes L1-L22 in GitLabRemoteRepository.test.ts on the FakeGitLab stand. Expectations written before the run where given; null = measured by the driver.",
+  "_doc": "Revert-verify for req d72584ab-402a-4fa2-a509-61d04543cdd8 — the GitLab provider of the remote-repository port, read half (RFC abf58840 Ф3: AC7, AC9, AC11). Axes L1-L42 in GitLabRemoteRepository.test.ts on the FakeGitLab stand. Expectations written before the run where given; null = measured by the driver.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/remote/GitLabRemoteRepository.ts",
@@ -19,21 +19,21 @@
       "expect": ["L2", "L16"]
     },
     "M3_project_by_path": {
-      "_note": "Requests address the project by its encoded path, not the numeric id. L3 too: the stand's next link names the project by its numeric id, so against a path-addressed first page the link reads as off-project and is refused (the same-project guard working).",
+      "_note": "Requests address the project by its encoded path, not the numeric id. L3 too: the stand's next link names the project by its numeric id, so against a path-addressed first page the link reads as off-project and is refused (the same-project guard working). Review round 1: L3 no longer reds — it was fed by the removed next-link pathname check (the stand's link carries the numeric id); the next page is now built on the provider's own prefix, so a path-addressed provider pages fine. L4 and L27 assert the numeric-id addresses directly.",
       "from": "    return `${this.base}/projects/${state.projectId}`;",
       "to": "    return `${this.base}/projects/${encodeURIComponent(this.projectPath)}`;",
-      "expect": ["L2", "L3"]
+      "expect": ["L2", "L4", "L27"]
     },
     "M4_next_link_not_followed": {
-      "_note": "Only the first tree page is read. L4 too: with no link followed the foreign-link refusal never fires, the read resolves.",
-      "from": "      url = next === undefined ? undefined : this.sameProjectPage(next, prefix, treeId);",
-      "to": "      url = next === \"\\u0000\" ? next : undefined;",
-      "expect": ["L3", "L4"]
+      "_note": "Re-anchored after review round 1: the next page is built from the link's page_token (the server's address is never followed). Stopping after page one truncates L3/L4, and L29's repeat is never reached. Round 2: L36 and L40 too (their trees have two pages; measured by the driver).",
+      "from": "      url = `${first}&page_token=${encodeURIComponent(token)}`;",
+      "to": "      url = undefined;",
+      "expect": ["L3", "L4", "L29", "L36", "L40"]
     },
     "M5_next_link_host_unchecked": {
-      "_note": "A next link on another host is followed.",
-      "from": "      target.host.toLowerCase() !== expected.host.toLowerCase() ||",
-      "to": "      target.host.toLowerCase() === \"\\u0000\" ||",
+      "_note": "Review round 1 (MEDIUM 3): the server's next-page URL is followed as is instead of rebuilding the project's own address from page_token — requests go to another host/project/scheme or a proxy-shaped http://host:443.",
+      "from": "      url = `${first}&page_token=${encodeURIComponent(token)}`;",
+      "to": "      url = next;",
       "expect": ["L4"]
     },
     "M6_tree_id_is_parent": {
@@ -58,7 +58,7 @@
       "_note": "maxBytes is not enforced.",
       "from": "if (opts.maxBytes !== undefined && resp.bytes.byteLength > opts.maxBytes) {",
       "to": "if (opts.maxBytes !== undefined && resp.bytes.byteLength < 0) {",
-      "expect": ["L8"]
+      "expect": ["L8", "L42"]
     },
     "M10_follow_false_not_sent": {
       "_note": "follow=false is never sent, so 18.10+ follows renames.",
@@ -73,10 +73,10 @@
       "expect": ["L18"]
     },
     "M12_history_limit_ignored": {
-      "_note": "pathHistory returns more than limit.",
+      "_note": "pathHistory returns more than limit. Round 2: L39 too (it asks for 5 of 30).",
       "from": "    for await (const c of this.commitPages(state, params, limit)) out.push(c.sha);",
       "to": "    for await (const c of this.commitPages(state, params, Number.MAX_SAFE_INTEGER)) out.push(c.sha);",
-      "expect": ["L9"]
+      "expect": ["L9", "L39"]
     },
     "M13_ancestry_bound_ignored": {
       "_note": "firstParentAncestor walks past bound.",
@@ -115,10 +115,10 @@
       "expect": ["L21"]
     },
     "M19_empty_repo_unguarded": {
-      "_note": "An empty project goes to the branch request (404) instead of the first-commit hint.",
+      "_note": "An empty project goes to the branch request (404) instead of the first-commit hint. L31 too: its first read expects the empty-project refusal, which the unguarded branch read replaces with a 404.",
       "from": "    if (state.emptyRepo) {",
       "to": "    if (state.emptyRepo && branch === \"\\u0000\") {",
-      "expect": ["L12"]
+      "expect": ["L12", "L31"]
     },
     "M20_base_host_unchecked": {
       "_note": "An API base on another host is accepted.",
@@ -139,16 +139,124 @@
       "expect": ["L16"]
     },
     "M23_tree_dirs_kept": {
-      "_note": "Tree directories are listed as blobs (type-preserving: `rec === undefined` keeps the narrowing a literal comparison would lose).",
+      "_note": "Tree directories are listed as blobs (type-preserving: `rec === undefined` keeps the narrowing a literal comparison would lose). L4 (the assets/ folder entry inflates the 250-file count) and L28 (the submodule entry is kept) too.",
       "from": "        if (rec?.type !== \"blob\") continue;",
       "to": "        if (rec === undefined) continue;",
-      "expect": ["L3"]
+      "expect": ["L3", "L4", "L28"]
     },
     "M24_branch_404_not_ref_not_found": {
       "_note": "A 404 on repository/branches/… is not-found instead of ref-not-found (the engine would lose its allowlist hint).",
       "from": "    if (endpoint !== undefined && /^\\/repository\\/branches\\//.test(endpoint)) return \"ref-not-found\";",
       "to": "    if (endpoint !== undefined && /^\\/repository\\/branches\\//.test(endpoint)) return \"not-found\";",
       "expect": ["L13", "L21"]
+    },
+    "M25_no_headers_tree_accepted": {
+      "_note": "Review round 1 (HIGH 1): a transport without headers yields page one as the whole tree.",
+      "from": "      if (resp.headers === undefined) {\n        throw new GitLabRemoteError(",
+      "to": "      if (resp.headers === undefined && treeId === \"\\u0000\") {\n        throw new GitLabRemoteError(",
+      "expect": ["L23"]
+    },
+    "M26_full_commit_page_without_headers_accepted": {
+      "_note": "Review round 1 (HIGH 1): a full commit-list page without headers is read as the last page.",
+      "from": "            blind = buffer.length >= perPage;",
+      "to": "            blind = buffer.length >= perPage * 1000;",
+      "expect": ["L24"]
+    },
+    "M27_token_repeat_unchecked": {
+      "_note": "Review round 1 (MEDIUM 4): a repeating page_token loops (the axis' transport stops it after 20 pages).",
+      "from": "      if (tokens.has(token) || tokens.size >= MAX_PAGES) {",
+      "to": "      if (tokens.size >= MAX_PAGES) {",
+      "expect": ["L29"]
+    },
+    "M28_tokenless_link_accepted": {
+      "_note": "A next-page link without page_token is followed with an empty token.",
+      "from": "  if (token === null || token.length === 0) {\n    throw new GitLabRemoteError(\"fatal\", `ExoSync: next-page link for ${what} carries no page_token: ${link}`);\n  }\n  return token;",
+      "to": "  return token ?? \"\";",
+      "expect": ["L41"]
+    },
+    "M29_probe_failure_cached": {
+      "_note": "Review round 1 (MEDIUM 4, X21): a failed version probe is remembered for the provider's life.",
+      "from": "      probe.catch(() => {\n        if (this.state === probe) this.state = undefined;\n      });",
+      "to": "      probe.catch(() => undefined);",
+      "expect": ["L30"]
+    },
+    "M30_empty_project_remembered": {
+      "_note": "Review round 1 (LOW): an empty project stays empty for the provider's life.",
+      "from": "      // Not remembered: the first commit may land while this provider lives.\n      this.state = undefined;\n",
+      "to": "",
+      "expect": ["L31"]
+    },
+    "M31_host_not_normalized": {
+      "_note": "Review round 1 (LOW): host:443 is not the same host as the API base.",
+      "from": "  return url.host;\n}",
+      "to": "  return host.toLowerCase();\n}",
+      "expect": ["L32"]
+    },
+    "M32_factory_ignores_transport": {
+      "_note": "Review round 1 (LOW): a second consumer gets the first consumer's provider and transport.",
+      "from": "    let byRepo = byTransport.get(transport);\n    if (byRepo === undefined) {\n      byRepo = new Map();\n      byTransport.set(transport, byRepo);\n    }",
+      "to": "    let byRepo = byTransport.get(gitLabRemoteFor as unknown as RestCommitTransport);\n    if (byRepo === undefined) {\n      byRepo = new Map();\n      byTransport.set(gitLabRemoteFor as unknown as RestCommitTransport, byRepo);\n    }",
+      "expect": ["L33"]
+    },
+    "M33_non_array_tree_is_empty": {
+      "_note": "Review round 1 (HIGH 2b, X2): a non-array tree answer reads as an empty tree (= every remote file deleted).",
+      "from": "      if (!Array.isArray(resp.json)) {\n        throw new GitLabRemoteError(\"fatal\", `ExoSync: malformed tree response for ${treeId}`);\n      }\n      const items: unknown[] = resp.json;",
+      "to": "      const items: unknown[] = Array.isArray(resp.json) ? resp.json : [];",
+      "expect": ["L26"]
+    },
+    "M34_stats_not_disabled": {
+      "_note": "Review round 1 (HIGH 2d, X4): the commit is read with diff stats.",
+      "from": "/repository/commits/${encodeURIComponent(sha)}?stats=false`",
+      "to": "/repository/commits/${encodeURIComponent(sha)}`",
+      "expect": ["L27"]
+    },
+    "M35_gitlink_kept": {
+      "_note": "Review round 1 (HIGH 2d, X17): a submodule (commit) entry is taken as a file.",
+      "from": "        if (rec?.type !== \"blob\") continue;",
+      "to": "        if (rec?.type !== \"blob\" && rec?.type !== \"commit\") continue;",
+      "expect": ["L28"]
+    },
+    "M36_parse_before_size_check": {
+      "_note": "Review round 1 (HIGH 2c, X7): the archive is parsed first and its size checked afterwards.",
+      "from": "    if (opts.maxBytes !== undefined && resp.bytes.byteLength > opts.maxBytes) {\n      throw new GitLabRemoteError(\n        \"rejected\",\n        `ExoSync: archive of ${this.host}/${this.projectPath}@${commitSha} exceeds maxBytes (${resp.bytes.byteLength} > ${opts.maxBytes})`,\n      );\n    }\n    const files = await parseSingleRootArchive(\n      resp.bytes,\n      `${this.host}/${this.projectPath}@${commitSha}`,\n    );\n",
+      "to": "    const files = await parseSingleRootArchive(\n      resp.bytes,\n      `${this.host}/${this.projectPath}@${commitSha}`,\n    );\n    if (opts.maxBytes !== undefined && resp.bytes.byteLength > opts.maxBytes) {\n      throw new GitLabRemoteError(\n        \"rejected\",\n        `ExoSync: archive of ${this.host}/${this.projectPath}@${commitSha} exceeds maxBytes (${resp.bytes.byteLength} > ${opts.maxBytes})`,\n      );\n    }\n",
+      "expect": ["L42"]
+    },
+    "M37_gitlab_hint_dropped": {
+      "_note": "Review round 1 (LOW, PR 2 note): the provider supplies no hint, so an invisible GitLab project is explained with GitHub fine-grained tokens.",
+      "from": "  readonly refNotFoundHint = GITLAB_REF_NOT_FOUND_HINT;\n",
+      "to": "",
+      "expect": ["L34", "L35"]
+    },
+    "M38_commit_page_refused_eagerly": {
+      "_note": "Review round 2 (LOW 1): a full page without headers is refused even when the limit is already reached. Same message as the real refusal, so only L39 (the limit already reached) can tell.",
+      "from": "            blind = buffer.length >= perPage;\n            done = !blind;",
+      "to": "            if (buffer.length >= perPage) throw new GitLabRemoteError(\"fatal\", `ExoSync: the transport surfaces no response headers — GitLab commit list pagination of ${this.host}/${this.projectPath} is unreadable`);\n            done = true;",
+      "expect": ["L39"]
+    },
+    "M39_page_token_not_encoded": {
+      "_note": "Review round 2 (MEDIUM 1, W1): the token goes back raw — + / = of a Gitaly token break.",
+      "from": "      url = `${first}&page_token=${encodeURIComponent(token)}`;",
+      "to": "      url = `${first}&page_token=${token}`;",
+      "expect": ["L36"]
+    },
+    "M40_page_token_not_decoded": {
+      "_note": "Review round 2 (MEDIUM 1, W2): the token is cut from the link undecoded and encoded again.",
+      "from": "    token = new URL(link, \"https://next.invalid/\").searchParams.get(\"page_token\");",
+      "to": "    token = /[?&]page_token=([^&]*)/.exec(link)?.[1] ?? null;",
+      "expect": ["L36", "L40"]
+    },
+    "M41_port_dropped": {
+      "_note": "Review round 2 (MEDIUM 2, W11): host:8443 silently goes to port 443.",
+      "from": "  return url.host;\n}",
+      "to": "  return url.hostname;\n}",
+      "expect": ["L38"]
+    },
+    "M42_host_shape_unchecked": {
+      "_note": "Review round 2 (LOW 2): a path, user info, a query or a fragment in the host is dropped silently.",
+      "from": "    url === undefined ||\n    url.pathname !== \"/\" ||\n    url.username !== \"\" ||\n    url.password !== \"\" ||\n    /[?#]/.test(host)\n",
+      "to": "    url === undefined\n",
+      "expect": ["L37"]
     }
   }
 }
