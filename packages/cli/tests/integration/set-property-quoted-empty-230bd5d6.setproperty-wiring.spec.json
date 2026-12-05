@@ -1,0 +1,33 @@
+{
+  "_doc": "Revert-verify mutants for ems__Bug 230bd5d6 — the WIRING half on `cli set-property`: the quoted-empty refusal must not reach `--remove-value`, where the value is the RAW identity of a stored item (review MEDIUM-1; base removed an item that IS the two-character string `\"\"`). The predicate half is `packages/cli/tests/integration/set-property-quoted-empty-230bd5d6.predicate.spec.json`. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (committed as placeholders: a machine-absolute path is a DEAD anchor for scripts/check-spec-anchors.mjs).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/set-property.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/set-property.empty-value.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "Z5_removal_exemption_dropped": {
+      "from": "  if (removing && typeof value === \"string\" && value !== \"\") return;\n",
+      "to": "  if (removing && typeof value === \"string\" && value !== \"\" && false) return;\n",
+      "expect": [
+        "Q6"
+      ],
+      "_note": "Without the exemption `--remove-value '\"\"'` is refused and the stored quote-pair item can no longer be removed by any --remove-value form."
+    },
+    "Z7_plain_empty_exempt_on_removal": {
+      "from": "  if (removing && typeof value === \"string\" && value !== \"\") return;\n",
+      "to": "  if (removing && typeof value === \"string\") return;\n",
+      "expect": [
+        "Q7"
+      ],
+      "_note": "Review round 2, LOW-1: without `value !== \"\"` the plain empty string on --remove-value would reach the removal instead of the refusal it always got. ⚠ Expected set PREDICTED, not yet confirmed by the driver: the local run was stopped by the system under memory pressure (2026-12-05). Without the conjunct, `--remove-value \"\"` reaches the removal, which refuses with a different message (no item `\"\"`), so Q7's `EMPTY value` assertion is what reddens."
+    }
+  }
+}

@@ -296,4 +296,130 @@ describe(`req 501cdf2c: \`set-property\` refuses an EMPTY value (junk \`prop: ""
     expect(message).toContain("ems__Effort_status");
     expect(message).not.toContain("EMPTY value");
   });
+
+  // ── ems__Bug 230bd5d6 — the SAME junk key through a second door: the value `""` ──
+  //
+  // The writer hands a complete double-quoted scalar to the file verbatim, so the
+  // two-character value `""` (a pair of quote characters) lands as `prop: ""` —
+  // the very key AXIS 1 refuses — and passed the `=== ""` check until the fix.
+  // Q3–Q5 are the controls that keep the boundary strict: they pass with the
+  // fix and redden a predicate widened to `''`, to a trim, or to any quoted value.
+  // Mutants: `set-property-quoted-empty-230bd5d6.predicate.spec.json`.
+
+  it(`Q1 ${REQ} --value '""' (a pair of quotes) is REFUSED and writes nothing`, async () => {
+    const before = fs.readFileSync(path.join(vault, assetRel), "utf-8");
+
+    const out = await run([
+      "--property",
+      "youtube__Video_description",
+      "--value",
+      '""',
+    ]);
+
+    expectRefused(out.exit);
+    const message = `${out.stdout}\n${out.stderr}\n${out.errorLog}`;
+    expect(message).toContain("EMPTY value");
+    expect(message).toContain("quoted scalar that decodes to an empty string");
+    expect(message).toContain("remove-property");
+    expect(out.content).toBe(before);
+  });
+
+  it(`Q2 ${REQ} --input {"value":"\\"\\""} does not clobber the existing value`, async () => {
+    const before = fs.readFileSync(path.join(vault, assetRel), "utf-8");
+
+    const out = await run([
+      "--input",
+      '{"property":"youtube__Video_channel","value":"\\"\\""}',
+    ]);
+
+    expectRefused(out.exit);
+    const fm = parseFrontmatter(out.content);
+    expect(fm.youtube__Video_channel).toBe("Existing channel");
+    expect(out.content).toBe(before);
+  });
+
+  it(`Q3 ${REQ} control — --value "''" is a real two-character string and IS written`, async () => {
+    const out = await run([
+      "--property",
+      "exo__PrintedLiteral_literal",
+      "--value",
+      "''",
+    ]);
+
+    expectNaturalExit(out.exit);
+    expect(parseFrontmatter(out.content).exo__PrintedLiteral_literal).toBe("''");
+  });
+
+  it(`Q4 ${REQ} control — a QUOTED space ('" "') decodes to a space and IS written`, async () => {
+    const out = await run([
+      "--property",
+      "exo__DisplayNameSpec_separator",
+      "--value",
+      '" "',
+    ]);
+
+    expectNaturalExit(out.exit);
+    expect(parseFrontmatter(out.content).exo__DisplayNameSpec_separator).toBe(" ");
+  });
+
+  it(`Q5 ${REQ} control — a quoted NON-empty value ('"x"') IS written`, async () => {
+    const out = await run([
+      "--property",
+      "youtube__Video_description",
+      "--value",
+      '"x"',
+    ]);
+
+    expectNaturalExit(out.exit);
+    expect(parseFrontmatter(out.content).youtube__Video_description).toBe("x");
+  });
+
+  // Review MEDIUM-1: on `--remove-value` the value is the RAW identity of a
+  // stored item, so `'""'` names an item that IS the two-character string. The
+  // quoted-empty refusal must not reach this path — base removed the item.
+  it(`Q6 ${REQ} control — --remove-value '""' still removes an item that IS the quote pair`, async () => {
+    const file = path.join(vault, assetRel);
+    fs.writeFileSync(
+      file,
+      fs
+        .readFileSync(file, "utf-8")
+        .replace("---\nbody", `concept__Movie_tags:\n  - '""'\n  - a\n---\nbody`),
+    );
+
+    const out = await run([
+      "--property",
+      "concept__Movie_tags",
+      "--value",
+      '""',
+      "--remove-value",
+    ]);
+
+    expectNaturalExit(out.exit);
+    expect(parseFrontmatter(out.content).concept__Movie_tags).toEqual(["a"]);
+  });
+
+  // Review round 2, LOW-1: the exemption is the quoted-empty form ONLY. The
+  // plain empty string on `--remove-value` is still refused, as before the bug.
+  it(`Q7 ${REQ} --remove-value with a PLAIN empty value is still REFUSED`, async () => {
+    const file = path.join(vault, assetRel);
+    fs.writeFileSync(
+      file,
+      fs
+        .readFileSync(file, "utf-8")
+        .replace("---\nbody", `concept__Movie_tags:\n  - a\n---\nbody`),
+    );
+    const before = fs.readFileSync(file, "utf-8");
+
+    const out = await run([
+      "--property",
+      "concept__Movie_tags",
+      "--value",
+      "",
+      "--remove-value",
+    ]);
+
+    expectRefused(out.exit);
+    expect(`${out.stdout}\n${out.stderr}\n${out.errorLog}`).toContain("EMPTY value");
+    expect(out.content).toBe(before);
+  });
 });
