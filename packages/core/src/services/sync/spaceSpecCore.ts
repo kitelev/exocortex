@@ -95,6 +95,133 @@ export function readSpaceSource(fm: Record<string, unknown>): string | null {
   return null;
 }
 
+// ── Source platform and host (RFC abf58840 Ф2, §Ч3) ─────────────────────
+
+/** Hosting platform of a Space's source repository (`exo__SourcePlatform`). */
+export type SourcePlatform = "github" | "gitlab";
+
+/** `exo__SourcePlatformGitHub` — the default when a descriptor carries none. */
+export const SOURCE_PLATFORM_GITHUB_UID = "88b38d18-cbe3-4a44-ad75-fd53c0448e11";
+/** `exo__SourcePlatformGitLab` — GitLab REST v4, self-hosted included. */
+export const SOURCE_PLATFORM_GITLAB_UID = "771b62a0-162f-43e7-bc2b-5496919f0970";
+
+/** The only host a descriptor WITHOUT `exo__AssetSpace_platform` may point at. */
+export const GITHUB_HOST = "github.com";
+
+const PLATFORM_BY_UID = new Map<string, SourcePlatform>([
+  [SOURCE_PLATFORM_GITHUB_UID, "github"],
+  [SOURCE_PLATFORM_GITLAB_UID, "gitlab"],
+]);
+const PLATFORM_BY_LABEL = new Map<string, SourcePlatform>([
+  ["exo__SourcePlatformGitHub", "github"],
+  ["exo__SourcePlatformGitLab", "gitlab"],
+]);
+
+/** Outcome of reading `exo__AssetSpace_platform`. `platform: null` = absent. */
+export type SpacePlatformRead =
+  | { ok: true; platform: SourcePlatform | null }
+  | { ok: false; reason: string };
+
+/**
+ * Read `exo__AssetSpace_platform` (cardinality 0..1, range
+ * `exo__SourcePlatform`). Accepted forms: a wikilink to the value's UID
+ * (`[[<uid>]]`, `[[<uid>|<label>]]` — the UID decides, as in the graph) or to
+ * its label, the bare UID or label, and a one-element list of any of these.
+ * Absent / empty ⇒ `platform: null` (the caller reads it as GitHub). Anything
+ * else — an unknown value, two values — is NOT silently GitHub: it returns a
+ * reason, and the classifier refuses the declaration (a misspelt GitLab value
+ * must never send the set to github.com).
+ */
+export function readSpacePlatform(
+  fm: Record<string, unknown>,
+): SpacePlatformRead {
+  let raw: unknown = fm["exo__AssetSpace_platform"];
+  if (Array.isArray(raw)) {
+    const values = raw.filter(
+      (v) => !(v === null || (typeof v === "string" && v.trim() === "")),
+    );
+    if (values.length > 1) {
+      return {
+        ok: false,
+        reason: `exo__AssetSpace_platform carries ${values.length} values (cardinality 0..1)`,
+      };
+    }
+    raw = values[0];
+  }
+  if (raw === undefined || raw === null) return { ok: true, platform: null };
+  if (typeof raw !== "string") {
+    return {
+      ok: false,
+      reason: `exo__AssetSpace_platform is not a reference: ${JSON.stringify(raw)}`,
+    };
+  }
+  const text = raw.trim();
+  if (text.length === 0) return { ok: true, platform: null };
+  const link = /^\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]$/.exec(text);
+  const target = (link !== null ? link[1] : text).trim();
+  const platform =
+    PLATFORM_BY_UID.get(target.toLowerCase()) ?? PLATFORM_BY_LABEL.get(target);
+  if (platform === undefined) {
+    return {
+      ok: false,
+      reason: `unknown exo__AssetSpace_platform value ${JSON.stringify(text)} (expected exo__SourcePlatformGitHub or exo__SourcePlatformGitLab)`,
+    };
+  }
+  return { ok: true, platform };
+}
+
+/**
+ * Host of a repository address, lower-cased, without port or credentials —
+ * for the URL forms (`<scheme>://[user@]host[:port]/…`) and the scp-like SSH
+ * form (`user@host:owner/repo`). `null` when no host can be read. Used to
+ * decide which host a declaration points at BEFORE its exact shape is
+ * checked, so a non-GitHub address is refused rather than skipped.
+ */
+export function sourceHostOf(source: string): string | null {
+  const s = source.trim();
+  // A backslash or whitespace anywhere makes the authority ambiguous between
+  // parsers (`https://gl.corp\@github.com/…` is host gl.corp for a WHATWG
+  // parser): no host is read, and the caller refuses.
+  if (/[\\\s]/.test(s)) return null;
+  const url = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/@]*@)?([^/:?#@]+)/i.exec(s);
+  if (url !== null) return canonicalHost(url[1]);
+  if (!s.includes("://")) {
+    const scp = /^[^/@]+@([^/:]+):/.exec(s);
+    if (scp !== null) return canonicalHost(scp[1]);
+  }
+  return null;
+}
+
+/** Lower-cased, one trailing DNS root dot removed (`github.com.` ≡ `github.com`). */
+function canonicalHost(host: string): string {
+  return host.toLowerCase().replace(/\.$/, "");
+}
+
+// GitLab project address: one group, no subgroups (RFC abf58840 §Ч3
+// «раскладка»); the group charset admits a dot. Host: DNS charset with an
+// optional port. Anchored — no extra path, query or fragment.
+const HOSTED_REPO_URL_REGEX =
+  /^https:\/\/([A-Za-z0-9.-]+(?::[0-9]{1,5})?)\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/;
+
+/**
+ * Strict `https://<host>/<group>/<repo>` parse for a non-GitHub platform.
+ * ≤256 chars, exactly two path segments, no traversal (`.`/`..` or a leading
+ * dot in either segment). The host is returned lower-cased; the caller has
+ * already removed a trailing `.git`.
+ */
+export function parseHostedRepoURL(
+  url: string,
+): { host: string; owner: string; repo: string } | null {
+  if (typeof url !== "string" || url.length === 0 || url.length > 256) {
+    return null;
+  }
+  const m = HOSTED_REPO_URL_REGEX.exec(url);
+  if (m === null) return null;
+  const [, host, owner, repo] = m;
+  if (owner.startsWith(".") || repo.startsWith(".")) return null;
+  return { host: canonicalHost(host), owner, repo };
+}
+
 // Strict allowlist — anchored, no paths/queries/fragments, no scheme
 // variants. Mirrors `GitHubRestClient.REPO_URL_REGEX` (the plugin keeps its
 // own copy for tarball pulls; the SYNC-unit shape is decided here).
@@ -135,6 +262,15 @@ export function parseStrictGitHubRepoURL(
 export interface SpaceSpecCandidate {
   spec: SyncRepoSpec;
   spaceKind: SpaceKind;
+  /**
+   * Hosting platform (RFC abf58840): absent property ⇒ `"github"`. Optional
+   * only for hand-built candidates (tests, older callers) — the accumulator
+   * reads a missing value as GitHub; {@link classifySpaceDeclaration} always
+   * sets it.
+   */
+  platform?: SourcePlatform;
+  /** Lower-cased host of the source address; missing ⇒ `github.com`. */
+  host?: string;
   /** `exo__Asset_uid` of the declaration asset (staging-dir veto input, D19). */
   asUid?: string;
 }
@@ -143,6 +279,14 @@ export interface SpaceSpecCandidate {
 export type SpaceClassification =
   | { kind: "not-space" }
   | { kind: "skip"; warning?: string }
+  /**
+   * RFC abf58840 Ф2 — the declaration names a host or platform the run must
+   * not guess about (a non-GitHub host without `exo__AssetSpace_platform`, a
+   * platform that contradicts the host, an unreadable platform value). The
+   * collectors refuse the WHOLE run before the first request: skipping it
+   * would sync the rest of the set as if the vault were single-host GitHub.
+   */
+  | { kind: "refuse"; reason: string }
   | { kind: "candidate"; candidate: SpaceSpecCandidate; warning?: string };
 
 /**
@@ -180,17 +324,64 @@ export function classifySpaceDeclaration(
     return { kind: "skip" };
   }
 
+  // RFC abf58840 Ф2 — platform first: an unreadable value refuses the run
+  // (never a silent GitHub default for a misspelt GitLab value).
+  const platformRead = readSpacePlatform(fm);
+  if (!platformRead.ok) {
+    return { kind: "refuse", reason: `${declPath}: ${platformRead.reason}` };
+  }
+  const platform: SourcePlatform = platformRead.platform ?? "github";
+
   // Normalize ONCE and feed the SAME string everywhere — the URL parser
   // strips `.git` case-sensitively while derivePath strips it
   // case-insensitively, so an unnormalized `.GIT` source would diverge
   // repo vs mount path (code-reviewer LOW, PR #3461).
   const normalized = source.replace(/\.git$/i, "");
-  const parsed = parseStrictGitHubRepoURL(normalized);
-  if (parsed === null) {
-    return {
-      kind: "skip",
-      warning: `skipped AssetSpace at ${declPath}: source is not a plain https://github.com/<owner>/<repo> URL`,
-    };
+  const sourceHost = sourceHostOf(normalized);
+
+  let parsed: { owner: string; repo: string } | null;
+  let host: string;
+  if (platform === "github") {
+    // GitHub only when PROVEN: a host other than github.com — or no readable
+    // host at all (`gl.corp/g/r`, `//gl.corp/g/r`) — is never taken as
+    // GitHub. Without the platform property it is a refusal (RFC abf58840
+    // AC6), not the old silent skip; with platform GitHub, a contradiction.
+    if (sourceHost !== GITHUB_HOST) {
+      return {
+        kind: "refuse",
+        reason:
+          platformRead.platform === null
+            ? `${declPath}: source host ${sourceHost ?? "(unreadable)"} is not ${GITHUB_HOST} and the declaration carries no exo__AssetSpace_platform — set the platform explicitly`
+            : `${declPath}: exo__AssetSpace_platform is GitHub but the source host is ${sourceHost ?? "(unreadable)"}`,
+      };
+    }
+    parsed = parseStrictGitHubRepoURL(normalized);
+    host = GITHUB_HOST;
+    if (parsed === null) {
+      return {
+        kind: "skip",
+        warning: `skipped AssetSpace at ${declPath}: source is not a plain https://github.com/<owner>/<repo> URL`,
+      };
+    }
+  } else {
+    if (sourceHost === GITHUB_HOST) {
+      return {
+        kind: "refuse",
+        reason: `${declPath}: exo__AssetSpace_platform is GitLab but the source host is ${GITHUB_HOST}`,
+      };
+    }
+    // A GitLab address of an unsupported shape (subgroups, a path prefix, a
+    // scheme other than https) is a refusal, not a skip: a skipped AssetSpace
+    // would silently stay unsynced (orchestrator ruling on req bd51bdfc).
+    const hosted = parseHostedRepoURL(normalized);
+    if (hosted === null) {
+      return {
+        kind: "refuse",
+        reason: `${declPath}: GitLab source is not a plain https://<host>/<group>/<repo> URL (one group, no subgroups)`,
+      };
+    }
+    parsed = { owner: hosted.owner, repo: hosted.repo };
+    host = hosted.host;
   }
 
   const localPath = derivePath(normalized);
@@ -220,6 +411,8 @@ export function classifySpaceDeclaration(
         ...(spaceKind === "file" ? { spaceKind } : {}),
       },
       spaceKind,
+      platform,
+      host,
       ...(asUid !== undefined ? { asUid } : {}),
     },
     ...(bothClassesWarning !== undefined
@@ -353,11 +546,49 @@ export class SpaceSpecAccumulator {
   readonly warnings: string[] = [];
   /** AssetSpace ABox uid per repoKey — staging-dir veto input (D19). */
   readonly asUidByRepoKey = new Map<string, string>();
+  /**
+   * RFC abf58840 Ф2 — `refuse` verdicts of {@link classifySpaceDeclaration},
+   * pushed by the collector through {@link refuse}. Non-empty ⇒ the run must
+   * not start (see {@link refusalReasons}).
+   */
+  private readonly classifierRefusals: string[] = [];
   private readonly seen = new Set<string>();
   private readonly kindByRepoKey = new Map<string, SpaceKind>();
+  /** Every host seen per repoKey, over RAW candidates (before dedupe). */
+  private readonly hostsByRepoKey = new Map<string, Set<string>>();
+  /** Raw candidate count and platform per host (first declaration wins). */
+  private readonly hostStats = new Map<
+    string,
+    { platform: SourcePlatform; declarations: number }
+  >();
+
+  /** Record a `refuse` verdict (RFC abf58840 Ф2). */
+  refuse(reason: string): void {
+    this.classifierRefusals.push(reason);
+  }
 
   offer(candidate: SpaceSpecCandidate): SyncRepoSpec | null {
     const { spec, spaceKind } = candidate;
+    const host = candidate.host ?? GITHUB_HOST;
+    const platform = candidate.platform ?? "github";
+    // RFC abf58840 Ф2 — the one-host invariant is judged over RAW candidates,
+    // BEFORE the dedupe below: the dedupe keeps the first declaration of a key
+    // and would hide a second one naming the same owner/repo on another host.
+    const keyHosts = this.hostsByRepoKey.get(spec.repoKey);
+    if (keyHosts === undefined) {
+      this.hostsByRepoKey.set(spec.repoKey, new Set([host]));
+    } else {
+      keyHosts.add(host);
+    }
+    const stats = this.hostStats.get(host);
+    if (stats === undefined) {
+      this.hostStats.set(host, {
+        platform,
+        declarations: 1,
+      });
+    } else {
+      stats.declarations += 1;
+    }
     if (this.seen.has(spec.repoKey)) {
       // Same repo declared twice with CONFLICTING kinds: the resolution must
       // be deterministic regardless of which declaration was seen first —
@@ -387,4 +618,117 @@ export class SpaceSpecAccumulator {
       this.asUidByRepoKey.set(candidate.spec.repoKey, candidate.asUid);
     }
   }
+
+  /**
+   * Hosts named by the raw candidates, sorted, with the platform and the
+   * number of declarations naming each (RFC abf58840 §Ч4 — the line printed
+   * before the first request). Unmaterialized and parked declarations count:
+   * the invariant is about what the vault DECLARES, not what is mounted.
+   */
+  hostSet(): SpaceHost[] {
+    return [...this.hostStats.entries()]
+      .map(([host, s]) => ({
+        host,
+        platform: s.platform,
+        declarations: s.declarations,
+      }))
+      .sort((a, b) => (a.host < b.host ? -1 : a.host > b.host ? 1 : 0));
+  }
+
+  /**
+   * Why the run must not start, or `[]` (RFC abf58840 Ф2, AC6): the
+   * classifier's refusals, then one owner/repo declared on two hosts, then
+   * two hosts in the set. Checked over raw candidates, so it holds even when
+   * the dedupe kept only one of the conflicting declarations.
+   */
+  refusalReasons(): string[] {
+    const reasons = [...this.classifierRefusals];
+    for (const [repoKey, hosts] of this.hostsByRepoKey) {
+      if (hosts.size > 1) {
+        reasons.push(
+          `repo ${repoKey} is declared on ${hosts.size} hosts (${[...hosts].sort().join(", ")}) — one vault syncs with one host`,
+        );
+      }
+    }
+    const hosts = this.hostSet();
+    if (hosts.length > 1) {
+      reasons.push(
+        `the vault declares sync units on ${hosts.length} hosts (${hosts.map((h) => h.host).join(", ")}) — one vault syncs with one host`,
+      );
+    }
+    return reasons;
+  }
+}
+
+/** One host of the declared set (see {@link SpaceSpecAccumulator.hostSet}). */
+export interface SpaceHost {
+  host: string;
+  platform: SourcePlatform;
+  /** Raw declarations naming this host (duplicates included). */
+  declarations: number;
+}
+
+/**
+ * A run refused before its first request (RFC abf58840 Ф2): the declared set
+ * names a host the run must not reach, or more than one host. Carries every
+ * reason so the surface can print them all.
+ */
+export class SpaceSetRefusalError extends Error {
+  readonly reasons: string[];
+  constructor(reasons: string[]) {
+    super(
+      `ExoSync refused before the first request: ${reasons.join("; ")}`,
+    );
+    this.name = "SpaceSetRefusalError";
+    this.reasons = reasons;
+  }
+}
+
+// ── Expected host of this device (RFC abf58840 §Ч4, «token-host») ────────
+
+/**
+ * Vault-relative path of the DEVICE-LOCAL expected sync host: one host per
+ * file (blank lines and `#` comments ignored). Absent ⇒ `github.com`. The
+ * token is bound to this host: a declared set on any other host is refused
+ * before the first request and no token is sent (RFC abf58840 §Ч4). Lives
+ * under `.exocortex/` so a pushed vault never carries it to another device.
+ */
+export const EXPECTED_HOST_PATH = ".exocortex/exosync-host";
+
+/** A malformed expected-host file — fail-loud, never a silent default. */
+export class ExpectedHostError extends Error {
+  constructor(detail: string) {
+    super(`invalid expected-host file ${EXPECTED_HOST_PATH}: ${detail}`);
+    this.name = "ExpectedHostError";
+  }
+}
+
+const HOST_LINE_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/;
+
+/**
+ * Parse the expected-host file. `null` text (no file) ⇒ `github.com`. Exactly
+ * one host line is required; it is lower-cased. A scheme, a path, two hosts
+ * or no host at all throw {@link ExpectedHostError}: a file meant to pin the
+ * token to one host must never be read as "any host".
+ */
+export function parseExpectedHostText(text: string | null): string {
+  if (text === null) return GITHUB_HOST;
+  const hosts: string[] = [];
+  for (const rawLine of text.split("\n")) {
+    const hostLine = rawLine.replace(/\r$/, "").trim();
+    if (hostLine === "" || hostLine.startsWith("#")) continue;
+    hosts.push(hostLine);
+  }
+  if (hosts.length !== 1) {
+    throw new ExpectedHostError(
+      `expected exactly one host line, found ${hosts.length}`,
+    );
+  }
+  const host = hosts[0].toLowerCase();
+  if (!HOST_LINE_RE.test(host)) {
+    throw new ExpectedHostError(
+      `${JSON.stringify(hosts[0])} is not a bare host (no scheme, no path)`,
+    );
+  }
+  return host;
 }

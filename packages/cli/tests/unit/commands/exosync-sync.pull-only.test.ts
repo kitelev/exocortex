@@ -221,7 +221,8 @@ describe("exosync pull-only repos (req c0810b83)", () => {
       expect(r.code).toBe(0);
       // ticket 0b24c5d1 — under --json stderr also carries the run header,
       // and it comes first: everything diagnostic precedes the JSON array.
-      expect(r.err).toEqual([
+      // req bd51bdfc — the hosts line precedes it; asserted by its own suite.
+      expect(r.err.filter((l) => !l.startsWith("[ExoSync hosts] "))).toEqual([
         `ExoSync pull: 2 repo(s), vault ${path.resolve(fx.vault)}`,
         `[ExoSync pull-only] ${OWNER}/bot: restored assets/a.md`,
         `[ExoSync pull-only] ${OWNER}/bot: added assets/b.md`,
@@ -353,7 +354,7 @@ describe("exosync pull-only repos (req c0810b83)", () => {
       const pulled = await sync(fx, "pull", { json: true });
       expect(pulled.code).toBe(0);
       expect(readLocal(fx.vault, "bot", "assets/a.md")).toBe(edit);
-      expect(pulled.err).toEqual([`ExoSync pull: 2 repo(s), vault ${path.resolve(fx.vault)}`]);
+      expect(pulled.err.filter((l) => !l.startsWith("[ExoSync hosts] "))).toEqual([`ExoSync pull: 2 repo(s), vault ${path.resolve(fx.vault)}`]);
       const results = JSON.parse(pulled.out.join("\n"));
       for (const res of results) {
         expect(res).not.toHaveProperty("pullOnly");

@@ -1377,6 +1377,11 @@ export class GroundingExecutor {
     // quoted-empty scalar. Nothing in the authored corpus uses that form
     // (measured on `packages/exoas-exocmd`, 2026-10-02: 0 empty value
     // expressions), so the boundary is named rather than the guard widened.
+    // ⛔ Since ems__Bug 230bd5d6 (2026-12-05) the two OTHER writers of this key
+    // refuse that very form through `emptyPropertyValueForm` (a quoted scalar
+    // decoding to ""), so the writers disagree on exactly this one value. This
+    // path is left as it was on purpose — its authored-literal contract is a
+    // separate decision, not a side effect of that bug.
     //
     // The `targetValueRef` branch above never reaches this: an empty ref is
     // already refused there, with the more specific broken-link message.

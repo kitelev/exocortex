@@ -152,10 +152,10 @@
       "_note": "A plain Error: the exit code is picked by substring of the message, which embeds the property name — `…transitionModified…` exits 6."
     },
     "M24_append_skips_empty_value_check": {
-      "from": "        assertNonEmptyValue(rawProperty, value);",
-      "to": "        if (!append) assertNonEmptyValue(rawProperty, value);",
+      "from": "        assertNonEmptyValue(rawProperty, value",
+      "to": "        if (!append) assertNonEmptyValue(rawProperty, value",
       "expect": ["A12"],
-      "_note": "--append \"\" appends an empty item instead of the EMPTY-value refusal."
+      "_note": "--append \"\" appends an empty item instead of the EMPTY-value refusal. Anchored on the call PREFIX (ems__Bug 230bd5d6 added a third argument): the rest of the line survives any later argument change (integration-test-revert-verify §A69)."
     },
     "M25_json_false_overrides_flag": {
       "from": "      append: flagAppend || obj.append === true,",

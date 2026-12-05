@@ -37,6 +37,7 @@ import {
   PullOnlyListError,
   SpaceSpecAccumulator,
   SyncPhaseTimer,
+  type SpaceHost,
   formatQuota,
   CONDITIONAL_STORE_FILENAME,
   WATERMARK_STORE_FILENAME,
@@ -55,6 +56,7 @@ import {
 } from "@kitelev/exocortex-core";
 import { FileSystemVaultAdapter } from "../adapters/FileSystemVaultAdapter.js";
 import { RestPushService } from "../services/RestPushService.js";
+import { bindHostOrRefuse } from "../services/exosyncHostBinding.js";
 import {
   appendSyncRunLog,
   runLogEntry,
@@ -192,6 +194,20 @@ interface CollectedSpecs {
    * two-way, and a caller discarding stdout must still see that.
    */
   pullOnlyWarnings: string[];
+  /**
+   * RFC abf58840 Ф2 — hosts named by the RAW declarations (before dedupe,
+   * mounted or not), with platform and count. Feeds the token binding and the
+   * hosts line printed before the first request.
+   */
+  hosts: SpaceHost[];
+  /**
+   * RFC abf58840 Ф2, AC6 — why the run must not start: a declaration refused by
+   * the classifier (non-GitHub host without platform, contradicting platform,
+   * unreadable platform value), one owner/repo on two hosts, or two hosts in
+   * the set. Empty ⇒ the run may proceed. The commands refuse through
+   * {@link collectVaultSpecsOrRefuse}; local-only callers may ignore it.
+   */
+  refusals: string[];
 }
 
 /**
@@ -254,6 +270,10 @@ export function collectVaultSpecs(vaultPath: string): CollectedSpecs {
       reachedThroughLink.push(file.path);
       continue;
     }
+    if (verdict.kind === "refuse") {
+      acc.refuse(verdict.reason);
+      continue;
+    }
     if (verdict.warning !== undefined) acc.warnings.push(verdict.warning);
     if (verdict.kind === "skip") continue;
     const spec = acc.offer(verdict.candidate);
@@ -282,6 +302,8 @@ export function collectVaultSpecs(vaultPath: string): CollectedSpecs {
     parked,
     warnings: [...acc.warnings, ...pullOnlyWarnings],
     pullOnlyWarnings,
+    hosts: acc.hostSet(),
+    refusals: acc.refusalReasons(),
   };
 }
 
@@ -339,6 +361,16 @@ export function collectVaultSpecsOrRefuse(
     const line = `❌ ${e.message} — refusing to run: a broken pull-only list must not silently unprotect a repo`;
     out(line);
     err(line);
+    return null;
+  }
+  // RFC abf58840 Ф2, AC6 — a set naming a host the run must not guess about,
+  // or two hosts, is refused before any token is read or request is made.
+  if (collected.refusals.length > 0) {
+    for (const reason of collected.refusals) {
+      const refusalLine = `❌ ExoSync refused before the first request: ${reason}`;
+      out(refusalLine);
+      err(refusalLine);
+    }
     return null;
   }
   // In human mode the caller prints these again on stdout through `warnings`;
@@ -438,14 +470,6 @@ async function runExosyncParityUnsettled(
     throw new Error(`Vault path does not exist: ${vaultPath}`);
   }
 
-  const token = resolveToken(opts, deps);
-  const pushService = new RestPushService({
-    token,
-    ...(opts.apiBase !== undefined ? { apiBase: opts.apiBase } : {}),
-  });
-  const rawTransport =
-    deps.transportFactory?.(token, opts.apiBase) ?? pushService.transport();
-
   const configDir = opts.configDir ?? ".obsidian";
   // req c0810b83 — a malformed pull-only list refuses the run (exit 2) before
   // any REST request; the refusal names the line and its content.
@@ -469,6 +493,40 @@ async function runExosyncParityUnsettled(
     );
     return 2;
   }
+
+  // RFC abf58840 Ф2 — the token is bound to the device's expected host and
+  // resolved only now, after the declared host set is known. A refusal makes
+  // no request and sends no token (it was never read).
+  const bound = bindHostOrRefuse({
+    vaultPath,
+    hosts: collected.hosts,
+    opts,
+    env: deps.env ?? process.env,
+    resolveGitHubToken: () => resolveToken(opts, deps),
+    out: opts.json !== true ? out : () => undefined,
+    err: errOut,
+  });
+  if (bound === null) {
+    await appendSyncRunLog(
+      runLogPathFor(vaultPath, configDir),
+      runLogEntry({
+        command: "parity",
+        vault: vaultPath,
+        restCalls: 0,
+        quota: undefined,
+        exitCode: 2,
+      }),
+    );
+    return 2;
+  }
+  const { token } = bound;
+  const pushService = new RestPushService({
+    token,
+    ...(opts.apiBase !== undefined ? { apiBase: opts.apiBase } : {}),
+  });
+  const rawTransport =
+    deps.transportFactory?.(token, opts.apiBase) ?? pushService.transport();
+
   const { specs, parked, warnings } = collected;
   for (const w of warnings) {
     // The helper has already put the pull-only warnings on stderr.

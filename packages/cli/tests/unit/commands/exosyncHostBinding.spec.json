@@ -1,0 +1,42 @@
+{
+  "_doc": "Revert-verify for req bd51bdfc, subject = exosyncHostBinding.ts (expected-host binding, token per platform, hosts line).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/exosyncHostBinding.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/unit/commands/exosync-host-binding.test.ts 2>&1",
+  "red_re": "› ([CAEHTKP]\\d+\\w*) ",
+  "mutants": {
+    "HB1_host_mismatch_not_refused": {
+      "from": "  if (declared.host !== expectedHost) {\n",
+      "to": "  if (declared.host === \"\\u0000\") {\n",
+      "expect": ["H5", "H7"]
+    },
+    "HB2_gitlab_platform_not_refused": {
+      "from": "  if (binding.platform !== \"github\") {\n    throw new HostBindingRefusal(unsupportedPlatformMessage(binding));\n",
+      "to": "  if (binding.platform === \"\\u0000\") {\n    throw new HostBindingRefusal(unsupportedPlatformMessage(binding));\n",
+      "expect": ["H6"]
+    },
+    "HB3_github_token_falls_back_for_gitlab": {
+      "from": "  const token = opts.token || env[GITLAB_TOKEN_ENV] || \"\";\n",
+      "to": "  const token = opts.token || env[GITLAB_TOKEN_ENV] || env.GITHUB_TOKEN || \"\";\n",
+      "expect": ["T2"]
+    },
+    "HB4_token_from_gh_allowed_for_gitlab": {
+      "from": "  if (opts.tokenFromGh === true) {\n    throw new HostBindingRefusal(\n",
+      "to": "  if (opts.tokenFromGh === false && binding.host === \"\\u0000\") {\n    throw new HostBindingRefusal(\n",
+      "expect": ["T4"],
+      "_note": "T2's --token-from-gh case had no GITLAB_TOKEN, so the missing-token refusal satisfied it too; T4 sets GITLAB_TOKEN so only this guard can refuse."
+    },
+    "HB5_hosts_line_not_printed": {
+      "from": "  args.err(formatHostsLine(args.hosts, binding));\n",
+      "to": "  void formatHostsLine;\n",
+      "expect": ["H1", "H6"]
+    }
+  }
+}

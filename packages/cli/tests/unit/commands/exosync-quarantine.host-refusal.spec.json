@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req bd51bdfc, subject = exosync-quarantine.ts (buildResolver refuses a set the classifier refused, before binding and before any transport).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/exosync-quarantine.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/unit/commands/exosync-host-binding.test.ts 2>&1",
+  "red_re": "› ([CAEHTKP]\\d+\\w*) ",
+  "mutants": {
+    "QR1_quarantine_refusals_dropped": {
+      "_note": "Review MEDIUM-2: H10's two-host input is also refused by bindRunHost; H11 has a single-host remainder, so only this guard refuses it.",
+      "from": "  if (refusals.length > 0) {\n",
+      "to": "  if (refusals.length > 99) {\n",
+      "expect": ["H11"]
+    }
+  }
+}

@@ -47,6 +47,7 @@ import {
   type SyncRepoSpec,
 } from "@kitelev/exocortex-core";
 import { collectVaultSpecs } from "./exosync-parity.js";
+import { bindHost } from "../services/exosyncHostBinding.js";
 import {
   nodeLocalFilesPort,
   nodeSha1,
@@ -84,7 +85,24 @@ function buildResolver(
   opts: QuarantineCliOptions,
   deps: ExosyncSyncDeps,
 ): { resolver: QuarantineResolver; specs: SyncRepoSpec[]; warnings: string[] } {
-  const token = resolveToken(opts, deps);
+  // RFC abf58840 Ф2 — collect first: the declared host set decides which
+  // token may be read at all. A refused set, a host other than the device's
+  // expected one or a platform the CLI cannot talk to yet throws BEFORE the
+  // token is read and before any transport exists.
+  const { specs, warnings, hosts, refusals } = collectVaultSpecs(vaultPath);
+  if (refusals.length > 0) {
+    throw new Error(
+      `ExoSync refused before the first request: ${refusals.join("; ")}`,
+    );
+  }
+  const { token } = bindHost({
+    vaultPath,
+    hosts,
+    opts,
+    env: deps.env ?? process.env,
+    resolveGitHubToken: () => resolveToken(opts, deps),
+    err: deps.err ?? ((line: string): void => console.error(line)),
+  });
   const pushService = new RestPushService({
     token,
     ...(opts.apiBase !== undefined ? { apiBase: opts.apiBase } : {}),
@@ -92,7 +110,6 @@ function buildResolver(
   const rawTransport =
     deps.transportFactory?.(token, opts.apiBase) ?? pushService.transport();
 
-  const { specs, warnings } = collectVaultSpecs(vaultPath);
   const configDir = opts.configDir ?? ".obsidian";
   // req af002ec4 — same conditional reads as sync/parity; a resolve re-reads
   // refs and trees the sync that created the conflict already validated.

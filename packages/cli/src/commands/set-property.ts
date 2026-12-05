@@ -106,9 +106,20 @@ function assertScalarOrScalarArray(value: unknown): void {
  * none of those, so it classifies as GENERAL_ERROR, exactly like the sibling
  * name-check and guarded-route refusals.
  */
-function assertNonEmptyValue(property: string, value: unknown): void {
+function assertNonEmptyValue(
+  property: string,
+  value: unknown,
+  removing = false,
+): void {
   const form = emptyPropertyValueForm(value);
   if (form === undefined) return;
+  // ems__Bug 230bd5d6 (review, MEDIUM-1) — on `--remove-value` the value is an
+  // IDENTITY of a stored item, compared RAW (`listItemIdentity`): `--value '""'`
+  // there names an item that IS the two-character string `""`, it writes
+  // nothing. Refusing it would leave that item removable by no `--remove-value`
+  // form at all (base removed it). Only the quoted-empty form is exempt — the
+  // plain empty string is still refused on this path, as before the bug.
+  if (removing && typeof value === "string" && value !== "") return;
   throw new Error(
     `Refusing to set "${property}" to an EMPTY value — ${form} ` +
       `rather than clearing the property. To delete it use:  exocortex remove-property <path> --property ${property} --vault <v>`,
@@ -977,7 +988,7 @@ export function setPropertyCommand(): Command {
         // "empty value" and REGRESS a behavior the ticket records as correct.
         // Placing it here also covers BOTH doors (`--input` and `--property/--value`)
         // by construction, since both branches of `resolvePropertyAndValue` land here.
-        assertNonEmptyValue(rawProperty, value);
+        assertNonEmptyValue(rawProperty, value, removeValue);
 
         // req 0aaee5d2 — the LIST-vs-SCALAR checks. Placed with the other VALUE
         // checks, after every NAME guard (a guarded / immutable / unknown name
