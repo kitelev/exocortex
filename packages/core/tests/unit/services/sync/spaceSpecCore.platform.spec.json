@@ -15,8 +15,8 @@
     "PM1_foreign_host_without_platform_skipped": {
       "from": "    if (sourceHost !== GITHUB_HOST) {\n",
       "to": "    if (sourceHost !== GITHUB_HOST && sourceHost === \"\\u0000\") {\n",
-      "expect": ["C2", "C3", "C7", "C14", "H2", "K2"],
-      "_note": "Type-preserving: a `false &&` form broke TS narrowing (BROKEN)."
+      "expect": ["C2", "C3", "C7", "C14", "H2", "H11", "K2"],
+      "_note": "H11 (added by the review round) feeds quarantine a GitLab host WITHOUT the platform property next to a mounted GitHub repo; with the refusal skipped the remainder is single-host GitHub, so quarantine builds the transport and H11 reddens — the same input class as H2, through the quarantine collector."
     },
     "PM2_host_recorded_after_dedupe": {
       "from": "      keyHosts.add(host);\n",
