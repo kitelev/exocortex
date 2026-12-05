@@ -1,5 +1,6 @@
 /**
- * Axes G1-G28 of FakeGitLabRepo (RFC abf58840 Ф1t). Mutants: fakeGitLab.spec.json.
+ * Axes G1-G73 of FakeGitLabRepo (RFC abf58840 Ф1t; G71-G73 — the commits list the
+ * GitLab read provider of Ф3 walks, bound to its requirement). Mutants: fakeGitLab.spec.json.
  * Every axis talks to the stand through `fetch` — the HTTP level a provider uses.
  */
 
@@ -23,6 +24,8 @@ import {
 } from "./fakeGitLab";
 
 const REQ = "@req:80e1d531-a7c1-438a-9e53-59a600b0a090";
+/** The GitLab read provider (RFC abf58840 Ф3) — the commits list exists for its history and ancestry walks. */
+const REQ_READ = "@req:d72584ab-402a-4fa2-a509-61d04543cdd8";
 const TOKEN = "glpat-stand-token";
 
 async function call(
@@ -702,5 +705,42 @@ describe("FakeGitLabRepo", () => {
     const resp = await commit(repo, { actions: [{ action: "create", file_path: 5, content: "x" }] });
     expect(resp.status).toBe(400);
     expect(((await resp.json()) as { message: string }).message).toMatch(/^FakeGitLabRepo: actions\[0\]\[file_path\] must be a string/);
+  });
+
+  it(`G71 ${REQ_READ} commits list: newest first, offset pages, x-next-page empty on the last page`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "1" });
+    const shas = [repo.headSha()!];
+    for (let i = 2; i <= 5; i++) shas.push(repo.commitDirect({ "a.md": String(i) }));
+    const seen: string[] = [];
+    const nexts: string[] = [];
+    let url: string | undefined = `${repo.projectUrl}/repository/commits?ref_name=main&first_parent=true&per_page=2`;
+    while (url !== undefined) {
+      const resp = await repo.fetch(url, { headers: { "PRIVATE-TOKEN": TOKEN } });
+      expect(resp.status).toBe(200);
+      seen.push(...((await resp.json()) as Array<{ id: string }>).map((c) => c.id));
+      nexts.push(resp.headers.get("x-next-page") ?? "<absent>");
+      url = /<([^>]+)>; rel="next"/.exec(resp.headers.get("link") ?? "")?.[1];
+    }
+    expect(seen).toEqual([...shas].reverse());
+    expect(nexts).toEqual(["2", "3", ""]);
+  });
+
+  it(`G72 ${REQ_READ} commits list with path keeps only the commits that changed the path`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "1", "b.md": "1" });
+    const init = repo.headSha()!;
+    const touchA = repo.commitDirect({ "a.md": "2" });
+    repo.commitDirect({ "b.md": "2" });
+    const deleteA = repo.commitDirect({}, "drop a", ["a.md"]);
+    const resp = await call(repo, "/repository/commits?ref_name=main&path=a.md&per_page=100");
+    expect(((await resp.json()) as Array<{ id: string }>).map((c) => c.id)).toEqual([deleteA, touchA, init]);
+  });
+
+  it(`G73 ${REQ_READ} commits list refuses a parameter it does not model and answers 404 for an unknown ref`, async () => {
+    const repo = new FakeGitLabRepo({ "a.md": "1" });
+    const odd = await call(repo, "/repository/commits?ref_name=main&all=true");
+    expect(odd.status).toBe(400);
+    expect(((await odd.json()) as { message: string }).message).toMatch(/^FakeGitLabRepo: commits list parameter all/);
+    const missing = await call(repo, "/repository/commits?ref_name=nope");
+    expect(missing.status).toBe(404);
   });
 });

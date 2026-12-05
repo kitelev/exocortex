@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify of FakeGitLabRepo (RFC abf58840 Ф1t), axes G1-G70 in fakeGitLab.test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
+  "_doc": "Revert-verify of FakeGitLabRepo (RFC abf58840 Ф1t), axes G1-G73 in fakeGitLab.test.ts. Requirement 80e1d531-a7c1-438a-9e53-59a600b0a090. Run from anywhere: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree`/`subject` to YOUR checkout. Matrix invariant (checked by the generator that wrote this file): every axis is in some mutant's expect, no two mutants share an expect set.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/tests/unit/services/sync/fakeGitLab.ts",
   "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
@@ -419,6 +419,24 @@
       "from": "addHeaders(init?.headers !== undefined ? init.headers : request?.headers);",
       "to": "addHeaders(request?.headers);\n    addHeaders(init?.headers);",
       "expect": ["G66"]
+    },
+    "M70_next_page_never_empty": {
+      "_note": "The commits list always advertises a next page: a provider looping on x-next-page never stops (G71 reads the headers).",
+      "from": "\"x-next-page\": hasNext ? String(page + 1) : \"\",",
+      "to": "\"x-next-page\": String(page + 1),",
+      "expect": ["G71"]
+    },
+    "M71_path_filter_ignored": {
+      "_note": "The commits list ignores path: every commit of the chain is listed for any path (type-preserving: a literal `true ||` trips TS 'always truthy').",
+      "from": "const touched =\n        path === null ||",
+      "to": "const touched =\n        path !== \"\\u0000\" ||",
+      "expect": ["G72"]
+    },
+    "M72_unknown_param_accepted": {
+      "_note": "The commits list accepts parameters it does not model, so a provider sending one passes silently.",
+      "from": "if (!known.has(key)) throw",
+      "to": "if (key === \"\\u0000\") throw",
+      "expect": ["G73"]
     }
   }
 }
