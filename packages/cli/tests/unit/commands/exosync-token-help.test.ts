@@ -35,7 +35,18 @@ describe("exosync --token help (ems__Bug abe9df57)", () => {
     ]);
   });
 
-  it.each(COMMANDS.map(([name, cmd], i) => [`W${i + 1}`, name, cmd] as const))(
+  const REMOTE = COMMANDS.filter(([name]) => name !== "exosync dedup-uids");
+
+  it("D1 exosync dedup-uids says its token options are ignored", () => {
+    const [, cmd] = COMMANDS.find(([name]) => name === "exosync dedup-uids")!;
+    for (const long of ["--token", "--token-from-gh"]) {
+      expect(describeOption(cmd, long)).toBe(
+        "Ignored: dedup-uids reads local files only and makes no request",
+      );
+    }
+  });
+
+  it.each(REMOTE.map(([name, cmd], i) => [`W${i + 1}`, name, cmd] as const))(
     "%s %s names the GitLab token path and keeps the GitHub one",
     (_axis, _name, cmd) => {
       const token = describeOption(cmd, "--token");
