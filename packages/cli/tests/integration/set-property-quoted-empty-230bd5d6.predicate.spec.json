@@ -1,0 +1,54 @@
+{
+  "_doc": "Revert-verify mutants for ems__Bug 230bd5d6 (req 501cdf2c-5b1a-4cd7-8b4b-c76445ae48f9 §Границы): the SHARED predicate `emptyPropertyValueForm` refuses a complete double-quoted scalar whose DECODED value is empty (`\"\"`), because both writers pass such a scalar to the file verbatim and it lands as `prop: \"\"`. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (both absolute; committed as placeholders because a machine-absolute path in a committed spec is reported as a DEAD anchor by scripts/check-spec-anchors.mjs). The subject is in packages/core, the axes in packages/cli: the cli jest config is run whole by the required test-coverage-cli and its moduleNameMapper resolves core and services to SOURCE. Axes: Q1–Q5 in packages/cli/tests/integration/set-property.empty-value.integration.test.ts (writer `cli set-property`), V7–V8 in packages/cli/tests/unit/services/updateProperty-empty-value-4513.test.ts (writer `service_call updateProperty`).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/utilities/yamlScalar.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/set-property.empty-value.integration.test.ts packages/cli/tests/unit/services/updateProperty-empty-value-4513.test.ts --verbose 2>&1",
+  "mutants": {
+    "Z1_quoted_empty_branch_dead": {
+      "from": "    decodeYamlQuotedScalar(value) === \"\"\n  ) {",
+      "to": "    decodeYamlQuotedScalar(value) === \"\" &&\n    false\n  ) {",
+      "expect": [
+        "Q1",
+        "Q2",
+        "V7"
+      ],
+      "_note": "The fix itself: without the branch the quote pair passes on both writers."
+    },
+    "Z2_quoted_branch_widened_to_trim": {
+      "from": "    decodeYamlQuotedScalar(value) === \"\"\n  ) {",
+      "to": "    decodeYamlQuotedScalar(value).trim() === \"\"\n  ) {",
+      "expect": [
+        "Q4",
+        "V8"
+      ],
+      "_note": "A trimming decode refuses a QUOTED space — the form the live separators carry."
+    },
+    "Z3_any_quoted_scalar_refused": {
+      "from": "    isCompleteDoubleQuotedScalar(value) &&\n    decodeYamlQuotedScalar(value) === \"\"\n",
+      "to": "    isCompleteDoubleQuotedScalar(value)\n",
+      "expect": [
+        "Q4",
+        "Q5",
+        "V8"
+      ],
+      "_note": "Refusing every quoted scalar loses the decoded-value boundary: `\"x\"` and `\" \"` are refused."
+    },
+    "Z4_single_quotes_refused_too": {
+      "from": "    isCompleteDoubleQuotedScalar(value) &&\n    decodeYamlQuotedScalar",
+      "to": "    decodeYamlQuotedScalar",
+      "expect": [
+        "Q3"
+      ],
+      "_note": "`''` is not passed verbatim (the writer quotes it to `\"''\"`); a decode-only predicate would refuse a real two-character string."
+    }
+  }
+}

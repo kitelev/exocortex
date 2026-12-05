@@ -152,4 +152,28 @@ describe("createUpdatePropertyService — empty-value refusal (#4513)", () => {
     ).rejects.toThrow(/requires userInput\.property/);
     expect(fs.writes).toHaveLength(0);
   });
+
+  // ems__Bug 230bd5d6 — the second writer of the shared predicate takes the same
+  // second door: `serializeYamlScalar` passes a complete double-quoted scalar
+  // through verbatim, so the value `""` would land as `prop: ""`.
+  it('V7 refuses a pair of quotes (`""`) and writes NOTHING', async () => {
+    const fs = makeFsStub({ [TARGET]: FM });
+    await expect(
+      makeService(fs).execute("any-iri", {
+        property: "ems__Effort_result",
+        value: '""',
+      }),
+    ).rejects.toThrow(/ems__Effort_result[\s\S]*pair of quotes[\s\S]*remove-property/);
+    expect(fs.writes).toHaveLength(0);
+  });
+
+  it('V8 control — a QUOTED space (`" "`) decodes to a space and is still written', async () => {
+    const fs = makeFsStub({ [TARGET]: FM });
+    await makeService(fs).execute("any-iri", {
+      property: "exo__DisplayNameSpec_separator",
+      value: '" "',
+    });
+    expect(fs.writes).toHaveLength(1);
+    expect(fs.writes[0].content).toContain('exo__DisplayNameSpec_separator: " "');
+  });
 });

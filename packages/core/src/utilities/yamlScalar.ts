@@ -785,6 +785,10 @@ export function isUnquotedWikilink(value: string): boolean {
  * 572 162 keys, 2026-10-03) found 22 live WHITESPACE-only carriers
  * (`exo__DisplayNameSpec_separator` 13, `exo__PrintedLiteral_literal` 9), and a
  * trimming predicate would make those unwritable (req `501cdf2c` §Границы).
+ * ⛤ "Strict" judges the value a READER gets, not the raw text: the quote pair
+ * `""` is passed to the file verbatim and decodes to `""`, so it is refused too
+ * (ems__Bug 230bd5d6); a quoted whitespace value (`" "`) still decodes to a
+ * non-empty string and is still written.
  *
  * ⛤ Why an empty list is junk follows from a MECHANISM, not from a count:
  * `PropertyCleanupService.isEmptyValue` treats `[]` (and `null`, and `""`) as
@@ -815,6 +819,21 @@ export function isUnquotedWikilink(value: string): boolean {
 export function emptyPropertyValueForm(value: unknown): string | undefined {
   if (value === "") {
     return 'an empty string (writes a junk `prop: ""` key)';
+  }
+  // ems__Bug 230bd5d6 — the SAME on-disk form through a second door. Both
+  // writers hand a complete double-quoted scalar to the file VERBATIM
+  // (`needsYamlQuoting` returns false for it), so the two-character value `""`
+  // lands as `prop: ""` — exactly the junk key the branch above refuses — and a
+  // YAML reader decodes it to the empty string. The boundary stays strict: only
+  // a quoted scalar whose DECODED value is empty is refused. `" "` decodes to a
+  // space (legitimate, see the doc above), and `''` is not passed verbatim at
+  // all: the writer quotes it to `"''"`, a real two-character string.
+  if (
+    typeof value === "string" &&
+    isCompleteDoubleQuotedScalar(value) &&
+    decodeYamlQuotedScalar(value) === ""
+  ) {
+    return 'a pair of quotes `""` (written verbatim as `prop: ""`, which a YAML reader sees as an empty string)';
   }
   if (value === null) {
     return "null (writes `prop: null`, which a YAML reader sees as null)";
