@@ -1,0 +1,28 @@
+{
+  "_doc": "Revert-verify for req bd51bdfc п. 11, subject parkedStaleness: a record of another host is unknown, read no head, and named.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/parkedStaleness.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/watermarkHost.test.ts --verbose 2>&1",
+  "red_re": "● .*› (W\\d+) ",
+  "mutants": {
+    "MK1_foreign_compared": {
+      "from": "    const sha = foreignHost === null ? (record?.lastSyncedSha ?? \"\") : \"\";\n",
+      "to": "    const sha = foreignHost === null || spec.owner !== \"\" ? (record?.lastSyncedSha ?? \"\") : \"\";\n",
+      "expect": ["W14", "W20"],
+      "_note": "Parked staleness compares the head of this host with a commit pinned for another host."
+    },
+    "MK2_reason_unnamed": {
+      "from": "        foreignHost === null\n          ? \"never synced on this device (no watermark)\"",
+      "to": "        foreignHost === null || spec.owner !== \"\"\n          ? \"never synced on this device (no watermark)\"",
+      "expect": ["W20"],
+      "_note": "The unknown verdict of a foreign record says «never synced» instead of naming the host."
+    }
+  }
+}

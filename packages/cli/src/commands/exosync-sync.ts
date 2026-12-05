@@ -749,6 +749,9 @@ async function runExosyncSyncUnsettled(
   const engine = new SyncEngine({
     transport: readTransport,
     watermarkStore,
+    // req bd51bdfc п. 11 — a record of another host is refused by naming this
+    // file: deleting the repo's entry there is the CLI's way to start over.
+    watermarkLocation: watermarkPath,
     // mtime-manifest local-hash skip (perf) — same IO/store family as the
     // watermark; skips reading+re-hashing unchanged asset files each sync.
     localManifestStore: new FileLocalManifestStore(

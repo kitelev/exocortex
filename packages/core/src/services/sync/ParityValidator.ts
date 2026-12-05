@@ -50,6 +50,7 @@
 import type { RestCommitTransport } from "../../infrastructure/github/restCommit";
 import type { RemoteTreeEntry } from "./githubRepoReader";
 import { gitBlobSha } from "./gitBlobSha";
+import { foreignWatermarkHost, specSourceHost } from "./watermarkHost";
 import { refNotFoundHintOf } from "./CredentialStore";
 import type { RemoteErrorKind, RemoteRepository } from "./remote/RemoteRepository";
 import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
@@ -312,7 +313,11 @@ export class ParityValidator {
     for (const spec of specs) {
       try {
         const watermark = await this.deps.watermarks.get(spec.repoKey);
-        if (watermark === null) continue;
+        // req bd51bdfc п. 11 — a record of another host is not this repo's
+        // base: no conservation coverage from it (the sync refuses it).
+        if (watermark === null || foreignWatermarkHost(spec, watermark) !== null) {
+          continue;
+        }
         const base = new Map(
           watermark.files.map((f) => [f.path, f.blobSha] as const),
         );
@@ -470,7 +475,12 @@ export class ParityValidator {
       const local = await this.readLocalSnapshot(spec, fileMode);
       warnings.push(...local.warnings);
 
-      const watermark = await this.deps.watermarks.get(spec.repoKey);
+      const stored = await this.deps.watermarks.get(spec.repoKey);
+      // req bd51bdfc п. 11 — a record written for another host is another
+      // repository's base: report the repo as without a watermark and name the
+      // host, never classify against it.
+      const foreignHost = foreignWatermarkHost(spec, stored);
+      const watermark = foreignHost === null ? stored : null;
       if (watermark === null) {
         // Never synced on this device — endpoint diff would be all noise.
         let inParity = 0;
@@ -482,7 +492,10 @@ export class ParityValidator {
           filesChecked: union.size,
           inParity,
           headSha,
-          detail: `repo has no sync watermark on this device (${union.size - inParity} raw diff(s)) — run a sync first; not counted toward M1/M2`,
+          detail:
+            foreignHost === null
+              ? `repo has no sync watermark on this device (${union.size - inParity} raw diff(s)) — run a sync first; not counted toward M1/M2`
+              : `the watermark on this device was written for host ${foreignHost}, not ${specSourceHost(spec)} — not used as a base (${union.size - inParity} raw diff(s)); the sync refuses this repo until its entry is deleted; not counted toward M1/M2`,
         });
       }
 

@@ -1,0 +1,34 @@
+{
+  "_doc": "Revert-verify for req bd51bdfc п. 11, subject ParityValidator: no snapshot and no classification against a record of another host; the report names the host.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/ParityValidator.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/watermarkHost.test.ts --verbose 2>&1",
+  "red_re": "● .*› (W\\d+) ",
+  "mutants": {
+    "MP1_snapshot_takes_foreign": {
+      "from": "        if (watermark === null || foreignWatermarkHost(spec, watermark) !== null) {\n",
+      "to": "        if (watermark === null || (foreignWatermarkHost(spec, watermark) !== null && spec.owner === \"\")) {\n",
+      "expect": ["W18"],
+      "_note": "The conservation snapshot takes a record of another host as the base."
+    },
+    "MP2_check_takes_foreign": {
+      "from": "      const watermark = foreignHost === null ? stored : null;\n",
+      "to": "      const watermark = foreignHost === null || spec.owner !== \"\" ? stored : null;\n",
+      "expect": ["W13", "W19"],
+      "_note": "The repo check classifies against a record of another host (status no longer no-watermark, so the host-naming detail goes too)."
+    },
+    "MP3_detail_unnamed": {
+      "from": "            foreignHost === null\n              ? `repo has no sync watermark",
+      "to": "            foreignHost === null || spec.owner !== \"\"\n              ? `repo has no sync watermark",
+      "expect": ["W19"],
+      "_note": "The no-watermark report of a foreign record says «never synced» instead of naming the host."
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req bd51bdfc п. 11, subject FileWatermarkStore: a label that is not a non-empty string invalidates the record (R10).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/FileWatermarkStore.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/watermarkHost.test.ts --verbose 2>&1",
+  "red_re": "● .*› (W\\d+) ",
+  "mutants": {
+    "MS1_label_unchecked": {
+      "from": "    (r.host === undefined || (typeof r.host === \"string\" && r.host.length > 0))\n",
+      "to": "    (r.host === undefined || r.host !== \"\\u0000\")\n",
+      "expect": ["W15"],
+      "_note": "The store accepts a label that is not a non-empty string."
+    }
+  }
+}

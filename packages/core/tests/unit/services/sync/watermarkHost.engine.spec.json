@@ -1,0 +1,53 @@
+{
+  "_doc": "Revert-verify for req bd51bdfc п. 11 (host label of the watermark record), subject SyncEngine: the guard before the first request, the label on each of the four write sites, the file the refusal names.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/SyncEngine.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/sync/watermarkHost.test.ts --verbose 2>&1",
+  "red_re": "● .*› (W\\d+) ",
+  "mutants": {
+    "MH1_guard_off": {
+      "from": "      if (foreignHost !== null) {\n        return result(\"error\", {\n",
+      "to": "      if (foreignHost !== null && spec.owner === \"\") {\n        return result(\"error\", {\n",
+      "expect": ["W7", "W8", "W9", "W10"],
+      "_note": "The host guard of syncLocked never fires: a record of another host is read as this repo's base. Type-preserving: the condition stays a boolean over the same names."
+    },
+    "MH2_mirror_unlabelled": {
+      "from": "      labelWatermark(spec, {\n        lastSyncedSha: head,\n        rootTreeSha: headCommit.treeId,\n        files: watermarkFiles,\n",
+      "to": "      ((_s: SyncRepoSpec, r: WatermarkRecord) => r)(spec, {\n        lastSyncedSha: head,\n        rootTreeSha: headCommit.treeId,\n        files: watermarkFiles,\n",
+      "expect": ["W3"],
+      "_note": "The pull-only mirror writes its record without the host."
+    },
+    "MH3_flush_unlabelled": {
+      "from": "      labelWatermark(spec, {\n        ...record,\n        files,\n        ...(pinnedPaths.length > 0\n          ? { pinnedPaths }\n",
+      "to": "      ((_s: SyncRepoSpec, r: WatermarkRecord) => r)(spec, {\n        ...record,\n        files,\n        ...(pinnedPaths.length > 0\n          ? { pinnedPaths }\n",
+      "expect": [],
+      "_note": "The outbox-flush snap writes its record without the host — the spread keeps a label already on the record, so the flush's own write is the one under test (W4 records every write). DECLARED ZERO (measured): the label at this site is DEFENSIVE — the record spread here passed the host guard of the same sync, so it already carries this spec's label and the spread keeps it; no reachable input writes a different host here. The canary MH2 (same subject, same harness) proves the mutation reaches the suite.",
+      "_canary": "MH2_mirror_unlabelled"
+    },
+    "MH4_cycle_unlabelled": {
+      "from": "      labelWatermark(spec, {\n        lastSyncedSha: newHead,\n",
+      "to": "      ((_s: SyncRepoSpec, r: WatermarkRecord) => r)(spec, {\n        lastSyncedSha: newHead,\n",
+      "expect": ["W2", "W4", "W5"],
+      "_note": "The steady cycle writes its record without the host. W4 and W5 redden too (measured): their quarantine sync writes the cycle record at this site, and the later flush / resolver snap spread that record — an unlabelled cycle record spreads unlabelled into the writes those axes inspect."
+    },
+    "MH5_seed_unlabelled": {
+      "from": "      await this.deps.watermarkStore.set(spec.repoKey, labelWatermark(spec, base));\n",
+      "to": "      await this.deps.watermarkStore.set(spec.repoKey, base);\n",
+      "expect": ["W1", "W2", "W4", "W5", "W8", "W9", "W11"],
+      "_note": "The clean-mount first sync seeds its record without the host. The seed is the FIRST write of most scenarios (measured): W2/W4/W5/W11 then run a second sync of the labelled spec, which the host guard refuses because the seeded record reads as github.com; W8 seeds through the labelled spec and expects the GitHub spec to be refused, which no longer happens (both read github.com); W9 re-seeds after deleting the entry and finds that record unlabelled."
+    },
+    "MH6_location_ignored": {
+      "from": "${this.deps.watermarkLocation ?? \"the device watermark store\"}",
+      "to": "${\"the device watermark store\"}",
+      "expect": ["W7"],
+      "_note": "The refusal stops naming the file to edit."
+    }
+  }
+}

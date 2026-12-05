@@ -76,6 +76,11 @@ import type {
   RemoteRepository,
 } from "./remote/RemoteRepository";
 import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
+import {
+  foreignWatermarkHost,
+  labelWatermark,
+  specSourceHost,
+} from "./watermarkHost";
 import { detectChanges, extractAssetUid } from "./ChangeDetector";
 import { bytesToBase64 } from "../../utilities/base64";
 import { gitBlobSha } from "./gitBlobSha";
@@ -242,6 +247,13 @@ export interface SyncEngineDeps {
     spec: SyncRepoSpec,
     transport: RestCommitTransport,
   ) => RemoteRepository;
+  /**
+   * Where this device keeps its watermarks (a file path on the CLI), named in
+   * the refusal of a record written for another host (req bd51bdfc п. 11) —
+   * deleting the repo's entry there is the way to start it over. Absent ⇒ the
+   * refusal says «the device watermark store».
+   */
+  watermarkLocation?: string;
   /**
    * A2 merge layer (production composition: `GatedStructuredMerger`). Absent
    * ⇒ A1 behavior: any local/remote overlap returns `conflict`, nothing
@@ -1173,6 +1185,20 @@ export class SyncEngine {
         return result("skipped-not-materialized");
       }
 
+      // req bd51bdfc п. 11 (RFC abf58840 §Ч3) — the sync key carries no host:
+      // a record written for another host is another repository's base. Refuse
+      // BEFORE the first request for this repo (no outbox flush, no head read),
+      // like a key on two hosts in one set (п. 3), and name the way out.
+      const foreignHost = foreignWatermarkHost(
+        spec,
+        await this.deps.watermarkStore.get(spec.repoKey),
+      );
+      if (foreignHost !== null) {
+        return result("error", {
+          detail: `watermark of ${spec.repoKey} was written for host ${foreignHost}, but the declaration now points at ${specSourceHost(spec)} — refusing before any request (one sync key on two hosts); to start this AssetSpace over on ${specSourceHost(spec)}, delete the "${spec.repoKey}" entry from ${this.deps.watermarkLocation ?? "the device watermark store"} and re-run`,
+        });
+      }
+
       const mode = this.modeOps(spec);
       // Phase 0 — instrument the per-repo port so local list/read/write
       // durations attribute to this AS's timer (the hypothesised hot path).
@@ -2027,12 +2053,15 @@ export class SyncEngine {
     }
 
     const previous = await this.deps.watermarkStore.get(spec.repoKey);
-    await this.deps.watermarkStore.set(spec.repoKey, {
-      lastSyncedSha: head,
-      rootTreeSha: headCommit.treeId,
-      files: watermarkFiles,
-      ...(mode.fileMode ? { spaceKind: "file" as const } : {}),
-    });
+    await this.deps.watermarkStore.set(
+      spec.repoKey,
+      labelWatermark(spec, {
+        lastSyncedSha: head,
+        rootTreeSha: headCommit.treeId,
+        files: watermarkFiles,
+        ...(mode.fileMode ? { spaceKind: "file" as const } : {}),
+      }),
+    );
     // Pins of an earlier two-way life are gone (the watermark above carries
     // none) — close their quarantine records the same way a converged sync
     // does (CQ4), so the resolver never offers a conflict that no longer
@@ -2349,13 +2378,20 @@ export class SyncEngine {
     const idx = base.findIndex((f) => f.path === path);
     const files =
       idx >= 0 ? base.map((f, i) => (i === idx ? entry : f)) : [...base, entry];
-    await this.deps.watermarkStore.set(spec.repoKey, {
-      ...record,
-      files,
-      ...(pinnedPaths.length > 0
-        ? { pinnedPaths }
-        : { pinnedPaths: undefined }),
-    });
+    // req bd51bdfc п. 11 — DEFENSIVE label: `record` passed the host guard
+    // of this sync, so it already carries this spec's label and the spread
+    // keeps it (mutant MH3 reddens nothing). Kept so that every write of the
+    // engine goes through the one labelling point.
+    await this.deps.watermarkStore.set(
+      spec.repoKey,
+      labelWatermark(spec, {
+        ...record,
+        files,
+        ...(pinnedPaths.length > 0
+          ? { pinnedPaths }
+          : { pinnedPaths: undefined }),
+      }),
+    );
   }
 
   /**
@@ -3492,15 +3528,18 @@ export class SyncEngine {
       previous,
       pinnedPaths,
     );
-    await this.deps.watermarkStore.set(spec.repoKey, {
-      lastSyncedSha: newHead,
-      rootTreeSha: newTreeSha,
-      files,
-      ...(pinnedPaths.size > 0 ? { pinnedPaths: [...pinnedPaths] } : {}),
-      // Downgrade marker (Phase C): an older engine md-filters the head
-      // tree and would infer phantom deletes from a file-mode watermark.
-      ...(mode.fileMode ? { spaceKind: "file" as const } : {}),
-    });
+    await this.deps.watermarkStore.set(
+      spec.repoKey,
+      labelWatermark(spec, {
+        lastSyncedSha: newHead,
+        rootTreeSha: newTreeSha,
+        files,
+        ...(pinnedPaths.size > 0 ? { pinnedPaths: [...pinnedPaths] } : {}),
+        // Downgrade marker (Phase C): an older engine md-filters the head
+        // tree and would infer phantom deletes from a file-mode watermark.
+        ...(mode.fileMode ? { spaceKind: "file" as const } : {}),
+      }),
+    );
   }
 
   /**
@@ -3836,7 +3875,7 @@ export class SyncEngine {
       // Clean mount — local tree identical to remote: seed + no-op (fast path,
       // avoids the synthetic-base cycle + its extra remote diff for the common
       // 12/13 unchanged repos on every apply-profile).
-      await this.deps.watermarkStore.set(spec.repoKey, base);
+      await this.deps.watermarkStore.set(spec.repoKey, labelWatermark(spec, base));
       warnings.push(
         `watermark bootstrapped from head ${head} (local tree identical to remote)`,
       );

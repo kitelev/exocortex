@@ -409,6 +409,9 @@ export function classifySpaceDeclaration(
         repoKey,
         localPath,
         ...(spaceKind === "file" ? { spaceKind } : {}),
+        // req bd51bdfc п. 11 — the watermark label's source; absent for
+        // github.com so a GitHub spec keeps its exact shape.
+        ...(host !== GITHUB_HOST ? { host } : {}),
       },
       spaceKind,
       platform,
