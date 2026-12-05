@@ -16,7 +16,7 @@
       "_note": "A listed repository is appended again.",
       "from": "  if (text !== null && parsePullOnlyList(text).some((e) => e.key === line.toLowerCase())) {",
       "to": "  if (text !== null && parsePullOnlyList(text).some((e) => e.key === \"\\u0000\")) {",
-      "expect": ["U8"]
+      "expect": ["U8", "U11"]
     },
     "MU2_lines_glued": {
       "_note": "A list without a final newline gets the new line glued to its last one.",
@@ -34,7 +34,19 @@
       "_note": "A GitHub URL that is not a repository address is taken as o/r.",
       "from": "  const parsed = parseStrictGitHubRepoURL(url.replace(/\\.git$/i, \"\"));",
       "to": "  const parsed = parseStrictGitHubRepoURL(\"https://github.com/o/r\");",
-      "expect": ["U7"]
+      "expect": ["U7", "U10"]
+    },
+    "MU5_github_owner_repo_swapped": {
+      "_note": "Review PR3 r1 H1: the GitHub path lists repo/owner.",
+      "from": "  return { owner: parsed.owner, repo: parsed.repo };",
+      "to": "  return { owner: parsed.repo, repo: parsed.owner };",
+      "expect": ["U10"]
+    },
+    "MU6_dedup_case_sensitive": {
+      "_note": "Review PR3 r1 L1: a mixed-case repository is listed again under a lower-case line.",
+      "from": "  if (text !== null && parsePullOnlyList(text).some((e) => e.key === line.toLowerCase())) {",
+      "to": "  if (text !== null && parsePullOnlyList(text).some((e) => e.key === line)) {",
+      "expect": ["U11"]
     }
   }
 }

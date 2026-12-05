@@ -10,7 +10,13 @@
       "_note": "A read-only refusal falls to the generic error: no write-right or reader-mode words.",
       "from": "      if (kind === \"read-only\") {",
       "to": "      if (kind === \"read-only\" && spec.repo === \"\\u0000\") {",
-      "expect": ["R2"]
+      "expect": ["R2", "R4"]
+    },
+    "MR4_token_advice_added": {
+      "_note": "Review PR3 r1 M2: the read-only hint also advises updating the token.",
+      "from": "to only read it, mark it pull-only: a \"${spec.owner}/${spec.repo}\" line in ${PULL_ONLY_LIST_PATH}`,",
+      "to": "to only read it, mark it pull-only: a \"${spec.owner}/${spec.repo}\" line in ${PULL_ONLY_LIST_PATH} — or update the PAT in the per-device secure storage (R8)`,",
+      "expect": ["R4"]
     }
   }
 }

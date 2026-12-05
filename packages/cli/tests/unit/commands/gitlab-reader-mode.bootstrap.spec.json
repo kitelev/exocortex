@@ -16,13 +16,19 @@
       "_note": "bootstrap --pull-only writes no line — the repo stays two-way (U5's push is the Ф4 refusal, not skipped-pull-only).",
       "from": "  if (pullOnlyRepo !== null) {\n    const mark = recordPullOnlyRepo(",
       "to": "  if (pullOnlyRepo !== null && options.vault === \"\\u0000\") {\n    const mark = recordPullOnlyRepo(",
-      "expect": ["U1", "U5"]
+      "expect": ["U1", "U5", "U10", "U12"]
     },
     "MB_U2_list_not_checked_first": {
       "_note": "bootstrap does not check the list before the first request.",
       "from": "  if (pullOnlyRepo !== null) checkPullOnlyListForMount(vaultPath);",
       "to": "  if (pullOnlyRepo !== null) void vaultPath;",
       "expect": ["U9"]
+    },
+    "MB_U3_github_path_never_written": {
+      "_note": "Review PR3 r1 H1: bootstrap --pull-only writes no line on the GitHub path.",
+      "from": "  if (pullOnlyRepo !== null) {\n    const mark = recordPullOnlyRepo(",
+      "to": "  if (pullOnlyRepo !== null && gitlab !== null) {\n    const mark = recordPullOnlyRepo(",
+      "expect": ["U10"]
     }
   }
 }

@@ -20,7 +20,7 @@
  * archive's commit SHA comes from the head read and becomes the first-sync base.
  */
 
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import * as path from "node:path";
 import {
   EXPECTED_HOST_PATH,
@@ -288,6 +288,10 @@ export function recordPullOnlyRepo(vaultPath: string, owner: string, repo: strin
   const file = path.join(vaultPath, PULL_ONLY_LIST_PATH);
   mkdirSync(path.dirname(file), { recursive: true });
   const prefix = text === null || text.length === 0 || text.endsWith("\n") ? "" : "\n";
-  writeFileSync(file, `${text ?? ""}${prefix}${line}\n`, "utf8");
+  // Append only the new line: rewriting the whole file would lose a line
+  // another command added between our read and our write (and a crash mid
+  // write would leave an empty list). A race on the duplicate check costs a
+  // repeated line at worst — harmless, the list marks the repo twice.
+  appendFileSync(file, `${prefix}${line}\n`, "utf8");
   return "added";
 }

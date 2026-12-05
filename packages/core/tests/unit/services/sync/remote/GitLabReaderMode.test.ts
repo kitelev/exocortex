@@ -101,8 +101,19 @@ describe("GitLab reader mode — core (req ee0da967)", () => {
       expect(out.status).toBe("error");
       expect(out.detail).toContain("HTTP 403");
       expect(out.detail).toContain("this token may read but not push to the repository");
-      expect(out.detail).toContain('mark it pull-only: a "group/repo" line in .exocortex/exosync-pull-only');
       expect(out.detail).not.toMatch(/expired, revoked or under-scoped/);
     });
   }
+
+  it(`R4 ${REQ} the read-only hint ends the unit's error — nothing after it, no token advice of any wording`, async () => {
+    const stand = new FakeGitLabRepo({ "assets/a.md": mdAsset("u1") }, { tokenScopes: ["read_api"] });
+    const { engine, spec, local } = pushRun(stand);
+    expect((await engine.sync(spec)).status).toBe("synced");
+    local.files.set("assets/a.md", mdAsset("u1", "local edit"));
+    const out = await engine.sync(spec, "push");
+    expect(out.detail!.endsWith(
+      ' — this token may read but not push to the repository (a read-only token or a protected branch); to only read it, mark it pull-only: a "group/repo" line in .exocortex/exosync-pull-only',
+    )).toBe(true);
+    expect(out.detail).not.toMatch(/secure storage|update (the|your) (PAT|token)/i);
+  });
 });

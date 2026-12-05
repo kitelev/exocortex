@@ -13,12 +13,13 @@
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { FakeGitLabRepo } from "../../../../core/tests/unit/services/sync/fakeGitLab";
+import { FakeGitLabRepo, writeTarGz } from "../../../../core/tests/unit/services/sync/fakeGitLab";
 import { HttpSpy } from "../../../../core/tests/unit/services/sync/httpSpy";
 import { mdAsset } from "../../../../core/tests/unit/services/sync/fakeGitHub";
 import { runBootstrap } from "../../../src/commands/bootstrap";
 import { runAssetSpaceAdd } from "../../../src/commands/assetspace-add";
 import { runExosyncSync } from "../../../src/commands/exosync-sync";
+import { recordPullOnlyRepo } from "../../../src/services/platformMount";
 
 const R = "@req:ee0da967-379c-4473-86a5-44f972cea23d";
 const HOST = "gitlab.stand.test";
@@ -181,5 +182,51 @@ describe("GitLab reader mode — CLI (req ee0da967)", () => {
     // The GitHub mount itself is blocked by the spy; the list is written only after a mount.
     await expect(runAssetSpaceAdd({ vault, url: "https://github.com/o/r", pullOnly: true }, { env: {} })).rejects.toThrow();
     expect(existsSync(path.join(vault, LIST))).toBe(false);
+  });
+
+  /** A GitHub tarball of one file under `<owner>-<repo>-<sha>/`, served by `fetchImpl`. */
+  function githubTarball(owner: string, repo: string): typeof fetch {
+    const sha = "d".repeat(40);
+    const body = writeTarGz({}, [
+      { path: `${owner}-${repo}-${sha}/`, type: "dir", bytes: new Uint8Array() },
+      { path: `${owner}-${repo}-${sha}/a.md`, type: "file", bytes: new TextEncoder().encode(mdAsset("u-gh")) },
+    ], 0);
+    return (async () => new Response(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer, { status: 200 })) as typeof fetch;
+  }
+
+  it(`U10 ${R} --pull-only on the GitHub path lists the mounted owner/repo — add and bootstrap`, async () => {
+    const { route } = gitlabHost();
+    install(route);
+    expect(await runAssetSpaceAdd({ vault, url: "https://github.com/Owner/repo-a.git", pullOnly: true }, { env: {}, fetchImpl: githubTarball("Owner", "repo-a"), ...sinks().deps })).toBe(0);
+    expect(listText()).toBe("Owner/repo-a\n");
+    const v2 = mkdtempSync(path.join(tmpdir(), "gitlab-reader-boot-"));
+    try {
+      expect(await runBootstrap({ vault: v2, exo: "https://github.com/Owner/exoas-exo", pullOnly: true }, { env: {}, fetchImpl: githubTarball("Owner", "exoas-exo"), ...sinks().deps })).toBe(0);
+      expect(readFileSync(path.join(v2, LIST), "utf8")).toBe("Owner/exoas-exo\n");
+    } finally {
+      rmSync(v2, { recursive: true, force: true });
+    }
+  });
+
+  it(`U11 ${R} the duplicate check ignores case in both directions — a lower-case line covers a mixed-case repository`, () => {
+    mkdirSync(path.join(vault, ".exocortex"), { recursive: true });
+    writeFileSync(path.join(vault, LIST), "my.group/exoas-exo\n");
+    expect(recordPullOnlyRepo(vault, "My.Group", "Exoas-Exo")).toBe("present");
+    expect(listText()).toBe("my.group/exoas-exo\n");
+  });
+
+  it(`U12 ${R} exosync sync over a reader repo restores the local edit too, naming the path`, async () => {
+    const { route } = gitlabHost();
+    install(route);
+    const s = sinks();
+    expect(await runBootstrap({ vault, exo: EXO_URL, platform: "gitlab", pullOnly: true }, { env, ...s.deps })).toBe(0);
+    expect(await runAssetSpaceAdd({ vault, url: REG_URL, platform: "gitlab" }, { env, ...s.deps })).toBe(0);
+    expect(await runExosyncSync("pull", { vault }, { env, ...s.deps })).toBe(0);
+    const localA = path.join(vault, "assetspaces/my.group/exoas-exo/exo/a.md");
+    writeFileSync(localA, mdAsset("u-a", "edited on this device"));
+    const sync = sinks();
+    await runExosyncSync("sync", { vault }, { env, ...sync.deps });
+    expect(readFileSync(localA, "utf8")).toBe(mdAsset("u-a", "alpha"));
+    expect(sync.err.join("\n")).toContain("[ExoSync pull-only] my.group/exoas-exo: restored exo/a.md");
   });
 });

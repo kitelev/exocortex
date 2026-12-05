@@ -16,13 +16,25 @@
       "_note": "assetspace add --pull-only writes no line. U8 too: its 'already in' line is printed by the same skipped branch.",
       "from": "  if (pullOnlyRepo !== null) {\n    const mark = recordPullOnlyRepo(",
       "to": "  if (pullOnlyRepo !== null && options.vault === \"\\u0000\") {\n    const mark = recordPullOnlyRepo(",
-      "expect": ["U2", "U8"]
+      "expect": ["U2", "U8", "U10"]
     },
     "MA_U2_list_not_checked_first": {
       "_note": "A malformed list is not checked before the first request.",
       "from": "  if (pullOnlyRepo !== null) checkPullOnlyListForMount(vaultPath);",
       "to": "  if (pullOnlyRepo !== null) void vaultPath;",
       "expect": ["U4"]
+    },
+    "MA_U3_github_path_never_written": {
+      "_note": "Review PR3 r1 H1: add --pull-only writes no line on the GitHub path.",
+      "from": "  if (pullOnlyRepo !== null) {\n    const mark = recordPullOnlyRepo(",
+      "to": "  if (pullOnlyRepo !== null && gitlab !== null) {\n    const mark = recordPullOnlyRepo(",
+      "expect": ["U10"]
+    },
+    "MA_U4_written_without_flag": {
+      "_note": "Review PR3 r1 L2: add lists the repository without --pull-only.",
+      "from": "  const pullOnlyRepo = options.pullOnly === true ? pullOnlyRepoOf(options.url, gitlab) : null;",
+      "to": "  const pullOnlyRepo = options.pullOnly !== false ? pullOnlyRepoOf(options.url, gitlab) : null;",
+      "expect": ["U3"]
     }
   }
 }
