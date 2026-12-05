@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req bd51bdfc, subject = exosync-parity.ts (collectVaultSpecsOrRefuse refuses a set the classifier/accumulator refused, before binding).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/exosync-parity.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/unit/commands/exosync-host-binding.test.ts 2>&1",
+  "red_re": "› ([CAEHTKP]\\d+\\w*) ",
+  "mutants": {
+    "PR1_refusals_not_printed": {
+      "_note": "H4/H10: bindRunHost refuses two hosts with the same text (defence in depth), so they stay green.",
+      "from": "  if (collected.refusals.length > 0) {\n",
+      "to": "  if (collected.refusals.length > 99) {\n",
+      "expect": ["H2", "H3", "H9"]
+    }
+  }
+}

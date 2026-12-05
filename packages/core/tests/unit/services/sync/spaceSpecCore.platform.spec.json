@@ -1,0 +1,71 @@
+{
+  "_doc": "Revert-verify for req bd51bdfc, subject = spaceSpecCore.ts (platform/host classification, one-host invariant). Axes: C*/A*/E* core, H* CLI, K* plugin.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/spaceSpecCore.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/unit/services/sync/spaceSpecCore.platform.test.ts 2>&1; node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/unit/commands/exosync-host-binding.test.ts 2>&1; node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/sync/SyncDepsFactory.platform.test.ts 2>&1",
+  "red_re": "› ([CAEHTKP]\\d+\\w*) ",
+  "mutants": {
+    "PM1_foreign_host_without_platform_skipped": {
+      "from": "    if (sourceHost !== GITHUB_HOST) {\n",
+      "to": "    if (sourceHost !== GITHUB_HOST && sourceHost === \"\\u0000\") {\n",
+      "expect": ["C2", "C3", "C7", "C14", "H2", "H11", "K2"],
+      "_note": "H11 (added by the review round) feeds quarantine a GitLab host WITHOUT the platform property next to a mounted GitHub repo; with the refusal skipped the remainder is single-host GitHub, so quarantine builds the transport and H11 reddens — the same input class as H2, through the quarantine collector."
+    },
+    "PM2_host_recorded_after_dedupe": {
+      "from": "      keyHosts.add(host);\n",
+      "to": "      void keyHosts;\n",
+      "expect": ["A1", "H3"]
+    },
+    "PM3_two_hosts_not_refused": {
+      "_note": "CLI (H4, H10) is double-guarded by bindRunHost's own >1-host refusal with the same text, so only the core axis reddens.",
+      "from": "    if (hosts.length > 1) {\n      reasons.push(\n",
+      "to": "    if (hosts.length > 99) {\n      reasons.push(\n",
+      "expect": ["A2"]
+    },
+    "PM4_gitlab_unsupported_shape_skipped": {
+      "from": "        kind: \"refuse\",\n        reason: `${declPath}: GitLab source is not",
+      "to": "        kind: \"skip\",\n        warning: `${declPath}: GitLab source is not",
+      "expect": ["C10", "H9"]
+    },
+    "PM5_unknown_platform_read_as_github": {
+      "_note": "Type-preserving: an unknown value falls back to GitHub (the silent default the guard forbids).",
+      "from": "    PLATFORM_BY_UID.get(target.toLowerCase()) ?? PLATFORM_BY_LABEL.get(target);\n",
+      "to": "    PLATFORM_BY_UID.get(target.toLowerCase()) ?? PLATFORM_BY_LABEL.get(target) ?? (\"github\" as SourcePlatform);\n",
+      "expect": ["C9"]
+    },
+    "PM6_gitlab_on_github_accepted": {
+      "from": "    if (sourceHost === GITHUB_HOST) {\n",
+      "to": "    if (sourceHost === \"\\u0000\") {\n",
+      "expect": ["C6"]
+    },
+    "PM7_unreadable_host_taken_as_github": {
+      "_note": "Review MEDIUM-1: `host !== null &&` let a schemeless / protocol-relative / backslash address be read as GitHub.",
+      "from": "    if (sourceHost !== GITHUB_HOST) {\n",
+      "to": "    if (sourceHost !== null && sourceHost !== GITHUB_HOST) {\n",
+      "expect": ["C14"]
+    },
+    "PM8_trailing_dot_kept": {
+      "from": "  return host.toLowerCase().replace(/\\.$/, \"\");\n",
+      "to": "  return host.toLowerCase();\n",
+      "expect": ["C15"]
+    },
+    "PM9_zero_expected_hosts_accepted": {
+      "_note": "Zero host lines then reach hosts[0] (undefined) and throw a TypeError, not the named refusal.",
+      "from": "  if (hosts.length !== 1) {\n",
+      "to": "  if (hosts.length > 1) {\n",
+      "expect": ["E2"]
+    },
+    "PM10_expected_host_shape_unchecked": {
+      "from": "  if (!HOST_LINE_RE.test(host)) {\n",
+      "to": "  if (!HOST_LINE_RE.test(host) && host === \"\\u0000\") {\n",
+      "expect": ["E2", "H8"]
+    }
+  }
+}

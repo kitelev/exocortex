@@ -553,7 +553,9 @@ describe("parked AssetSpaces report their staleness @req:75dba148-15c4-401e-a7b5
       expect(code).toBe(2);
       expect(lines.join("\n")).toMatch(/Nothing to check/);
       expect(lines.filter((l) => l.startsWith("{"))).toEqual([]);
-      expect(errLines).toEqual([]);
+      // req bd51bdfc — the hosts line (RFC abf58840 §Ч4) is on stderr in
+      // every mode; nothing else is.
+      expect(errLines.filter((l) => !l.startsWith("[ExoSync hosts] "))).toEqual([]);
     } finally {
       fx.cleanup();
     }
@@ -678,7 +680,9 @@ describe("runExosyncParity", () => {
     });
     try {
       const { lines, errLines } = await run(fx.vault, { [FILE_A]: CONTENT_A });
-      expect(errLines).toEqual([]);
+      // req bd51bdfc — the hosts line (RFC abf58840 §Ч4) is on stderr in
+      // every mode; nothing else is.
+      expect(errLines.filter((l) => !l.startsWith("[ExoSync hosts] "))).toEqual([]);
       expect(lines[0]).toMatch(/^ExoSync parity check: 1 repo\(s\)/);
       expect(lines[lines.length - 1]).toMatch(/^\[ExoSync quota\] /);
     } finally {
