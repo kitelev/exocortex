@@ -66,7 +66,7 @@
     },
     "M18_404_not_recognized": {
       "_note": "A definite 404 read as a failure aborts the walk at the commit that deleted the path (H9). H3's 404 on the pre-check still ends in quarantine, as it should.",
-      "from": "  return kind === \"not-found\" || kind === \"commit-unknown\" || kind === \"ref-not-found\";\n",
+      "from": "  return kind === \"not-found\" || kind === \"commit-unknown\";\n",
       "to": "  return kind.length < 0;\n",
       "expect": ["H9"]
     }

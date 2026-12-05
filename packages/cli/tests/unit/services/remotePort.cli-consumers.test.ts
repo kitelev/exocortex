@@ -89,6 +89,51 @@ describe("CLI consumers on the remote-repository port", () => {
     expect(calls[0].init?.headers).toBeUndefined();
   });
 
+  /** A fetch that answers every request with one status (no body worth reading). */
+  function failingFetch(status: number, statusText: string, headers: Record<string, string> = {}): typeof fetch {
+    return (async () =>
+      ({
+        ok: false,
+        status,
+        statusText,
+        headers: { get: (name: string) => headers[name.toLowerCase()] ?? null },
+        arrayBuffer: async () => new ArrayBuffer(0),
+      }) as unknown as Response) as unknown as typeof fetch;
+  }
+
+  it(`Y5 ${R} the tarball transport keeps the bootstrap's own request bounds — a timeout signal on every request`, async () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "port-bootstrap-"));
+    const { fetchImpl, calls } = recordingFetch(tarball("kitelev", "exoas-exo", "abc1234", { "exo/a.md": "alpha" }));
+    await new BootstrapAssetSpaceService({ fetchImpl }).pullAssetSpace(
+      "https://github.com/kitelev/exoas-exo",
+      "main",
+      path.join(dir, "exo"),
+    );
+    expect(calls[0].init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it(`Y6 ${R} the tarball transport keeps the bootstrap's anonymous rate-limit text`, async () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "port-bootstrap-"));
+    const limited = new BootstrapAssetSpaceService({
+      fetchImpl: failingFetch(403, "Forbidden", { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1800000000" }),
+    });
+    await expect(
+      limited.pullAssetSpace("https://github.com/kitelev/exoas-exo", "main", path.join(dir, "a")),
+    ).rejects.toThrow(
+      "pullAssetSpace: GitHub anonymous API rate-limit exceeded (60 req/hour). Reset at 2027-01-15T08:00:00.000Z. Wait or use authenticated CLI.",
+    );
+  });
+
+  it(`Y7 ${R} the tarball transport keeps the bootstrap's text for any other failing status`, async () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), "port-bootstrap-"));
+    const broken = new BootstrapAssetSpaceService({ fetchImpl: failingFetch(502, "Bad Gateway") });
+    await expect(
+      broken.pullAssetSpace("https://github.com/kitelev/exoas-exo", "main", path.join(dir, "b")),
+    ).rejects.toThrow(
+      "pullAssetSpace: fetch failed (502 Bad Gateway) for https://api.github.com/repos/kitelev/exoas-exo/tarball/main",
+    );
+  });
+
   it(`Y3 ${R} RestPushService.push on GitHub commits through the GitHub provider's commitBatch`, async () => {
     const batch = jest
       .spyOn(GitHubRemoteRepository.prototype, "commitBatch")

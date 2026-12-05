@@ -27,6 +27,7 @@ import {
   type RestCommitTransport,
   type SyncEngineDeps,
   type SyncRepoSpec,
+  type RepoSyncResult,
   type WatermarkRecord,
   type YamlCodec,
 } from "../../../../src";
@@ -196,6 +197,44 @@ describe("history-base probes and parked staleness on the remote port", () => {
     expect(local.files.get(DESC)).toBe(V2);
     expect(result.warnings.join("\n")).toMatch(RECOVERED);
     expect(stand.requests.some((r) => /\/repository\/commits\?/.test(r.path) && r.path.includes("path="))).toBe(true);
+  });
+
+  /** The X3 stand, with the path-history list of the probes answered by `status` / `body`. */
+  async function gitlabProbeFailure(status: number, body: string): Promise<{ result: RepoSyncResult; quarantined: number }> {
+    const stand = new FakeGitLabRepo({ [DESC]: V1 });
+    stand.commitDirect({ [DESC]: V2 }, "feat(registry): dependsOn");
+    const spec: SyncRepoSpec = {
+      owner: "group",
+      repo: "repo",
+      branch: "main",
+      repoKey: "group/repo#main",
+      localPath: "assetspaces/group/repo",
+    };
+    const local = new FakeLocalFiles({ [DESC]: V1 });
+    const fetchOf: FetchLike = (url, init) =>
+      /\/repository\/commits\?/.test(url) && url.includes("path=")
+        ? Promise.resolve(new Response(body, { status, headers: { "content-type": "application/json" } }))
+        : stand.fetch(url, init);
+    const { engine: e, store } = engine(standTransport(fetchOf), local, {
+      remoteFor: gitLabRemoteFor({ host: stand.host }),
+    });
+    const result = await e.sync(spec);
+    return { result, quarantined: store.entries.length };
+  }
+
+  it(`X6 ${R} ${RG} a probe refused for access (401) is a failed probe, not a «no such version» answer — nothing is recovered and the pass says the conflict was not fully checked`, async () => {
+    const { result, quarantined } = await gitlabProbeFailure(401, '{"message":"401 Unauthorized"}');
+    const warnings = result.warnings.join("\n");
+    expect(warnings).not.toMatch(RECOVERED);
+    expect(warnings).toContain("not fully checked this pass (a probe request failed)");
+    expect(quarantined + result.quarantinedCount).toBeGreaterThan(0);
+  });
+
+  it(`X7 ${R} ${RG} a probe answered «404 Project Not Found» is a failed probe too — the project, not the version, is missing`, async () => {
+    const { result } = await gitlabProbeFailure(404, '{"message":"404 Project Not Found"}');
+    const warnings = result.warnings.join("\n");
+    expect(warnings).not.toMatch(RECOVERED);
+    expect(warnings).toContain("not fully checked this pass (a probe request failed)");
   });
 
   it(`X4 ${R} parked staleness reads the head through an injected port — the transport is not asked`, async () => {

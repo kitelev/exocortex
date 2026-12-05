@@ -17,7 +17,9 @@
  * the control flow — not a defensive `if` a later edit could invert.
  *
  * ## Cost
- * At most **one** `GET git/refs/heads/{branch}` per parked repo, and none at all
+ * At most **one** `GET git/refs/heads/{branch}` per parked repo on GitHub (on a
+ * GitLab provider: its `/version` and project lookup, then the branch — three),
+ * and none at all
  * when the device has no watermark for it (nothing to compare against, so the
  * call would buy nothing). Callers drive this from an explicit probe, never from
  * a `metadataCache` event — an un-debounced whole-vault traversal on a cache

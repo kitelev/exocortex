@@ -346,8 +346,9 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     expect(spy.countDomain(HOST)).toBe(0);
   });
 
-  it(`P20 ${R} exosync-parity over a GitLab set with a parked AssetSpace reads its head through the GitLab provider — a moved head is BEHIND, nothing to github.com`, async () => {
-    const { exo, route } = gitlabHost();
+  /** Bootstrap + add + pull on GitLab, park exoas-exo, move its remote head, then run parity. */
+  async function parkedParity(): Promise<{ text: string; exo: ReturnType<typeof gitlabHost>["exo"]; before: number; hostRequests: number; parkedAt: string }> {
+    const { exo, reg, route } = gitlabHost();
     install(route);
     const s = sinks();
     expect(await runBootstrap({ vault, exo: EXO_URL, platform: "gitlab" }, { env, ...s.deps })).toBe(0);
@@ -358,9 +359,15 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     const parkedAt = exo.headSha()!.slice(0, 7);
     exo.commitDirect({ "exo/b.md": mdAsset("u-b", "moved on without the parked copy") });
     const before = exo.requests.length;
+    const beforeReg = reg.requests.length;
     const p = sinks();
     await runExosyncParity({ vault }, { env, ...p.deps });
-    const text = p.out.concat(p.err).join("\n");
+    const hostRequests = exo.requests.length - before + (reg.requests.length - beforeReg);
+    return { text: p.out.concat(p.err).join("\n"), exo, before, hostRequests, parkedAt };
+  }
+
+  it(`P20 ${R} exosync-parity over a GitLab set with a parked AssetSpace reads its head through the GitLab provider — a moved head is BEHIND, nothing to github.com`, async () => {
+    const { text, exo, before, parkedAt } = await parkedParity();
     // req 10ae04a4 п. 6 (changed 05.12): the staleness of a parked GitLab
     // AssetSpace is checked through the GitLab provider — its branch head.
     expect(text).toContain(`group/exoas-exo#main: BEHIND — parked at ${parkedAt}, remote head is ${exo.headSha()!.slice(0, 7)}`);
@@ -368,6 +375,13 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     expect(text).not.toContain("not on the remote port yet");
     expect(text).not.toContain("refused — not on");
     expect(spy.countDomain("github.com")).toBe(0);
+  });
+
+  it(`P35 ${R} the parked head read on GitLab rides the counted transport — the run's REST count is every request the host saw`, async () => {
+    const { text, hostRequests } = await parkedParity();
+    const counted = Number(/\[ExoSync quota\] (\d+) REST/.exec(text)?.[1]);
+    expect(hostRequests).toBeGreaterThan(0);
+    expect(counted).toBe(hostRequests);
   });
 
   /** Authorization headers of the GitHub tarball requests of add and bootstrap under `env` / `token`. */

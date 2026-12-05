@@ -23,6 +23,24 @@
       "from": "          \"X-GitHub-Api-Version\": \"2022-11-28\",\n        };\n      }\n      let response",
       "to": "        };\n      }\n      let response",
       "expect": ["Y1"]
+    },
+    "MB3_timeout_signal_lost": {
+      "_note": "Review r1 L4: the tarball transport drops the bootstrap's 60-s timeout — a hung GitHub answer hangs the bootstrap.",
+      "from": "      const init: RequestInit = { signal: AbortSignal.timeout(60_000) };\n",
+      "to": "      const init: RequestInit = {};\n",
+      "expect": ["Y5"]
+    },
+    "MB4_rate_limit_text_lost": {
+      "_note": "Review r1 L4: an anonymous 403 rate limit falls through to the generic status text — the actionable «wait or use authenticated CLI» is lost.",
+      "from": "          if (remaining === \"0\" || (resetEpoch !== null && resetEpoch !== undefined)) {\n",
+      "to": "          if (remaining === \"never\") {\n",
+      "expect": ["Y6"]
+    },
+    "MB5_status_text_lost": {
+      "_note": "Review r1 L4: any other failing status loses its status line in the error text.",
+      "from": "            `pullAssetSpace: fetch failed (${response.status} ${response.statusText}) for ${tarballUrl}`,\n",
+      "to": "            `pullAssetSpace: fetch failed for ${tarballUrl}`,\n",
+      "expect": ["Y7"]
     }
   }
 }

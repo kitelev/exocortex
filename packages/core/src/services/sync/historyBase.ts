@@ -45,7 +45,11 @@ import type { RemoteErrorKind, RemoteRepository } from "./remote/RemoteRepositor
 /** Versions of one path inspected at most (one commit-list page). */
 export const HISTORY_BASE_MAX_VERSIONS = 30;
 
-/** REST requests base recovery may spend per conflict-resolution pass. */
+/**
+ * Probe requests base recovery may spend per conflict-resolution pass. A GitLab
+ * provider adds its own `/version` and project lookup once per repo and pass —
+ * outside this budget.
+ */
 export const HISTORY_BASE_REQUEST_BUDGET = 60;
 
 /**
@@ -102,9 +106,12 @@ export type HistoryBaseResult =
  * The port's kinds of a definite «not there» — an answer, not a failure. On
  * GitHub every 404 the probes can meet is one of them (the endpoint decides
  * which), exactly the old `→ HTTP 404` reading of the transport error.
+ * `ref-not-found` is NOT one: the probes never read a branch, so on GitHub it
+ * cannot arise, and on GitLab it means the PROJECT is gone or unreadable
+ * («404 Project Not Found») — a failed probe, not a missing version.
  */
 function isNotFoundKind(kind: RemoteErrorKind): boolean {
-  return kind === "not-found" || kind === "commit-unknown" || kind === "ref-not-found";
+  return kind === "not-found" || kind === "commit-unknown";
 }
 
 /** `undefined` for a definite 404 (an answer); an abort for anything else. */

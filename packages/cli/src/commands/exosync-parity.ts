@@ -633,12 +633,14 @@ async function runExosyncParityUnsettled(
     },
   });
 
-  // Parked staleness (req 75dba148) — ONE refs call per parked repo, none on
-  // behalf of an active one (they never enter this loop). Sequential so the
-  // report order is deterministic and the call budget is countable.
+  // Parked staleness (req 75dba148) — ONE refs call per parked repo on GitHub,
+  // none on behalf of an active one (they never enter this loop). Sequential so
+  // the report order is deterministic and the call budget is countable.
   const parkedVerdicts: ParkedStalenessVerdict[] = [];
   // On a GitLab binding the head is read through the GitLab provider of the
-  // port (req 10ae04a4 п. 6) — the same one refs-equivalent request.
+  // port (req 10ae04a4 п. 6): `repository/branches/:branch`, after the
+  // provider's own `/version` and project lookup — three requests per parked
+  // repo, all on the counted transport.
   for (const spec of parked) {
     parkedVerdicts.push(
       await checkParkedStaleness(spec, {

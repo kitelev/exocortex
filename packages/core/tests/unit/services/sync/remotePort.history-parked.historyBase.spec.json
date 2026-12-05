@@ -17,6 +17,18 @@
       "from": "  const remote =\n    q.remote ??\n",
       "to": "  const remote =\n    (q.owner === \"\" ? q.remote : undefined) ??\n",
       "expect": ["X1", "X3"]
+    },
+    "MXH2_auth_read_as_not_found": {
+      "_note": "Review r1 L1: a probe refused for access (401/403) read as «no such version» — the walk goes on silently instead of saying the conflict was not fully checked.",
+      "from": "  return kind === \"not-found\" || kind === \"commit-unknown\";\n",
+      "to": "  return kind === \"not-found\" || kind === \"commit-unknown\" || kind === \"auth\";\n",
+      "expect": ["X6"]
+    },
+    "MXH3_project_gone_read_as_not_found": {
+      "_note": "Review r1 L1: GitLab «404 Project Not Found» (ref-not-found) read as «no such version» — the project, not the version, is missing.",
+      "from": "  return kind === \"not-found\" || kind === \"commit-unknown\";\n",
+      "to": "  return kind === \"not-found\" || kind === \"commit-unknown\" || kind === \"ref-not-found\";\n",
+      "expect": ["X7"]
     }
   }
 }

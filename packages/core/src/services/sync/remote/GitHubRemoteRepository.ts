@@ -6,8 +6,10 @@
  * golden recordings of req f54823ff hold the sequence byte for byte. The one
  * request this provider builds itself is `archive`: the plugin's tarball URL
  * (`GitHubRestClient.fetchTarballBuffer`), its size guard as `maxBytes`; the
- * plugin's rate-limit pre-check stays with the mount consumer, and the CLI
- * bootstrap, which does not encode the ref, says so when it moves.
+ * plugin's rate-limit pre-check stays with the mount consumer. The CLI
+ * bootstrap rides it too since it moved onto the port: the ref is encoded, so
+ * `feature/x` reaches GitHub as `feature%2Fx`, which GitHub resolves to the
+ * same branch.
  *
  * Classification moves here from the consumers. It reads the GitHub transport
  * error contract `GitHub request {METHOD} {url} → HTTP {status}: {body}` (both
