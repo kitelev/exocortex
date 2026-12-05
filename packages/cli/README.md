@@ -721,15 +721,15 @@ npx @kitelev/exocortex-cli exosync push --vault ~/vault --token-from-gh   # send
 
 All three accept:
 
-| Option                    | Default      | Description                                                                             |
-| ------------------------- | ------------ | --------------------------------------------------------------------------------------- |
-| `--vault <path>`          | **required** | Vault root path                                                                         |
-| `--config-dir <name>`     | `.obsidian`  | Obsidian config dir name (watermark location)                                           |
-| `--quarantine-repo <url>` | —            | Quarantine repo URL (`https://github.com/<owner>/<repo>`) — **required for FileSpaces** |
-| `--token <pat>`           | —            | GitHub PAT (or env `GITHUB_TOKEN` / `GH_TOKEN`). Prefer `--token-from-gh`.              |
-| `--token-from-gh`         | off          | Resolve the PAT via `gh auth token`                                                     |
-| `--json`                  | off          | Print the full per-repo result array as JSON                                            |
-| `--api-base <url>`        | —            | GitHub API base (testing)                                                               |
+| Option                    | Default      | Description                                                                                                                                                                                                             |
+| ------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--vault <path>`          | **required** | Vault root path                                                                                                                                                                                                         |
+| `--config-dir <name>`     | `.obsidian`  | Obsidian config dir name (watermark location)                                                                                                                                                                           |
+| `--quarantine-repo <url>` | —            | Quarantine repo URL (`https://github.com/<owner>/<repo>`) — **required for FileSpaces**                                                                                                                                 |
+| `--token <pat>`           | —            | GitHub PAT (or env `GITHUB_TOKEN` / `GH_TOKEN`). Prefer `--token-from-gh`. For a vault bound to a host other than github.com: the GitLab token (or env `GITLAB_TOKEN`); `GITHUB_TOKEN` / `GH_TOKEN` are not used there. |
+| `--token-from-gh`         | off          | Resolve the PAT via `gh auth token` (github.com only; refused for any other host)                                                                                                                                       |
+| `--json`                  | off          | Print the full per-repo result array as JSON                                                                                                                                                                            |
+| `--api-base <url>`        | —            | GitHub API base (testing)                                                                                                                                                                                               |
 
 Exit codes: `0` all clean · `1` at least one repo unresolved/errored · `2` vacuous (no materialized AssetSpaces found).
 
@@ -743,14 +743,14 @@ Read-only ExoSync divergence report (RFC `4e4dc453` Phase E, M1/M2). Compares th
 npx @kitelev/exocortex-cli exosync-parity --vault ~/vault --token-from-gh
 ```
 
-| Option                | Default      | Description                                                                |
-| --------------------- | ------------ | -------------------------------------------------------------------------- |
-| `--vault <path>`      | **required** | Vault root path                                                            |
-| `--config-dir <name>` | `.obsidian`  | Obsidian config dir name (watermark location)                              |
-| `--token <pat>`       | —            | GitHub PAT (or env `GITHUB_TOKEN` / `GH_TOKEN`). Prefer `--token-from-gh`. |
-| `--token-from-gh`     | off          | Resolve the PAT via `gh auth token`                                        |
-| `--json`              | off          | Print the full round record as JSON                                        |
-| `--api-base <url>`    | —            | GitHub API base (testing)                                                  |
+| Option                | Default      | Description                                                                                                                                                                                                             |
+| --------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--vault <path>`      | **required** | Vault root path                                                                                                                                                                                                         |
+| `--config-dir <name>` | `.obsidian`  | Obsidian config dir name (watermark location)                                                                                                                                                                           |
+| `--token <pat>`       | —            | GitHub PAT (or env `GITHUB_TOKEN` / `GH_TOKEN`). Prefer `--token-from-gh`. For a vault bound to a host other than github.com: the GitLab token (or env `GITLAB_TOKEN`); `GITHUB_TOKEN` / `GH_TOKEN` are not used there. |
+| `--token-from-gh`     | off          | Resolve the PAT via `gh auth token` (github.com only; refused for any other host)                                                                                                                                       |
+| `--json`              | off          | Print the full round record as JSON                                                                                                                                                                                     |
+| `--api-base <url>`    | —            | GitHub API base (testing)                                                                                                                                                                                               |
 
 Exit codes: `0` in parity · `1` divergence found · `2` vacuous (no materialized sync units).
 
