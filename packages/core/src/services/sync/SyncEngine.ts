@@ -2231,6 +2231,35 @@ export class SyncEngine {
       stalePaths: string[];
     }> = [];
     for (const entry of pending) {
+      // R5 secret scan (ems__Bug 87faf4ff) — the same floor as the main push
+      // loop: a resolution whose chosen content matches a secret shape is
+      // NEVER committed. It leaves the outbox (its snapshot would only be
+      // refused again on every sync, and the resolver hides queued paths) and
+      // is NOT marked resolved: the path stays pinned, so its conflict is open
+      // again — the cache still holds its three versions and this sync's
+      // detect re-derives it from the disk, which keeps the user's choice. No
+      // redacted QuarantineEntry is written here: the device-local cache
+      // replaces a record whole, so an entry carrying only the redacted local
+      // copy would drop the cached base/remote versions the resolver reads.
+      // The rest of the batch ships. The warning names path + kind, never the
+      // secret.
+      const kinds = [
+        ...new Set(
+          scanForSecrets(new Map([[entry.path, entry.chosenContent]])).map(
+            (f) => f.kind,
+          ),
+        ),
+      ];
+      if (kinds.length > 0) {
+        await outbox.remove(entry.repoKey, entry.path);
+        warnings.push(
+          redact(
+            `secret-scan (R5): outbox resolution for ${entry.path} carries ${kinds.join(", ")} — NOT pushed (the secret is never shipped); the conflict is open again: REVOKE the credential, remove it from the file, then resolve again`,
+          ),
+        );
+        continue;
+      }
+
       const currentRemoteSha =
         remoteShaByPath.get(entry.path) ?? OUTBOX_REMOTE_ABSENT;
 
