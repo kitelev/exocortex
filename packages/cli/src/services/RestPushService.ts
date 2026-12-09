@@ -238,9 +238,8 @@ export class RestPushService {
   /**
    * Commit+push the given files to `owner/repo@branch` through the
    * remote-repository port (req 8523b2d5): GitHub — the shared 4-call REST
-   * core, request for request as before; GitLab — the GitLab provider, which
-   * refuses a write until phase Ф4 without sending one. Returns the new
-   * commit SHA.
+   * core, request for request as before; GitLab — the GitLab provider's ONE
+   * `POST repository/commits` (req 8df8c12c). Returns the new commit SHA.
    */
   async push(
     owner: string,

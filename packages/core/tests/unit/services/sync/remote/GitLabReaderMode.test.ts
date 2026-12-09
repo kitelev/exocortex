@@ -5,10 +5,10 @@
  * `insufficient_scope`; a protected branch) ends the unit with the write-right
  * and reader-mode hint — not `auth-required`, not token advice.
  *
- * The write path of GitLab arrives with phase Ф4, so the refused write is
- * produced here by a provider whose `commitBatch` sends the commits request to
- * the FakeGitLab stand — the server half (status, body, classification) is the
- * production one. Mutants: GitLabReaderMode.spec.json.
+ * The refused write is the production provider's own `POST
+ * repository/commits` (req 8df8c12c) against the FakeGitLab stand — request,
+ * status, body and classification are all the production ones. Mutants:
+ * GitLabReaderMode.spec.json.
  */
 
 import {
@@ -16,7 +16,6 @@ import {
   PullOnlyListError,
   SyncEngine,
   parsePullOnlyList,
-  type RestCommitTransport,
   type SyncRepoSpec,
 } from "../../../../../src";
 import { FakeGitLabRepo } from "../fakeGitLab";
@@ -26,30 +25,6 @@ import { standTransport, type FetchLike } from "./gitlabStandTransport";
 const REQ = "@req:ee0da967-379c-4473-86a5-44f972cea23d";
 
 const fetchOf = (stand: FakeGitLabRepo): FetchLike => (url, init) => stand.fetch(url, init);
-
-/** The read half is the production provider; the write sends the Ф4-shaped request to the stand. */
-class WritingGitLab extends GitLabRemoteRepository {
-  constructor(
-    private readonly tr: RestCommitTransport,
-    private readonly stand: FakeGitLabRepo,
-  ) {
-    super({ transport: tr, host: stand.host, projectPath: stand.projectPath });
-  }
-
-  override async commitBatch(): Promise<string> {
-    await this.tr({
-      method: "POST",
-      url: `${this.stand.projectUrl}/repository/commits`,
-      contentType: "application/json",
-      body: JSON.stringify({
-        branch: "main",
-        commit_message: "exosync",
-        actions: [{ action: "update", file_path: "assets/a.md", content: "local edit" }],
-      }),
-    });
-    return "unreachable";
-  }
-}
 
 function pushRun(stand: FakeGitLabRepo): { engine: SyncEngine; spec: SyncRepoSpec; local: FakeLocalFiles } {
   const spec: SyncRepoSpec = {
@@ -67,7 +42,7 @@ function pushRun(stand: FakeGitLabRepo): { engine: SyncEngine; spec: SyncRepoSpe
     materializationCheck: alwaysMaterialized(),
     localFilesFor: () => local,
     sha1: sha1Hex,
-    remoteFor: (_s, t) => new WritingGitLab(t, stand),
+    remoteFor: (_s, t) => new GitLabRemoteRepository({ transport: t, host: stand.host, projectPath: stand.projectPath }),
   });
   return { engine, spec, local };
 }

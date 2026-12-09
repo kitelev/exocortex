@@ -2293,6 +2293,9 @@ export class SyncEngine {
     // aborts the WHOLE batch via `expectedHeadSha` → every entry stays queued
     // (zero-loss, never a partial/forced overwrite), and the next sync re-checks
     // each per-path TOCTOU and re-conflicts only those whose remote truly moved.
+    // ⛔ GitLab has no branch compare-and-swap (RFC abf58840 §Ч2 «Outbox»): there
+    // `requireHead` is enforced per PATH through `last_commit_id` — a concurrent
+    // writer of another path does not abort the batch, one of a batch path does.
     const batchFiles = new Map<string, string>();
     for (const { entry } of pushable) {
       batchFiles.set(entry.path, entry.chosenContent);
@@ -3051,6 +3054,10 @@ export class SyncEngine {
         pushedSha = await this.remote(spec).commitBatch({
           branch: spec.branch,
           examinedHead,
+          // The tree of examinedHead read above (remote diff or fast path) —
+          // a provider that tells create from update (GitLab) decides from it
+          // instead of reading it again (req 8df8c12c).
+          ...(headTreeByPath !== undefined ? { headTree: headTreeByPath } : {}),
           writes: new Map(
             [...pushFiles].map(([p, c]) => [p, toCommitContent(c)]),
           ),

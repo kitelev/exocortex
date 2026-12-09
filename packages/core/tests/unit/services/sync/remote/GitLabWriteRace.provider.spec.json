@@ -1,0 +1,28 @@
+{
+  "_doc": "Revert-verify for req 8df8c12c (RFC abf58840 Ф4, AC3), subject GitLabRemoteRepository.ts — the writer race through the sync engine: the provider's race classification and per-path guard drive the engine's re-read-merge-retry.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/remote/GitLabRemoteRepository.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/services/sync/remote/GitLabWriteRace.test.ts --verbose 2>&1",
+  "red_re": "› (W\\d+) ",
+  "mutants": {
+    "MR1_race_is_rejected": {
+      "_note": "No write refusal is a race — the engine never re-reads and merges.",
+      "from": "    return GITLAB_WRITE_RACE_RES.some((re) => re.test(text)) ? \"race\" : \"rejected\";",
+      "to": "    return \"rejected\";",
+      "expect": ["W1", "W3", "W4"]
+    },
+    "MR2_update_without_last_commit": {
+      "_note": "An update carries no last_commit_id — the second client overwrites the first one's edit of the same file.",
+      "from": "        ...(exists ? { last_commit_id: head } : {}),\n",
+      "to": "",
+      "expect": ["W1"]
+    },
+    "MR3_always_create": {
+      "_note": "Every written path is created.",
+      "from": "        action: exists ? \"update\" : \"create\",",
+      "to": "        action: \"create\",",
+      "expect": ["W1", "W2", "W4", "W5"]
+    }
+  }
+}

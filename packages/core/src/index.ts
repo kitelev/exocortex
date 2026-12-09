@@ -834,6 +834,7 @@ export {
 } from "./services/sync/remote/GitHubRemoteRepository";
 export {
   GITLAB_CAPS,
+  GITLAB_COMMIT_BODY_LIMIT_BYTES,
   GITLAB_REF_NOT_FOUND_HINT,
   GITLAB_MIN_VERSION,
   GitLabRemoteError,
