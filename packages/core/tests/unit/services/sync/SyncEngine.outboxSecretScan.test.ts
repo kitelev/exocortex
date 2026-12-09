@@ -155,14 +155,15 @@ async function resolvedInOutbox(
   return { stand, engine, resolver, outbox, disk, remoteEdits };
 }
 
-const PLATFORMS: Array<{ name: string; make: (f: Record<string, string>) => Stand; secret: string; kind: string }> = [
-  { name: "GitHub", make: githubStand, secret: GITHUB_PAT, kind: "github-token" },
-  { name: "GitLab", make: gitlabStand, secret: GITLAB_PAT, kind: "gitlab-token" },
+const PLATFORMS: Array<{ id: string; name: string; make: (f: Record<string, string>) => Stand; secret: string; kind: string }> = [
+  { id: "h", name: "GitHub", make: githubStand, secret: GITHUB_PAT, kind: "github-token" },
+  { id: "l", name: "GitLab", make: gitlabStand, secret: GITLAB_PAT, kind: "gitlab-token" },
 ];
 
 describe("ExoSync outbox flush runs the R5 secret scan (ems__Bug 87faf4ff)", () => {
-  for (const { name, make, secret, kind } of PLATFORMS) {
-    it(`O1 ${REQ} ${name}: a resolution that carries a ${kind} is NOT pushed, the clean one in the same batch is`, async () => {
+  // Axis ids carry the stand: O1h = GitHub, O1l = GitLab.
+  for (const { id, name, make, secret, kind } of PLATFORMS) {
+    it(`O1${id} ${REQ} ${name}: a resolution that carries a ${kind} is NOT pushed, the clean one in the same batch is`, async () => {
       const secretLocal = mdAsset("u1", `keep mine — token: ${secret}`);
       const cleanLocal = mdAsset("u2", "a clean local edit");
       const s = await resolvedInOutbox(make, { [SECRET_FILE]: secretLocal, [CLEAN_FILE]: cleanLocal });
@@ -179,7 +180,7 @@ describe("ExoSync outbox flush runs the R5 secret scan (ems__Bug 87faf4ff)", () 
       }
     });
 
-    it(`O2 ${REQ} ${name}: the skip is named (path + ${kind}), never the token`, async () => {
+    it(`O2${id} ${REQ} ${name}: the skip is named (path + ${kind}), never the token`, async () => {
       const s = await resolvedInOutbox(make, {
         [SECRET_FILE]: mdAsset("u1", `keep mine — token: ${secret}`),
       });
@@ -193,7 +194,7 @@ describe("ExoSync outbox flush runs the R5 secret scan (ems__Bug 87faf4ff)", () 
       expect(warned).not.toContain(secret);
     });
 
-    it(`O3 ${REQ} ${name}: the secret resolution leaves the outbox and its conflict is open again (choice kept on disk)`, async () => {
+    it(`O3${id} ${REQ} ${name}: the secret resolution leaves the outbox and its conflict is open again (choice kept on disk)`, async () => {
       const secretLocal = mdAsset("u1", `keep mine — token: ${secret}`);
       const s = await resolvedInOutbox(make, { [SECRET_FILE]: secretLocal });
       const headBefore = s.stand.headSha();
