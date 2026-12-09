@@ -41,6 +41,7 @@ import { join, dirname, basename, resolve, sep } from "node:path";
 import {
   GitHubRemoteRepository,
   appendGitmodulesEntry,
+  redactTokens,
   stripGitmodulesEntry as coreStripGitmodulesEntry,
   parkedPathFor,
   SYNC_BRANCH,
@@ -88,14 +89,6 @@ export class BootstrapAssetSpaceService {
   private readonly token: string;
   private readonly mountBaseStore?: MountBaseStorePort;
 
-  // PAT redaction (mirrors plugin GitHubRestClient.PAT_REGEX) — replaces any
-  // PAT-shaped substring that may leak into an error message / underlying
-  // fetch error before it reaches stderr / --json. Covers classic family
-  // (ghp_/gho_/ghu_/ghs_/ghr_, 36+ urlsafe chars) + fine-grained
-  // github_pat_<22+ id>_<59+ secret> tokens.
-  private static readonly PAT_REGEX =
-    /(?:gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{22,}_[A-Za-z0-9_]{59,})/g;
-
   constructor(opts: BootstrapServiceOptions = {}) {
     this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
     this.token = opts.token ?? "";
@@ -103,13 +96,16 @@ export class BootstrapAssetSpaceService {
   }
 
   /**
-   * Replace any PAT-shaped substring with ***REDACTED***. Idempotent. Defends
-   * against a token leaking via a third-party fetch-error formatter that
-   * echoes request headers. Non-string inputs coerced via String().
+   * Replace any token-shaped substring — GitHub, and the GitLab families of
+   * req 90220a12 — with ***REDACTED*** (core `redactTokens`, one place).
+   * Idempotent. Defends against a token leaking via a third-party fetch-error
+   * formatter that echoes request headers. Non-string inputs coerced via
+   * String(). This is the GitHub tarball path: the token value is not masked
+   * by value here, the GitHub masking stays as before.
    */
   private redact(message: unknown): string {
     const s = typeof message === "string" ? message : String(message);
-    return s.replace(BootstrapAssetSpaceService.PAT_REGEX, "***REDACTED***");
+    return redactTokens(s);
   }
 
   /**
@@ -120,7 +116,7 @@ export class BootstrapAssetSpaceService {
     const m = url.match(REPO_URL_REGEX);
     if (m === null) {
       throw new Error(
-        `parseGitHubURL: invalid URL shape — expected https://github.com/<owner>/<repo>, got: ${url}`,
+        `parseGitHubURL: invalid URL shape — expected https://github.com/<owner>/<repo>, got: ${redactTokens(url)}`,
       );
     }
     return { owner: m[1], repo: m[2] };

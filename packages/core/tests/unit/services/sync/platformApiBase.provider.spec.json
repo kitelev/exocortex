@@ -1,0 +1,16 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/services/sync/platformApiBase.test.ts --verbose 2>&1",
+  "red_re": "› (B\\d+) ",
+  "_doc": "Revert-verify for req 7bc5b61e (review r1 of PR #4715): the GitLab provider's default API base comes from platformApiBase.",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/remote/GitLabRemoteRepository.ts",
+  "mutants": {
+    "MPB1_default_base_github": {
+      "_note": "A GitLab provider without baseURL talks to api.github.com.",
+      "from": "this.base = (opts.baseURL ?? platformApiBase(\"gitlab\", this.host))",
+      "to": "this.base = (opts.baseURL ?? \"https://api.github.com\")",
+      "expect": ["B5"]
+    }
+  }
+}

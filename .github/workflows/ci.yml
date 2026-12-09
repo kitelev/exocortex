@@ -440,6 +440,16 @@ jobs:
       - name: Guard mutant-driver spec anchors
         run: node scripts/check-spec-anchors.mjs
 
+      # RFC abf58840 §Ч4, req 7bc5b61e — the guarantee "no request to github.com"
+      # for a vault bound to a GitLab host is held by CONFIGURATION: every address
+      # comes from the source's descriptor and platform. A `github.com` literal in a
+      # NEW place of packages/*/src is the one way it erodes unnoticed (the AC1 spy
+      # only sees the paths its chain takes). A RATCHET over a baseline of
+      # (file → count), comments excluded (TypeScript parser, not a regex); fewer
+      # literals than the baseline is red too, so the baseline only tightens.
+      - name: Guard github.com literals in packages/*/src
+        run: node scripts/check-github-literal.mjs
+
       # Issue #4487 — a pin that NO bot can see. Dependabot's `github-actions`
       # ecosystem scans `.github/workflows` only, so the two pins inside
       # `.github/actions/setup-node-pnpm/action.yml` never received a bump PR:

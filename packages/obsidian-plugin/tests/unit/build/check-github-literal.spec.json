@@ -1,0 +1,113 @@
+{
+  "_doc": "Revert-verify for req 7bc5b61e (RFC abf58840 Ф4, §Ч4, AC1), subject scripts/check-github-literal.mjs — the static ratchet of the literal github.com in packages/*/src.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/scripts/check-github-literal.mjs",
+  "harness": "cd \"$(dirname {subject})/..\" && node ./node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/build/check-github-literal.test.ts --coverageThreshold='{}' 2>&1",
+  "red_re": "› (R\\d+) ",
+  "mutants": {
+    "MG1_comments_counted": {
+      "_note": "Comments count: the whole source text is matched, not the literal nodes. R12 reddens too (measured, review r1 of PR #4715): it asserts an exact count.",
+      "from": "    if (COUNTED.has(node.kind)) {",
+      "to": "    if (node.kind === ts.SyntaxKind.SourceFile) {\n      n += (node.getFullText(sf).match(LITERAL_RE) ?? []).length;\n    } else if (false) {",
+      "expect": ["R2", "R8", "R12"]
+    },
+    "MG2_regex_literal_skipped": {
+      "_note": "Regular-expression literals are not counted. R8 reddens too (measured): the repository's own regex literals (github\\.com host checks) are in the baseline, so the repository counts fewer than recorded.",
+      "from": "  ts.SyntaxKind.RegularExpressionLiteral,\n",
+      "to": "",
+      "expect": ["R3", "R8"]
+    },
+    "MG3_jsx_skipped": {
+      "_note": "JSX text is not counted.",
+      "from": "  ts.SyntaxKind.JsxText,\n",
+      "to": "",
+      "expect": ["R3"]
+    },
+    "MG4_escaped_form_missed": {
+      "_note": "Only the plain github.com is matched — github\\.com in a regex is not. R8 reddens too (measured): the repository's escaped github\\.com literals are in the baseline. R12 reddens too (measured): its `github\\\\.com` spelling is missed in both forms.",
+      "from": "const LITERAL_RE = /github(?:\\\\\\\\|\\\\)?\\.com/gi;",
+      "to": "const LITERAL_RE = /github\\.com/gi;",
+      "expect": ["R3", "R8", "R12"]
+    },
+    "MG5_growth_allowed": {
+      "_note": "More literals than the baseline pass. R3 reddens too (measured): its fixture literals are NEW against an empty baseline, which is growth.",
+      "from": "  if (n > b) grown.push",
+      "to": "  if (n > b + 1000) grown.push",
+      "expect": ["R1", "R3", "R4"]
+    },
+    "MG6_shrink_allowed": {
+      "_note": "Fewer literals than the baseline pass.",
+      "from": "  else if (n < b) shrunk.push",
+      "to": "  else if (n < b - 1000) shrunk.push",
+      "expect": ["R5"]
+    },
+    "MG7_empty_tree_clean": {
+      "_note": "No source file is judged clean.",
+      "from": "if (files.length === 0) {",
+      "to": "if (files.length === -1) {",
+      "expect": ["R6"]
+    },
+    "MG8_dts_scanned": {
+      "_note": "Declaration files are scanned.",
+      "from": " && !e.name.endsWith(\".d.ts\")) out.push",
+      "to": ") out.push",
+      "expect": ["R7"]
+    },
+    "MG9_node_modules_scanned": {
+      "_note": "node_modules under src is scanned.",
+      "from": "      if (e.name === \"node_modules\") continue;\n",
+      "to": "",
+      "expect": ["R7"]
+    },
+    "MG10_missing_baseline_clean": {
+      "_note": "A missing baseline is an empty one. R13 reddens too (measured): a baseline that does not parse as a files object reads as empty.",
+      "from": "  baseline = JSON.parse(readFileSync(BASELINE, \"utf8\")).files;\n} catch (e) {",
+      "to": "  baseline = JSON.parse(readFileSync(BASELINE, \"utf8\")).files;\n} catch (e) {\n  baseline = {};\n} if (baseline === undefined) {",
+      "expect": ["R7", "R13"]
+    },
+    "MG11_no_substitution_template_skipped": {
+      "_note": "A template literal without substitutions is not counted (review r1 of PR #4715, MEDIUM).",
+      "from": "  ts.SyntaxKind.NoSubstitutionTemplateLiteral,\n",
+      "to": "",
+      "expect": ["R9"]
+    },
+    "MG12_template_head_skipped": {
+      "_note": "The head of a template literal is not counted. R8 reddens too (measured): the repository has template heads with the literal.",
+      "from": "  ts.SyntaxKind.TemplateHead,\n",
+      "to": "",
+      "expect": ["R8", "R10"]
+    },
+    "MG13_template_tail_skipped": {
+      "_note": "The tail of a template literal is not counted. R8 reddens too (measured): the repository has template tails with the literal.",
+      "from": "  ts.SyntaxKind.TemplateTail,\n",
+      "to": "",
+      "expect": ["R8", "R11"]
+    },
+    "MG14_cooked_value_ignored": {
+      "_note": "Only the source spelling is counted — an escaped literal hides (review r1 L2).",
+      "from": "      const cooked = typeof node.text === \"string\" ? node.text : \"\";",
+      "to": "      const cooked = \"\";",
+      "expect": ["R12"]
+    },
+    "MG15_cooked_counted_twice": {
+      "_note": "Spelling and value are added up — a plain literal counts twice. Every axis that asserts a count reddens (measured): each plain literal counts twice.",
+      "from": "Math.max((raw.match(LITERAL_RE) ?? []).length, (cooked.match(LITERAL_RE) ?? []).length)",
+      "to": "((raw.match(LITERAL_RE) ?? []).length + (cooked.match(LITERAL_RE) ?? []).length)",
+      "expect": ["R1", "R3", "R4", "R5", "R8", "R9", "R10", "R11", "R12"]
+    },
+    "MG16_baseline_shape_unchecked": {
+      "_note": "A baseline without a files object reads as empty (review r1 L4).",
+      "from": "if (typeof baseline !== \"object\" || baseline === null || Array.isArray(baseline)) {",
+      "to": "if (false) {",
+      "expect": ["R13"]
+    }
+  }
+}

@@ -19,9 +19,9 @@
       "expect": ["C1", "C2", "C3"]
     },
     "MC2_api_base_off_host": {
-      "_note": "The API base is not derived from the bound host.",
-      "from": "  const base = apiBase ?? `https://${boundHost ?? binding.host}/api/v4`;",
-      "to": "  const base = apiBase ?? `https://api.github.com/api/v4`;",
+      "_note": "The API base is not derived from the bound host. Re-anchored 2026-12-09 (req 7bc5b61e): the default base comes from core platformApiBase.",
+      "from": "  const base = apiBase ?? (boundHost === null ? \"\" : platformApiBase(\"gitlab\", boundHost));",
+      "to": "  const base = apiBase ?? \"https://api.github.com/api/v4\";",
       "expect": ["C1", "C2", "C3"]
     }
   }

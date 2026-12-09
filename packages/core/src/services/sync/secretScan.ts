@@ -7,12 +7,17 @@
  * secret shape. Reported findings carry the PATH and the pattern KIND
  * only — never the matched secret itself.
  *
- * The PAT patterns intentionally mirror the redaction regexes in the two
- * production transports (`GitHubRestClient.PAT_REGEX` in the plugin,
- * `RestPushService` in the CLI) — keep all three in sync:
+ * The PAT patterns intentionally mirror the redaction of the transports
+ * (`tokenRedaction.ts` — the CLI and the core; `GitHubRestClient.PAT_REGEX`
+ * in the plugin until phase Ф5 of RFC abf58840):
  *   - classic tokens: `gh[pousr]_…` (ghp_/gho_/ghu_/ghs_/ghr_), ≥36 chars
  *   - fine-grained tokens: `github_pat_<22+ id>_<59+ secret>`
+ *   - GitLab token families `glpat-`, `glcbt-`, `gldt-`, `glrt-`, `glptt-`,
+ *     `glft-`, `gloas-` + ≥20 token characters (req 90220a12, RFC abf58840
+ *     §Ч5, AC5) — {@link GITLAB_TOKEN_SOURCE}
  */
+
+import { GITLAB_TOKEN_SOURCE } from "./tokenRedaction";
 
 export interface SecretFinding {
   path: string;
@@ -28,6 +33,10 @@ const SECRET_PATTERNS: ReadonlyArray<{ kind: string; re: RegExp }> = [
   {
     kind: "github-fine-grained-token",
     re: /github_pat_[A-Za-z0-9_]{22,}_[A-Za-z0-9_]{59,}/,
+  },
+  {
+    kind: "gitlab-token",
+    re: new RegExp(GITLAB_TOKEN_SOURCE),
   },
   {
     kind: "private-key",

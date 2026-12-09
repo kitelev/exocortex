@@ -1,0 +1,130 @@
+{
+  "_doc": "Revert-verify for req 90220a12 (RFC abf58840 Ф4, AC5), subject tokenRedaction.ts — one place for token masking: the configured secret by value, the GitHub shapes and the seven GitLab families.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/tokenRedaction.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/services/sync/tokenRedaction.test.ts --verbose 2>&1",
+  "red_re": "› (K\\d+) ",
+  "mutants": {
+    "MT1_family_glpat_dropped": {
+      "_note": "The glpat- family is not a token.",
+      "from": "  \"glpat-\",\n",
+      "to": "",
+      "expect": ["K1"]
+    },
+    "MT2_family_glcbt_dropped": {
+      "_note": "The glcbt- family is not a token.",
+      "from": "  \"glcbt-\",\n",
+      "to": "",
+      "expect": ["K1"]
+    },
+    "MT3_family_gldt_dropped": {
+      "_note": "The gldt- family is not a token.",
+      "from": "  \"gldt-\",\n",
+      "to": "",
+      "expect": ["K1"]
+    },
+    "MT4_family_glrt_dropped": {
+      "_note": "The glrt- family is not a token.",
+      "from": "  \"glrt-\",\n",
+      "to": "",
+      "expect": ["K1"]
+    },
+    "MT5_family_glptt_dropped": {
+      "_note": "The glptt- family is not a token. K6 reddens too (measured): its leaked token is a glptt- one, and the secret scan shares the family pattern.",
+      "from": "  \"glptt-\",\n",
+      "to": "",
+      "expect": ["K1", "K6"]
+    },
+    "MT6_family_glft_dropped": {
+      "_note": "The glft- family is not a token.",
+      "from": "  \"glft-\",\n",
+      "to": "",
+      "expect": ["K1"]
+    },
+    "MT7_family_gloas_dropped": {
+      "_note": "The gloas- family is not a token.",
+      "from": "  \"gloas-\",\n",
+      "to": "",
+      "expect": ["K1"]
+    },
+    "MT8_min_body_19": {
+      "_note": "19 token characters already make a token.",
+      "from": "-[0-9A-Za-z_.\\\\-]{20,}`;",
+      "to": "-[0-9A-Za-z_.\\\\-]{19,}`;",
+      "expect": ["K2"]
+    },
+    "MT9_min_body_21": {
+      "_note": "20 token characters are not enough.",
+      "from": "-[0-9A-Za-z_.\\\\-]{20,}`;",
+      "to": "-[0-9A-Za-z_.\\\\-]{21,}`;",
+      "expect": ["K1"]
+    },
+    "MT10_no_dot_in_token": {
+      "_note": "A dot ends the token — a routable token is masked only in part. K6 reddens too (measured): its token body carries a dot, so the scan sees only a 4-character fragment.",
+      "from": "-[0-9A-Za-z_.\\\\-]{20,}`;",
+      "to": "-[0-9A-Za-z_\\\\-]{20,}`;",
+      "expect": ["K1", "K6"]
+    },
+    "MT11_secret_once": {
+      "_note": "Only the first occurrence of the secret is masked.",
+      "from": "    out = out.split(secret).join(TOKEN_REDACTED);",
+      "to": "    out = out.replace(secret, TOKEN_REDACTED);",
+      "expect": ["K3"]
+    },
+    "MT12_secret_not_masked": {
+      "_note": "The configured secret is not masked by value. K8 reddens too (measured): it masks a secret by value.",
+      "from": "    out = out.split(secret).join(TOKEN_REDACTED);",
+      "to": "    out = out.slice(0);",
+      "expect": ["K3", "K8"]
+    },
+    "MT13_min_secret_6": {
+      "_note": "A 6-character secret is masked by value — it would eat ordinary words. K8 reddens too (measured): a 7-character secret is masked. Split 2026-12-09 (review r2 of PR #4715): its own axis K12, so MT12 and MT13 no longer share a red set. K8 reddens too (measured): it pins the constant at 8.",
+      "from": "export const MIN_SECRET_LENGTH = 8;",
+      "to": "export const MIN_SECRET_LENGTH = 6;",
+      "expect": ["K8", "K12"]
+    },
+    "MT14_github_shapes_dropped": {
+      "_note": "The GitHub shapes are not masked.",
+      "from": "  \"gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{22,}_[A-Za-z0-9_]{59,}\";",
+      "to": "  \"(?!)\";",
+      "expect": ["K4"]
+    },
+    "MT15_userinfo_unmasked": {
+      "_note": "The userinfo of a URL is not masked (review r1 of PR #4715): a project address typed with a credential is echoed raw. Re-anchored 2026-12-09: no lookbehind (iOS < 16.4), the delimiter is kept by a group.",
+      "from": ".replace(URL_USERINFO_RE, `$1$2${TOKEN_REDACTED}@`)",
+      "to": "",
+      "expect": ["K7"]
+    },
+    "MT16_min_secret_9": {
+      "_note": "A secret of exactly 8 characters is not masked by value (review r1 L1: only the lower side was locked).",
+      "from": "export const MIN_SECRET_LENGTH = 8;",
+      "to": "export const MIN_SECRET_LENGTH = 9;",
+      "expect": ["K8"]
+    },
+    "MT17_userinfo_quadratic": {
+      "_note": "The userinfo pattern starts at every word boundary with an unbounded scheme again — quadratic on a crafted error body (review r2 of PR #4715: 160 KB took 20 s). Re-anchored 2026-12-09: no lookbehind (iOS < 16.4), the delimiter is kept by a group.",
+      "from": "/(^|[^A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]{0,31}:\\/\\/)[^\\s/?#@]+@/g",
+      "to": "/(\\b)([A-Za-z][A-Za-z0-9+.-]*:\\/\\/)[^\\s/?#@]+@/g",
+      "expect": ["K9"]
+    },
+    "MT18_bare_userinfo_unmasked": {
+      "_note": "A credential typed without a scheme (`oauth2:<token>@host/`) is not masked (review r2). Re-anchored 2026-12-09: no lookbehind (iOS < 16.4), the delimiter is kept by a group.",
+      "from": ".replace(BARE_USERINFO_RE, `$1${TOKEN_REDACTED}@`)",
+      "to": "",
+      "expect": ["K10"]
+    },
+    "MT19_query_token_unmasked": {
+      "_note": "A credential query parameter (`?private_token=<token>`) is not masked (review r2).",
+      "from": ".replace(QUERY_TOKEN_RE, `$1${TOKEN_REDACTED}`)",
+      "to": "",
+      "expect": ["K11"]
+    },
+    "MT20_bare_userinfo_unbounded": {
+      "_note": "The scheme-less credential pattern lets `=` into the user part and drops its bounds again — quadratic on `a=b&a=b…` (review r3 of PR #4715: 160 KB took 10 s). K10 reddens too (measured): with `=` back in the user part, `got --url=oauth2:<token>@host/` loses its `--url=` — the behavioural half of the same exclusion.",
+      "from": "[^\\s/?#@:\"'<>()=]{1,64}:[^\\s/?#@\"'<>()]{1,256}@",
+      "to": "[^\\s/?#@:\"'<>()]+:[^\\s/?#@\"'<>()]+@",
+      "expect": ["K9", "K10"]
+    }
+  }
+}

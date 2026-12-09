@@ -1,0 +1,40 @@
+{
+  "_doc": "Revert-verify for req 7bc5b61e (RFC abf58840 Ф4, §Ч4), subject platformApiBase.ts — the API base comes from the platform and host, with no api.github.com default for anything that is not GitHub on github.com. The `host.trim() === \"\"` test is defensive: the URL parser refuses an empty host as well (new URL(\"https://\") throws), so a mutant removing it changes no outcome — MB5 was removed for that reason (review r1 L4 of PR #4715).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/platformApiBase.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/services/sync/platformApiBase.test.ts --verbose 2>&1",
+  "red_re": "› (B\\d+) ",
+  "mutants": {
+    "MB1_github_any_host": {
+      "_note": "GitHub on any host gets api.github.com.",
+      "from": "      if (h !== GITHUB_HOST) {",
+      "to": "      if (h === \"\\u0000\") {",
+      "expect": ["B3"]
+    },
+    "MB2_gitlab_raw_host": {
+      "_note": "The GitLab base keeps the host as written (upper case, default port).",
+      "from": "      return `https://${h}/api/v4`;",
+      "to": "      return `https://${host}/api/v4`;",
+      "expect": ["B1"]
+    },
+    "MB3_unknown_is_github": {
+      "_note": "An unknown platform falls back to api.github.com.",
+      "from": "      throw new PlatformApiBaseError(\n        `ExoSync: unknown platform",
+      "to": "      return GITHUB_API_BASE;\n      throw new PlatformApiBaseError(\n        `ExoSync: unknown platform",
+      "expect": ["B4"]
+    },
+    "MB4_host_shape_unchecked": {
+      "_note": "A value with a path, user info, a query or a space passes as a host. Re-anchored 2026-12-09 (review r1 of PR #4715): the shape class also refuses a backslash.",
+      "from": "    url = host.trim() === \"\" || /[/?#@\\\\\\s]/.test(host) ? undefined : new URL(`https://${host}`);",
+      "to": "    url = host.trim() === \"\" ? undefined : new URL(`https://${host}`);",
+      "expect": ["B4"]
+    },
+    "MB6_backslash_accepted": {
+      "_note": "A backslash in the host passes — the URL parser reads it as a path separator (review r1 L3).",
+      "from": "/[/?#@\\\\\\s]/.test(host)",
+      "to": "/[/?#@\\s]/.test(host)",
+      "expect": ["B4"]
+    }
+  }
+}

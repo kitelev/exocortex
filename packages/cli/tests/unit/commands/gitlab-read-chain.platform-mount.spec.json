@@ -67,9 +67,9 @@
       "expect": ["P15"]
     },
     "PM8_wrong_api_base": {
-      "_note": "The mount transport aims at a wrong API path. Locks that the provider gets the same API base as the transport (before the fix the provider rebuilt its own base and this mutant was vacuous). P35 reddens too (measured 05.12): it shares P20's setup — bootstrap, add and pull on the GitLab stand — which this mutant breaks. P34 reddens too (measured 05.12, ems__Bug bd28a94c): it is the text-output twin of P32 — the same assetspace add over the GitLab stand, whose pull now asks /api/v3/version, gets 404 and throws before the text result is printed.",
-      "from": "  const apiBase = `https://${target.host}/api/v4`;",
-      "to": "  const apiBase = `https://${target.host}/api/v3`;",
+      "_note": "The mount transport aims at a wrong API path. Locks that the provider gets the same API base as the transport (before the fix the provider rebuilt its own base and this mutant was vacuous). P35 reddens too (measured 05.12): it shares P20's setup — bootstrap, add and pull on the GitLab stand — which this mutant breaks. P34 reddens too (measured 05.12, ems__Bug bd28a94c): it is the text-output twin of P32 — the same assetspace add over the GitLab stand, whose pull now asks /api/v3/version, gets 404 and throws before the text result is printed. Re-anchored 2026-12-09 (req 7bc5b61e): the base now comes from core platformApiBase; the mutant bends its result.",
+      "from": "  const apiBase = platformApiBase(\"gitlab\", target.host);",
+      "to": "  const apiBase = platformApiBase(\"gitlab\", target.host).replace(\"/api/v4\", \"/api/v3\");",
       "expect": [
         "P1",
         "P4",
@@ -115,8 +115,8 @@
       "expect": ["P27", "P31"]
     },
     "PM13_bad_port_raw_error": {
-      "_note": "Review PR2 r3 LOW: a port out of range escapes as a raw URL error, out of the refusal contract.",
-      "from": "    throw new InvalidArgumentsError(`${url} has no valid host (no request was made)`);",
+      "_note": "Review PR2 r3 LOW: a port out of range escapes as a raw URL error, out of the refusal contract. Re-anchored 2026-12-09 (review r1 of PR #4715): the refusal echoes `shown`, the masked address.",
+      "from": "    throw new InvalidArgumentsError(`${shown} has no valid host (no request was made)`);",
       "to": "    throw new Error(\"raw URL error\");",
       "expect": ["P31"]
     }

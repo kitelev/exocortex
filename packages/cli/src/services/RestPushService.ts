@@ -20,6 +20,9 @@ import {
   GitHubRemoteRepository,
   GitLabRemoteRepository,
   enrichRateLimitError,
+  GITHUB_HOST,
+  platformApiBase,
+  redactTokens,
   type RemoteRepository,
   type RestCommitTransport,
   type RestCommitResponse,
@@ -123,12 +126,6 @@ function monotonicMs(): number {
 }
 
 export class RestPushService {
-  // Mirrors plugin GitHubRestClient.PAT_REGEX + BootstrapAssetSpaceService.
-  // Classic family (ghp_/gho_/ghu_/ghs_/ghr_, 36+ urlsafe) + fine-grained
-  // github_pat_<22+ id>_<59+ secret>. Redacts tokens leaked into error text.
-  private static readonly PAT_REGEX =
-    /(?:gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{22,}_[A-Za-z0-9_]{59,})/g;
-
   private readonly fetchImpl: typeof fetch;
   private readonly archiveFetchImpl: typeof fetch;
   private readonly token: string;
@@ -146,7 +143,7 @@ export class RestPushService {
         "RestPushService: a GitLab transport needs apiBase (https://<host>/api/v4) — there is no GitLab default",
       );
     }
-    this.apiBase = (opts.apiBase ?? "https://api.github.com").replace(
+    this.apiBase = (opts.apiBase ?? platformApiBase("github", GITHUB_HOST)).replace(
       /\/$/,
       "",
     );
@@ -189,9 +186,8 @@ export class RestPushService {
         const msg = err instanceof Error ? err.message : String(err);
         if (!isSpawnTimeout(err)) {
           throw new Error(
-            `RestPushService: \`gh auth token\` failed — is GitHub CLI installed and authenticated? (run \`gh auth login\`). Underlying: ${msg}`.replace(
-              RestPushService.PAT_REGEX,
-              "***REDACTED***",
+            redactTokens(
+              `RestPushService: \`gh auth token\` failed — is GitHub CLI installed and authenticated? (run \`gh auth login\`). Underlying: ${msg}`,
             ),
           );
         }
@@ -205,9 +201,8 @@ export class RestPushService {
           // the logs, so a broken loop must report itself.
           const made = attempt + 1;
           throw new Error(
-            `RestPushService: \`gh auth token\` timed out (ETIMEDOUT) after ${made} attempt${made === 1 ? "" : "s"} in ${elapsed}s — a stall, not an authentication failure; retry later. Limits: ${limits}. Underlying: ${msg}`.replace(
-              RestPushService.PAT_REGEX,
-              "***REDACTED***",
+            redactTokens(
+              `RestPushService: \`gh auth token\` timed out (ETIMEDOUT) after ${made} attempt${made === 1 ? "" : "s"} in ${elapsed}s — a stall, not an authentication failure; retry later. Limits: ${limits}. Underlying: ${msg}`,
             ),
           );
         }
@@ -222,17 +217,17 @@ export class RestPushService {
     return token;
   }
 
-  /** Replace any PAT-shaped substring with ***REDACTED***. Idempotent. */
+  /**
+   * Replace every token in `message` with ***REDACTED*** — core
+   * `redactTokens`, ONE place for the CLI (req 90220a12, RFC abf58840 §Ч5,
+   * AC5): the GitHub shapes and the GitLab families (`glpat-`, `glcbt-`,
+   * `gldt-`, `glrt-`, `glptt-`, `glft-`, `gloas-`) everywhere; on GitLab also
+   * the configured token by value, so a token of an administrator-chosen
+   * prefix is masked too. Idempotent.
+   */
   redact(message: unknown): string {
     const s = typeof message === "string" ? message : String(message);
-    const masked = s.replace(RestPushService.PAT_REGEX, "***REDACTED***");
-    // GitLab token families and an administrator-chosen prefix have no single
-    // shape (RFC abf58840 §Ч5): mask the configured value itself. Phase Ф4
-    // adds the GitLab families; GitHub stays byte-identical.
-    if (this.platform === "gitlab" && this.token.length >= 8) {
-      return masked.split(this.token).join("***REDACTED***");
-    }
-    return masked;
+    return redactTokens(s, this.platform === "gitlab" ? this.token : undefined);
   }
 
   /**
