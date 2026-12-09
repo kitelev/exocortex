@@ -33,7 +33,7 @@
 
 import { Command } from "commander";
 import { promises as fsp, existsSync } from "node:fs";
-import { webcrypto } from "node:crypto";
+import { randomUUID, webcrypto } from "node:crypto";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
 import * as path from "node:path";
@@ -246,16 +246,15 @@ export function nodeLocalFilesPort(root: string): LocalFilesPort {
       }
     }
   };
-  /** Atomic write: temp (`.local.tmp` — refused by isSyncablePath) → rename. */
+  /** Atomic write: a temp of this write only (`.local.tmp` ending — refused
+   * by isSyncablePath) → rename. See {@link uniqueTempPath}. */
   const writeAtomic = async (
     target: string,
     write: (tmp: string) => Promise<void>,
   ): Promise<void> => {
     const parent = path.dirname(target);
     await fsp.mkdir(parent, { recursive: true });
-    const tmp = `${target}.local.tmp`;
-    await write(tmp);
-    await fsp.rename(tmp, target);
+    await writeViaUniqueTemp(target, write);
   };
   return {
     async list(): Promise<string[]> {
@@ -306,11 +305,94 @@ export function nodeWatermarkFileIO(filePath: string): WatermarkFileIO {
     },
     async writeAtomic(content: string): Promise<void> {
       await fsp.mkdir(path.dirname(filePath), { recursive: true });
-      const tmp = `${filePath}.local.tmp`;
-      await fsp.writeFile(tmp, content, "utf-8");
-      await fsp.rename(tmp, filePath);
+      await removeStaleTempFiles(filePath);
+      await writeViaUniqueTemp(filePath, (tmp) =>
+        fsp.writeFile(tmp, content, "utf-8"),
+      );
     },
   };
+}
+
+/**
+ * A temp of THIS write: no other writer — another exosync process on the
+ * same vault, or a second store instance in this one — can share it.
+ *
+ * Bug 0920c2a5: every writer used one fixed `<target>.local.tmp`. Two
+ * processes saving the same device-local store (a session's
+ * `push --repo A` next to another's `push --repo B`, or the quiescent
+ * deliverer) wrote into ONE temp: the first rename moved a file the other
+ * process was still writing into place, and the second rename failed
+ * ENOENT. The engine reports that as `error` before its push — on
+ * 2026-12-04 a `push --repo kitelev/exoas-req` with 8 local changes ended
+ * `pushed 0` (rc 1) while a `push --repo kitelev/exoas-exo-reqs` ran
+ * alongside; the same command a minute later pushed all 8.
+ *
+ * `.local.tmp` stays the ending: `isSyncablePath` refuses the `.local.`
+ * infix, so a leftover never enters the sync cycle.
+ */
+export function uniqueTempPath(target: string): string {
+  return `${target}.${process.pid}-${randomUUID()}.local.tmp`;
+}
+
+/**
+ * Write through {@link uniqueTempPath} → rename. A failed write or rename
+ * removes its own temp (best effort): each write has a new temp name, so a
+ * leftover is no longer overwritten by the next write.
+ */
+export async function writeViaUniqueTemp(
+  target: string,
+  write: (tmp: string) => Promise<void>,
+): Promise<void> {
+  const tmp = uniqueTempPath(target);
+  try {
+    await write(tmp);
+    await fsp.rename(tmp, target);
+  } catch (error) {
+    await fsp.rm(tmp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * A store temp older than this is an orphan: its writer was killed between
+ * the write and the rename. A store write takes well under a second, so a
+ * younger temp may still be a live concurrent writer's (same cut-off as
+ * `CacheManager`'s `STALE_TMP_MAX_AGE_MS`).
+ */
+export const STALE_STORE_TEMP_MAX_AGE_MS = 10 * 60 * 1000;
+
+/**
+ * Remove orphaned temps of one store file — `<file>.<anything>.local.tmp`
+ * older than {@link STALE_STORE_TEMP_MAX_AGE_MS}. With a fixed temp name a
+ * killed writer left at most one, overwritten by the next write; with a
+ * temp per write they would pile up (a watermark store is tens of MB), so
+ * the store IO sweeps them before each write. Best effort, never throws.
+ */
+export async function removeStaleTempFiles(
+  filePath: string,
+  now: number = Date.now(),
+): Promise<void> {
+  const dir = path.dirname(filePath);
+  const prefix = `${path.basename(filePath)}.`;
+  let names: string[];
+  try {
+    names = await fsp.readdir(dir);
+  } catch {
+    return;
+  }
+  const cutoff = now - STALE_STORE_TEMP_MAX_AGE_MS;
+  for (const name of names) {
+    if (!name.startsWith(prefix) || !name.endsWith(".local.tmp")) continue;
+    const full = path.join(dir, name);
+    try {
+      const stat = await fsp.stat(full);
+      if (stat.mtimeMs < cutoff) {
+        await fsp.rm(full, { force: true });
+      }
+    } catch {
+      // renamed or removed by its writer between readdir and stat — fine
+    }
+  }
 }
 
 /**
