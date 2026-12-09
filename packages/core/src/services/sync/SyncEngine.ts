@@ -754,6 +754,12 @@ function quarantinedPathsOf(merge: MergeResolution): string[] {
   ];
 }
 
+/**
+ * The outbox race-window check (req 8df8c12c) asks the parent commit for each
+ * batch path when the batch has at most this many paths, else lists its tree.
+ */
+const OUTBOX_WINDOW_PROBE_LIMIT = 32;
+
 export class SyncEngine {
   private readonly deps: SyncEngineDeps;
   /**
@@ -2334,7 +2340,8 @@ export class SyncEngine {
       });
     } catch (err) {
       // The whole batch is deferred — a concurrent external writer moved the
-      // head (CAS abort) or the commit raced (422). Leave EVERY entry queued;
+      // head (GitHub: CAS abort) or the commit raced (GitHub 422; GitLab 400,
+      // the per-path last_commit_id refusal). Leave EVERY entry queued;
       // never a partial/forced overwrite. The next sync re-checks each per-path
       // TOCTOU and re-conflicts only those whose remote genuinely moved.
       warnings.push(
@@ -2346,9 +2353,6 @@ export class SyncEngine {
     // The single commit landed — finalise every resolution (watermark snap +
     // unpin, markResolved, drain outbox). Per-entry warnings preserve the
     // existing consolidation/pushed log lines.
-    if (!this.remote(spec).caps.branchCompareAndSwap) {
-      await this.checkOutboxRaceWindow(spec, head, remoteShaByPath, committed, batchFiles, deletions, warnings);
-    }
     let pushed = 0;
     for (const { entry, stalePaths } of pushable) {
       const deletedSiblings = stalePaths.filter((p) => !batchFiles.has(p));
@@ -2371,6 +2375,12 @@ export class SyncEngine {
           `consolidated cross-path conflict for ${entry.path} — removed ${deletedSiblings.length} stale remote copy/copies (recoverable in git history)`,
         );
       }
+    }
+    // After the finalisation, which does not depend on it: the window check
+    // reads the remote, and a process stopped during it must not leave the
+    // landed resolutions queued (review r2 of PR #4714).
+    if (!this.remote(spec).caps.branchCompareAndSwap) {
+      await this.checkOutboxRaceWindow(spec, head, remoteShaByPath, committed, batchFiles, deletions, warnings);
     }
     if (pushed > 0) {
       warnings.push(`pushed ${pushed} resolved conflict(s)`);
@@ -2396,13 +2406,27 @@ export class SyncEngine {
     warnings: string[],
   ): Promise<void> {
     try {
-      const parent = (await this.remote(spec).commit(committed)).parents[0];
+      const remote = this.remote(spec);
+      const parent = (await remote.commit(committed)).parents[0];
       if (parent === undefined || parent === head) return;
-      const parentTree = await this.remote(spec).listTree(
-        (await this.remote(spec).commit(parent)).treeId,
-      );
-      const parentShaByPath = new Map(parentTree.map((e) => [e.path, e.blobSha] as const));
-      for (const path of [...writes.keys(), ...deletions]) {
+      const paths = [...writes.keys(), ...deletions];
+      // A small batch asks the parent for its own paths only; a larger one
+      // lists the parent's tree once (a 34 000-file project is ~340 pages).
+      const parentShaByPath = new Map<string, string>();
+      if (paths.length <= OUTBOX_WINDOW_PROBE_LIMIT) {
+        for (const path of paths) {
+          try {
+            parentShaByPath.set(path, await remote.blobIdAt(path, parent));
+          } catch (err) {
+            if (remote.classify(err) !== "not-found") throw err;
+          }
+        }
+      } else {
+        for (const e of await remote.listTree((await remote.commit(parent)).treeId)) {
+          parentShaByPath.set(e.path, e.blobSha);
+        }
+      }
+      for (const path of paths) {
         if (parentShaByPath.get(path) !== headShaByPath.get(path)) {
           warnings.push(
             `race-window: concurrent commit ${parent} changed ${path} between the outbox check (head ${head}) and its commit — the resolved version won; the concurrent version is recoverable from git history`,

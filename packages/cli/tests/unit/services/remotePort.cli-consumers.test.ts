@@ -182,4 +182,18 @@ describe("CLI consumers on the remote-repository port", () => {
       { method: "POST", path: `/api/v4/projects/${stand.projectId}/repository/commits` },
     ]);
   });
+  it(`Y9 ${R} a long Cyrillic path absent on GitLab is created through the CLI transport: the path probe's 404 keeps its status (req 8df8c12c)`, async () => {
+    const stand = new FakeGitLabRepo({ "a.md": "a" }, { host: "gitlab.example.test", projectPath: "group/repo", token: "glpat-x" });
+    const fetchImpl = ((url: string, init?: Parameters<FakeGitLabRepo["fetch"]>[1]) =>
+      stand.fetch(url, init)) as unknown as typeof fetch;
+    const svc = new RestPushService({ token: "glpat-x", platform: "gitlab", apiBase: "https://gitlab.example.test/api/v4", fetchImpl });
+    // ≈ 650 characters once percent-encoded: past the 512-character cut of a body.
+    const long = `заметки/${"очень-длинное-имя-".repeat(6)}.md`;
+    expect(long.length).toBeGreaterThan(100);
+
+    await svc.push("group", "repo", "main", new Map([[long, "x"]]), "msg");
+
+    expect(stand.headText(long)).toBe("x");
+    expect(stand.requests.some((r) => r.method === "HEAD")).toBe(true);
+  });
 });
