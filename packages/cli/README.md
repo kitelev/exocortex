@@ -648,16 +648,16 @@ npx @kitelev/exocortex-cli bootstrap \
   --exocmd https://github.com/kitelev/exoas-exocmd
 ```
 
-| Option           | Default      | Description                                                                                 |
-| ---------------- | ------------ | ------------------------------------------------------------------------------------------- |
-| `--vault <path>` | **required** | Path to the target vault                                                                    |
-| `--exo <url>`    | **required** | Public GitHub URL of the exo TBox AssetSpace                                                |
-| `--exocmd <url>` | —            | Optional GitHub URL of the exocmd UI-command AssetSpace; omit for a bare SDK/headless vault |
-| `--ref <branch>` | `main`       | Branch ref to pull from                                                                     |
-| `--token <pat>`  | —            | GitHub PAT for private repos (or env `GITHUB_TOKEN` / `GH_TOKEN`)                           |
-| `--platform <p>` | `github`     | `gitlab` for a self-hosted GitLab project `https://<host>/<group>/<repo>` (see below)       |
-| `--pull-only`    | off          | Reader mode: list the repository in `.exocortex/exosync-pull-only` after the mount          |
-| `--json`         | off          | Emit result as JSON                                                                         |
+| Option           | Default      | Description                                                                                                                                                                            |
+| ---------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--vault <path>` | **required** | Path to the target vault                                                                                                                                                               |
+| `--exo <url>`    | **required** | Public GitHub URL of the exo TBox AssetSpace                                                                                                                                           |
+| `--exocmd <url>` | —            | Optional GitHub URL of the exocmd UI-command AssetSpace; omit for a bare SDK/headless vault                                                                                            |
+| `--ref <branch>` | `main`       | Branch ref to pull from                                                                                                                                                                |
+| `--token <pat>`  | —            | GitHub PAT for private repos (or env `GITHUB_TOKEN` / `GH_TOKEN`); optional — anonymous for public repos. With `--platform gitlab`: the GitLab token (or env `GITLAB_TOKEN`), required |
+| `--platform <p>` | `github`     | `gitlab` for a self-hosted GitLab project `https://<host>/<group>/<repo>` (see below)                                                                                                  |
+| `--pull-only`    | off          | Reader mode: list the repository in `.exocortex/exosync-pull-only` after the mount                                                                                                     |
+| `--json`         | off          | Emit result as JSON                                                                                                                                                                    |
 
 **GitLab (`--platform gitlab`).** The project must be `https://<host>/<group>/<repo>` (one group, no subgroups) on GitLab 15.10 or newer, with a `main` branch that has at least one commit. The token is `--token` or `GITLAB_TOKEN` (`GITHUB_TOKEN` / `GH_TOKEN` are never sent to it). The mount goes through GitLab REST v4; its commit SHA becomes the base of the first `exosync sync`. The device's expected host is pinned in `.exocortex/exosync-host` on the first GitLab mount (another pinned host is refused before any request). A GitLab address without `--platform gitlab` is refused, never rewritten to github.com. `exosync push` / `sync` write each repository's changes to GitLab as one commit (`POST repository/commits`, every file base64; resolved conflicts waiting in the outbox go as a commit of their own): a file another device changed since this run read the branch makes GitLab refuse the commit, and ExoSync re-reads, merges and retries as on GitHub; a commit body above 20 MiB is refused before it is sent — ExoSync cannot split it, so put the large files on GitLab by hand (`exosync pull` keeps bringing the remote changes meanwhile). Writing needs a token with the `api` scope; a `read_api` (Reporter) token gets a refusal naming the write right and the reader mode below. The token value, the GitLab token families (`glpat-`, `glcbt-`, `gldt-`, `glrt-`, `glptt-`, `glft-`, `gloas-`) and the credential of a project address typed as `https://<user>:<token>@<host>/…` are masked in the errors, progress lines, run log and `--json` documents of the exosync commands, `bootstrap` and `assetspace add`; a file that carries a GitLab token is skipped from the push of a sync and quarantined with a redacted copy, like a GitHub token; a resolved conflict waiting in the outbox whose chosen content carries a secret (a GitHub or GitLab token, a private key) is not sent either — it leaves the outbox, the choice stays on disk and the path goes back to the normal sync (a conflict opens again; a clean merge stays a local change the push scan keeps off the remote), and a warning names the path and every kind of secret found. The API base comes from the platform and host (`https://<host>/api/v4`) — there is no api.github.com default for a GitLab source.
 
@@ -673,16 +673,16 @@ npx @kitelev/exocortex-cli assetspace-add \
   --url https://github.com/kitelev/exoas-pmbok-ontology
 ```
 
-| Option            | Default      | Description                                                       |
-| ----------------- | ------------ | ----------------------------------------------------------------- |
-| `--vault <path>`  | **required** | Path to the target vault                                          |
-| `--url <url>`     | **required** | Public GitHub URL of the AssetSpace                               |
-| `--folder <name>` | URL-derived  | Local folder name under `assetspaces/`                            |
-| `--ref <branch>`  | `main`       | Branch ref to pull from                                           |
-| `--token <pat>`   | —            | GitHub PAT for private repos (or env `GITHUB_TOKEN` / `GH_TOKEN`) |
-| `--platform <p>`  | `github`     | `gitlab` for a self-hosted GitLab project — as for `bootstrap`    |
-| `--pull-only`     | off          | Reader mode — as for `bootstrap`                                  |
-| `--json`          | off          | Emit result as JSON                                               |
+| Option            | Default      | Description                                                                                                                                                                            |
+| ----------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--vault <path>`  | **required** | Path to the target vault                                                                                                                                                               |
+| `--url <url>`     | **required** | Public GitHub URL of the AssetSpace                                                                                                                                                    |
+| `--folder <name>` | URL-derived  | Local folder name under `assetspaces/`                                                                                                                                                 |
+| `--ref <branch>`  | `main`       | Branch ref to pull from                                                                                                                                                                |
+| `--token <pat>`   | —            | GitHub PAT for private repos (or env `GITHUB_TOKEN` / `GH_TOKEN`); optional — anonymous for public repos. With `--platform gitlab`: the GitLab token (or env `GITLAB_TOKEN`), required |
+| `--platform <p>`  | `github`     | `gitlab` for a self-hosted GitLab project — as for `bootstrap`                                                                                                                         |
+| `--pull-only`     | off          | Reader mode — as for `bootstrap`                                                                                                                                                       |
+| `--json`          | off          | Emit result as JSON                                                                                                                                                                    |
 
 ### assetspace-remove
 
@@ -705,7 +705,7 @@ Provide exactly one of `--folder` or `--url`.
 
 ### exosync
 
-ExoSync over the GitHub REST API — the CLI counterpart of the plugin's **`Exocortex: Sync`** command (RFC `4e4dc453` Phase B). Syncs the **materialized** AssetSpace/FileSpace set against each space's GitHub repository; no `git` binary required. Three direction subcommands share the same options. See [docs/exosync.md](../../docs/how-to/exosync.md) for the full sync model, merge layer, and conflict quarantine.
+ExoSync over the REST API of each space's host — GitHub, or GitLab REST v4 for a vault bound to a GitLab host (mounted with `--platform gitlab`, see [bootstrap](#bootstrap)) — the CLI counterpart of the plugin's **`Exocortex: Sync`** command (RFC `4e4dc453` Phase B). Syncs the **materialized** AssetSpace/FileSpace set against each space's repository; no `git` binary required. Three direction subcommands share the same options. See [docs/exosync.md](../../docs/how-to/exosync.md) for the full sync model, merge layer, and conflict quarantine.
 
 ```bash
 npx @kitelev/exocortex-cli exosync sync --vault ~/vault --token-from-gh   # full pull→merge→push
