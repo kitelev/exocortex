@@ -38,11 +38,7 @@ import {
 
 import type { SyncSpecCollection, BuiltSyncEngine } from "./SyncDepsFactory";
 import type { ParityCheck } from "./ExoSyncParityFactory";
-import {
-  GITHUB_DEFAULT_BINDING,
-  tokenNameFor,
-  type SyncHostBinding,
-} from "./SyncHostBinding";
+import { tokenNameFor, type SyncHostBinding } from "./SyncHostBinding";
 
 /**
  * Post-sync targeted disk-read reindex (RFC 8f93ff95). `run` is handed the
@@ -144,6 +140,12 @@ export interface SyncCommandsDeps {
 export class SyncCommands {
   private readonly deps: SyncCommandsDeps;
   private running = false;
+  /**
+   * Masking of the current run — the engine's `redact` once it is built (on
+   * GitLab it masks the stored token VALUE, req de7e45bc п. 5); identity
+   * before that (no token has been read yet).
+   */
+  private runRedact: (message: string) => string = (m) => m;
   /** Label of the run holding the flag — busy notices name the real culprit. */
   private runningLabel = "Sync";
   /**
@@ -177,6 +179,13 @@ export class SyncCommands {
    * #3498 — render an in-flight engine progress event into a step trace line.
    * Coarse, human-readable, mirrors the issue's example wording.
    */
+  /** Notice text of a thrown error: the run's own masking, then the core one. */
+  private mask(err: unknown): string {
+    return redactTokens(
+      this.runRedact(err instanceof Error ? err.message : String(err)),
+    );
+  }
+
   private static progressStepLine(event: SyncProgressEvent): string {
     // Phase → text lives in core (`syncProgressPhaseText`) so the plugin and
     // the CLI render the live feed identically — including the new
@@ -235,7 +244,7 @@ export class SyncCommands {
       this.deps.notify(
         await this.deps.parity.runStandalone(
           collection.specs,
-          collection.binding ?? GITHUB_DEFAULT_BINDING,
+          collection.binding,
         ),
       );
     } catch (err) {
@@ -290,6 +299,7 @@ export class SyncCommands {
     }
     this.running = true;
     this.runningLabel = label;
+    this.runRedact = (m) => m;
     try {
       await this.runSync(direction);
     } catch (err) {
@@ -297,9 +307,7 @@ export class SyncCommands {
       // failure instead of leaking an unhandled rejection. Redacted as
       // defence-in-depth: a credential-embedded URL error must not reach a
       // Notice (code-reviewer LOW, PR #3461).
-      const msg = redactTokens(
-        err instanceof Error ? err.message : String(err),
-      );
+      const msg = this.mask(err);
       this.deps.notify(`${label} failed: ${msg}`);
       this.warnSink()(
         `[ExoSync] ${label.toLowerCase()} run threw: ${msg}`,
@@ -352,11 +360,10 @@ export class SyncCommands {
 
     // RFC abf58840 Ф5 — the host the set is bound to (decided while collecting,
     // before any secret is read); the engine reads that platform's secret only.
-    const binding = collection.binding ?? GITHUB_DEFAULT_BINDING;
-    const { engine, pat, quarantineConfigured } = await this.deps.buildEngine(
-      collection.asUidByRepoKey,
-      binding,
-    );
+    const binding = collection.binding;
+    const { engine, pat, redact, quarantineConfigured } =
+      await this.deps.buildEngine(collection.asUidByRepoKey, binding);
+    this.runRedact = redact;
     if (pat === null || pat.length === 0) {
       // R8 — never silently degrade to unauthenticated pushes. The notice
       // names the token of the bound platform (GitHub: unchanged text).
@@ -444,9 +451,7 @@ export class SyncCommands {
           try {
             await this.deps.reindex.run(mutatedPaths);
           } catch (err) {
-            const msg = redactTokens(
-              err instanceof Error ? err.message : String(err),
-            );
+            const msg = this.mask(err);
             log(`[ExoSync] post-sync reindex failed: ${msg}`);
             this.deps.notify(
               "ExoSync pulled changes but the in-app index could not refresh — " +
@@ -470,9 +475,7 @@ export class SyncCommands {
           ),
         );
       } catch (err) {
-        const msg = redactTokens(
-          err instanceof Error ? err.message : String(err),
-        );
+        const msg = this.mask(err);
         log(`[ExoSync] parity round failed: ${msg}`);
         this.deps.notify(`ExoSync parity check failed: ${msg}`);
       }

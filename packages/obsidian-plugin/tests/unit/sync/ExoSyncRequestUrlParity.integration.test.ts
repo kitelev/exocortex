@@ -102,6 +102,7 @@ async function makeHarness(opts: {
       app,
       localDataStore,
       asUidByRepoKey: collection.asUidByRepoKey,
+      binding: collection.binding,
       sha1: sha1Hex,
     });
     expect(pat).toBe(PAT);

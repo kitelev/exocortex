@@ -1,0 +1,26 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+\\w*) ",
+  "_doc": "req de7e45bc п. 5 (review MEDIUM of #4720) — the resolver notices go through the built resolver's redact (the GitLab token value).",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/QuarantineResolverCommands.ts",
+  "harness": "cd \"$(dirname {subject})/../../../../../\" && node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/sync/QuarantineResolverCommands.test.ts 2>&1",
+  "mutants": {
+    "QR3_notice_without_session_redact": {
+      "from": "      this.sessionRedact(err instanceof Error ? err.message : String(err)),",
+      "to": "      (err instanceof Error ? err.message : String(err)),",
+      "expect": ["QM1"]
+    },
+    "QR4_session_redact_never_set": {
+      "from": "    this.sessionRedact = redact;\n",
+      "to": "    void redact;\n",
+      "expect": ["QM1"]
+    }
+  }
+}

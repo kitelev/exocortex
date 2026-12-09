@@ -13,9 +13,10 @@
   "red_re": "› ([A-Z]\\d+\\w*) ",
   "mutants": {
     "QR1_resolver_github_binding": {
-      "from": "    const binding = collection.binding ?? GITHUB_DEFAULT_BINDING;\n    const { resolver, pat } = await this.deps.buildResolver(binding);",
-      "to": "    const binding = GITHUB_DEFAULT_BINDING;\n    const { resolver, pat } = await this.deps.buildResolver(binding);",
-      "expect": ["G8"]
+      "from": "    const binding = collection.binding;\n    const { resolver, pat, redact } = await this.deps.buildResolver(binding);",
+      "to": "    const binding = { host: \"github.com\", platform: \"github\" as const, expectedHostSource: \"default\" as const };\n    const { resolver, pat, redact } = await this.deps.buildResolver(binding);",
+      "expect": ["G8"],
+      "_note": "Re-anchored 10.12 (review round 1 of #4720): binding is now required and the GITHUB_DEFAULT_BINDING fallback is gone, so the weaker implementation substitutes a literal github.com binding."
     },
     "QR2_r8_names_github": {
       "from": "        `ExoSync needs ${tokenNameFor(binding)} — configure it in Settings → Exocortex`,\n      );\n      return false;",

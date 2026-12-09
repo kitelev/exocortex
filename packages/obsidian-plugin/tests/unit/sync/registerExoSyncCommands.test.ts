@@ -18,6 +18,7 @@ import {
   type ExoSyncCommandRegistrar,
 } from "../../../src/infrastructure/adapters/registerExoSyncCommands";
 import { SyncCommands } from "../../../src/infrastructure/adapters/SyncCommands";
+import { GITHUB_DEFAULT_BINDING } from "../../../src/infrastructure/adapters/SyncHostBinding";
 
 interface RegisteredCommand {
   id: string;
@@ -32,6 +33,7 @@ function makeCommands(): SyncCommands {
       asUidByRepoKey: new Map(),
       warnings: [],
       mountedNotDeclared: [],
+      binding: GITHUB_DEFAULT_BINDING,
     }),
     buildEngine: async () => {
       throw new Error("unreachable in registration tests");

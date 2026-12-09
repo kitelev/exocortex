@@ -37,9 +37,10 @@ import {
 import { LoggerFactory } from "@plugin/adapters/logging/LoggerFactory";
 import { vaultLocalFilesPort, webCryptoSha1 } from "./SyncDepsFactory";
 import {
-  GITHUB_DEFAULT_BINDING,
   syncRemoteFor,
+  tokenNameFor,
   type SyncHostBinding,
+  type SyncRemote,
 } from "./SyncHostBinding";
 
 export const PARITY_LOG_FILENAME = "exosync-parity-log.local.jsonl";
@@ -142,23 +143,28 @@ export class ParityLogStore {
 /**
  * The seam `SyncCommands` consumes (pre-snapshot + post-sync + standalone).
  * `binding` is the host the collected set is bound to (RFC abf58840 Ф5, req
- * de7e45bc п. 2); absent ⇒ github.com, the pre-Ф5 behaviour.
+ * de7e45bc п. 2) — required: a dropped binding must not compile (review HIGH
+ * of #4720).
  */
 export interface ParityCheck {
   /** Pre-sync dirty snapshot (conservation detector input). Never throws. */
   captureSnapshot(
     specs: SyncRepoSpec[],
-    binding?: SyncHostBinding,
+    binding: SyncHostBinding,
   ): Promise<ConservationSnapshot | undefined>;
   /** Post-sync round: journal + one-line summary for the Notice. */
   runAfterSync(
     specs: SyncRepoSpec[],
     syncResults: RepoSyncResult[],
     snapshot: ConservationSnapshot | undefined,
-    binding?: SyncHostBinding,
+    binding: SyncHostBinding,
   ): Promise<string>;
-  /** Standalone round (palette command) — journals with its own trigger. */
-  runStandalone(specs: SyncRepoSpec[], binding?: SyncHostBinding): Promise<string>;
+  /**
+   * Standalone round (palette command) — journals with its own trigger. On a
+   * GitLab binding without a stored token it returns the R8 notice and makes
+   * no request (req de7e45bc п. 4); on github.com it reads anonymously as before.
+   */
+  runStandalone(specs: SyncRepoSpec[], binding: SyncHostBinding): Promise<string>;
 }
 
 export interface BuildParityCheckOptions {
@@ -190,8 +196,8 @@ export function buildParityCheck(opts: BuildParityCheckOptions): ParityCheck {
   );
 
   const buildValidator = async (
-    binding: SyncHostBinding = GITHUB_DEFAULT_BINDING,
-  ): Promise<ParityValidator> => {
+    binding: SyncHostBinding,
+  ): Promise<{ validator: ParityValidator; remote: SyncRemote }> => {
     const remote = await syncRemoteFor(app, binding);
     const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;
     // READ-ONLY watermark access: the read path reuses the production
@@ -207,7 +213,7 @@ export function buildParityCheck(opts: BuildParityCheckOptions): ParityCheck {
         );
       },
     });
-    return new ParityValidator({
+    const validator = new ParityValidator({
       transport: remote.transport,
       ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),
       sha1: opts.sha1 ?? webCryptoSha1,
@@ -217,6 +223,7 @@ export function buildParityCheck(opts: BuildParityCheckOptions): ParityCheck {
       redact: remote.redact,
       ...(opts.nowIso !== undefined ? { now: opts.nowIso } : {}),
     });
+    return { validator, remote };
   };
 
   const logRound = (record: ParityRoundRecord): void => {
@@ -245,11 +252,17 @@ export function buildParityCheck(opts: BuildParityCheckOptions): ParityCheck {
   const runRound = async (
     specs: SyncRepoSpec[],
     trigger: "post-sync" | "standalone",
-    binding: SyncHostBinding | undefined,
+    binding: SyncHostBinding,
     syncResults?: RepoSyncResult[],
     snapshot?: ConservationSnapshot,
   ): Promise<string> => {
-    const validator = await buildValidator(binding);
+    const { validator, remote } = await buildValidator(binding);
+    // R8 (req de7e45bc п. 4) — a GitLab transport without a token refuses
+    // every request, so the round could only come back VACUOUS; name the
+    // token instead. github.com keeps its anonymous read (public repos).
+    if (binding.platform !== "github" && remote.token === null) {
+      return `ExoSync needs ${tokenNameFor(binding)} — configure it in Settings → Exocortex`;
+    }
     // Escalation input only makes sense for post-sync rounds (the core
     // gates on trigger too — belt and braces).
     const previousRound =
@@ -275,7 +288,7 @@ export function buildParityCheck(opts: BuildParityCheckOptions): ParityCheck {
   return {
     async captureSnapshot(specs, binding) {
       try {
-        const validator = await buildValidator(binding);
+        const { validator } = await buildValidator(binding);
         const snapshot = await validator.captureSnapshot(specs);
         for (const w of snapshot.warnings) log(`[ExoSync parity] ${w}`);
         return snapshot;

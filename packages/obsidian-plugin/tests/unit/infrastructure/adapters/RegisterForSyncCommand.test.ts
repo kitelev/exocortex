@@ -2,8 +2,11 @@ import * as yaml from "js-yaml";
 import { classifySpaceDeclaration, type YamlCodec } from "@kitelev/exocortex-core";
 import {
   RegisterForSyncCommand,
+  RegisterForSyncRefusal,
+  registrablePacks,
   type RegisterForSyncDeps,
 } from "../../../../src/infrastructure/adapters/RegisterForSyncCommand";
+import { GITHUB_DEFAULT_BINDING } from "../../../../src/infrastructure/adapters/SyncHostBinding";
 
 const UID = "11111111-2222-4333-8444-555555555555";
 const NOW = "2026-06-28T15:00:00+05:00";
@@ -68,6 +71,34 @@ function parseFrontmatter(content: string): Record<string, unknown> {
   if (m === null) throw new Error("no frontmatter block");
   return yaml.load(m[1], { schema: yaml.CORE_SCHEMA }) as Record<string, unknown>;
 }
+
+// RFC abf58840 Ф5 — the command writes a GitHub source and probes with the
+// GitHub PAT, so a vault bound to another host is refused before any of it.
+describe("Register for sync on a vault bound to another host (req de7e45bc)", () => {
+  const GITLAB = { host: "gitlab.example.org", platform: "gitlab" as const, expectedHostSource: "device" as const };
+  const PACKS = ["assetspaces/someone/pack"];
+
+  it("RS1 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 registrablePacks passes the github.com set through and refuses any other host", () => {
+    expect(registrablePacks({ binding: GITHUB_DEFAULT_BINDING, mountedNotDeclared: PACKS })).toEqual(PACKS);
+    expect(() => registrablePacks({ binding: GITLAB, mountedNotDeclared: PACKS })).toThrow(RegisterForSyncRefusal);
+    expect(() => registrablePacks({ binding: GITLAB, mountedNotDeclared: PACKS })).toThrow(
+      "this vault syncs with gitlab.example.org, and the plugin registers only github.com packs — connect a GitLab pack with the CLI (assetspace-add --platform gitlab)",
+    );
+  });
+
+  it("RS2 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 the refusal is shown as is — no probe, no write, not an inspection failure", async () => {
+    const probe = jest.fn(async () => true);
+    const h = makeCmd();
+    h.deps.listUnregisteredPacks = async () => registrablePacks({ binding: GITLAB, mountedNotDeclared: PACKS });
+    h.deps.probeOwnership = probe;
+    await new RegisterForSyncCommand(h.deps).invoke();
+    expect(h.notices).toEqual([
+      "Register for sync: this vault syncs with gitlab.example.org, and the plugin registers only github.com packs — connect a GitLab pack with the CLI (assetspace-add --platform gitlab)",
+    ]);
+    expect(probe).not.toHaveBeenCalled();
+    expect(h.written).toEqual([]);
+  });
+});
 
 describe("RegisterForSyncCommand (#3707)", () => {
   it("@req:f3465725-b02d-4d20-b05a-69881a783552 writes a descriptor that the REAL ExoSync discriminator enumerates into the sync set", async () => {

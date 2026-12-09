@@ -55,9 +55,10 @@
       ]
     },
     "SD4_engine_github_binding": {
-      "from": "  const remote = await syncRemoteFor(app, opts.binding ?? GITHUB_DEFAULT_BINDING);\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // #3590",
-      "to": "  const remote = await syncRemoteFor(app, GITHUB_DEFAULT_BINDING);\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // #3590",
-      "expect": ["G1", "G2", "G3", "G4", "G6", "G7"]
+      "from": "  const remote = await syncRemoteFor(app, opts.binding);\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // #3590",
+      "to": "  const remote = await syncRemoteFor(app, { host: \"github.com\", platform: \"github\" as const, expectedHostSource: \"default\" as const });\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // #3590",
+      "expect": ["G1", "G2", "G3", "G4", "G6", "G7"],
+      "_note": "Re-anchored 10.12 (review round 1 of #4720): binding is now required and the GITHUB_DEFAULT_BINDING fallback is gone, so the weaker implementation substitutes a literal github.com binding."
     },
     "SD5_engine_no_remote_factory": {
       "from": "    redact: remote.redact,\n    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n    // SHACL merge-gate deferred",
@@ -65,9 +66,10 @@
       "expect": ["G1", "G3", "G4", "G6", "G7"]
     },
     "SD6_resolver_github_binding": {
-      "from": "  const remote = await syncRemoteFor(app, opts.binding ?? GITHUB_DEFAULT_BINDING);\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // Device-local conflict cache (PR-2)",
-      "to": "  const remote = await syncRemoteFor(app, GITHUB_DEFAULT_BINDING);\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // Device-local conflict cache (PR-2)",
-      "expect": ["G4", "G8"]
+      "from": "  const remote = await syncRemoteFor(app, opts.binding);\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // Device-local conflict cache (PR-2)",
+      "to": "  const remote = await syncRemoteFor(app, { host: \"github.com\", platform: \"github\" as const, expectedHostSource: \"default\" as const });\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // Device-local conflict cache (PR-2)",
+      "expect": ["G4", "G8"],
+      "_note": "Re-anchored 10.12 (review round 1 of #4720): binding is now required and the GITHUB_DEFAULT_BINDING fallback is gone, so the weaker implementation substitutes a literal github.com binding."
     },
     "SD7_resolver_no_remote_factory": {
       "from": "    redact: remote.redact,\n    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n    conflictCache,",
@@ -78,6 +80,18 @@
       "from": "    mountedNotDeclared,\n    binding,\n  };",
       "to": "    mountedNotDeclared,\n  };",
       "expect": ["G1", "G2", "G3", "G4", "G6", "G7", "G8", "K3", "K5", "K8"]
+    },
+    "SD9_engine_redact_identity": {
+      "from": "  return { engine, pat, redact: remote.redact, quarantineConfigured: true };",
+      "to": "  return { engine, pat, redact: (m: string) => m, quarantineConfigured: true };",
+      "expect": ["G11"],
+      "_note": "review MEDIUM of #4720: the engine's masking must carry the GitLab token value"
+    },
+    "SD10_resolver_redact_identity": {
+      "from": "  return { resolver, pat, redact: remote.redact };",
+      "to": "  return { resolver, pat, redact: (m: string) => m };",
+      "expect": ["G11"],
+      "_note": "review MEDIUM of #4720: the resolver's masking must carry the GitLab token value"
     }
   }
 }

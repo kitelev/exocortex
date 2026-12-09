@@ -21,6 +21,31 @@
       "from": "            const host = await writeExpectedHost(\n              app.vault.adapter,\n              syncHostInputValue,\n            );\n",
       "to": "            const host = await writeExpectedHost(app.vault.adapter, \"\");\n",
       "expect": ["L3"]
+    },
+    "ST3_paste_into_pat_row": {
+      "from": "              gitLabTextComponent?.setValue(outcome.value);\n              gitLabInputValue = outcome.value;",
+      "to": "              patTextComponent?.setValue(outcome.value);\n              patInputValue = outcome.value;",
+      "expect": ["L4"]
+    },
+    "ST4_gitlab_field_not_password": {
+      "from": "        text.inputEl.type = \"password\";\n        text.setPlaceholder(\"glpat-…\");",
+      "to": "        text.setPlaceholder(\"glpat-…\");",
+      "expect": ["L5"]
+    },
+    "ST5_gitlab_hint_reads_pat": {
+      "from": "      const stored = await secretsStore.getSecret(GITLAB_PAT_SECRET_KEY);",
+      "to": "      const stored = await secretsStore.getSecret(\"pat\");",
+      "expect": ["L6"]
+    },
+    "ST6_pin_error_shown_as_info": {
+      "from": "            notifier.error(`Save sync host failed: ${errorMessage(error)}`);",
+      "to": "            notifier.info(`Save sync host failed: ${errorMessage(error)}`);",
+      "expect": ["L7"]
+    },
+    "ST7_no_pin_prefill": {
+      "from": "        if (pinned !== null && !syncHostTyped) {",
+      "to": "        if (false as boolean) {",
+      "expect": ["L8"]
     }
   }
 }

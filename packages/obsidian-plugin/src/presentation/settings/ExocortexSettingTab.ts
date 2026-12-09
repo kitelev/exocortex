@@ -949,12 +949,20 @@ export class ExocortexSettingTab extends PluginSettingTab {
       `(device-local, never synced). Empty = ${GITHUB_HOST}. A vault whose sync ` +
       "units point at another host is refused before any token is read.";
     let syncHostInputValue = "";
+    let syncHostTyped = false;
+    let syncHostTextComponent: { setValue(value: string): void } | undefined;
     const syncHostSetting = new Setting(containerEl)
       .setName("Sync host")
       .setDesc(syncHostDescBase);
     const refreshSyncHostHint = async (): Promise<void> => {
       try {
         const pinned = await readExpectedHostText(app.vault.adapter);
+        // The field shows the current pin, so «Save» with an untouched field
+        // keeps it instead of clearing it (review LOW of #4720).
+        if (pinned !== null && !syncHostTyped) {
+          syncHostInputValue = pinned.trim();
+          syncHostTextComponent?.setValue(syncHostInputValue);
+        }
         syncHostSetting.setDesc(
           pinned === null
             ? `${syncHostDescBase} Pinned: none (${GITHUB_HOST}).`
@@ -969,8 +977,10 @@ export class ExocortexSettingTab extends PluginSettingTab {
     void refreshSyncHostHint();
     syncHostSetting
       .addText((text) => {
+        syncHostTextComponent = text;
         text.setPlaceholder(GITHUB_HOST);
         text.onChange((value) => {
+          syncHostTyped = true;
           syncHostInputValue = value;
         });
       })

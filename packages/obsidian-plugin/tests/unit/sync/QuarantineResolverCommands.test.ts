@@ -16,6 +16,7 @@ import {
   type ResolverModalContext,
 } from "../../../src/infrastructure/adapters/QuarantineResolverCommands";
 import type { SyncSpecCollection } from "../../../src/infrastructure/adapters/SyncDepsFactory";
+import { GITHUB_DEFAULT_BINDING } from "../../../src/infrastructure/adapters/SyncHostBinding";
 import type {
   ConflictDetail,
   PinnedPath,
@@ -89,6 +90,8 @@ interface HarnessOpts {
   dupUids?: number;
   isSyncBusy?: boolean;
   isSwitchInProgress?: boolean;
+  /** The built resolver's masking (default: identity). */
+  redact?: (message: string) => string;
   resolve?: (
     s: SyncRepoSpec,
     path: string,
@@ -109,12 +112,14 @@ function makeHarness(opts: HarnessOpts = {}) {
   const built: BuiltQuarantineResolverLike = {
     resolver,
     pat: opts.pat === undefined ? "ghp_x" : opts.pat,
+    redact: opts.redact ?? ((m: string) => m),
   };
   const collection: SyncSpecCollection = {
     specs: opts.specs ?? [spec("a/b")],
     asUidByRepoKey: new Map(),
     warnings: [],
     mountedNotDeclared: [],
+    binding: GITHUB_DEFAULT_BINDING,
   };
   const commands = new QuarantineResolverCommands({
     collectSpecs: async () => collection,
@@ -256,5 +261,21 @@ describe("QuarantineResolverCommands.resolveOne", () => {
     const text = h.notices.join();
     expect(text).toMatch(/Resolve alpha\.md failed/);
     expect(text).not.toContain(secret);
+  });
+
+  it("QM1 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 a failure notice is masked by the built resolver's redact — a self-managed GitLab token without a known prefix never shows", async () => {
+    const value = "selfmanaged-token-value-0042";
+    const h = makeHarness({
+      redact: (m) => m.split(value).join("***"),
+      resolve: async () => {
+        throw new Error(`boom near ${value} end`);
+      },
+    });
+    await h.commands.invokeResolve();
+    const res = await h.getCtx()!.resolveOne(conflict("a/b#main"), { take: "remote" });
+    expect(res).toBeNull();
+    const text = [...h.notices, ...h.logs].join("\n");
+    expect(text).toMatch(/Resolve alpha\.md failed: boom near \*\*\* end/);
+    expect(text).not.toContain(value);
   });
 });

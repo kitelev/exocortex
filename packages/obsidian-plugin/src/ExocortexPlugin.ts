@@ -253,7 +253,10 @@ import {
   collectSyncRepoSpecs,
   coreSchemaYamlCodec,
 } from "./infrastructure/adapters/SyncDepsFactory";
-import { RegisterForSyncCommand } from "./infrastructure/adapters/RegisterForSyncCommand";
+import {
+  RegisterForSyncCommand,
+  registrablePacks,
+} from "./infrastructure/adapters/RegisterForSyncCommand";
 import { createPluginCreationGate } from "./infrastructure/creationGate/PluginCreationGate";
 import {
   CommandExecutionFlow,
@@ -4620,8 +4623,10 @@ export default class ExocortexPlugin extends Plugin {
   private registerRegisterForSyncCommand(): void {
     const command = new RegisterForSyncCommand({
       // The registrable set = mounted folders carrying NO descriptor (FINDING-3).
+      // A vault bound to a non-GitHub host is refused before any request
+      // (registrablePacks — the command writes a GitHub source).
       listUnregisteredPacks: async () =>
-        (await collectSyncRepoSpecs(this.app)).mountedNotDeclared,
+        registrablePacks(await collectSyncRepoSpecs(this.app)),
       // Multi-pack picker — reuse the shared fuzzy modal keyed by mount path.
       pickPack: (mountPaths) =>
         new Promise<string | null>((resolve) => {

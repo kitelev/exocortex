@@ -32,6 +32,10 @@ import { buildParityCheck } from "../../../src/infrastructure/adapters/ExoSyncPa
 import { SyncCommands } from "../../../src/infrastructure/adapters/SyncCommands";
 import { QuarantineResolverCommands } from "../../../src/infrastructure/adapters/QuarantineResolverCommands";
 import { PluginLocalDataStore } from "../../../src/infrastructure/adapters/PluginLocalDataStore";
+import {
+  RegisterForSyncCommand,
+  registrablePacks,
+} from "../../../src/infrastructure/adapters/RegisterForSyncCommand";
 import { InMemoryAdapter, assetSpaceFm, makeApp } from "./syncTestHelpers";
 import { fakeGitLabRequestUrl, isGitHubHost, type RecordedRequest } from "./gitLabRequestUrlStand";
 
@@ -59,8 +63,11 @@ async function makeHarness(opts: {
   files: Record<string, string>;
   secrets?: Record<string, string>;
   pin?: string | null;
+  /** The stand's token and the stored gitlab-pat (default {@link GITLAB_TOKEN}). */
+  token?: string;
 }): Promise<Harness> {
-  const stand = new FakeGitLabRepo(opts.files, { host: HOST, token: GITLAB_TOKEN });
+  const token = opts.token ?? GITLAB_TOKEN;
+  const stand = new FakeGitLabRepo(opts.files, { host: HOST, token });
   const log: RecordedRequest[] = [];
   requestUrlMock.mockImplementation(fakeGitLabRequestUrl([stand], log));
 
@@ -68,7 +75,7 @@ async function makeHarness(opts: {
   adapter.mkdirAll(".obsidian/plugins/exocortex");
   adapter.seedFile(
     ".obsidian/plugins/exocortex/data.local.json",
-    JSON.stringify(opts.secrets ?? { pat: GITHUB_PAT, "gitlab-pat": GITLAB_TOKEN }),
+    JSON.stringify(opts.secrets ?? { pat: GITHUB_PAT, "gitlab-pat": token }),
   );
   const pin = opts.pin === undefined ? `${HOST}\n` : opts.pin;
   if (pin !== null) {
@@ -97,7 +104,7 @@ async function sync(h: Harness): ReturnType<Awaited<ReturnType<typeof buildSyncE
     app: h.app,
     localDataStore: h.localDataStore,
     asUidByRepoKey: collection.asUidByRepoKey,
-    ...(collection.binding !== undefined ? { binding: collection.binding } : {}),
+    binding: collection.binding,
     sha1: sha1Hex,
   });
   expect(pat).toBe(GITLAB_TOKEN);
@@ -188,7 +195,7 @@ describe("plugin ExoSync on a GitLab-bound vault (req de7e45bc)", () => {
     const collection = await collectSyncRepoSpecs(h.app);
     const { resolver, pat } = await buildQuarantineResolver({
       app: h.app,
-      ...(collection.binding !== undefined ? { binding: collection.binding } : {}),
+      binding: collection.binding,
       sha1: sha1Hex,
     });
     expect(pat).toBe(GITLAB_TOKEN);
@@ -256,5 +263,69 @@ describe("plugin ExoSync on a GitLab-bound vault (req de7e45bc)", () => {
     await commands.invokeResolve();
     expect(notices).toContain(`ExoSync needs a GitLab token for ${HOST} — configure it in Settings → Exocortex`);
     expect(requestUrlMock).not.toHaveBeenCalled();
+  });
+
+  it(`G9 ${R} «Register for sync» on a GitLab-bound vault is refused — no request, no probe, no descriptor written`, async () => {
+    const h = await makeHarness({ files: { "a.md": asset("u1", "one") } });
+    h.adapter.mkdirAll("assetspaces/someone/pack");
+    h.adapter.seedFile("assetspaces/someone/pack/x.md", asset("u9", "nine"));
+    // Control: the folder is a mounted-but-undeclared pack of this set.
+    expect((await collectSyncRepoSpecs(h.app)).mountedNotDeclared).toContain("assetspaces/someone/pack");
+    const notices: string[] = [];
+    const probe = jest.fn(async () => true);
+    const write = jest.fn(async () => undefined);
+    await new RegisterForSyncCommand({
+      listUnregisteredPacks: async () => registrablePacks(await collectSyncRepoSpecs(h.app)),
+      probeOwnership: probe,
+      newUid: () => "11111111-2222-4333-8444-555555555555",
+      now: () => "2026-12-10T00:00:00+05:00",
+      codec: { parse: () => ({}), stringify: () => "" },
+      writeDescriptor: write,
+      notify: (m) => notices.push(m),
+    }).invoke();
+    expect(notices).toEqual([
+      `Register for sync: this vault syncs with ${HOST}, and the plugin registers only github.com packs — connect a GitLab pack with the CLI (assetspace-add --platform gitlab)`,
+    ]);
+    expect(probe).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(requestUrlMock).not.toHaveBeenCalled();
+  });
+
+  it(`G10 ${R} «Check sync status» without a GitLab token names the token and sends nothing`, async () => {
+    const h = await makeHarness({ files: { "a.md": asset("u1", "one") }, secrets: { pat: GITHUB_PAT } });
+    const notices: string[] = [];
+    const commands = new SyncCommands({
+      collectSpecs: () => collectSyncRepoSpecs(h.app),
+      buildEngine: (() => {
+        throw new Error("not used");
+      }) as never,
+      isSwitchInProgress: () => false,
+      notify: (m) => notices.push(m),
+      log: () => undefined,
+      parity: buildParityCheck({ app: h.app, log: () => undefined, sha1: sha1Hex, nowIso: () => "2026-12-10T00:00:00Z" }),
+    });
+    await commands.invokeParityReport();
+    expect(notices).toContain(`ExoSync needs a GitLab token for ${HOST} — configure it in Settings → Exocortex`);
+    expect(notices.join("\n")).not.toMatch(/VACUOUS/);
+    expect(requestUrlMock).not.toHaveBeenCalled();
+  });
+
+  it(`G11 ${R} the built engine and resolver mask the stored GitLab token VALUE — a self-managed token without a known prefix`, async () => {
+    const value = "selfmanaged-token-value-0042";
+    const h = await makeHarness({ files: { "a.md": asset("u1", "one") }, token: value });
+    const collection = await collectSyncRepoSpecs(h.app);
+    const built = await buildSyncEngine({
+      app: h.app,
+      localDataStore: h.localDataStore,
+      asUidByRepoKey: collection.asUidByRepoKey,
+      binding: collection.binding,
+      sha1: sha1Hex,
+    });
+    expect(built.redact(`boom ${value} end`)).not.toContain(value);
+    const resolver = await buildQuarantineResolver({ app: h.app, binding: collection.binding, sha1: sha1Hex });
+    expect(resolver.redact(`boom ${value} end`)).not.toContain(value);
+    // The run itself works with such a token.
+    const results = await built.engine.syncAll(collection.specs);
+    expect(results[0].status).toBe("synced");
   });
 });

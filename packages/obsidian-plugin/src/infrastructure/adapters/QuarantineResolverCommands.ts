@@ -31,15 +31,16 @@ import { redactTokens } from "@kitelev/exocortex-core";
 
 import { LoggerFactory } from "@plugin/adapters/logging/LoggerFactory";
 import type { SyncSpecCollection } from "./SyncDepsFactory";
-import {
-  GITHUB_DEFAULT_BINDING,
-  tokenNameFor,
-  type SyncHostBinding,
-} from "./SyncHostBinding";
+import { tokenNameFor, type SyncHostBinding } from "./SyncHostBinding";
 
 export interface BuiltQuarantineResolverLike {
   resolver: QuarantineResolver;
   pat: string | null;
+  /**
+   * Error-text masking of the bound platform — on GitLab it masks the stored
+   * token VALUE (req de7e45bc п. 5); every notice of the session goes through it.
+   */
+  redact: (message: string) => string;
 }
 
 /** Everything the injected modal needs to render + drive the resolver. */
@@ -84,6 +85,8 @@ export interface QuarantineResolverCommandsDeps {
 export class QuarantineResolverCommands {
   private readonly deps: QuarantineResolverCommandsDeps;
   private running = false;
+  /** Masking of the current session (set once the resolver is built). */
+  private sessionRedact: (message: string) => string = (m) => m;
 
   constructor(deps: QuarantineResolverCommandsDeps) {
     this.deps = deps;
@@ -138,8 +141,10 @@ export class QuarantineResolverCommands {
     }
 
     // RFC abf58840 Ф5 — the resolver reads the bound host's secret only.
-    const binding = collection.binding ?? GITHUB_DEFAULT_BINDING;
-    const { resolver, pat } = await this.deps.buildResolver(binding);
+    const binding = collection.binding;
+    const { resolver, pat, redact } = await this.deps.buildResolver(binding);
+    // The masking of this session's notices — the bound token value included.
+    this.sessionRedact = redact;
     if (pat === null || pat.length === 0) {
       // R8 — never silently degrade to unauthenticated reads.
       this.deps.notify(
@@ -241,7 +246,7 @@ export class QuarantineResolverCommands {
 
   private redact(err: unknown): string {
     return redactTokens(
-      err instanceof Error ? err.message : String(err),
+      this.sessionRedact(err instanceof Error ? err.message : String(err)),
     );
   }
 

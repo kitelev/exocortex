@@ -31,6 +31,7 @@ jest.mock("obsidian", () => ({
 import { TFile } from "obsidian";
 import type { App } from "obsidian";
 import { SPARQLQueryService } from "../../../src/application/services/SPARQLQueryService";
+import { GITHUB_DEFAULT_BINDING } from "../../../src/infrastructure/adapters/SyncHostBinding";
 import {
   SyncCommands,
   type PostSyncReindex,
@@ -188,6 +189,7 @@ function makeSyncCommands(opts: {
   const built: BuiltSyncEngine = {
     engine: { syncAll } as unknown as SyncEngine,
     pat: "ghp_x",
+    redact: (m: string) => m,
     quarantineConfigured: true,
   };
   const collection: SyncSpecCollection = {
@@ -195,6 +197,7 @@ function makeSyncCommands(opts: {
     asUidByRepoKey: new Map(),
     warnings: [],
     mountedNotDeclared: [],
+    binding: GITHUB_DEFAULT_BINDING,
   };
   const cmds = new SyncCommands({
     collectSpecs: async () => collection,

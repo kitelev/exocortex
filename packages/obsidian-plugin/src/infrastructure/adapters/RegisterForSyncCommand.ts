@@ -23,10 +23,37 @@
  */
 
 import {
+  GITHUB_HOST,
   buildAssetSpaceDescriptor,
   deriveUrl,
   type YamlCodec,
 } from "@kitelev/exocortex-core";
+
+import type { SyncHostBinding } from "./SyncHostBinding";
+
+/** A refusal the command shows as is — not a failure to inspect the packs. */
+export class RegisterForSyncRefusal extends Error {}
+
+/**
+ * The packs «Register for sync» may register from a collected sync set. The
+ * command writes a descriptor with a GitHub source and probes push access with
+ * the GitHub PAT, so on a vault bound to another host it refuses BEFORE any
+ * request and any write (RFC abf58840 Ф5, req de7e45bc Non-goals: a GitLab pack
+ * is connected by the CLI). Without this the command reached the GitHub API
+ * with the GitHub PAT on a GitLab-bound vault and wrote a descriptor that then
+ * put the set on two hosts — every later sync refused (review of #4720).
+ */
+export function registrablePacks(collection: {
+  binding: SyncHostBinding;
+  mountedNotDeclared: string[];
+}): string[] {
+  if (collection.binding.platform !== "github") {
+    throw new RegisterForSyncRefusal(
+      `this vault syncs with ${collection.binding.host}, and the plugin registers only ${GITHUB_HOST} packs — connect a GitLab pack with the CLI (assetspace-add --platform gitlab)`,
+    );
+  }
+  return collection.mountedNotDeclared;
+}
 
 /** Resolved ownership of a pack — drives the honest pull-only-vs-push notice. */
 export type PackOwnership = "owned" | "read-only" | "unknown";
@@ -83,7 +110,9 @@ export class RegisterForSyncCommand {
       packs = await this.d.listUnregisteredPacks();
     } catch (e) {
       this.d.notify(
-        `Register for sync: could not inspect mounted packs — ${msg(e)}`,
+        e instanceof RegisterForSyncRefusal
+          ? `Register for sync: ${e.message}`
+          : `Register for sync: could not inspect mounted packs — ${msg(e)}`,
       );
       return;
     }

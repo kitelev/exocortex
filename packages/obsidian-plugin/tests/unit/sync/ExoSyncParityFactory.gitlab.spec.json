@@ -31,6 +31,12 @@
       "from": "      runRound(specs, \"post-sync\", binding, syncResults, snapshot),",
       "to": "      runRound(specs, \"post-sync\", void binding, syncResults, snapshot),",
       "expect": ["G6"]
+    },
+    "PF5_no_r8_on_gitlab": {
+      "from": "    if (binding.platform !== \"github\" && remote.token === null) {",
+      "to": "    if (false as boolean) {",
+      "expect": ["G10"],
+      "_note": "review MEDIUM of #4720: Check sync status without a GitLab token must name the token, not report VACUOUS"
     }
   }
 }

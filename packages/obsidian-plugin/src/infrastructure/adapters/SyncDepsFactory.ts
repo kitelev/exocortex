@@ -32,7 +32,6 @@ import {
 import { GitSubmoduleOps } from "./GitSubmoduleOps";
 import type { PluginLocalDataStore } from "./PluginLocalDataStore";
 import {
-  GITHUB_DEFAULT_BINDING,
   bindSyncHost,
   readExpectedHostText,
   syncRemoteFor,
@@ -95,10 +94,11 @@ export interface SyncSpecCollection {
   /**
    * The host the set is bound to (RFC abf58840 Ф5, req de7e45bc п. 1): decided
    * here, before any secret is read; the builders take it to pick the secret,
-   * the transport and the remote factory. Always set by
-   * {@link collectSyncRepoSpecs}; absent (a test double) ⇒ github.com.
+   * the transport and the remote factory. Required: a caller that drops it
+   * must not compile (review HIGH of #4720 — an optional binding silently
+   * fell back to github.com and sent the GitHub PAT there).
    */
-  binding?: SyncHostBinding;
+  binding: SyncHostBinding;
   /**
    * FINDING-3 (al-ux-findings) — mount folders (`assetspaces/<owner>/<repo>`)
    * that exist on disk but match NO AssetSpace descriptor in the sync unit.
@@ -487,8 +487,8 @@ export interface BuildSyncEngineOptions {
   localDataStore: PluginLocalDataStore;
   /** repoKey → AssetSpace uid map from {@link collectSyncRepoSpecs}. */
   asUidByRepoKey: ReadonlyMap<string, string>;
-  /** From {@link collectSyncRepoSpecs}; absent ⇒ github.com (pre-Ф5 behaviour). */
-  binding?: SyncHostBinding;
+  /** From {@link collectSyncRepoSpecs} — required (no silent github.com default). */
+  binding: SyncHostBinding;
   /** Test seam — defaults to {@link webCryptoSha1}. */
   sha1?: Sha1Fn;
 }
@@ -497,6 +497,12 @@ export interface BuiltSyncEngine {
   engine: SyncEngine;
   /** Secret of the bound platform at build time; null ⇒ caller surfaces the R8 prompt. */
   pat: string | null;
+  /**
+   * Error-text masking of the bound platform — on GitLab it masks the stored
+   * token VALUE too (a self-managed token need not carry a known prefix); the
+   * command handlers apply it to every notice (req de7e45bc п. 5).
+   */
+  redact: (message: string) => string;
   /**
    * #3495 — whether the engine was built with a durable quarantine sink. Now
    * ALWAYS `true`: the device-local conflict cache is wired unconditionally and
@@ -521,7 +527,7 @@ export async function buildSyncEngine(
   // RFC abf58840 Ф5 — the secret, transport and remote factory of the bound
   // host (GitHub: the stored PAT and `GitHubRestClient.restTransport()`, as
   // before; GitLab: `gitlab-pat`, the GitLab transport and provider).
-  const remote = await syncRemoteFor(app, opts.binding ?? GITHUB_DEFAULT_BINDING);
+  const remote = await syncRemoteFor(app, opts.binding);
   const pat = remote.token;
   const transport = remote.transport;
   const adapter = app.vault.adapter;
@@ -621,13 +627,13 @@ export async function buildSyncEngine(
 
   // A durable quarantine sink is now ALWAYS present (the device-local conflict
   // cache) — conflicts are always saved, so the #3495 "no sink" warning is moot.
-  return { engine, pat, quarantineConfigured: true };
+  return { engine, pat, redact: remote.redact, quarantineConfigured: true };
 }
 
 export interface BuildQuarantineResolverOptions {
   app: App;
-  /** From {@link collectSyncRepoSpecs}; absent ⇒ github.com (pre-Ф5 behaviour). */
-  binding?: SyncHostBinding;
+  /** From {@link collectSyncRepoSpecs} — required (no silent github.com default). */
+  binding: SyncHostBinding;
   sha1?: Sha1Fn;
 }
 
@@ -635,6 +641,8 @@ export interface BuiltQuarantineResolver {
   resolver: QuarantineResolver;
   /** Secret of the bound platform at build time; null ⇒ caller surfaces the R8 prompt. */
   pat: string | null;
+  /** Error-text masking of the bound platform (see {@link BuiltSyncEngine.redact}). */
+  redact: (message: string) => string;
 }
 
 /**
@@ -650,7 +658,7 @@ export async function buildQuarantineResolver(
 ): Promise<BuiltQuarantineResolver> {
   const { app } = opts;
   const sha1 = opts.sha1 ?? webCryptoSha1;
-  const remote = await syncRemoteFor(app, opts.binding ?? GITHUB_DEFAULT_BINDING);
+  const remote = await syncRemoteFor(app, opts.binding);
   const pat = remote.token;
   const transport = remote.transport;
   const adapter = app.vault.adapter;
@@ -681,5 +689,5 @@ export async function buildQuarantineResolver(
     conflictCache,
     outbox,
   });
-  return { resolver, pat };
+  return { resolver, pat, redact: remote.redact };
 }
