@@ -19,10 +19,10 @@
       "expect": ["W1"]
     },
     "MR3_always_create": {
-      "_note": "Every written path is created. Re-anchored 2026-12-09 (review r1): the variable is `present`. W6, W7, W8 redden too (measured, review r1): an existing path sent as create is refused in each of them — the first client's own update in W6, the outbox flush in W7, the quarantine resolution in W8.",
+      "_note": "Every written path is created. Re-anchored 2026-12-09 (review r1): the variable is `present`. W6, W7, W8 redden too (measured, review r1): an existing path sent as create is refused in each of them — the first client's own update in W6, the outbox flush in W7, the quarantine resolution in W8. W9, W10 redden too (measured, review r2): their outbox flush sends the existing path as create.",
       "from": "        action: present ? \"update\" : \"create\",",
       "to": "        action: \"create\",",
-      "expect": ["W1", "W2", "W4", "W5", "W6", "W7", "W8"]
+      "expect": ["W1", "W2", "W4", "W5", "W6", "W7", "W8", "W9", "W10"]
     },
     "MR4_delete_without_last_commit": {
       "_note": "A deletion carries no last_commit_id — the second client deletes the first one's edit (review r1 L1).",
@@ -31,10 +31,10 @@
       "expect": ["W6"]
     },
     "MR5_caps_branch_cas": {
-      "_note": "GitLab claims a branch compare-and-swap — the outbox skips its race-window check (review r1 H1).",
+      "_note": "GitLab claims a branch compare-and-swap — the outbox skips its race-window check (review r1 H1). W10 reddens too (measured, review r2): the check does not run, so no «check failed» line.",
       "from": "  branchCompareAndSwap: false,\n",
       "to": "  branchCompareAndSwap: true,\n",
-      "expect": ["W7"]
+      "expect": ["W7", "W10"]
     },
     "MR6_probe_never": {
       "_note": "A small batch lists the whole tree instead of probing (review r1 L2).",

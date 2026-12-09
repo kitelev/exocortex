@@ -327,4 +327,18 @@ describe("GitLabRemoteRepository — write half (req 8df8c12c)", () => {
     expect(String(err)).toContain("HTTP 500");
     expect(sent.filter((r) => r.method === "POST")).toHaveLength(0);
   });
+  it(`G15 ${REQ} a file replaced by a folder of the same name, and the reverse, go in one commit — deletions are applied first`, async () => {
+    const stand = new FakeGitLabRepo({ notes: "a file\n", "dir/a.md": "in a folder\n" });
+    await provider(stand).commitBatch({
+      branch: "main",
+      examinedHead: stand.headSha()!,
+      writes: new Map([["notes/a.md", "now a folder\n"], ["dir", "now a file\n"]]),
+      deletions: ["notes", "dir/a.md"],
+      message: "m",
+    });
+    expect(stand.headText("notes/a.md")).toBe("now a folder\n");
+    expect(stand.headText("dir")).toBe("now a file\n");
+    expect(stand.headText("notes")).toBeUndefined();
+    expect(stand.headText("dir/a.md")).toBeUndefined();
+  });
 });

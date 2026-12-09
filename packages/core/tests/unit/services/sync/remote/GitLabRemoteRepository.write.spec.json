@@ -25,10 +25,10 @@
       "expect": ["G1"]
     },
     "MW4_text_not_base64": {
-      "_note": "Text content travels as is while encoding still says base64.",
+      "_note": "Text content travels as is while encoding still says base64. G15 reddens too (measured, review r2): it reads the written contents back.",
       "from": "  return isBinaryPayload(content) ? content.base64 : utf8ToBase64(content);",
       "to": "  return isBinaryPayload(content) ? content.base64 : content;",
-      "expect": ["G1"]
+      "expect": ["G1", "G15"]
     },
     "MW5_examined_head_ignored": {
       "_note": "The examined head is ignored — the provider writes from the head it reads now, so a concurrent change passes the per-path check. G5 and G10 redden too (measured): they run on a minimal recording transport that answers only the version, the project and the commit, so a mutant that makes the provider read the branch head or list the tree gets a malformed answer — the two axes also lock \"no extra read before the commit\". G11 reddens too (measured, review r1): a path created after the examined head is seen as existing at the current head. G14 reddens too (measured): its minimal transport answers only the version, the project and the probe, so any extra read before the commit fails it — the axis also locks \"no extra read\".",
@@ -175,10 +175,10 @@
       "expect": ["G14"]
     },
     "MW29_deletions_last": {
-      "_note": "Deletions go after the writes (review r1 L4: a file replaced by a folder of the same name is refused).",
+      "_note": "Deletions go after the writes (review r1 L4: a file replaced by a folder of the same name is refused). G15 (review r2 L-R2-4) locks the behaviour: a file↔folder swap in one batch is refused when deletions go last.",
       "from": "      actions,\n      stats: false,",
       "to": "      actions: [...actions.filter((a) => a.action !== \"delete\"), ...actions.filter((a) => a.action === \"delete\")],\n      stats: false,",
-      "expect": ["G1"]
+      "expect": ["G1", "G15"]
     },
     "MW30_caps_branch_cas": {
       "_note": "GitLab claims a branch compare-and-swap it does not have — the outbox would skip its race-window check.",

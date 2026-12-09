@@ -13,10 +13,16 @@
   "red_re": "› (Y\\d+) ",
   "mutants": {
     "MP1_gitlab_push_on_github_provider": {
-      "_note": "A GitLab service pushes through the GitHub provider: the GitLab provider's commitBatch is never asked.",
+      "_note": "A GitLab service pushes through the GitHub provider: the GitLab provider's commitBatch is never asked. Y9 reddens too (measured, review r2): its GitLab push goes through the GitHub provider.",
       "from": "    if (this.platform === \"gitlab\") {\n      return new GitLabRemoteRepository({",
       "to": "    if (this.platform === \"gitlab\" && this.token.length < 0) {\n      return new GitLabRemoteRepository({",
-      "expect": ["Y4"]
+      "expect": ["Y4", "Y9"]
+    },
+    "MP2_whole_message_cut": {
+      "_note": "The transport cuts the WHOLE error message at 512 characters again (review r2 L-R2-1): a long percent-encoded path pushes «→ HTTP 404» past the cut, the provider reads the probe's 404 as fatal and the write fails.",
+      "from": "`${label} request ${req.method} ${req.url} → HTTP ${resp.status}: ${truncate(redact(text), 512)}`,",
+      "to": "truncate(`${label} request ${req.method} ${req.url} → HTTP ${resp.status}: ${text}`, 512),",
+      "expect": ["Y9"]
     }
   }
 }
