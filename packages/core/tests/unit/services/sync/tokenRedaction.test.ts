@@ -56,6 +56,27 @@ describe("tokenRedaction — one place for token masking (req 90220a12)", () => 
     expect(redactTokens(once, "SeCrEt-VaLuE-1")).toBe(once);
   });
 
+  it(`K7 ${REQ} the userinfo of a URL is masked whatever the token's prefix — the address a user typed with a credential`, () => {
+    expect(redactTokens(`got https://oauth2:corp-Xy7Q2-k9-custom@gitlab.example.org/group/repo.git (no request)`)).toBe(
+      `got https://${TOKEN_REDACTED}@gitlab.example.org/group/repo.git (no request)`,
+    );
+    expect(redactTokens(`Pulling https://gitlab-ci-token:token-of-the-job@gitlab.example.org/g/r@main`)).toBe(
+      `Pulling https://${TOKEN_REDACTED}@gitlab.example.org/g/r@main`,
+    );
+    // Not userinfo: an @ after the first path / query segment, an e-mail, the scp-like ssh form.
+    for (const text of ["https://gitlab.example.org/g/r@main", "https://host/a?x=1@2", "mail me@example.org", "git@github.com:owner/repo.git"]) {
+      expect(redactTokens(text)).toBe(text);
+    }
+    const once = redactTokens("see https://u:p4ss-w0rd@host/x");
+    expect(redactTokens(once)).toBe(once);
+  });
+
+  it(`K8 ${REQ} a configured secret of exactly ${MIN_SECRET_LENGTH} characters is masked by value; one character shorter is not`, () => {
+    expect(MIN_SECRET_LENGTH).toBe(8);
+    expect(redactTokens("x Ab3_q9Zx y", "Ab3_q9Zx")).toBe(`x ${TOKEN_REDACTED} y`);
+    expect(redactTokens("x Ab3_q9Z y", "Ab3_q9Z")).toBe("x Ab3_q9Z y");
+  });
+
   it(`K6 ${REQ} the secret scan before a push finds a GitLab token (kind gitlab-token) and its redacted copy names the kind`, () => {
     const files = new Map([
       ["notes/leak.md", `token: glptt-${body(24)}\n`],

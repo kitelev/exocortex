@@ -116,7 +116,7 @@ export class BootstrapAssetSpaceService {
     const m = url.match(REPO_URL_REGEX);
     if (m === null) {
       throw new Error(
-        `parseGitHubURL: invalid URL shape — expected https://github.com/<owner>/<repo>, got: ${url}`,
+        `parseGitHubURL: invalid URL shape — expected https://github.com/<owner>/<repo>, got: ${redactTokens(url)}`,
       );
     }
     return { owner: m[1], repo: m[2] };

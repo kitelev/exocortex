@@ -30,7 +30,9 @@ export class PlatformApiBaseError extends Error {
 function hostOf(host: string): string {
   let url: URL | undefined;
   try {
-    url = host.trim() === "" || /[/?#@\s]/.test(host) ? undefined : new URL(`https://${host}`);
+    // A backslash is a path separator to the WHATWG URL parser ("a\\b" → host
+    // a): refused with the other non-host characters (review r1 of PR #4715).
+    url = host.trim() === "" || /[/?#@\\\s]/.test(host) ? undefined : new URL(`https://${host}`);
   } catch {
     url = undefined;
   }

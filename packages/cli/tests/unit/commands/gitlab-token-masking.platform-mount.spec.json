@@ -1,0 +1,28 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-token-masking.test.ts 2>&1",
+  "red_re": "› (T\\d+) ",
+  "_doc": "Revert-verify for req 90220a12 п. 2 (review r1 of PR #4715): the refusals of the mount platform echo a user-typed project address masked.",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/platformMount.ts",
+  "mutants": {
+    "MC1_refusal_echoes_raw_url": {
+      "_note": "The refusals echo the address as typed — a credential in its userinfo reaches stderr and --json.",
+      "from": "  const shown = redactTokens(url);",
+      "to": "  const shown = url;",
+      "expect": ["T5"]
+    },
+    "MC2_pull_only_refusal_raw": {
+      "_note": "The --pull-only refusal echoes the raw address.",
+      "from": "<owner>/<repo> URL, got ${redactTokens(url)} (no request",
+      "to": "<owner>/<repo> URL, got ${url} (no request",
+      "expect": ["T5"]
+    }
+  }
+}

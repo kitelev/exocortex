@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for req 7bc5b61e (RFC abf58840 Ф4, §Ч4), subject platformApiBase.ts — the API base comes from the platform and host, with no api.github.com default for anything that is not GitHub on github.com.",
+  "_doc": "Revert-verify for req 7bc5b61e (RFC abf58840 Ф4, §Ч4), subject platformApiBase.ts — the API base comes from the platform and host, with no api.github.com default for anything that is not GitHub on github.com. The `host.trim() === \"\"` test is defensive: the URL parser refuses an empty host as well (new URL(\"https://\") throws), so a mutant removing it changes no outcome — MB5 was removed for that reason (review r1 L4 of PR #4715).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/platformApiBase.ts",
@@ -25,15 +25,15 @@
       "expect": ["B4"]
     },
     "MB4_host_shape_unchecked": {
-      "_note": "A value with a path, user info, a query or a space passes as a host.",
-      "from": "    url = host.trim() === \"\" || /[/?#@\\s]/.test(host) ? undefined : new URL(`https://${host}`);",
+      "_note": "A value with a path, user info, a query or a space passes as a host. Re-anchored 2026-12-09 (review r1 of PR #4715): the shape class also refuses a backslash.",
+      "from": "    url = host.trim() === \"\" || /[/?#@\\\\\\s]/.test(host) ? undefined : new URL(`https://${host}`);",
       "to": "    url = host.trim() === \"\" ? undefined : new URL(`https://${host}`);",
       "expect": ["B4"]
     },
-    "MB5_empty_host": {
-      "_note": "An empty host passes.",
-      "from": "    url = host.trim() === \"\" || /[/?#@\\s]/.test(host) ? undefined : new URL(`https://${host}`);",
-      "to": "    url = /[/?#@\\s]/.test(host) ? new URL(\"https://empty.invalid\") : new URL(`https://${host}`);",
+    "MB6_backslash_accepted": {
+      "_note": "A backslash in the host passes — the URL parser reads it as a path separator (review r1 L3).",
+      "from": "/[/?#@\\\\\\s]/.test(host)",
+      "to": "/[/?#@\\s]/.test(host)",
       "expect": ["B4"]
     }
   }

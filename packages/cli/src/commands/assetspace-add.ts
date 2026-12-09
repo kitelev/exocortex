@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import { resolve, join } from "node:path";
 import { existsSync } from "node:fs";
-import { derivePath } from "@kitelev/exocortex-core";
+import { derivePath, redactTokens } from "@kitelev/exocortex-core";
 import { BootstrapAssetSpaceService } from "../services/BootstrapAssetSpaceService.js";
 import {
   checkExpectedHostForMount,
@@ -176,7 +176,7 @@ export async function runAssetSpaceAdd(
   const assetspaceRel = resolveAddAssetSpacePath(options.url, options.folder);
   const targetDir = join(vaultPath, assetspaceRel);
 
-  stderr(`[assetspace-add] Pulling ${options.url}@${ref} → ${assetspaceRel}/...\n`);
+  stderr(`[assetspace-add] Pulling ${redactTokens(options.url)}@${ref} → ${assetspaceRel}/...\n`);
   const result =
     gitlab !== null
       ? await svc.pullAssetSpaceFromRemote(

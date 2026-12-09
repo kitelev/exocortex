@@ -98,8 +98,14 @@ function countFile(rel) {
   let n = 0;
   const visit = (node) => {
     if (COUNTED.has(node.kind)) {
+      // The source spelling AND the value the literal stands for: an escape
+      // ("github\x2ecom", "github\u002ecom") hides the literal from the first,
+      // not from the second; the larger count, so a literal is never counted
+      // twice (review r1 of PR #4715). A concatenation ("github" + ".com") is
+      // an expression, not a literal — out of a static ratchet's reach.
       const raw = node.getText(sf);
-      n += (raw.match(LITERAL_RE) ?? []).length;
+      const cooked = typeof node.text === "string" ? node.text : "";
+      n += Math.max((raw.match(LITERAL_RE) ?? []).length, (cooked.match(LITERAL_RE) ?? []).length);
     }
     ts.forEachChild(node, visit);
   };

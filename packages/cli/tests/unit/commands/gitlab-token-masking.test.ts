@@ -20,6 +20,10 @@ import { runBootstrap } from "../../../src/commands/bootstrap";
 import { runAssetSpaceAdd } from "../../../src/commands/assetspace-add";
 import { runExosyncSync } from "../../../src/commands/exosync-sync";
 import { runExosyncParity } from "../../../src/commands/exosync-parity";
+import { CLIError } from "../../../src/utils/errors/CLIError";
+import { RestPushService } from "../../../src/services/RestPushService";
+import { BootstrapAssetSpaceService } from "../../../src/services/BootstrapAssetSpaceService";
+import { pullOnlyRepoOf } from "../../../src/services/platformMount";
 
 const R = "@req:90220a12-6e9a-43d6-b391-ee53edbc63b2";
 const HOST = "gitlab.stand.test";
@@ -159,6 +163,47 @@ describe("GitLab token masking in the CLI output (req 90220a12)", () => {
     });
     for (const text of [boot.text(), add.text(), stateText(vault)]) NO_TOKEN(text);
     expect(boot.text()).toContain("***REDACTED***");
+    expect(add.text()).toContain("***REDACTED***");
+  });
+
+  it(`T5 ${R} bootstrap and assetspace add with a project address that carries a credential: the refusal, the progress line and --json never print it`, async () => {
+    spy = new HttpSpy().route(HOST, (async () => new Response("{}", { status: 500 })) as never).install();
+    const CUSTOM = "corp-cred-Xy7Q2k9w4"; // no family shape: masked as the userinfo of a URL
+    for (const cred of [CUSTOM, FOREIGN]) {
+      for (const url of [`https://oauth2:${cred}@${HOST}/group/exoas-exo`, `https://oauth2:${cred}@${HOST}/group/exoas-exo.git`]) {
+        for (const platform of ["gitlab", undefined]) {
+          for (const cmd of ["bootstrap", "assetspace add"] as const) {
+            const s = sinks();
+            const dir = mkdtempSync(path.join(tmpdir(), "gitlab-mask-cred-"));
+            let shown = "";
+            try {
+              const opts = { vault: dir, ...(platform !== undefined ? { platform } : {}), json: true };
+              const rc =
+                cmd === "bootstrap"
+                  ? await runBootstrap({ ...opts, exo: url }, { env, ...s.deps })
+                  : await runAssetSpaceAdd({ ...opts, url }, { env, ...s.deps });
+              shown = `rc=${rc}`;
+            } catch (e) {
+              shown = e instanceof CLIError ? `${e.format()}\n${JSON.stringify(e.toStructuredResponse(false))}` : String((e as Error).message);
+            }
+            const text = `${s.text()}\n${shown}`;
+            expect([cmd, platform, url.endsWith(".git"), text.includes(cred)]).toEqual([cmd, platform, url.endsWith(".git"), false]);
+            expect(text).toContain("***REDACTED***@");
+            rmSync(dir, { recursive: true, force: true });
+          }
+        }
+      }
+      // The --pull-only refusal of a GitHub address that is not plain.
+      const pullOnly = String(((): unknown => {
+        try {
+          return pullOnlyRepoOf(`https://oauth2:${cred}@github.com/owner/repo`, null);
+        } catch (e) {
+          return e instanceof CLIError ? `${e.format()}\n${JSON.stringify(e.toStructuredResponse(false))}` : e;
+        }
+      })());
+      expect(pullOnly).toContain("--pull-only needs");
+      expect(pullOnly).not.toContain(cred);
+    }
   });
 
   it(`T4 ${R} a file carrying a GitLab token is skipped from the push (gitlab-token) — the rest of the change goes, nothing echoes the token`, async () => {
@@ -174,5 +219,26 @@ describe("GitLab token masking in the CLI output (req 90220a12)", () => {
     expect(s.text()).toContain("gitlab-token");
     NO_TOKEN(s.text());
     NO_TOKEN(stateText(vault));
+  });
+  it(`T6 ${R} the GitHub paths of the CLI mask a GitLab family token too — the push transport and the tarball transport`, async () => {
+    const FAMILY = `glpat-${"Rt5_".repeat(6)}`;
+    const push = new RestPushService({
+      token: `ghp_${"A".repeat(36)}`,
+      fetchImpl: (async () => new Response(`upstream echoed ${FAMILY}`, { status: 500 })) as unknown as typeof fetch,
+    });
+    const pushErr = String(await push.push("o", "r", "main", new Map([["a.md", "x"]]), "m").catch((e: unknown) => e));
+    expect(pushErr).toContain("HTTP 500");
+    expect(pushErr).toContain("***REDACTED***");
+    expect(pushErr).not.toContain(FAMILY);
+
+    const boot = new BootstrapAssetSpaceService({
+      fetchImpl: (async () => {
+        throw new Error(`connect failed, header Authorization: Bearer ${FAMILY}`);
+      }) as unknown as typeof fetch,
+    });
+    const bootErr = String(await boot.pullAssetSpace("https://github.com/o/r", "main", path.join(vault, "x")).catch((e: unknown) => e));
+    expect(bootErr).toContain("connect failed");
+    expect(bootErr).toContain("***REDACTED***");
+    expect(bootErr).not.toContain(FAMILY);
   });
 });

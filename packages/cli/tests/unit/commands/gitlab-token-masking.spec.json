@@ -19,10 +19,16 @@
       "expect": ["T1", "T2", "T3"]
     },
     "MM2_nothing_masked": {
-      "_note": "The CLI transport masks nothing.",
+      "_note": "The CLI transport masks nothing. T6 reddens too (measured, review r1 of PR #4715): the GitHub branch masks nothing either.",
       "from": "    return redactTokens(s, this.platform === \"gitlab\" ? this.token : undefined);",
       "to": "    return s;",
-      "expect": ["T1", "T2", "T3"]
+      "expect": ["T1", "T2", "T3", "T6"]
+    },
+    "MM3_github_branch_github_shapes_only": {
+      "_note": "The GitHub branch of the push transport masks the GitHub shapes only, as before the PR (review r1 of PR #4715, MEDIUM: req 90220a12 п. 4 had no axis).",
+      "from": "    return redactTokens(s, this.platform === \"gitlab\" ? this.token : undefined);",
+      "to": "    return this.platform === \"gitlab\" ? redactTokens(s, this.token) : s.replace(/gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{22,}_[A-Za-z0-9_]{59,}/g, \"***REDACTED***\");",
+      "expect": ["T6"]
     }
   }
 }

@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import { resolve, join } from "node:path";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
-import { derivePath } from "@kitelev/exocortex-core";
+import { derivePath, redactTokens } from "@kitelev/exocortex-core";
 import { BootstrapAssetSpaceService } from "../services/BootstrapAssetSpaceService.js";
 import {
   checkExpectedHostForMount,
@@ -166,7 +166,7 @@ export async function runBootstrap(
   // Fallback to flat `assetspaces/exo` only if the URL is un-derivable.
   const exoRel = derivePath(options.exo!) ?? "assetspaces/exo";
   const exoTarget = join(vaultPath, exoRel);
-  stderr(`[bootstrap] Pulling ${options.exo}@${ref} → ${exoRel}/...\n`);
+  stderr(`[bootstrap] Pulling ${redactTokens(options.exo!)}@${ref} → ${exoRel}/...\n`);
   const exoResult =
     gitlab !== null
       ? await svc.pullAssetSpaceFromRemote(

@@ -112,4 +112,34 @@ describe("check-github-literal.mjs — the github.com ratchet (req 7bc5b61e)", (
     const r = spawnSync(process.execPath, [scriptPath], { encoding: "utf8", env });
     expect([r.status, `${r.stdout}${r.stderr}`]).toEqual([0, expect.stringContaining("✅ check-github-literal")]);
   });
+  it(`R9 ${REQ} a template literal without substitutions is counted`, () => {
+    baseline({});
+    write("packages/core/src/n.ts", "export const u = `https://github.com/o/r`;\n");
+    expect(run("--report").out).toContain("packages/core/src/n.ts → 1");
+  });
+
+  it(`R10 ${REQ} the head of a template literal is counted`, () => {
+    baseline({});
+    write("packages/core/src/h.ts", "const r = 'x';\nexport const u = `https://github.com/${r}`;\n");
+    expect(run("--report").out).toContain("packages/core/src/h.ts → 1");
+  });
+
+  it(`R11 ${REQ} the tail of a template literal is counted`, () => {
+    baseline({});
+    write("packages/core/src/t2.ts", "const r = 'x';\nexport const u = `${r}.github.com`;\n");
+    expect(run("--report").out).toContain("packages/core/src/t2.ts → 1");
+  });
+
+  it(`R12 ${REQ} an escaped spelling of the literal counts by the value it stands for — once, not twice`, () => {
+    baseline({});
+    write("packages/core/src/e.ts", 'export const a = "github\\x2ecom";\nexport const b = "github\\u002ecom";\nexport const c = "github\\\\.com";\n');
+    expect(run("--report").out).toContain("packages/core/src/e.ts → 3");
+  });
+
+  it(`R13 ${REQ} a baseline without a "files" object is broken (exit 2), not read as empty`, () => {
+    for (const doc of ['{"_doc":"x"}', '{"files":[]}', '{"files":3}', "[]"]) {
+      write("scripts/github-literal.baseline.json", doc);
+      expect([doc, run().rc]).toEqual([doc, 2]);
+    }
+  });
 });

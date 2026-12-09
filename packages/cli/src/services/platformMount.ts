@@ -33,6 +33,7 @@ import {
   parsePullOnlyList,
   parseStrictGitHubRepoURL,
   platformApiBase,
+  redactTokens,
 } from "@kitelev/exocortex-core";
 import {
   HostBindingRefusal,
@@ -58,6 +59,9 @@ export function resolveMountPlatform(
   url: string,
   platform: string | undefined,
 ): GitLabMountTarget | null {
+  // A user-typed address may carry a credential (`https://oauth2:<token>@…`):
+  // every refusal below echoes it masked (req 90220a12, review r1 of PR #4715).
+  const shown = redactTokens(url);
   const p = platform ?? "github";
   if (p !== "github" && p !== "gitlab") {
     throw new InvalidArgumentsError(
@@ -71,19 +75,19 @@ export function resolveMountPlatform(
   if (p === "github") {
     if (hosted !== null && !onGitHub) {
       throw new InvalidArgumentsError(
-        `${url} is not on ${GITHUB_HOST} — for a GitLab project pass --platform gitlab (no request was made)`,
+        `${shown} is not on ${GITHUB_HOST} — for a GitLab project pass --platform gitlab (no request was made)`,
       );
     }
     return null;
   }
   if (hosted === null) {
     throw new InvalidArgumentsError(
-      `--platform gitlab needs a plain https://<host>/<group>/<repo> URL (one group, no subgroups), got ${url} (no request was made)`,
+      `--platform gitlab needs a plain https://<host>/<group>/<repo> URL (one group, no subgroups), got ${shown} (no request was made)`,
     );
   }
   if (onGitHub) {
     throw new InvalidArgumentsError(
-      `--platform gitlab with a ${GITHUB_HOST} address (${url}) — drop --platform for a GitHub repository (no request was made)`,
+      `--platform gitlab with a ${GITHUB_HOST} address (${shown}) — drop --platform for a GitHub repository (no request was made)`,
     );
   }
   // The host as URL parsing prints it (a default port dropped): the pin, the
@@ -92,7 +96,7 @@ export function resolveMountPlatform(
   try {
     host = new URL(`https://${hosted.host}`).host;
   } catch {
-    throw new InvalidArgumentsError(`${url} has no valid host (no request was made)`);
+    throw new InvalidArgumentsError(`${shown} has no valid host (no request was made)`);
   }
   return { ...hosted, host };
 }
@@ -242,7 +246,7 @@ export function pullOnlyRepoOf(url: string, gitlab: GitLabMountTarget | null): {
   const parsed = parseStrictGitHubRepoURL(url.replace(/\.git$/i, ""));
   if (parsed === null) {
     throw new InvalidArgumentsError(
-      `--pull-only needs a plain https://github.com/<owner>/<repo> URL, got ${url} (no request was made)`,
+      `--pull-only needs a plain https://github.com/<owner>/<repo> URL, got ${redactTokens(url)} (no request was made)`,
     );
   }
   return { owner: parsed.owner, repo: parsed.repo };

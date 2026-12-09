@@ -73,22 +73,34 @@
       "expect": ["K3"]
     },
     "MT12_secret_not_masked": {
-      "_note": "The configured secret is not masked by value.",
+      "_note": "The configured secret is not masked by value. K8 reddens too (measured): it masks a secret by value.",
       "from": "    out = out.split(secret).join(TOKEN_REDACTED);",
       "to": "    out = out.slice(0);",
-      "expect": ["K3"]
+      "expect": ["K3", "K8"]
     },
     "MT13_min_secret_6": {
-      "_note": "A 6-character secret is masked by value — it would eat ordinary words.",
+      "_note": "A 6-character secret is masked by value — it would eat ordinary words. K8 reddens too (measured): a 7-character secret is masked.",
       "from": "export const MIN_SECRET_LENGTH = 8;",
       "to": "export const MIN_SECRET_LENGTH = 6;",
-      "expect": ["K3"]
+      "expect": ["K3", "K8"]
     },
     "MT14_github_shapes_dropped": {
       "_note": "The GitHub shapes are not masked.",
       "from": "  \"gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{22,}_[A-Za-z0-9_]{59,}\";",
       "to": "  \"(?!)\";",
       "expect": ["K4"]
+    },
+    "MT15_userinfo_unmasked": {
+      "_note": "The userinfo of a URL is not masked (review r1 of PR #4715): a project address typed with a credential is echoed raw.",
+      "from": ".replace(URL_USERINFO_RE, `$1${TOKEN_REDACTED}@`)",
+      "to": "",
+      "expect": ["K7"]
+    },
+    "MT16_min_secret_9": {
+      "_note": "A secret of exactly 8 characters is not masked by value (review r1 L1: only the lower side was locked).",
+      "from": "export const MIN_SECRET_LENGTH = 8;",
+      "to": "export const MIN_SECRET_LENGTH = 9;",
+      "expect": ["K8"]
     }
   }
 }

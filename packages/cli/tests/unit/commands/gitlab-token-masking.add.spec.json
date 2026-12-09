@@ -1,0 +1,22 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-token-masking.test.ts 2>&1",
+  "red_re": "› (T\\d+) ",
+  "_doc": "Revert-verify for req 90220a12 п. 2 (review r1 of PR #4715): assetspace add's progress line prints the project address masked.",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/assetspace-add.ts",
+  "mutants": {
+    "MAD1_progress_line_raw": {
+      "_note": "The progress line prints the address as typed.",
+      "from": "Pulling ${redactTokens(options.url)}@",
+      "to": "Pulling ${options.url}@",
+      "expect": ["T5"]
+    }
+  }
+}

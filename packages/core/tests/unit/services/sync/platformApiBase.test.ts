@@ -5,7 +5,13 @@
  * Mutants: platformApiBase.spec.json.
  */
 
-import { GITHUB_API_BASE, PlatformApiBaseError, platformApiBase } from "../../../../src";
+import {
+  GITHUB_API_BASE,
+  GitLabRemoteRepository,
+  PlatformApiBaseError,
+  platformApiBase,
+  type RestCommitRequest,
+} from "../../../../src";
 
 const REQ = "@req:7bc5b61e-8215-4eec-acae-49d6577b18a6";
 
@@ -36,9 +42,23 @@ describe("platformApiBase (req 7bc5b61e)", () => {
         return e instanceof PlatformApiBaseError ? "refused" : String(e);
       }
     };
-    for (const host of ["", " ", "gitlab.example.org/gitlab", "user@gitlab.example.org", "gitlab.example.org?x", "gitlab.example.org#x", "gitlab example"]) {
+    for (const host of ["", " ", "gitlab.example.org/gitlab", "user@gitlab.example.org", "gitlab.example.org?x", "gitlab.example.org#x", "gitlab example", "gitlab.corp\\evil.example", "evil.example\\gitlab.corp"]) {
       expect([host, verdict(host)]).toEqual([host, "refused"]);
     }
     expect(() => platformApiBase("bitbucket" as never, "bitbucket.org")).toThrow(/unknown platform/);
+  });
+  it(`B5 ${REQ} the GitLab provider without an explicit base talks to https://<host>/api/v4 — the base from the platform`, async () => {
+    const seen: RestCommitRequest[] = [];
+    const remote = new GitLabRemoteRepository({
+      transport: async (req) => {
+        seen.push(req);
+        throw new Error(`GitLab request ${req.method} ${req.url} → HTTP 503: stop`);
+      },
+      host: "GitLab.Example.org:443",
+      projectPath: "group/repo",
+    });
+    await remote.headSha("main").catch(() => undefined);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((r) => r.url.startsWith("https://gitlab.example.org/api/v4/"))).toBe(true);
   });
 });
