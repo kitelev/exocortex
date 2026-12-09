@@ -81,6 +81,11 @@
       "from": "    const client = new GitHubRestClient({ app, pat: token ?? \"\" });\n",
       "to": "    const client = new GitHubRestClient({ app, pat: \"\" });\n",
       "expect": ["S1b"]
+    },
+    "HB18_empty_stored_token_used": {
+      "from": "      value.length > 0\n",
+      "to": "      token !== null\n",
+      "expect": ["S3"]
     }
   }
 }

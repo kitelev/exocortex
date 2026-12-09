@@ -138,10 +138,10 @@ export interface SyncRemote {
 }
 
 /**
- * The transport of a GitLab binding without a stored token: every request is
- * refused before `requestUrl` (the CLI refuses a GitLab run without a token
- * the same way). The callers show the R8 notice first; this keeps «no request
- * without the token» true even for a caller that forgets to.
+ * The transport of a GitLab binding without a stored token (absent or empty):
+ * every request is refused before `requestUrl`. The CLI refuses such a run
+ * earlier, while binding; here the callers show the R8 notice first, and this
+ * keeps «no request without the token» true even for a caller that forgets to.
  */
 function noTokenTransport(host: string): RestCommitTransport {
   return async (request) => {
