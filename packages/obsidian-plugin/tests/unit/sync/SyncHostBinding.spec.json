@@ -101,6 +101,11 @@
       "from": "      value.length > 0\n",
       "to": "      token !== null\n",
       "expect": ["S3"]
+    },
+    "HB19_empty_secret_returned_as_token": {
+      "from": "    token: value.length > 0 ? value : null,\n",
+      "to": "    token,\n",
+      "expect": ["S3"]
     }
   }
 }

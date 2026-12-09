@@ -197,6 +197,7 @@ describe("syncRemoteFor — the secret of the bound platform (req de7e45bc п. 4
       platform: "gitlab",
       expectedHostSource: "device",
     });
+    expect(empty.token).toBeNull();
     await expect(empty.transport({ method: "GET", url: `https://${GL}/api/v4/version` })).rejects.toThrow(
       `no GitLab token for ${GL} is stored; no request was made`,
     );

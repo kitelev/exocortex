@@ -1,5 +1,5 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
-import { normaliseExcludedFolders } from "@kitelev/exocortex-core";
+import { GITHUB_HOST, normaliseExcludedFolders } from "@kitelev/exocortex-core";
 import type ExocortexPlugin from "@plugin/ExocortexPlugin";
 import { DEFAULT_DISPLAY_NAME_TEMPLATE } from "@plugin/domain/display-name/DisplayNameTemplateEngine";
 import { DisplayNameResolver } from "@plugin/domain/display-name/DisplayNameResolver";
@@ -946,7 +946,7 @@ export class ExocortexSettingTab extends PluginSettingTab {
     // is no CLI — a phone. Written through vault.adapter: no Platform gate.
     const syncHostDescBase =
       "Host this device syncs with, pinned in .exocortex/exosync-host " +
-      "(device-local, never synced). Empty = github.com. A vault whose sync " +
+      `(device-local, never synced). Empty = ${GITHUB_HOST}. A vault whose sync ` +
       "units point at another host is refused before any token is read.";
     let syncHostInputValue = "";
     const syncHostSetting = new Setting(containerEl)
@@ -957,7 +957,7 @@ export class ExocortexSettingTab extends PluginSettingTab {
         const pinned = await readExpectedHostText(app.vault.adapter);
         syncHostSetting.setDesc(
           pinned === null
-            ? `${syncHostDescBase} Pinned: none (github.com).`
+            ? `${syncHostDescBase} Pinned: none (${GITHUB_HOST}).`
             : `${syncHostDescBase} Pinned: ${pinned.trim()}.`,
         );
       } catch (error) {
@@ -969,7 +969,7 @@ export class ExocortexSettingTab extends PluginSettingTab {
     void refreshSyncHostHint();
     syncHostSetting
       .addText((text) => {
-        text.setPlaceholder("github.com");
+        text.setPlaceholder(GITHUB_HOST);
         text.onChange((value) => {
           syncHostInputValue = value;
         });
@@ -983,7 +983,7 @@ export class ExocortexSettingTab extends PluginSettingTab {
             );
             notifier.info(
               host === null
-                ? "Sync host cleared — this device expects github.com."
+                ? `Sync host cleared — this device expects ${GITHUB_HOST}.`
                 : `Sync host pinned: ${host}.`,
             );
             void refreshSyncHostHint();
@@ -996,12 +996,12 @@ export class ExocortexSettingTab extends PluginSettingTab {
     // RFC abf58840 Ф5 (req de7e45bc п. 4) — the token of a vault whose sync set
     // is bound to a GitLab host (`.exocortex/exosync-host`). Its own secret: the
     // GitHub PAT above is never sent to a GitLab host, nor this token to
-    // github.com. Stored in data.local.json like the PAT; no Platform gate
+    // the GitHub host. Stored in data.local.json like the PAT; no Platform gate
     // (Desktop↔Mobile parity — the Paste button covers the phone keyboard).
     const gitLabDescBase =
       "Token of the GitLab host this vault syncs with (pinned in " +
       ".exocortex/exosync-host): scope api for a writer, read_api for a " +
-      "reader. Used only for that host — never sent to github.com. Leave " +
+      `reader. Used only for that host — never sent to ${GITHUB_HOST}. Leave ` +
       "blank and click Save GitLab token to clear.";
     let gitLabInputValue = "";
     let gitLabTextComponent: { setValue(value: string): void } | undefined;

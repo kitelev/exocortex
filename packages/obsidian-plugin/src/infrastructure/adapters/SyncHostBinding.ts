@@ -212,7 +212,9 @@ export async function syncRemoteFor(
   const value = token ?? "";
   return {
     binding,
-    token,
+    // An empty stored secret is no token: `null`, so the callers' R8 notice
+    // (`token === null`) names the token to set (review round 3 of #4719).
+    token: value.length > 0 ? value : null,
     transport:
       value.length > 0
         ? gitLabRequestUrlTransport({ apiBase, token: value })
