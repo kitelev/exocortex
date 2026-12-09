@@ -22,15 +22,7 @@ injected ports composed by the plugin in
    your space repos is recommended. The sync engine is rebuilt from the
    currently stored PAT on every invocation, so a newly saved PAT is honoured
    without a reload.
-2. _(Optional but recommended)_ **Configure a quarantine repo.** Settings →
-   Exocortex → _ExoSync_ → _Quarantine repo URL_
-   (`https://github.com/<owner>/<repo>`). Unresolvable conflicts are
-   preserved there as both-versions entries. Leaving it empty is safe for
-   AssetSpaces (conflicts simply re-derive on every sync); **FileSpaces
-   refuse to sync without it** (their remote-wins policy destroys the local
-   version, whose only surviving copy is the quarantine entry). The repo must
-   contain at least one commit before the first flush.
-3. **Run `Exocortex: Sync`** from the command palette (command id
+2. **Run `Exocortex: Sync`** from the command palette (command id
    `exosync-sync`). The command is registered on both platforms,
    unconditionally; without a PAT it shows a "configure PAT" notice instead
    of hiding.
@@ -49,7 +41,6 @@ platform-free `SyncEngine` over `node:fs` ports instead of `vault.adapter`:
 exocortex exosync sync  --vault <path> --token-from-gh   # full pull→merge→push
 exocortex exosync pull  --vault <path> --token-from-gh   # apply remote only
 exocortex exosync push  --vault <path> --token-from-gh   # send local delta only
-# FileSpaces additionally require --quarantine-repo https://github.com/<o>/<r>
 ```
 
 The token resolves like `exosync-parity` / `exosync`
@@ -262,40 +253,37 @@ onto-RFC `18808c73`) is a git-backed space of opaque blobs:
   never round-trips through string decode.
 - **Conflicts: deterministic remote-wins.** Opaque blobs cannot merge, so
   the remote version lands on disk and the losing **local** version is
-  preserved byte-exact in quarantine (a `.conflict.<ext>` payload file next
-  to the entry record). Local-delete vs remote-change restores the remote
-  with nothing to quarantine. Because the losing bytes exist nowhere else,
-  the destructive apply is withheld unless the quarantine flush durably
-  persisted — which is why file-mode sync requires the quarantine repo.
+  preserved byte-exact in quarantine, in the device-local conflict cache (see
+  [Conflict quarantine](#conflict-quarantine)). Local-delete vs remote-change
+  restores the remote with nothing to quarantine. Because the losing bytes
+  exist nowhere else, the destructive apply is withheld unless the cache write
+  succeeded.
 - **Size cap.** Files over 30 MiB (default `maxFileBytes`) are excluded
   symmetrically on both sides with a warning, and pinned so that a file
   crossing back under the cap derives as a conflict, never as a blind push.
 
 ## Conflict quarantine
 
-`SyncedQuarantineStore` commits conflict entries to the dedicated quarantine
-repo through the same write primitive — entries survive reinstall and device
-loss and are visible cross-device. Design points:
+Conflict entries are kept in a device-local conflict cache
+(`LocalConflictCacheStore`), a single JSON file at
+`.obsidian/plugins/exocortex/exosync-conflicts.local.json`. There is no
+quarantine repository to configure, in the plugin or the CLI. Design points:
 
-- Entries are `.json` files under `entries/<repoKey-slug>/<path-slug>-<hash>.json`
-  carrying `reason`, `status: open | resolved`, timestamps and the base /
-  local / remote contents (binary local versions as a sibling
-  `.conflict.<ext>` payload). The RDF walker parses only `.md`, so the
-  quarantine never enters the triple store, and `isSyncablePath` refuses
-  `.json` so entries never re-enter the sync cycle.
-- One stable filename per (repo, path): re-quarantining an unchanged
-  conflict pushes **zero** commits; many entries flush as one commit.
-- Quarantined paths stay untouched on disk and are pinned in the watermark
-  — the conflict re-derives on every sync until resolved. There is no
-  dedicated resolver UI yet: you resolve by making the two sides converge
-  (edit the local file and/or the remote so they agree); once the conflict
-  resolves convergently the pin clears and the entry is automatically
-  tombstoned `resolved` (resolution is overwrite-based — the write
-  primitive cannot delete files). Terminal-quarantine entries (retry
-  exhaustion) are not auto-resolved.
-- Entry contents are secret-**redacted** (`[REDACTED:<kind>]`) rather than
-  refused — a conflict copy embedding a credential is still preserved,
-  minus the secret. Redaction does not apply to binary payloads.
+- Each entry holds the repo, path, reason, first-quarantine timestamp and the
+  base / local / remote contents (the losing local bytes of a FileSpace
+  conflict are stored base64-encoded).
+- The `.local.` infix keeps the file out of ExoSync and Obsidian Sync, so
+  entries never leave the device and are not visible on other devices.
+  Contents are stored byte-exact, except that an entry created by the secret
+  scan holds a redacted copy.
+- Conflicting AssetSpace paths stay untouched on disk and are pinned in the
+  watermark — the conflict re-derives on every sync until resolved. Resolve it
+  with the `Exocortex: Resolve sync conflicts` command, or with
+  `exocortex exosync quarantine list` and
+  `exocortex exosync quarantine resolve <path> --take local|remote|file`.
+  FileSpace conflicts are settled by remote-wins and are not offered there.
+  A conflict that resolves convergently is removed from the cache
+  automatically.
 
 ## Security
 
@@ -394,7 +382,8 @@ loss and are visible cross-device. Design points:
 | `services/sync/ChangeDetector.ts`                              | uid/path 3-way change detection vs the watermark base                                     |
 | `services/sync/StructuredMerger.ts` + `diff3.ts`               | frontmatter + section/paragraph 3-way merge                                               |
 | `services/sync/GatedStructuredMerger.ts` + `MergeShaclGate.ts` | merge layer composition + SHACL gate                                                      |
-| `services/sync/SyncedQuarantineStore.ts`                       | durable cross-device conflict store                                                       |
+| `services/sync/LocalConflictCacheStore.ts`                     | device-local conflict cache (quarantine sink)                                             |
+| `services/sync/QuarantineResolver.ts`                          | manual conflict resolution (plugin + CLI)                                                 |
 | `services/sync/FileWatermarkStore.ts`                          | per-device watermark persistence                                                          |
 | `services/sync/CredentialStore.ts`                             | PAT port contract + auth-failure detection                                                |
 | `services/sync/secretScan.ts` / `transportBackoff.ts`          | push refusal on secrets / rate-limit backoff                                              |
