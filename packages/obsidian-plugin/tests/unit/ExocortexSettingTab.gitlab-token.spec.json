@@ -46,6 +46,18 @@
       "from": "        if (pinned !== null && !syncHostTyped) {",
       "to": "        if (false as boolean) {",
       "expect": ["L8"]
+    },
+    "ST8_paste_also_feeds_pat_save": {
+      "from": "              gitLabTextComponent?.setValue(outcome.value);\n              gitLabInputValue = outcome.value;",
+      "to": "              gitLabTextComponent?.setValue(outcome.value);\n              gitLabInputValue = outcome.value;\n              patInputValue = outcome.value;",
+      "expect": ["L4"],
+      "_note": "review round 2 of #4720 (J8)"
+    },
+    "ST9_pin_overwrites_typed_host": {
+      "from": "        if (pinned !== null && !syncHostTyped) {",
+      "to": "        if (pinned !== null) {",
+      "expect": ["L9"],
+      "_note": "review round 2 of #4720 (J9)"
     }
   }
 }

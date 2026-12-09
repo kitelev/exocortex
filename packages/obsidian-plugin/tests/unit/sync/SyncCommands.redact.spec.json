@@ -15,12 +15,18 @@
     "SC5_notice_without_run_redact": {
       "from": "      this.runRedact(err instanceof Error ? err.message : String(err)),",
       "to": "      (err instanceof Error ? err.message : String(err)),",
-      "expect": ["SM1", "SM2"]
+      "expect": ["SM1", "SM2", "SM3"]
     },
     "SC6_run_redact_never_set": {
       "from": "    this.runRedact = redact;\n",
       "to": "    void redact;\n",
-      "expect": ["SM1", "SM2"]
+      "expect": ["SM1", "SM2", "SM3"]
+    },
+    "SC7_reindex_catch_core_only": {
+      "from": "            const msg = this.mask(err);\n            log(`[ExoSync] post-sync reindex failed: ${msg}`);",
+      "to": "            const msg = redactTokens(err instanceof Error ? err.message : String(err));\n            log(`[ExoSync] post-sync reindex failed: ${msg}`);",
+      "expect": ["SM3"],
+      "_note": "review round 2 of #4720 (J2)"
     }
   }
 }

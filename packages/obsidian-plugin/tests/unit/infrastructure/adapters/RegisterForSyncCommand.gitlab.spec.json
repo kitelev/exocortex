@@ -21,6 +21,12 @@
       "from": "        e instanceof RegisterForSyncRefusal\n",
       "to": "        false\n",
       "expect": ["RS2", "G9"]
+    },
+    "RG3_command_skips_refusal": {
+      "from": "      packs = registrablePacks(await this.d.collectMountedPacks());",
+      "to": "      packs = (await this.d.collectMountedPacks()).mountedNotDeclared;",
+      "expect": ["RS2", "G9"],
+      "_note": "review round 2 of #4720 (J1): the refusal lives in the command, so the production wiring cannot skip it"
     }
   }
 }

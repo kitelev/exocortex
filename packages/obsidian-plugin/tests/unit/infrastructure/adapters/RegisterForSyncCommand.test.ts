@@ -42,8 +42,10 @@ function makeCmd(opts: {
   const notices: string[] = [];
   let reindexCalls = 0;
   const deps: RegisterForSyncDeps = {
-    listUnregisteredPacks: async () =>
-      opts.packs ?? ["assetspaces/kitelev/exoas-foo"],
+    collectMountedPacks: async () => ({
+      binding: GITHUB_DEFAULT_BINDING,
+      mountedNotDeclared: opts.packs ?? ["assetspaces/kitelev/exoas-foo"],
+    }),
     pickPack: async () => opts.pick ?? null,
     probeOwnership: async () =>
       opts.ownership === undefined ? null : opts.ownership,
@@ -89,7 +91,7 @@ describe("Register for sync on a vault bound to another host (req de7e45bc)", ()
   it("RS2 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 the refusal is shown as is — no probe, no write, not an inspection failure", async () => {
     const probe = jest.fn(async () => true);
     const h = makeCmd();
-    h.deps.listUnregisteredPacks = async () => registrablePacks({ binding: GITLAB, mountedNotDeclared: PACKS });
+    h.deps.collectMountedPacks = async () => ({ binding: GITLAB, mountedNotDeclared: PACKS });
     h.deps.probeOwnership = probe;
     await new RegisterForSyncCommand(h.deps).invoke();
     expect(h.notices).toEqual([

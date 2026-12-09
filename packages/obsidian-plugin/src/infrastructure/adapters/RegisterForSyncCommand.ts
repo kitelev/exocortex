@@ -60,11 +60,16 @@ export type PackOwnership = "owned" | "read-only" | "unknown";
 
 export interface RegisterForSyncDeps {
   /**
-   * Mount folders (`assetspaces/<owner>/<repo>`) present on disk but carrying NO
-   * `exo__AssetSpace` descriptor — the registrable set
-   * (`collectSyncRepoSpecs(app).mountedNotDeclared`).
+   * The collected sync set (`collectSyncRepoSpecs(app)`): its host binding and
+   * the mount folders (`assetspaces/<owner>/<repo>`) present on disk but
+   * carrying NO `exo__AssetSpace` descriptor. The command itself refuses a
+   * binding other than github.com ({@link registrablePacks}) — the binding is
+   * required here, so the wiring cannot skip the refusal (review of #4720).
    */
-  listUnregisteredPacks: () => Promise<string[]>;
+  collectMountedPacks: () => Promise<{
+    binding: SyncHostBinding;
+    mountedNotDeclared: string[];
+  }>;
   /**
    * Pick a pack when several are unregistered. Resolves the chosen mount path,
    * or `null` if the user cancelled. Unused when exactly one pack is registrable.
@@ -107,7 +112,7 @@ export class RegisterForSyncCommand {
   async invoke(): Promise<void> {
     let packs: string[];
     try {
-      packs = await this.d.listUnregisteredPacks();
+      packs = registrablePacks(await this.d.collectMountedPacks());
     } catch (e) {
       this.d.notify(
         e instanceof RegisterForSyncRefusal

@@ -607,6 +607,9 @@ describe("ExocortexSettingTab", () => {
       expect(findSetting("Personal access token")!.texts[0]!.values).not.toContain(pasted);
       await capture.buttons.find((b) => b.text === "Save GitLab token")!.onClick!();
       expect(mockSetSecretCalls).toEqual([["gitlab-pat", pasted]]);
+      // The GitHub row's own Save must not carry the pasted GitLab token.
+      await capture.buttons.find((b) => b.text === "Save PAT")!.onClick!();
+      expect(mockSetSecretCalls.filter(([k, v]) => k === "pat" && v === pasted)).toEqual([]);
     });
 
     it("L5 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 the GitLab token field is a password field", () => {
@@ -642,6 +645,16 @@ describe("ExocortexSettingTab", () => {
       expect(findSetting("Sync host")!.texts[0]!.values).toEqual(["gitlab.example.org"]);
       await capture.buttons.find((b) => b.text === "Save sync host")!.onClick!();
       expect(mockWriteExpectedHostCalls).toEqual(["gitlab.example.org"]);
+    });
+
+    it("L9 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 a host typed before the pin is read is not overwritten by the pin", async () => {
+      mockPinnedHostText = "gitlab.example.org\n";
+      settingTab.display();
+      findSetting("Sync host")!.texts[0]!.onChangeCb!("gitlab.other.org");
+      await flush();
+      expect(findSetting("Sync host")!.texts[0]!.values).toEqual([]);
+      await capture.buttons.find((b) => b.text === "Save sync host")!.onClick!();
+      expect(mockWriteExpectedHostCalls).toEqual(["gitlab.other.org"]);
     });
   });
 });

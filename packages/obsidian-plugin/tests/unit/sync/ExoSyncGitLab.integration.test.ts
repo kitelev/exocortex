@@ -32,10 +32,7 @@ import { buildParityCheck } from "../../../src/infrastructure/adapters/ExoSyncPa
 import { SyncCommands } from "../../../src/infrastructure/adapters/SyncCommands";
 import { QuarantineResolverCommands } from "../../../src/infrastructure/adapters/QuarantineResolverCommands";
 import { PluginLocalDataStore } from "../../../src/infrastructure/adapters/PluginLocalDataStore";
-import {
-  RegisterForSyncCommand,
-  registrablePacks,
-} from "../../../src/infrastructure/adapters/RegisterForSyncCommand";
+import { RegisterForSyncCommand } from "../../../src/infrastructure/adapters/RegisterForSyncCommand";
 import { InMemoryAdapter, assetSpaceFm, makeApp } from "./syncTestHelpers";
 import { fakeGitLabRequestUrl, isGitHubHost, type RecordedRequest } from "./gitLabRequestUrlStand";
 
@@ -275,7 +272,8 @@ describe("plugin ExoSync on a GitLab-bound vault (req de7e45bc)", () => {
     const probe = jest.fn(async () => true);
     const write = jest.fn(async () => undefined);
     await new RegisterForSyncCommand({
-      listUnregisteredPacks: async () => registrablePacks(await collectSyncRepoSpecs(h.app)),
+      // The production wiring (ExocortexPlugin): the collected set as is.
+      collectMountedPacks: () => collectSyncRepoSpecs(h.app),
       probeOwnership: probe,
       newUid: () => "11111111-2222-4333-8444-555555555555",
       now: () => "2026-12-10T00:00:00+05:00",

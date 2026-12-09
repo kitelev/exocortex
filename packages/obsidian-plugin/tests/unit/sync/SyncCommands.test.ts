@@ -8,7 +8,10 @@ jest.mock("obsidian", () => ({
   requestUrl: jest.fn(),
 }));
 
-import { SyncCommands } from "../../../src/infrastructure/adapters/SyncCommands";
+import {
+  SyncCommands,
+  type PostSyncReindex,
+} from "../../../src/infrastructure/adapters/SyncCommands";
 import type {
   BuiltSyncEngine,
   SyncSpecCollection,
@@ -91,6 +94,8 @@ interface HarnessOptions {
   redact?: (message: string) => string;
   /** syncAll rejects with this message. */
   syncAllThrows?: string;
+  /** RFC 8f93ff95 — post-sync reindex seam. */
+  reindex?: PostSyncReindex;
 }
 
 function makeHarness(opts: HarnessOptions = {}) {
@@ -140,6 +145,7 @@ function makeHarness(opts: HarnessOptions = {}) {
       ? { stepNoticesEnabled: (): boolean => opts.stepNoticesEnabled === true }
       : {}),
     ...(opts.parity !== undefined ? { parity: opts.parity } : {}),
+    ...(opts.reindex !== undefined ? { reindex: opts.reindex } : {}),
   });
   return { commands, notices, logs, infoLogs, verboseLogs, syncAll };
 }
@@ -169,6 +175,21 @@ describe("SyncCommands — notices masked by the built engine (req de7e45bc п. 
     const text = [...h.notices, ...h.logs].join("\n");
     expect(h.notices).toContain("ExoSync parity check failed: parity boom near ***");
     expect(text).not.toContain(value);
+  });
+
+  it("SM3 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 a failed post-sync reindex is logged through the engine's redact too", async () => {
+    const h = makeHarness({
+      redact: mask,
+      results: [result("o/r#main", "synced", { pulledCount: 1, pulledPaths: ["x.md"] })],
+      reindex: {
+        run: async () => {
+          throw new Error(`reindex boom near ${value}`);
+        },
+      },
+    });
+    await h.commands.invokeSync();
+    expect(h.logs).toContain("[ExoSync] post-sync reindex failed: reindex boom near ***");
+    expect([...h.notices, ...h.logs].join("\n")).not.toContain(value);
   });
 });
 
