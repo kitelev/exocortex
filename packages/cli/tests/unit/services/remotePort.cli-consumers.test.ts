@@ -177,7 +177,8 @@ describe("CLI consumers on the remote-repository port", () => {
     expect(batch).toHaveBeenCalledTimes(1);
     expect(sha).toBe(stand.headSha());
     expect(stand.headText("a.md")).toBe("x");
-    expect(stand.requests.filter((r) => r.method !== "GET")).toEqual([
+    // Reads (GET, and the HEAD probe of the written path) aside, one write request.
+    expect(stand.requests.filter((r) => r.method !== "GET" && r.method !== "HEAD")).toEqual([
       { method: "POST", path: `/api/v4/projects/${stand.projectId}/repository/commits` },
     ]);
   });

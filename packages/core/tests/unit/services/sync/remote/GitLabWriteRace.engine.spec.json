@@ -11,6 +11,24 @@
       "from": "          ...(headTreeByPath !== undefined ? { headTree: headTreeByPath } : {}),\n",
       "to": "",
       "expect": ["W5"]
+    },
+    "ME2_outbox_window_unchecked": {
+      "_note": "The outbox never looks at the parent of its commit on a provider without branch compare-and-swap (review r1 H1): the overwrite is silent.",
+      "from": "    if (!this.remote(spec).caps.branchCompareAndSwap) {\n      await this.checkOutboxRaceWindow(",
+      "to": "    if (spec.repo === \"\\u0000\") {\n      await this.checkOutboxRaceWindow(",
+      "expect": ["W7"]
+    },
+    "ME3_outbox_window_wrong_compare": {
+      "_note": "The window check names the paths that did NOT change.",
+      "from": "        if (parentShaByPath.get(path) !== headShaByPath.get(path)) {",
+      "to": "        if (parentShaByPath.get(path) === headShaByPath.get(path)) {",
+      "expect": ["W7"]
+    },
+    "ME4_outbox_head_tree_not_passed": {
+      "_note": "The outbox does not hand its tree to the provider — the provider probes the path again (review r1 L2).",
+      "from": "        headTree: remoteShaByPath,\n",
+      "to": "",
+      "expect": ["W7"]
     }
   }
 }

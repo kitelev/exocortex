@@ -120,6 +120,14 @@ export interface RemoteCaps {
   emptyTreeRejected: boolean;
   /** Conditional reads by ETag are honoured. */
   etag: boolean;
+  /**
+   * A write can be made conditional on the branch head as a whole
+   * (`requireHead` is a compare-and-swap of the ref). False ⇒ the provider
+   * guards per path only, and a concurrent commit can land between its check
+   * and its commit (GitLab, RFC abf58840 «Риски»): a caller that relies on
+   * `requireHead` must look at the new commit's parent itself.
+   */
+  branchCompareAndSwap: boolean;
 }
 
 export interface RemoteRepository {

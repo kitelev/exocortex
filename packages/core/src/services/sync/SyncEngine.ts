@@ -2293,9 +2293,14 @@ export class SyncEngine {
     // aborts the WHOLE batch via `expectedHeadSha` → every entry stays queued
     // (zero-loss, never a partial/forced overwrite), and the next sync re-checks
     // each per-path TOCTOU and re-conflicts only those whose remote truly moved.
-    // ⛔ GitLab has no branch compare-and-swap (RFC abf58840 §Ч2 «Outbox»): there
-    // `requireHead` is enforced per PATH through `last_commit_id` — a concurrent
-    // writer of another path does not abort the batch, one of a batch path does.
+    // ⛔ GitLab has no branch compare-and-swap (RFC abf58840 §Ч2 «Outbox»,
+    // caps.branchCompareAndSwap false): there `requireHead` is enforced per PATH
+    // through `last_commit_id`, and the server checks it BEFORE, not atomically
+    // with, its commit. A concurrent writer of another path does not abort the
+    // batch; one of a batch path is refused when it landed before the check,
+    // and is overwritten when it landed between the check and the commit — that
+    // last case is detected after the commit (checkOutboxRaceWindow) and named
+    // per path, as the main loop's race window does (req 8df8c12c).
     const batchFiles = new Map<string, string>();
     for (const { entry } of pushable) {
       batchFiles.set(entry.path, entry.chosenContent);
@@ -2312,10 +2317,13 @@ export class SyncEngine {
       }
     }
     const deletions = [...batchDeletions];
+    let committed: string;
     try {
-      await this.remote(spec).commitBatch({
+      committed = await this.remote(spec).commitBatch({
         branch: spec.branch,
         examinedHead: head,
+        // The tree read above for the TOCTOU check IS the tree of `head`.
+        headTree: remoteShaByPath,
         writes: batchFiles,
         ...(deletions.length > 0 ? { deletions } : {}),
         message:
@@ -2338,6 +2346,9 @@ export class SyncEngine {
     // The single commit landed — finalise every resolution (watermark snap +
     // unpin, markResolved, drain outbox). Per-entry warnings preserve the
     // existing consolidation/pushed log lines.
+    if (!this.remote(spec).caps.branchCompareAndSwap) {
+      await this.checkOutboxRaceWindow(spec, head, remoteShaByPath, committed, batchFiles, deletions, warnings);
+    }
     let pushed = 0;
     for (const { entry, stalePaths } of pushable) {
       const deletedSiblings = stalePaths.filter((p) => !batchFiles.has(p));
@@ -2365,6 +2376,43 @@ export class SyncEngine {
       warnings.push(`pushed ${pushed} resolved conflict(s)`);
     }
     return { pushed, reconflicted };
+  }
+
+  /**
+   * The outbox commit on a provider without a branch compare-and-swap (GitLab,
+   * req 8df8c12c): when the commit's parent is not the head the flush examined,
+   * another commit landed in between, and a batch path it changed was
+   * overwritten by the resolved version (the server's per-path check ran
+   * before it landed). Named per path, as the main loop's race window does —
+   * the concurrent version is recoverable from git history.
+   */
+  private async checkOutboxRaceWindow(
+    spec: SyncRepoSpec,
+    head: string,
+    headShaByPath: ReadonlyMap<string, string>,
+    committed: string,
+    writes: ReadonlyMap<string, string>,
+    deletions: readonly string[],
+    warnings: string[],
+  ): Promise<void> {
+    try {
+      const parent = (await this.remote(spec).commit(committed)).parents[0];
+      if (parent === undefined || parent === head) return;
+      const parentTree = await this.remote(spec).listTree(
+        (await this.remote(spec).commit(parent)).treeId,
+      );
+      const parentShaByPath = new Map(parentTree.map((e) => [e.path, e.blobSha] as const));
+      for (const path of [...writes.keys(), ...deletions]) {
+        if (parentShaByPath.get(path) !== headShaByPath.get(path)) {
+          warnings.push(
+            `race-window: concurrent commit ${parent} changed ${path} between the outbox check (head ${head}) and its commit — the resolved version won; the concurrent version is recoverable from git history`,
+          );
+        }
+      }
+    } catch (err) {
+      const redact = this.deps.redact ?? ((m: string): string => m);
+      warnings.push(`race-window check failed: ${redact(errMsg(err))}`);
+    }
   }
 
   /**

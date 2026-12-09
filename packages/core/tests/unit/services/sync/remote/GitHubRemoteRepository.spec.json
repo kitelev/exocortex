@@ -67,10 +67,10 @@
       "expect": ["C1", "C3"]
     },
     "MC3_head_ref_404_not_found": {
-      "_note": "A 404 on the head ref loses its own kind (the allowlist hint would not be shown).",
+      "_note": "A 404 on the head ref loses its own kind (the allowlist hint would not be shown). R11 reddens too (measured 2026-12-09 on the PR #4714 driver run): R11 — added with the classifier in #4693 — asserts a 404 head ref is ref-not-found; the expect was not re-measured then. Not a change of the classifier.",
       "from": "  if (status === 404 && /^git\\/refs\\/heads\\//.test(endpoint)) return \"ref-not-found\";\n",
       "to": "  if (status === 404 && /^git\\/refs\\/headsX\\//.test(endpoint)) return \"ref-not-found\";\n",
-      "expect": ["C1", "C3"]
+      "expect": ["C1", "C3", "R11"]
     },
     "MC4_commit_422_rejected": {
       "_note": "A 422 on git/commits is no longer commit-unknown.",
@@ -97,10 +97,10 @@
       "expect": ["C4"]
     },
     "MC8_endpoint_unanchored": {
-      "_note": "`git/commits/…` matched anywhere in the URL (review round 1, L1): a vault file under `notes/git/commits/` reads as an unknown commit. Only the C1 corpus row puts git/commits/ in a vault file path; the C4 divergence rows carry git/refs/ paths, which the anchored refs checks above still judge.",
+      "_note": "`git/commits/…` matched anywhere in the URL (review round 1, L1): a vault file under `notes/git/commits/` reads as an unknown commit. Only the C1 corpus row puts git/commits/ in a vault file path; the C4 divergence rows carry git/refs/ paths, which the anchored refs checks above still judge. R11 reddens too (measured 2026-12-09 on the PR #4714 driver run): R11 reads the endpoint after the provider's own repo prefix — the expect was not re-measured when R11 came in #4693.",
       "from": "  if ((status === 404 || status === 422) && /^git\\/commits\\/[^/?]+/.test(endpoint)) {\n",
       "to": "  if ((status === 404 || status === 422) && /git\\/commits\\/[^/?]+/.test(url)) {\n",
-      "expect": ["C1"]
+      "expect": ["C1", "R11"]
     },
     "MR8_blob_id_at_default_host": {
       "_note": "blobIdAt drops the configured API base (review round 1, M2): the request — and the token — go to api.github.com.",

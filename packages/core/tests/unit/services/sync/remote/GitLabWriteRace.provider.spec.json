@@ -7,22 +7,40 @@
   "red_re": "› (W\\d+) ",
   "mutants": {
     "MR1_race_is_rejected": {
-      "_note": "No write refusal is a race — the engine never re-reads and merges.",
+      "_note": "No write refusal is a race — the engine never re-reads and merges. W6 reddens too (measured, review r1): the deletion's refusal must be a race.",
       "from": "    return GITLAB_WRITE_RACE_RES.some((re) => re.test(text)) ? \"race\" : \"rejected\";",
       "to": "    return \"rejected\";",
-      "expect": ["W1", "W3", "W4"]
+      "expect": ["W1", "W3", "W4", "W6"]
     },
     "MR2_update_without_last_commit": {
-      "_note": "An update carries no last_commit_id — the second client overwrites the first one's edit of the same file.",
-      "from": "        ...(exists ? { last_commit_id: head } : {}),\n",
+      "_note": "An update carries no last_commit_id — the second client overwrites the first one's edit of the same file. Re-anchored 2026-12-09 (review r1): the variable is `present`.",
+      "from": "        ...(present ? { last_commit_id: head } : {}),\n",
       "to": "",
       "expect": ["W1"]
     },
     "MR3_always_create": {
-      "_note": "Every written path is created.",
-      "from": "        action: exists ? \"update\" : \"create\",",
+      "_note": "Every written path is created. Re-anchored 2026-12-09 (review r1): the variable is `present`. W6, W7, W8 redden too (measured, review r1): an existing path sent as create is refused in each of them — the first client's own update in W6, the outbox flush in W7, the quarantine resolution in W8.",
+      "from": "        action: present ? \"update\" : \"create\",",
       "to": "        action: \"create\",",
-      "expect": ["W1", "W2", "W4", "W5"]
+      "expect": ["W1", "W2", "W4", "W5", "W6", "W7", "W8"]
+    },
+    "MR4_delete_without_last_commit": {
+      "_note": "A deletion carries no last_commit_id — the second client deletes the first one's edit (review r1 L1).",
+      "from": "      actions.push({ action: \"delete\", file_path: path, last_commit_id: head });",
+      "to": "      actions.push({ action: \"delete\", file_path: path });",
+      "expect": ["W6"]
+    },
+    "MR5_caps_branch_cas": {
+      "_note": "GitLab claims a branch compare-and-swap — the outbox skips its race-window check (review r1 H1).",
+      "from": "  branchCompareAndSwap: false,\n",
+      "to": "  branchCompareAndSwap: true,\n",
+      "expect": ["W7"]
+    },
+    "MR6_probe_never": {
+      "_note": "A small batch lists the whole tree instead of probing (review r1 L2).",
+      "from": "    if (paths.length <= GITLAB_PATH_PROBE_LIMIT) {",
+      "to": "    if (paths.length < 0) {",
+      "expect": ["W8"]
     }
   }
 }
