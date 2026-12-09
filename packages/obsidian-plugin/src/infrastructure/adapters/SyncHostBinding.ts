@@ -137,6 +137,20 @@ export interface SyncRemote {
   redact: (message: string) => string;
 }
 
+/**
+ * The transport of a GitLab binding without a stored token: every request is
+ * refused before `requestUrl` (the CLI refuses a GitLab run without a token
+ * the same way). The callers show the R8 notice first; this keeps «no request
+ * without the token» true even for a caller that forgets to.
+ */
+function noTokenTransport(host: string): RestCommitTransport {
+  return async (request) => {
+    throw new Error(
+      `GitLab request ${request.method} ${request.url} refused — no GitLab token for ${host} is stored; no request was made`,
+    );
+  };
+}
+
 /** `host[:port]` as URL parsing prints it, or null. */
 function urlHost(host: string): string | null {
   try {
@@ -175,7 +189,10 @@ export async function syncRemoteFor(
   return {
     binding,
     token,
-    transport: gitLabRequestUrlTransport({ apiBase, token: value }),
+    transport:
+      value.length > 0
+        ? gitLabRequestUrlTransport({ apiBase, token: value })
+        : noTokenTransport(binding.host),
     remoteFor: gitLabRemoteFor({ host: binding.host, baseURL: apiBase }),
     redact: (m) => redactTokens(m, value),
   };

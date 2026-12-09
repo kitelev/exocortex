@@ -55,12 +55,32 @@
     "HB9_github_path_skipped": {
       "from": "  if (binding.platform === \"github\") {\n",
       "to": "  if (binding.platform === \"\\u0000\") {\n",
-      "expect": ["S1"]
+      "expect": ["S1", "S1b"]
     },
     "HB10_pin_source_lost": {
       "from": "  const expectedHostSource = expectedHostText === null ? \"default\" : \"device\";\n",
       "to": "  const expectedHostSource = \"default\";\n",
       "expect": ["B3", "B4"]
+    },
+    "HB11_no_token_transport_dropped": {
+      "from": "      value.length > 0\n        ? gitLabRequestUrlTransport({ apiBase, token: value })\n        : noTokenTransport(binding.host),\n",
+      "to": "      gitLabRequestUrlTransport({ apiBase, token: value }),\n",
+      "expect": ["S3"]
+    },
+    "HB12_github_falls_back_to_gitlab_secret": {
+      "from": "  const token = await secrets.getSecret(secretKeyFor(binding.platform));\n",
+      "to": "  const token =\n    (await secrets.getSecret(secretKeyFor(binding.platform))) ??\n    (await secrets.getSecret(GITLAB_PAT_SECRET_KEY));\n",
+      "expect": ["S1b"]
+    },
+    "HB13_github_redact_identity": {
+      "from": "      redact: (m) => GitHubRestClient.redactTokens(m),\n",
+      "to": "      redact: (m) => m,\n",
+      "expect": ["S1b"]
+    },
+    "HB14_github_pat_dropped": {
+      "from": "    const client = new GitHubRestClient({ app, pat: token ?? \"\" });\n",
+      "to": "    const client = new GitHubRestClient({ app, pat: \"\" });\n",
+      "expect": ["S1b"]
     }
   }
 }

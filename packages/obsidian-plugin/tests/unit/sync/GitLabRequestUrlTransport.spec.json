@@ -13,14 +13,14 @@
   "red_re": "› ([A-Z]\\d+\\w*) ",
   "mutants": {
     "GT1_other_origin_allowed": {
-      "from": "    if (originOf(url) !== boundOrigin) {\n",
+      "from": "    if (!url.startsWith(boundPrefix) || originOf(url) !== boundOrigin) {\n",
       "to": "    if (originOf(url) === \"\\u0000\") {\n",
       "expect": ["T2"]
     },
     "GT2_caller_owned_headers_forwarded": {
       "from": "      if (!OWNED_HEADERS.has(k.toLowerCase())) headers[k] = v;\n",
       "to": "      headers[k] = v;\n",
-      "expect": ["T1"]
+      "expect": ["T1", "T8"]
     },
     "GT3_github_accept": {
       "from": "    headers.Accept = \"application/json\";\n",
@@ -100,6 +100,31 @@
     "GT18_body_dropped": {
       "from": "          ...(request.body !== undefined ? { body: request.body } : {}),\n",
       "to": "",
+      "expect": ["T8"]
+    },
+    "GT19_prefix_check_dropped": {
+      "from": "    if (!url.startsWith(boundPrefix) || originOf(url) !== boundOrigin) {\n",
+      "to": "    if (originOf(url) !== boundOrigin) {\n",
+      "expect": ["T2"]
+    },
+    "GT20_masked_after_cut": {
+      "from": "${truncate(redact(body), ERROR_BODY_LIMIT)}`,\n",
+      "to": "${truncate(body, ERROR_BODY_LIMIT)}`,\n",
+      "expect": ["T5"]
+    },
+    "GT21_refusal_unmasked": {
+      "from": "      throw new Error(\n        redact(`GitLab request ${method} ${url} refused — not on ${boundOrigin}; no request was made`),\n      );\n",
+      "to": "      throw new Error(\n        `GitLab request ${method} ${url} refused — not on ${boundOrigin}; no request was made`,\n      );\n",
+      "expect": ["T2"]
+    },
+    "GT22_304_without_opt_in": {
+      "from": "    if (resp.status === 304 && request.acceptNotModified === true) {\n",
+      "to": "    if (resp.status === 304) {\n",
+      "expect": ["T6"]
+    },
+    "GT23_caller_auth_kept_without_token": {
+      "from": "      if (!OWNED_HEADERS.has(k.toLowerCase())) headers[k] = v;\n",
+      "to": "      if (token.length === 0 || !OWNED_HEADERS.has(k.toLowerCase())) headers[k] = v;\n",
       "expect": ["T8"]
     }
   }
