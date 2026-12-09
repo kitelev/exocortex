@@ -31,10 +31,10 @@
       "expect": ["K1"]
     },
     "MT5_family_glptt_dropped": {
-      "_note": "The glptt- family is not a token.",
+      "_note": "The glptt- family is not a token. K6 reddens too (measured): its leaked token is a glptt- one, and the secret scan shares the family pattern.",
       "from": "  \"glptt-\",\n",
       "to": "",
-      "expect": ["K1"]
+      "expect": ["K1", "K6"]
     },
     "MT6_family_glft_dropped": {
       "_note": "The glft- family is not a token.",
@@ -61,10 +61,10 @@
       "expect": ["K1"]
     },
     "MT10_no_dot_in_token": {
-      "_note": "A dot ends the token — a routable token is masked only in part.",
+      "_note": "A dot ends the token — a routable token is masked only in part. K6 reddens too (measured): its token body carries a dot, so the scan sees only a 4-character fragment.",
       "from": "-[0-9A-Za-z_.\\\\-]{20,}`;",
       "to": "-[0-9A-Za-z_\\\\-]{20,}`;",
-      "expect": ["K1"]
+      "expect": ["K1", "K6"]
     },
     "MT11_secret_once": {
       "_note": "Only the first occurrence of the secret is masked.",

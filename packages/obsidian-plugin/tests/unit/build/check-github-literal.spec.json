@@ -20,10 +20,10 @@
       "expect": ["R2", "R8"]
     },
     "MG2_regex_literal_skipped": {
-      "_note": "Regular-expression literals are not counted.",
+      "_note": "Regular-expression literals are not counted. R8 reddens too (measured): the repository's own regex literals (github\\.com host checks) are in the baseline, so the repository counts fewer than recorded.",
       "from": "  ts.SyntaxKind.RegularExpressionLiteral,\n",
       "to": "",
-      "expect": ["R3"]
+      "expect": ["R3", "R8"]
     },
     "MG3_jsx_skipped": {
       "_note": "JSX text is not counted.",
@@ -32,16 +32,16 @@
       "expect": ["R3"]
     },
     "MG4_escaped_form_missed": {
-      "_note": "Only the plain github.com is matched — github\\.com in a regex is not.",
+      "_note": "Only the plain github.com is matched — github\\.com in a regex is not. R8 reddens too (measured): the repository's escaped github\\.com literals are in the baseline.",
       "from": "const LITERAL_RE = /github(?:\\\\\\\\|\\\\)?\\.com/gi;",
       "to": "const LITERAL_RE = /github\\.com/gi;",
-      "expect": ["R3"]
+      "expect": ["R3", "R8"]
     },
     "MG5_growth_allowed": {
-      "_note": "More literals than the baseline pass.",
+      "_note": "More literals than the baseline pass. R3 reddens too (measured): its fixture literals are NEW against an empty baseline, which is growth.",
       "from": "  if (n > b) grown.push",
       "to": "  if (n > b + 1000) grown.push",
-      "expect": ["R1", "R4"]
+      "expect": ["R1", "R3", "R4"]
     },
     "MG6_shrink_allowed": {
       "_note": "Fewer literals than the baseline pass.",
