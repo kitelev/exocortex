@@ -1,0 +1,67 @@
+/**
+ * Token masking in ONE place — the configured secret by value and the GitHub
+ * and GitLab token shapes (req 90220a12-6e9a-43d6-b391-ee53edbc63b2, RFC
+ * abf58840 §Ч5 «Маскировка», AC5); the GitLab families also feed the secret
+ * scan before a push. Mutants: tokenRedaction.spec.json, secretScan.gitlab.spec.json.
+ */
+
+import {
+  GITLAB_TOKEN_PREFIXES,
+  MIN_SECRET_LENGTH,
+  TOKEN_REDACTED,
+  redactSecrets,
+  redactTokens,
+  scanForSecrets,
+} from "../../../../src";
+
+const REQ = "@req:90220a12-6e9a-43d6-b391-ee53edbc63b2";
+
+/** A token body of exactly `n` token characters (letters, digits, `_`, `.`, `-`). */
+const body = (n: number): string => "Ab1_.-xYz9".repeat(Math.ceil(n / 10)).slice(0, n);
+
+describe("tokenRedaction — one place for token masking (req 90220a12)", () => {
+  it(`K1 ${REQ} the seven GitLab families with 20+ token characters are masked — every occurrence`, () => {
+    expect([...GITLAB_TOKEN_PREFIXES]).toEqual(["glpat-", "glcbt-", "gldt-", "glrt-", "glptt-", "glft-", "gloas-"]);
+    for (const prefix of GITLAB_TOKEN_PREFIXES) {
+      const token = `${prefix}${body(20)}`;
+      const out = redactTokens(`a ${token} b ${token} c`);
+      expect([prefix, out]).toEqual([prefix, `a ${TOKEN_REDACTED} b ${TOKEN_REDACTED} c`]);
+    }
+    // A longer, routable-format token (dots inside) goes whole.
+    expect(redactTokens(`x=glpat-${body(27)}.01.${body(9)};`)).toBe(`x=${TOKEN_REDACTED};`);
+  });
+
+  it(`K2 ${REQ} a family prefix with fewer than 20 token characters is not a token — prose and placeholders stay`, () => {
+    for (const text of [`glpat-${body(19)}`, "a glpat- placeholder", "use glpat-…", "glpat_ABCDEFGHIJKLMNOPQRSTUV"]) {
+      expect(redactTokens(text)).toBe(text);
+    }
+  });
+
+  it(`K3 ${REQ} the configured secret is masked by value, every occurrence, whatever its prefix; a secret shorter than ${MIN_SECRET_LENGTH} is not`, () => {
+    const secret = "corp-Xy7Q2-k9"; // an administrator-chosen prefix, no family shape
+    expect(redactTokens(`401 for ${secret} (again ${secret})`, secret)).toBe(`401 for ${TOKEN_REDACTED} (again ${TOKEN_REDACTED})`);
+    expect(redactTokens("short abc123 short", "abc123")).toBe("short abc123 short");
+    expect(redactTokens(`no secret given ${secret}`)).toBe(`no secret given ${secret}`);
+  });
+
+  it(`K4 ${REQ} the GitHub shapes are masked as before`, () => {
+    const classic = `ghp_${"A".repeat(36)}`;
+    const fine = `github_pat_${"B".repeat(22)}_${"C".repeat(59)}`;
+    expect(redactTokens(`t=${classic} f=${fine}`)).toBe(`t=${TOKEN_REDACTED} f=${TOKEN_REDACTED}`);
+    expect(redactTokens(`ghp_${"A".repeat(35)}`)).toBe(`ghp_${"A".repeat(35)}`);
+  });
+
+  it(`K5 ${REQ} masking is idempotent`, () => {
+    const once = redactTokens(`glpat-${body(24)} and SeCrEt-VaLuE-1`, "SeCrEt-VaLuE-1");
+    expect(redactTokens(once, "SeCrEt-VaLuE-1")).toBe(once);
+  });
+
+  it(`K6 ${REQ} the secret scan before a push finds a GitLab token (kind gitlab-token) and its redacted copy names the kind`, () => {
+    const files = new Map([
+      ["notes/leak.md", `token: glptt-${body(24)}\n`],
+      ["notes/clean.md", "a glpat- placeholder\n"],
+    ]);
+    expect(scanForSecrets(files)).toEqual([{ path: "notes/leak.md", kind: "gitlab-token" }]);
+    expect(redactSecrets(files.get("notes/leak.md")!)).toBe("token: [REDACTED:gitlab-token]\n");
+  });
+});

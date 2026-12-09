@@ -32,6 +32,7 @@ import {
   parseHostedRepoURL,
   parsePullOnlyList,
   parseStrictGitHubRepoURL,
+  platformApiBase,
 } from "@kitelev/exocortex-core";
 import {
   HostBindingRefusal,
@@ -214,7 +215,7 @@ export function gitLabMountRemote(
   token: string,
   fetchImpl?: typeof fetch,
 ): GitLabRemoteRepository {
-  const apiBase = `https://${target.host}/api/v4`;
+  const apiBase = platformApiBase("gitlab", target.host);
   const transport = new RestPushService({
     token,
     platform: "gitlab",

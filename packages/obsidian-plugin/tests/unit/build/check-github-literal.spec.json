@@ -1,0 +1,77 @@
+{
+  "_doc": "Revert-verify for req 7bc5b61e (RFC abf58840 Ф4, §Ч4, AC1), subject scripts/check-github-literal.mjs — the static ratchet of the literal github.com in packages/*/src.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/scripts/check-github-literal.mjs",
+  "harness": "cd \"$(dirname {subject})/..\" && node ./node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/build/check-github-literal.test.ts --coverageThreshold='{}' 2>&1",
+  "red_re": "› (R\\d+) ",
+  "mutants": {
+    "MG1_comments_counted": {
+      "_note": "Comments count: the whole source text is matched, not the literal nodes.",
+      "from": "    if (COUNTED.has(node.kind)) {",
+      "to": "    if (node.kind === ts.SyntaxKind.SourceFile) {\n      n += (node.getFullText(sf).match(LITERAL_RE) ?? []).length;\n    } else if (false) {",
+      "expect": ["R2", "R8"]
+    },
+    "MG2_regex_literal_skipped": {
+      "_note": "Regular-expression literals are not counted.",
+      "from": "  ts.SyntaxKind.RegularExpressionLiteral,\n",
+      "to": "",
+      "expect": ["R3"]
+    },
+    "MG3_jsx_skipped": {
+      "_note": "JSX text is not counted.",
+      "from": "  ts.SyntaxKind.JsxText,\n",
+      "to": "",
+      "expect": ["R3"]
+    },
+    "MG4_escaped_form_missed": {
+      "_note": "Only the plain github.com is matched — github\\.com in a regex is not.",
+      "from": "const LITERAL_RE = /github(?:\\\\\\\\|\\\\)?\\.com/gi;",
+      "to": "const LITERAL_RE = /github\\.com/gi;",
+      "expect": ["R3"]
+    },
+    "MG5_growth_allowed": {
+      "_note": "More literals than the baseline pass.",
+      "from": "  if (n > b) grown.push",
+      "to": "  if (n > b + 1000) grown.push",
+      "expect": ["R1", "R4"]
+    },
+    "MG6_shrink_allowed": {
+      "_note": "Fewer literals than the baseline pass.",
+      "from": "  else if (n < b) shrunk.push",
+      "to": "  else if (n < b - 1000) shrunk.push",
+      "expect": ["R5"]
+    },
+    "MG7_empty_tree_clean": {
+      "_note": "No source file is judged clean.",
+      "from": "if (files.length === 0) {",
+      "to": "if (files.length === -1) {",
+      "expect": ["R6"]
+    },
+    "MG8_dts_scanned": {
+      "_note": "Declaration files are scanned.",
+      "from": " && !e.name.endsWith(\".d.ts\")) out.push",
+      "to": ") out.push",
+      "expect": ["R7"]
+    },
+    "MG9_node_modules_scanned": {
+      "_note": "node_modules under src is scanned.",
+      "from": "      if (e.name === \"node_modules\") continue;\n",
+      "to": "",
+      "expect": ["R7"]
+    },
+    "MG10_missing_baseline_clean": {
+      "_note": "A missing baseline is an empty one.",
+      "from": "  baseline = JSON.parse(readFileSync(BASELINE, \"utf8\")).files;\n} catch (e) {",
+      "to": "  baseline = JSON.parse(readFileSync(BASELINE, \"utf8\")).files;\n} catch (e) {\n  baseline = {};\n} if (baseline === undefined) {",
+      "expect": ["R7"]
+    }
+  }
+}

@@ -27,6 +27,7 @@ import {
   GITHUB_HOST,
   gitLabRemoteFor,
   parseExpectedHostText,
+  platformApiBase,
   type RemoteRepository,
   type RestCommitTransport,
   type SourcePlatform,
@@ -208,7 +209,9 @@ export function remoteDepsFor(binding: HostBinding, apiBase: string | undefined)
   // Compared as URL parsing prints a host (`gl.corp:443` is `gl.corp`) — the
   // provider normalises the same way, so a default port is not a refusal.
   const boundHost = urlHost(binding.host);
-  const base = apiBase ?? `https://${boundHost ?? binding.host}/api/v4`;
+  // The default base comes from the platform (req 7bc5b61e): an unparsable
+  // bound host gets none, and the check below refuses the run.
+  const base = apiBase ?? (boundHost === null ? "" : platformApiBase("gitlab", boundHost));
   let baseUrl: URL | null = null;
   try {
     baseUrl = new URL(base);

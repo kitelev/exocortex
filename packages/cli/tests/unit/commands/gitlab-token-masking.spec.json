@@ -1,0 +1,28 @@
+{
+  "_doc": "Revert-verify for req 90220a12 (RFC abf58840 Ф4, AC5), subject RestPushService.ts — every error text of the CLI transport is masked through core redactTokens with the configured GitLab token.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/RestPushService.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-token-masking.test.ts 2>&1",
+  "red_re": "› (T\\d+) ",
+  "mutants": {
+    "MM1_value_not_masked": {
+      "_note": "The configured GitLab token is not masked by value (its body is too short for the family shape).",
+      "from": "    return redactTokens(s, this.platform === \"gitlab\" ? this.token : undefined);",
+      "to": "    return redactTokens(s, undefined);",
+      "expect": ["T1", "T2", "T3"]
+    },
+    "MM2_nothing_masked": {
+      "_note": "The CLI transport masks nothing.",
+      "from": "    return redactTokens(s, this.platform === \"gitlab\" ? this.token : undefined);",
+      "to": "    return s;",
+      "expect": ["T1", "T2", "T3"]
+    }
+  }
+}

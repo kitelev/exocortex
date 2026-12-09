@@ -59,6 +59,7 @@ import type {
 } from "./RemoteRepository";
 import type { SyncRepoSpec } from "../syncTypes";
 import { SYNC_BRANCH } from "../spaceSpecCore";
+import { platformApiBase } from "../platformApiBase";
 
 /** The lowest GitLab release the provider talks to (RFC abf58840 §Ч2, AC11). */
 export const GITLAB_MIN_VERSION: readonly [number, number] = [15, 10];
@@ -346,7 +347,7 @@ export class GitLabRemoteRepository implements RemoteRepository {
     this.t = opts.transport;
     this.host = normalizeHost(opts.host);
     this.projectPath = opts.projectPath;
-    this.base = (opts.baseURL ?? `https://${this.host}/api/v4`).replace(/\/$/, "");
+    this.base = (opts.baseURL ?? platformApiBase("gitlab", this.host)).replace(/\/$/, "");
     let baseHost: string;
     try {
       baseHost = new URL(this.base).host.toLowerCase();

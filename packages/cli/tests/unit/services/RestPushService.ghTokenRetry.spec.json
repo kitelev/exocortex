@@ -62,9 +62,9 @@
       "expect": ["G11", "G21", "G22", "G27", "G3"]
     },
     "M6_no_redaction_on_timeout": {
-      "_note": "The timeout branch forgets PAT redaction.",
-      "from": "Underlying: ${msg}`.replace(\n              RestPushService.PAT_REGEX,\n              \"***REDACTED***\",\n            ),\n          );\n        }\n      }\n    }",
-      "to": "Underlying: ${msg}`.replace(\n              /(?!)/g,\n              \"***REDACTED***\",\n            ),\n          );\n        }\n      }\n    }",
+      "_note": "The timeout branch forgets PAT redaction. Re-anchored 2026-12-09 (req 90220a12): the branch now masks through core redactTokens; the mutant drops it for this branch only.",
+      "from": "            redactTokens(\n              `RestPushService: \\`gh auth token\\` timed out",
+      "to": "            String(\n              `RestPushService: \\`gh auth token\\` timed out",
       "expect": ["G7"]
     },
     "M7_gives_up_one_attempt_early": {

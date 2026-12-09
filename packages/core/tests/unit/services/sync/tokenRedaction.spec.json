@@ -1,0 +1,94 @@
+{
+  "_doc": "Revert-verify for req 90220a12 (RFC abf58840 Ф4, AC5), subject tokenRedaction.ts — one place for token masking: the configured secret by value, the GitHub shapes and the seven GitLab families.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/tokenRedaction.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/services/sync/tokenRedaction.test.ts --verbose 2>&1",
+  "red_re": "› (K\\d+) ",
+  "mutants": {
+    "MT1_family_glpat_dropped": {
+      "_note": "The glpat- family is not a token.",
+      "from": "  \"glpat-\",\n",
+      "to": "",
+      "expect": ["K1"]
+    },
+    "MT2_family_glcbt_dropped": {
+      "_note": "The glcbt- family is not a token.",
+      "from": "  \"glcbt-\",\n",
+      "to": "",
+      "expect": ["K1"]
+    },
+    "MT3_family_gldt_dropped": {
+      "_note": "The gldt- family is not a token.",
+      "from": "  \"gldt-\",\n",
+      "to": "",
+      "expect": ["K1"]
+    },
+    "MT4_family_glrt_dropped": {
+      "_note": "The glrt- family is not a token.",
+      "from": "  \"glrt-\",\n",
+      "to": "",
+      "expect": ["K1"]
+    },
+    "MT5_family_glptt_dropped": {
+      "_note": "The glptt- family is not a token.",
+      "from": "  \"glptt-\",\n",
+      "to": "",
+      "expect": ["K1"]
+    },
+    "MT6_family_glft_dropped": {
+      "_note": "The glft- family is not a token.",
+      "from": "  \"glft-\",\n",
+      "to": "",
+      "expect": ["K1"]
+    },
+    "MT7_family_gloas_dropped": {
+      "_note": "The gloas- family is not a token.",
+      "from": "  \"gloas-\",\n",
+      "to": "",
+      "expect": ["K1"]
+    },
+    "MT8_min_body_19": {
+      "_note": "19 token characters already make a token.",
+      "from": "-[0-9A-Za-z_.\\\\-]{20,}`;",
+      "to": "-[0-9A-Za-z_.\\\\-]{19,}`;",
+      "expect": ["K2"]
+    },
+    "MT9_min_body_21": {
+      "_note": "20 token characters are not enough.",
+      "from": "-[0-9A-Za-z_.\\\\-]{20,}`;",
+      "to": "-[0-9A-Za-z_.\\\\-]{21,}`;",
+      "expect": ["K1"]
+    },
+    "MT10_no_dot_in_token": {
+      "_note": "A dot ends the token — a routable token is masked only in part.",
+      "from": "-[0-9A-Za-z_.\\\\-]{20,}`;",
+      "to": "-[0-9A-Za-z_\\\\-]{20,}`;",
+      "expect": ["K1"]
+    },
+    "MT11_secret_once": {
+      "_note": "Only the first occurrence of the secret is masked.",
+      "from": "    out = out.split(secret).join(TOKEN_REDACTED);",
+      "to": "    out = out.replace(secret, TOKEN_REDACTED);",
+      "expect": ["K3"]
+    },
+    "MT12_secret_not_masked": {
+      "_note": "The configured secret is not masked by value.",
+      "from": "    out = out.split(secret).join(TOKEN_REDACTED);",
+      "to": "    out = out.slice(0);",
+      "expect": ["K3"]
+    },
+    "MT13_min_secret_6": {
+      "_note": "A 6-character secret is masked by value — it would eat ordinary words.",
+      "from": "export const MIN_SECRET_LENGTH = 8;",
+      "to": "export const MIN_SECRET_LENGTH = 6;",
+      "expect": ["K3"]
+    },
+    "MT14_github_shapes_dropped": {
+      "_note": "The GitHub shapes are not masked.",
+      "from": "  \"gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{22,}_[A-Za-z0-9_]{59,}\";",
+      "to": "  \"(?!)\";",
+      "expect": ["K4"]
+    }
+  }
+}

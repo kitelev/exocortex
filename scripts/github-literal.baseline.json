@@ -1,0 +1,28 @@
+{
+  "_doc": "Baseline of scripts/check-github-literal.mjs (req 7bc5b61e, RFC abf58840 §Ч4): file → occurrences of the literal github.com in string, template, regex literals and JSX text of packages/*/src. A ratchet: never grow it by hand; shrink it with --update.",
+  "files": {
+    "packages/cli/src/commands/assetspace-add.ts": 1,
+    "packages/cli/src/commands/bootstrap.ts": 3,
+    "packages/cli/src/commands/exosync-sync.ts": 2,
+    "packages/cli/src/services/BootstrapAssetSpaceService.ts": 2,
+    "packages/cli/src/services/exosyncHostBinding.ts": 2,
+    "packages/cli/src/services/platformMount.ts": 2,
+    "packages/core/src/infrastructure/github/restCommit.ts": 1,
+    "packages/core/src/services/AssetSpacePathDeriver.ts": 1,
+    "packages/core/src/services/sync/githubRepoReader.ts": 1,
+    "packages/core/src/services/sync/platformApiBase.ts": 2,
+    "packages/core/src/services/sync/remote/GitHubRemoteRepository.ts": 1,
+    "packages/core/src/services/sync/spaceSpecCore.ts": 4,
+    "packages/core/src/services/sync/watermarkHost.ts": 1,
+    "packages/obsidian-plugin/src/infrastructure/adapters/AssetSpaceManager.ts": 1,
+    "packages/obsidian-plugin/src/infrastructure/adapters/GitHubRestClient.ts": 4,
+    "packages/obsidian-plugin/src/infrastructure/adapters/GitSubmoduleOps.ts": 2,
+    "packages/obsidian-plugin/src/infrastructure/adapters/RegisterForSyncCommand.ts": 1,
+    "packages/obsidian-plugin/src/infrastructure/adapters/firstRunOnboarding.ts": 2,
+    "packages/obsidian-plugin/src/presentation/modals/AddAssetSpaceModal.ts": 2,
+    "packages/obsidian-plugin/src/presentation/modals/BootstrapResultModal.ts": 1,
+    "packages/obsidian-plugin/src/presentation/modals/BootstrapVaultModal.ts": 3,
+    "packages/obsidian-plugin/src/presentation/settings/patSetupHelper.ts": 1,
+    "packages/req-audit/src/openspecArtifact.ts": 2
+  }
+}

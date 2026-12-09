@@ -31,9 +31,9 @@
       "expect": ["Q3"]
     },
     "RG4_token_not_masked": {
-      "_note": "The GitLab token value leaks into error text.",
-      "from": "    if (this.platform === \"gitlab\" && this.token.length >= 8) {",
-      "to": "    if (this.platform === \"gitlab\" && this.token.length >= 8000) {",
+      "_note": "The GitLab token value leaks into error text. Re-anchored 2026-12-09 (req 90220a12): value masking moved into core redactTokens; the mutant withholds the GitLab token from it (Q4's token is too short for the family pattern, so only value masking hides it).",
+      "from": "    return redactTokens(s, this.platform === \"gitlab\" ? this.token : undefined);",
+      "to": "    return redactTokens(s, undefined);",
       "expect": ["Q4"]
     },
     "RG5_origin_unbound": {
@@ -41,12 +41,6 @@
       "from": "      if (boundOrigin !== undefined && originOf(req.url) !== boundOrigin) {",
       "to": "      if (boundOrigin !== undefined && req.url === \"\\u0000\") {",
       "expect": ["Q5"]
-    },
-    "RG6_token_masked_once": {
-      "_note": "Review PR2 r1 LOW: only the first occurrence of the token is masked.",
-      "from": "      return masked.split(this.token).join(\"***REDACTED***\");",
-      "to": "      return masked.replace(this.token, \"***REDACTED***\");",
-      "expect": ["Q4"]
     }
   }
 }

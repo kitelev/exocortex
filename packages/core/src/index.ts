@@ -1018,6 +1018,19 @@ export {
   scanForSecrets,
   type SecretFinding,
 } from "./services/sync/secretScan";
+export {
+  GITHUB_TOKEN_SOURCE,
+  GITLAB_TOKEN_PREFIXES,
+  GITLAB_TOKEN_SOURCE,
+  MIN_SECRET_LENGTH,
+  TOKEN_REDACTED,
+  redactTokens,
+} from "./services/sync/tokenRedaction";
+export {
+  GITHUB_API_BASE,
+  PlatformApiBaseError,
+  platformApiBase,
+} from "./services/sync/platformApiBase";
 // Device-local conflict cache (offline-resolution foundation): a QuarantinePort
 // that persists the 3 versions of every conflict to a `.local.` (Sync-excluded)
 // file so the resolver can work offline. It is the SOLE durable quarantine sink
