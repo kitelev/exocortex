@@ -314,8 +314,8 @@ describe("ExoSync outbox flush runs the R5 secret scan (ems__Bug 87faf4ff)", () 
     expect(await s.resolver.listOpenConflicts([s.stand.spec])).toHaveLength(0);
     const outboxLine = r.warnings.find((w) => w.includes("secret-scan") && w.includes("outbox"));
     expect(outboxLine).toBeDefined();
-    expect(outboxLine).not.toMatch(/conflict (is open|opens) again[^,]/);
-    expect(outboxLine).toContain("a clean merge stays local");
+    // The exact conditional wording — no unconditional «conflict opens again».
+    expect(outboxLine).toContain("(a conflict opens again, a clean merge stays local, held by the push scan)");
     // The main loop's scan skipped the file from its push.
     expect(r.warnings.some((w) => /secret-scan \(R5\): skipped/.test(w) && w.includes(SECRET_FILE))).toBe(true);
   });
