@@ -2235,9 +2235,8 @@ export class SyncEngine {
       // loop: a resolution whose chosen content matches a secret shape is
       // NEVER committed. It leaves the outbox (its snapshot would only be
       // refused again on every sync, and the resolver hides queued paths) and
-      // is NOT marked resolved (the cached conflict versions stay); the path
-      // stays pinned and returns to the normal sync, where the disk keeps the
-      // user's choice. If it still conflicts, detect re-derives the conflict;
+      // is NOT marked resolved at this step; the path stays pinned and returns
+      // to the normal sync, where the disk keeps the user's choice. If it still conflicts, detect re-derives the conflict;
       // if it now merges cleanly, the file is an ordinary local change and the
       // main loop's own scan keeps it off the remote. No redacted
       // QuarantineEntry is written here: the device-local cache replaces a

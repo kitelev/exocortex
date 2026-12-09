@@ -58,10 +58,14 @@ function memIO(): WatermarkFileIO {
 /** Built at run time — no credential-shaped literal sits in the source. */
 const GITHUB_PAT = `ghp_${"a1B2".repeat(10)}`;
 const GITLAB_PAT = `glpat-${"x9Y8".repeat(6)}`;
+/** A second shape per stand: a fine-grained GitHub token, a non-glpat GitLab family. */
+const GITHUB_FINE_GRAINED = `github_pat_${"A1b2".repeat(6)}_${"C3d4".repeat(15)}`;
+const GITLAB_DEPLOY_TOKEN = `gldt-${"k7L6".repeat(6)}`;
 
 const PRIVATE_KEY_HEADER = ["-----BEGIN", "RSA PRIVATE KEY-----"].join(" ");
 
 const SECRET_FILE = "assets/secret.md";
+const SECRET2_FILE = "assets/secret2.md";
 const CLEAN_FILE = "assets/clean.md";
 
 /** Always-quarantine merge layer → a deterministic asset-mode conflict. */
@@ -193,28 +197,42 @@ async function resolvedInOutbox(
   return { stand, engine, resolver, outbox, cache, disk, remoteEdits };
 }
 
-const PLATFORMS: Array<{ id: string; name: string; make: (f: Record<string, string>) => Stand; secret: string; kind: string }> = [
-  { id: "h", name: "GitHub", make: githubStand, secret: GITHUB_PAT, kind: "github-token" },
-  { id: "l", name: "GitLab", make: gitlabStand, secret: GITLAB_PAT, kind: "gitlab-token" },
+const PLATFORMS: Array<{
+  id: string;
+  name: string;
+  make: (f: Record<string, string>) => Stand;
+  secret: string;
+  kind: string;
+  secret2: string;
+}> = [
+  { id: "h", name: "GitHub", make: githubStand, secret: GITHUB_PAT, kind: "github-token", secret2: GITHUB_FINE_GRAINED },
+  { id: "l", name: "GitLab", make: gitlabStand, secret: GITLAB_PAT, kind: "gitlab-token", secret2: GITLAB_DEPLOY_TOKEN },
 ];
 
 describe("ExoSync outbox flush runs the R5 secret scan (ems__Bug 87faf4ff)", () => {
   // Axis ids carry the stand: O1h = GitHub, O1l = GitLab.
-  for (const { id, name, make, secret, kind } of PLATFORMS) {
+  for (const { id, name, make, secret, kind, secret2 } of PLATFORMS) {
     it(`O1${id} ${REQ} ${name}: a resolution that carries a ${kind} is NOT pushed, the clean one in the same batch is`, async () => {
       const secretLocal = mdAsset("u1", `keep mine — token: ${secret}`);
+      const secret2Local = mdAsset("u3", `keep mine too — token: ${secret2}`);
       const cleanLocal = mdAsset("u2", "a clean local edit");
-      const s = await resolvedInOutbox(make, { [SECRET_FILE]: secretLocal, [CLEAN_FILE]: cleanLocal });
+      const s = await resolvedInOutbox(make, {
+        [SECRET_FILE]: secretLocal,
+        [CLEAN_FILE]: cleanLocal,
+        [SECRET2_FILE]: secret2Local,
+      });
 
       const r = await s.engine.sync(s.stand.spec);
 
-      // The clean resolution ships; the secret one does not.
+      // The clean resolution ships; neither secret one does (two token shapes).
       expect(r.outboxPushedCount).toBe(1);
       expect(s.stand.headText(CLEAN_FILE)).toBe(cleanLocal);
       expect(s.stand.headText(SECRET_FILE)).toBe(s.remoteEdits[SECRET_FILE]);
-      // Security floor: the raw token is in no remote file.
-      for (const p of [SECRET_FILE, CLEAN_FILE]) {
+      expect(s.stand.headText(SECRET2_FILE)).toBe(s.remoteEdits[SECRET2_FILE]);
+      // Security floor: no raw token is in any remote file.
+      for (const p of [SECRET_FILE, CLEAN_FILE, SECRET2_FILE]) {
         expect(s.stand.headText(p) ?? "").not.toContain(secret);
+        expect(s.stand.headText(p) ?? "").not.toContain(secret2);
       }
     });
 
@@ -296,7 +314,8 @@ describe("ExoSync outbox flush runs the R5 secret scan (ems__Bug 87faf4ff)", () 
     expect(await s.resolver.listOpenConflicts([s.stand.spec])).toHaveLength(0);
     const outboxLine = r.warnings.find((w) => w.includes("secret-scan") && w.includes("outbox"));
     expect(outboxLine).toBeDefined();
-    expect(outboxLine).not.toMatch(/conflict is open again/);
+    expect(outboxLine).not.toMatch(/conflict (is open|opens) again[^,]/);
+    expect(outboxLine).toContain("a clean merge stays local");
     // The main loop's scan skipped the file from its push.
     expect(r.warnings.some((w) => /secret-scan \(R5\): skipped/.test(w) && w.includes(SECRET_FILE))).toBe(true);
   });
