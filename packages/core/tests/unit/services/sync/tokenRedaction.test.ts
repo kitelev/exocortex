@@ -37,11 +37,15 @@ describe("tokenRedaction — one place for token masking (req 90220a12)", () => 
     }
   });
 
-  it(`K3 ${REQ} the configured secret is masked by value, every occurrence, whatever its prefix; a secret shorter than ${MIN_SECRET_LENGTH} is not`, () => {
+  it(`K3 ${REQ} the configured secret is masked by value, every occurrence, whatever its prefix`, () => {
     const secret = "corp-Xy7Q2-k9"; // an administrator-chosen prefix, no family shape
     expect(redactTokens(`401 for ${secret} (again ${secret})`, secret)).toBe(`401 for ${TOKEN_REDACTED} (again ${TOKEN_REDACTED})`);
-    expect(redactTokens("short abc123 short", "abc123")).toBe("short abc123 short");
     expect(redactTokens(`no secret given ${secret}`)).toBe(`no secret given ${secret}`);
+  });
+
+  it(`K12 ${REQ} a configured secret shorter than ${MIN_SECRET_LENGTH} characters is not masked by value — it would eat ordinary words`, () => {
+    expect(redactTokens("short abc123 short", "abc123")).toBe("short abc123 short");
+    expect(redactTokens("x Ab3_q9Z y", "Ab3_q9Z")).toBe("x Ab3_q9Z y");
   });
 
   it(`K4 ${REQ} the GitHub shapes are masked as before`, () => {
@@ -71,10 +75,36 @@ describe("tokenRedaction — one place for token masking (req 90220a12)", () => 
     expect(redactTokens(once)).toBe(once);
   });
 
-  it(`K8 ${REQ} a configured secret of exactly ${MIN_SECRET_LENGTH} characters is masked by value; one character shorter is not`, () => {
+  it(`K9 ${REQ} masking is linear in the text: 200 000 characters of a crafted error body take well under a second`, () => {
+    for (const unit of ["a.", "a+", "x://", "a:", "oauth2:", "?private_token=a", "ab:cd "]) {
+      const big = unit.repeat(Math.ceil(200_000 / unit.length));
+      const t0 = performance.now();
+      redactTokens(big);
+      expect([unit, performance.now() - t0 < 1000]).toEqual([unit, true]);
+    }
+  });
+
+  it(`K10 ${REQ} the credential of an address typed without a scheme is masked whatever its prefix`, () => {
+    expect(redactTokens("got oauth2:corp-cred-X9@gitlab.example.org/g/r (no request)")).toBe(`got ${TOKEN_REDACTED}@gitlab.example.org/g/r (no request)`);
+    expect(redactTokens("got 'oauth2:corp-cred-X9@gitlab.example.org:443/g/r'")).toBe(`got '${TOKEN_REDACTED}@gitlab.example.org:443/g/r'`);
+    // Not a credential: a word with a colon and no host after the @.
+    expect(redactTokens("see a:b@c")).toBe("see a:b@c");
+  });
+
+  it(`K11 ${REQ} the value of a credential query parameter is masked whatever its prefix`, () => {
+    expect(redactTokens("Pulling https://gitlab.example.org/g/r?private_token=corp-cred-X9@main")).toBe(
+      `Pulling https://gitlab.example.org/g/r?private_token=${TOKEN_REDACTED}@main`,
+    );
+    for (const q of ["access_token", "job_token", "oauth_token", "PRIVATE_TOKEN"]) {
+      expect(redactTokens(`x?a=1&${q}=corp-cred-X9&b=2`)).toBe(`x?a=1&${q}=${TOKEN_REDACTED}&b=2`);
+    }
+    // Not a credential parameter.
+    for (const text of ["https://gitlab.example.org/g/r@main", "x?token_count=5"]) expect(redactTokens(text)).toBe(text);
+  });
+
+  it(`K8 ${REQ} a configured secret of exactly ${MIN_SECRET_LENGTH} characters is masked by value`, () => {
     expect(MIN_SECRET_LENGTH).toBe(8);
     expect(redactTokens("x Ab3_q9Zx y", "Ab3_q9Zx")).toBe(`x ${TOKEN_REDACTED} y`);
-    expect(redactTokens("x Ab3_q9Z y", "Ab3_q9Z")).toBe("x Ab3_q9Z y");
   });
 
   it(`K6 ${REQ} the secret scan before a push finds a GitLab token (kind gitlab-token) and its redacted copy names the kind`, () => {

@@ -11,11 +11,17 @@
  *  3. the GitLab token families of RFC abf58840 («по документации и
  *     исходникам GitLab»): `glpat-`, `glcbt-`, `gldt-`, `glrt-`, `glptt-`,
  *     `glft-`, `gloas-`, each followed by at least 20 token characters;
- *  4. the userinfo of a URL (`https://oauth2:<token>@host/…`, the form `git
- *     clone` and GitLab CI's `$CI_REPOSITORY_URL` use) — whatever the token's
- *     prefix, since a user-typed project address is echoed by the refusals
- *     and progress lines of `bootstrap` / `assetspace add` (review r1 of PR
- *     #4715).
+ *  4. the credential of an address — whatever the token's prefix, since a
+ *     user-typed project address is echoed by the refusals and progress lines
+ *     of `bootstrap` / `assetspace add` (reviews r1 and r2 of PR #4715): the
+ *     userinfo of a URL (`https://oauth2:<token>@host/…`, the form `git clone`
+ *     and GitLab CI's `$CI_REPOSITORY_URL` use), the same `user:<token>@host/`
+ *     typed without a scheme, and the value of a `private_token`,
+ *     `access_token`, `job_token` or `oauth_token` query parameter.
+ *
+ * ⛔ Every pattern is linear in the text: a server's error body is masked
+ * whole before it is cut, so a pattern that rescans from every word boundary
+ * would let a crafted body stall the CLI for minutes (review r2 of PR #4715).
  *
  * The same family patterns feed the secret scan before a push
  * (`secretScan.ts`, kind `gitlab-token`). A prefix configured on the device —
@@ -49,18 +55,39 @@ export const GITLAB_TOKEN_SOURCE = `(?:${GITLAB_TOKEN_PREFIXES.map((p) => p.repl
 
 const TOKEN_RE = new RegExp(`(?:${GITHUB_TOKEN_SOURCE})|(?:${GITLAB_TOKEN_SOURCE})`, "g");
 
-/** `<scheme>://<userinfo>@` — the userinfo runs to the first `@` before any `/ ? #` or space. */
-const URL_USERINFO_RE = /\b([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/?#@]+@/g;
+/**
+ * `<scheme>://<userinfo>@` — the userinfo runs to the first `@` before any
+ * `/ ? #` or space. A match starts only at the text's start or after a
+ * character that cannot be in a scheme (kept by group 1 — no lookbehind: the
+ * core runs in the plugin on iOS, which has lookbehind only from 16.4), and
+ * the scheme is at most 32 characters: one scan per `://`, never one per
+ * character of a long run.
+ */
+const URL_USERINFO_RE = /(^|[^A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[^\s/?#@]+@/g;
+
+/**
+ * `user:<token>@host/` or `user:<token>@host:` typed without a scheme. Starts
+ * only at the text's start or after whitespace, a quote, `(`, `<` or `=`
+ * (kept by group 1).
+ */
+const BARE_USERINFO_RE = /(^|[\s"'(<=])[^\s/?#@:"'<>()]+:[^\s/?#@"'<>()]+@(?=[A-Za-z0-9.-]+[/:])/g;
+
+/** The value of a credential query parameter. */
+const QUERY_TOKEN_RE = /([?&](?:private_token|access_token|job_token|oauth_token)=)[^&#\s"'<>@]+/gi;
 
 /**
  * Mask every token in `text`: the configured `secret` by value (when it is at
  * least {@link MIN_SECRET_LENGTH} characters), then every GitHub and GitLab
- * token shape, then the userinfo of every URL. Idempotent.
+ * token shape, then the credential of every address. Idempotent.
  */
 export function redactTokens(text: string, secret?: string): string {
   let out = text;
   if (secret !== undefined && secret.length >= MIN_SECRET_LENGTH) {
     out = out.split(secret).join(TOKEN_REDACTED);
   }
-  return out.replace(TOKEN_RE, TOKEN_REDACTED).replace(URL_USERINFO_RE, `$1${TOKEN_REDACTED}@`);
+  return out
+    .replace(TOKEN_RE, TOKEN_REDACTED)
+    .replace(URL_USERINFO_RE, `$1$2${TOKEN_REDACTED}@`)
+    .replace(BARE_USERINFO_RE, `$1${TOKEN_REDACTED}@`)
+    .replace(QUERY_TOKEN_RE, `$1${TOKEN_REDACTED}`);
 }

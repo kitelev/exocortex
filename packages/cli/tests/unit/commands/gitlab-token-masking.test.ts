@@ -170,7 +170,12 @@ describe("GitLab token masking in the CLI output (req 90220a12)", () => {
     spy = new HttpSpy().route(HOST, (async () => new Response("{}", { status: 500 })) as never).install();
     const CUSTOM = "corp-cred-Xy7Q2k9w4"; // no family shape: masked as the userinfo of a URL
     for (const cred of [CUSTOM, FOREIGN]) {
-      for (const url of [`https://oauth2:${cred}@${HOST}/group/exoas-exo`, `https://oauth2:${cred}@${HOST}/group/exoas-exo.git`]) {
+      for (const url of [
+        `https://oauth2:${cred}@${HOST}/group/exoas-exo`,
+        `https://oauth2:${cred}@${HOST}/group/exoas-exo.git`,
+        `https://${HOST}/group/exoas-exo?private_token=${cred}`,
+        `oauth2:${cred}@${HOST}/group/exoas-exo`,
+      ]) {
         for (const platform of ["gitlab", undefined]) {
           for (const cmd of ["bootstrap", "assetspace add"] as const) {
             const s = sinks();
@@ -188,21 +193,25 @@ describe("GitLab token masking in the CLI output (req 90220a12)", () => {
             }
             const text = `${s.text()}\n${shown}`;
             expect([cmd, platform, url.endsWith(".git"), text.includes(cred)]).toEqual([cmd, platform, url.endsWith(".git"), false]);
-            expect(text).toContain("***REDACTED***@");
+            expect(text).toContain("***REDACTED***");
             rmSync(dir, { recursive: true, force: true });
           }
         }
       }
-      // The --pull-only refusal of a GitHub address that is not plain.
-      const pullOnly = String(((): unknown => {
+    }
+  });
+
+  it(`T7 ${R} the --pull-only refusal of a GitHub address that carries a credential does not print it`, () => {
+    for (const cred of ["corp-cred-Xy7Q2k9w4", FOREIGN]) {
+      const shown = String(((): unknown => {
         try {
           return pullOnlyRepoOf(`https://oauth2:${cred}@github.com/owner/repo`, null);
         } catch (e) {
           return e instanceof CLIError ? `${e.format()}\n${JSON.stringify(e.toStructuredResponse(false))}` : e;
         }
       })());
-      expect(pullOnly).toContain("--pull-only needs");
-      expect(pullOnly).not.toContain(cred);
+      expect(shown).toContain("--pull-only needs");
+      expect([cred, shown.includes(cred)]).toEqual([cred, false]);
     }
   });
 

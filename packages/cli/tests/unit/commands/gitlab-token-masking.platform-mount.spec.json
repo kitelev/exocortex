@@ -22,7 +22,7 @@
       "_note": "The --pull-only refusal echoes the raw address.",
       "from": "<owner>/<repo> URL, got ${redactTokens(url)} (no request",
       "to": "<owner>/<repo> URL, got ${url} (no request",
-      "expect": ["T5"]
+      "expect": ["T7"]
     }
   }
 }

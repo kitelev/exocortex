@@ -79,10 +79,10 @@
       "expect": ["K3", "K8"]
     },
     "MT13_min_secret_6": {
-      "_note": "A 6-character secret is masked by value — it would eat ordinary words. K8 reddens too (measured): a 7-character secret is masked.",
+      "_note": "A 6-character secret is masked by value — it would eat ordinary words. K8 reddens too (measured): a 7-character secret is masked. Split 2026-12-09 (review r2 of PR #4715): its own axis K12, so MT12 and MT13 no longer share a red set. K8 reddens too (measured): it pins the constant at 8.",
       "from": "export const MIN_SECRET_LENGTH = 8;",
       "to": "export const MIN_SECRET_LENGTH = 6;",
-      "expect": ["K3", "K8"]
+      "expect": ["K8", "K12"]
     },
     "MT14_github_shapes_dropped": {
       "_note": "The GitHub shapes are not masked.",
@@ -91,8 +91,8 @@
       "expect": ["K4"]
     },
     "MT15_userinfo_unmasked": {
-      "_note": "The userinfo of a URL is not masked (review r1 of PR #4715): a project address typed with a credential is echoed raw.",
-      "from": ".replace(URL_USERINFO_RE, `$1${TOKEN_REDACTED}@`)",
+      "_note": "The userinfo of a URL is not masked (review r1 of PR #4715): a project address typed with a credential is echoed raw. Re-anchored 2026-12-09: no lookbehind (iOS < 16.4), the delimiter is kept by a group.",
+      "from": ".replace(URL_USERINFO_RE, `$1$2${TOKEN_REDACTED}@`)",
       "to": "",
       "expect": ["K7"]
     },
@@ -101,6 +101,24 @@
       "from": "export const MIN_SECRET_LENGTH = 8;",
       "to": "export const MIN_SECRET_LENGTH = 9;",
       "expect": ["K8"]
+    },
+    "MT17_userinfo_quadratic": {
+      "_note": "The userinfo pattern starts at every word boundary with an unbounded scheme again — quadratic on a crafted error body (review r2 of PR #4715: 160 KB took 20 s). Re-anchored 2026-12-09: no lookbehind (iOS < 16.4), the delimiter is kept by a group.",
+      "from": "/(^|[^A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]{0,31}:\\/\\/)[^\\s/?#@]+@/g",
+      "to": "/(\\b)([A-Za-z][A-Za-z0-9+.-]*:\\/\\/)[^\\s/?#@]+@/g",
+      "expect": ["K9"]
+    },
+    "MT18_bare_userinfo_unmasked": {
+      "_note": "A credential typed without a scheme (`oauth2:<token>@host/`) is not masked (review r2). Re-anchored 2026-12-09: no lookbehind (iOS < 16.4), the delimiter is kept by a group.",
+      "from": ".replace(BARE_USERINFO_RE, `$1${TOKEN_REDACTED}@`)",
+      "to": "",
+      "expect": ["K10"]
+    },
+    "MT19_query_token_unmasked": {
+      "_note": "A credential query parameter (`?private_token=<token>`) is not masked (review r2).",
+      "from": ".replace(QUERY_TOKEN_RE, `$1${TOKEN_REDACTED}`)",
+      "to": "",
+      "expect": ["K11"]
     }
   }
 }
