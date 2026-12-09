@@ -1,0 +1,36 @@
+{
+  "_doc": "Revert-verify for req de7e45bc п. 2, 4 — subject = SyncCommands.ts (the collected binding reaches the engine builder and the parity rounds; the R8 notice names the bound platform's token).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/SyncCommands.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/sync/SyncDepsFactory.platform.test.ts packages/obsidian-plugin/tests/unit/sync/ExoSyncGitLab.integration.test.ts 2>&1",
+  "red_re": "› ([A-Z]\\d+\\w*) ",
+  "mutants": {
+    "SC1_engine_github_binding": {
+      "from": "    const binding = collection.binding ?? GITHUB_DEFAULT_BINDING;\n    const { engine, pat, quarantineConfigured } = await this.deps.buildEngine(",
+      "to": "    const binding = GITHUB_DEFAULT_BINDING;\n    const { engine, pat, quarantineConfigured } = await this.deps.buildEngine(",
+      "expect": ["G2", "G6", "K8"]
+    },
+    "SC2_r8_names_github": {
+      "from": "        `ExoSync needs ${tokenNameFor(binding)} — configure it in Settings → Exocortex`,\n      );\n      return;",
+      "to": "        `ExoSync needs a GitHub PAT — configure it in Settings → Exocortex`,\n      );\n      return;",
+      "expect": ["G2"]
+    },
+    "SC3_after_sync_parity_binding_dropped": {
+      "from": "            snapshot,\n            binding,\n          ),",
+      "to": "            snapshot,\n          ),",
+      "expect": ["G6"]
+    },
+    "SC4_standalone_parity_binding_dropped": {
+      "from": "          collection.binding ?? GITHUB_DEFAULT_BINDING,\n        ),\n      );",
+      "to": "          GITHUB_DEFAULT_BINDING,\n        ),\n      );",
+      "expect": ["G7"]
+    }
+  }
+}

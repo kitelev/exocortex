@@ -31,13 +31,18 @@ import {
   formatRepoTimings,
   formatTimingsLine,
   orderChildrenFirst,
+  redactTokens,
   syncProgressPhaseText,
   totalMs,
 } from "@kitelev/exocortex-core";
 
-import { GitHubRestClient } from "./GitHubRestClient";
 import type { SyncSpecCollection, BuiltSyncEngine } from "./SyncDepsFactory";
 import type { ParityCheck } from "./ExoSyncParityFactory";
+import {
+  GITHUB_DEFAULT_BINDING,
+  tokenNameFor,
+  type SyncHostBinding,
+} from "./SyncHostBinding";
 
 /**
  * Post-sync targeted disk-read reindex (RFC 8f93ff95). `run` is handed the
@@ -56,9 +61,13 @@ export interface PostSyncReindex {
 export interface SyncCommandsDeps {
   /** Enumerate the materialized sync unit (collectSyncRepoSpecs). */
   collectSpecs: () => Promise<SyncSpecCollection>;
-  /** Build a fresh engine from current PAT (buildSyncEngine). */
+  /**
+   * Build a fresh engine from the current secret of the bound host's platform
+   * (buildSyncEngine). `binding` comes from the collection (RFC abf58840 Ф5).
+   */
   buildEngine: (
     asUidByRepoKey: ReadonlyMap<string, string>,
+    binding: SyncHostBinding,
   ) => Promise<BuiltSyncEngine>;
   /** D11 — profile apply in flight (PluginLocalDataStore). */
   isSwitchInProgress: () => boolean;
@@ -216,16 +225,21 @@ export class SyncCommands {
       for (const w of collection.warnings) log(`[ExoSync parity] ${w}`);
       if (collection.specs.length === 0) {
         this.deps.notify(
-          "Nothing to check — no materialized AssetSpaces with a GitHub source found",
+          "Nothing to check — no materialized AssetSpaces with a sync source found",
         );
         return;
       }
       this.deps.notify(
         `ExoSync parity check started (${collection.specs.length} repo(s))…`,
       );
-      this.deps.notify(await this.deps.parity.runStandalone(collection.specs));
+      this.deps.notify(
+        await this.deps.parity.runStandalone(
+          collection.specs,
+          collection.binding ?? GITHUB_DEFAULT_BINDING,
+        ),
+      );
     } catch (err) {
-      const msg = GitHubRestClient.redactTokens(
+      const msg = redactTokens(
         err instanceof Error ? err.message : String(err),
       );
       this.deps.notify(`ExoSync parity check failed: ${msg}`);
@@ -283,7 +297,7 @@ export class SyncCommands {
       // failure instead of leaking an unhandled rejection. Redacted as
       // defence-in-depth: a credential-embedded URL error must not reach a
       // Notice (code-reviewer LOW, PR #3461).
-      const msg = GitHubRestClient.redactTokens(
+      const msg = redactTokens(
         err instanceof Error ? err.message : String(err),
       );
       this.deps.notify(`${label} failed: ${msg}`);
@@ -331,18 +345,23 @@ export class SyncCommands {
     }
     if (collection.specs.length === 0) {
       this.deps.notify(
-        "Nothing to sync — no materialized AssetSpaces with a GitHub source found",
+        "Nothing to sync — no materialized AssetSpaces with a sync source found",
       );
       return;
     }
 
+    // RFC abf58840 Ф5 — the host the set is bound to (decided while collecting,
+    // before any secret is read); the engine reads that platform's secret only.
+    const binding = collection.binding ?? GITHUB_DEFAULT_BINDING;
     const { engine, pat, quarantineConfigured } = await this.deps.buildEngine(
       collection.asUidByRepoKey,
+      binding,
     );
     if (pat === null || pat.length === 0) {
-      // R8 — never silently degrade to unauthenticated pushes.
+      // R8 — never silently degrade to unauthenticated pushes. The notice
+      // names the token of the bound platform (GitHub: unchanged text).
       this.deps.notify(
-        "ExoSync needs a GitHub PAT — configure it in Settings → Exocortex",
+        `ExoSync needs ${tokenNameFor(binding)} — configure it in Settings → Exocortex`,
       );
       return;
     }
@@ -357,6 +376,7 @@ export class SyncCommands {
       direction === "sync"
         ? await this.deps.parity?.captureSnapshot(
             collection.specs as SyncRepoSpec[],
+            binding,
           )
         : undefined;
 
@@ -424,7 +444,7 @@ export class SyncCommands {
           try {
             await this.deps.reindex.run(mutatedPaths);
           } catch (err) {
-            const msg = GitHubRestClient.redactTokens(
+            const msg = redactTokens(
               err instanceof Error ? err.message : String(err),
             );
             log(`[ExoSync] post-sync reindex failed: ${msg}`);
@@ -446,10 +466,11 @@ export class SyncCommands {
             collection.specs as SyncRepoSpec[],
             results,
             snapshot,
+            binding,
           ),
         );
       } catch (err) {
-        const msg = GitHubRestClient.redactTokens(
+        const msg = redactTokens(
           err instanceof Error ? err.message : String(err),
         );
         log(`[ExoSync] parity round failed: ${msg}`);

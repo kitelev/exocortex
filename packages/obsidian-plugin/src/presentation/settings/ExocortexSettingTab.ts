@@ -11,6 +11,7 @@ import {
 } from "@plugin/domain/settings/ExocortexSettings";
 import { GitHubRestClient } from "@plugin/infrastructure/adapters/GitHubRestClient";
 import { LocalSecretsStore } from "@plugin/infrastructure/adapters/LocalSecretsStore";
+import { GITLAB_PAT_SECRET_KEY } from "@plugin/infrastructure/adapters/SyncHostBinding";
 import { OperationsLogReader } from "@plugin/infrastructure/adapters/OperationsLogReader";
 import { resolvePastedSecret } from "@plugin/presentation/settings/patClipboard";
 import { renderPatSetupHelper } from "@plugin/presentation/settings/patSetupHelper";
@@ -934,6 +935,85 @@ export class ExocortexSettingTab extends PluginSettingTab {
 
     // ─────── ExoSync (RFC 4e4dc453 Phase B) ───────
     new Setting(containerEl).setName("ExoSync").setHeading();
+
+    // RFC abf58840 Ф5 (req de7e45bc п. 4) — the token of a vault whose sync set
+    // is bound to a GitLab host (`.exocortex/exosync-host`). Its own secret: the
+    // GitHub PAT above is never sent to a GitLab host, nor this token to
+    // github.com. Stored in data.local.json like the PAT; no Platform gate
+    // (Desktop↔Mobile parity — the Paste button covers the phone keyboard).
+    const gitLabDescBase =
+      "Token of the GitLab host this vault syncs with (pinned in " +
+      ".exocortex/exosync-host): scope api for a writer, read_api for a " +
+      "reader. Used only for that host — never sent to github.com. Leave " +
+      "blank and click Save GitLab token to clear.";
+    let gitLabInputValue = "";
+    let gitLabTextComponent: { setValue(value: string): void } | undefined;
+    const gitLabSetting = new Setting(containerEl)
+      .setName("GitLab token")
+      .setDesc(gitLabDescBase);
+    const refreshStoredGitLabHint = async (): Promise<void> => {
+      const stored = await secretsStore.getSecret(GITLAB_PAT_SECRET_KEY);
+      gitLabSetting.setDesc(
+        stored !== null && stored.length > 0
+          ? `${gitLabDescBase} Stored: ${patTail(stored)}.`
+          : `${gitLabDescBase} No token stored.`,
+      );
+    };
+    void refreshStoredGitLabHint();
+    gitLabSetting
+      .addText((text) => {
+        gitLabTextComponent = text;
+        text.inputEl.type = "password";
+        text.setPlaceholder("glpat-…");
+        text.onChange((value) => {
+          gitLabInputValue = value;
+        });
+      })
+      .addButton((button) =>
+        button
+          .setButtonText("Paste")
+          .setTooltip("Paste a GitLab token from the clipboard")
+          .onClick(async () => {
+            try {
+              const outcome = resolvePastedSecret(
+                await navigator.clipboard.readText(),
+              );
+              if (outcome.kind === "empty") {
+                notifier.warn(
+                  "Clipboard is empty — copy your token first, then Paste.",
+                );
+                return;
+              }
+              gitLabTextComponent?.setValue(outcome.value);
+              gitLabInputValue = outcome.value;
+              notifier.info(
+                "Pasted from clipboard. Click Save GitLab token to store it.",
+              );
+            } catch (error) {
+              notifier.error(
+                `Couldn't read the clipboard (${errorMessage(error)}) — ` +
+                  "paste into the field manually instead.",
+              );
+            }
+          }),
+      )
+      .addButton((button) =>
+        button.setButtonText("Save GitLab token").onClick(async () => {
+          try {
+            const trimmed = gitLabInputValue.trim();
+            await secretsStore.setSecret(
+              GITLAB_PAT_SECRET_KEY,
+              trimmed.length > 0 ? trimmed : null,
+            );
+            notifier.info(
+              trimmed.length > 0 ? "GitLab token saved." : "GitLab token cleared.",
+            );
+            void refreshStoredGitLabHint();
+          } catch (error) {
+            notifier.error(`Save GitLab token failed: ${errorMessage(error)}`);
+          }
+        }),
+      );
     // NB: the "Quarantine repo URL" setting was removed — the synced git-repo
     // quarantine store is retired; conflicts are preserved in the device-local
     // conflict cache and resolved offline (offline-resolution program). The

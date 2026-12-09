@@ -51,6 +51,9 @@ jest.mock("obsidian", () => ({
 // persistent inline status. Controllable so the test exercises both the
 // no-PAT-stored and the valid-token paths through the real callback.
 let mockStoredPat: string | null = "ghp_settings_default";
+// RFC abf58840 Ф5 (req de7e45bc п. 4) — every setSecret call, so an axis can
+// assert WHICH secret key a Save button writes.
+const mockSetSecretCalls: Array<[string, string | null]> = [];
 jest.mock("../../src/infrastructure/adapters/LocalSecretsStore", () => ({
   // Class form (not jest.fn().mockImplementation): under ts-jest a jest.fn used
   // as a constructor does not reliably return the object literal, so the real
@@ -59,7 +62,8 @@ jest.mock("../../src/infrastructure/adapters/LocalSecretsStore", () => ({
     async getSecret(): Promise<string | null> {
       return mockStoredPat;
     }
-    async setSecret(): Promise<void> {
+    async setSecret(key: string, value: string | null): Promise<void> {
+      mockSetSecretCalls.push([key, value]);
       return undefined;
     }
   },
@@ -104,6 +108,7 @@ describe("ExocortexSettingTab", () => {
   beforeEach(() => {
     capture.settings = [];
     capture.buttons = [];
+    mockSetSecretCalls.length = 0;
     mockStoredPat = "ghp_settings_default";
     mockRateLimitThrows = false;
     mockRateLimitError = null;
@@ -292,8 +297,9 @@ describe("ExocortexSettingTab", () => {
       // removed "Auto-execute SPARQL code blocks" toggle = 47, minus the
       // removed dead «Switch cache» section (its heading + the «Cache stats»
       // row = 2 Settings) = 45, minus the removed «Quarantine repo URL» row
-      // (synced quarantine store retired — offline-resolution program) = 44.
-      expect(MockSetting).toHaveBeenCalledTimes(44);
+      // (synced quarantine store retired — offline-resolution program) = 44,
+      // plus the «GitLab token» row (RFC abf58840 Ф5, req de7e45bc п. 4) = 45.
+      expect(MockSetting).toHaveBeenCalledTimes(45);
     });
 
     it("renders the settings-homoiconization toggle", () => {
@@ -516,6 +522,26 @@ describe("ExocortexSettingTab", () => {
       const last = descCalls[descCalls.length - 1] as string;
       expect(last).toMatch(/Stored: …wxyz\./);
       expect(last).not.toContain("ghp_stored_token_for_hint_wxyz");
+    });
+  });
+  // RFC abf58840 Ф5 — the GitLab token has its own secret, on both platforms.
+  describe("GitLab token (req de7e45bc п. 4)", () => {
+    it("L1 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 the GitLab token row saves into «gitlab-pat», never into the GitHub «pat»", async () => {
+      settingTab.display();
+      const row = findSetting("GitLab token");
+      expect(row).toBeDefined();
+      row!.texts[0]!.onChangeCb!("  glpat-entered-token-value-0001  ");
+      const save = capture.buttons.find((b) => b.text === "Save GitLab token");
+      expect(save).toBeDefined();
+      await save!.onClick!();
+      expect(mockSetSecretCalls).toEqual([["gitlab-pat", "glpat-entered-token-value-0001"]]);
+    });
+
+    it("L2 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 an empty field clears «gitlab-pat» and leaves «pat» alone", async () => {
+      settingTab.display();
+      const save = capture.buttons.find((b) => b.text === "Save GitLab token");
+      await save!.onClick!();
+      expect(mockSetSecretCalls).toEqual([["gitlab-pat", null]]);
     });
   });
 });

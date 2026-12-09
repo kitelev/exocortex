@@ -29,10 +29,15 @@ import {
   type YamlCodec,
 } from "@kitelev/exocortex-core";
 
-import { GitHubRestClient } from "./GitHubRestClient";
 import { GitSubmoduleOps } from "./GitSubmoduleOps";
-import { LocalSecretsStore } from "./LocalSecretsStore";
 import type { PluginLocalDataStore } from "./PluginLocalDataStore";
+import {
+  GITHUB_DEFAULT_BINDING,
+  bindSyncHost,
+  readExpectedHostText,
+  syncRemoteFor,
+  type SyncHostBinding,
+} from "./SyncHostBinding";
 
 /**
  * SyncDepsFactory — ExoSync Phase B plugin wiring (RFC 4e4dc453).
@@ -41,9 +46,11 @@ import type { PluginLocalDataStore } from "./PluginLocalDataStore";
  * primitives, with ZERO engine edits (AC#2): the only platform-specific
  * pieces are the injected ports below.
  *
- *  - transport — `GitHubRestClient.restTransport()` (Obsidian `requestUrl`,
- *    iOS-capable, no git binary). The engine wraps it in rate-limit backoff
- *    itself; only the quarantine store needs an explicit wrap.
+ *  - transport — the transport of the bound host (`SyncHostBinding`): GitHub
+ *    — `GitHubRestClient.restTransport()`; GitLab — the GitLab `requestUrl`
+ *    transport and the core GitLab provider of the remote port (RFC abf58840
+ *    Ф5). Both ride Obsidian `requestUrl` (iOS-capable, no git binary). The
+ *    engine wraps the transport in rate-limit backoff itself.
  *  - sha1 — WebCrypto `crypto.subtle.digest("SHA-1", …)` (available in the
  *    Obsidian renderer on both desktop Electron and mobile Capacitor;
  *    injectable for test environments without WebCrypto).
@@ -83,8 +90,15 @@ export interface SyncSpecCollection {
   specs: SyncRepoSpec[];
   /** AssetSpace ABox uid per repoKey — staging-dir veto input (D19). */
   asUidByRepoKey: Map<string, string>;
-  /** Skipped AssetSpaces (unparseable / non-GitHub source). */
+  /** Skipped AssetSpaces (unparseable source). */
   warnings: string[];
+  /**
+   * The host the set is bound to (RFC abf58840 Ф5, req de7e45bc п. 1): decided
+   * here, before any secret is read; the builders take it to pick the secret,
+   * the transport and the remote factory. Always set by
+   * {@link collectSyncRepoSpecs}; absent (a test double) ⇒ github.com.
+   */
+  binding?: SyncHostBinding;
   /**
    * FINDING-3 (al-ux-findings) — mount folders (`assetspaces/<owner>/<repo>`)
    * that exist on disk but match NO AssetSpace descriptor in the sync unit.
@@ -103,17 +117,18 @@ export interface SyncSpecCollection {
  * here (not via the D19 gate) so each sync run is not flooded with
  * skipped-not-materialized warnings for spaces the device never mounted.
  *
- * Only `https://github.com/<owner>/<repo>` sources participate (the same
- * allowlist as the REST mount path); other github.com source forms are
- * skipped with a warning.
+ * Sources are classified by the core (`classifySpaceDeclaration`): a GitHub
+ * source on github.com, or a GitLab source with `exo__AssetSpace_platform`.
  *
- * RFC abf58840 Ф2, AC10 — the plugin's sync transport is GitHub-only until the
- * plugin delivery (Ф5) and builds no per-host base URL, so ANY declaration of a
- * non-GitHub platform or host — and anything the core classifier refuses (two
- * hosts, one repo on two hosts, an unreadable platform value) — makes this
- * function throw {@link SpaceSetRefusalError} BEFORE the stored secret is read
- * and before any request: the callers build the engine (and read the PAT) only
- * after collection, and surface the throw as a failed run.
+ * RFC abf58840 Ф5 (req de7e45bc п. 1; req bd51bdfc п. 9 as amended) — the set
+ * is bound to ONE host here, BEFORE the stored secret is read and before any
+ * request: anything the core classifier refuses (a host other than github.com
+ * without the platform property, two hosts, one repo on two hosts, an
+ * unreadable platform value), a malformed device pin
+ * `.exocortex/exosync-host`, and a set on a host the device does not expect
+ * make this function throw {@link SpaceSetRefusalError}; the callers build the
+ * engine (and read the secret) only after collection, and surface the throw as
+ * a failed run. A set on GitLab, with the pin naming its host, binds to GitLab.
  *
  * Per-declaration classification + dedupe live in the platform-free core
  * (`classifySpaceDeclaration` / `SpaceSpecAccumulator`, ExoSync E1) shared
@@ -153,18 +168,15 @@ export async function collectSyncRepoSpecs(
     acc.commit(verdict.candidate);
   }
 
-  // RFC abf58840 Ф2, AC10 — refuse before the secret is read: core refusals
-  // first, then every declared host that is not GitHub (mounted or not — the
-  // set the vault declares is what a later run would reach).
+  // RFC abf58840 Ф5 — refuse before the secret is read: core refusals first,
+  // then bind the declared host set (mounted or not — the set the vault
+  // declares is what a later run would reach) to the device's expected host.
   const refusals = acc.refusalReasons();
-  for (const h of acc.hostSet()) {
-    if (h.platform !== "github") {
-      refusals.push(
-        `the vault declares ${h.declarations} sync unit(s) on ${h.host} (${h.platform}); this plugin version syncs with GitHub only — no request is made and no token is sent`,
-      );
-    }
-  }
   if (refusals.length > 0) throw new SpaceSetRefusalError(refusals);
+  const binding = bindSyncHost(
+    acc.hostSet(),
+    await readExpectedHostText(app.vault.adapter),
+  );
 
   // req c0810b83 — mark pull-only sync units from the device-local list
   // `.exocortex/exosync-pull-only` through the SAME core helper the CLI
@@ -192,6 +204,7 @@ export async function collectSyncRepoSpecs(
     asUidByRepoKey: acc.asUidByRepoKey,
     warnings: [...acc.warnings, ...pullOnlyWarnings],
     mountedNotDeclared,
+    binding,
   };
 }
 
@@ -474,13 +487,15 @@ export interface BuildSyncEngineOptions {
   localDataStore: PluginLocalDataStore;
   /** repoKey → AssetSpace uid map from {@link collectSyncRepoSpecs}. */
   asUidByRepoKey: ReadonlyMap<string, string>;
+  /** From {@link collectSyncRepoSpecs}; absent ⇒ github.com (pre-Ф5 behaviour). */
+  binding?: SyncHostBinding;
   /** Test seam — defaults to {@link webCryptoSha1}. */
   sha1?: Sha1Fn;
 }
 
 export interface BuiltSyncEngine {
   engine: SyncEngine;
-  /** PAT resolved at build time; null ⇒ caller surfaces the R8 prompt. */
+  /** Secret of the bound platform at build time; null ⇒ caller surfaces the R8 prompt. */
   pat: string | null;
   /**
    * #3495 — whether the engine was built with a durable quarantine sink. Now
@@ -503,10 +518,12 @@ export async function buildSyncEngine(
 ): Promise<BuiltSyncEngine> {
   const { app, localDataStore } = opts;
   const sha1 = opts.sha1 ?? webCryptoSha1;
-  const secretsStore = new LocalSecretsStore({ app });
-  const pat = await secretsStore.getSecret("pat");
-  const client = new GitHubRestClient({ app, pat: pat ?? "" });
-  const transport = client.restTransport();
+  // RFC abf58840 Ф5 — the secret, transport and remote factory of the bound
+  // host (GitHub: the stored PAT and `GitHubRestClient.restTransport()`, as
+  // before; GitLab: `gitlab-pat`, the GitLab transport and provider).
+  const remote = await syncRemoteFor(app, opts.binding ?? GITHUB_DEFAULT_BINDING);
+  const pat = remote.token;
+  const transport = remote.transport;
   const adapter = app.vault.adapter;
   const configDir = app.vault.configDir;
   const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;
@@ -591,7 +608,8 @@ export async function buildSyncEngine(
     }),
     localFilesFor: (spec) => vaultLocalFilesPort(adapter, spec.localPath),
     sha1,
-    redact: (m) => GitHubRestClient.redactTokens(m),
+    redact: remote.redact,
+    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),
     // SHACL merge-gate deferred (follow-up): GatedStructuredMerger without
     // a gate still quarantines unresolvable merges (D17).
     mergeLayer: new GatedStructuredMerger(
@@ -608,12 +626,14 @@ export async function buildSyncEngine(
 
 export interface BuildQuarantineResolverOptions {
   app: App;
+  /** From {@link collectSyncRepoSpecs}; absent ⇒ github.com (pre-Ф5 behaviour). */
+  binding?: SyncHostBinding;
   sha1?: Sha1Fn;
 }
 
 export interface BuiltQuarantineResolver {
   resolver: QuarantineResolver;
-  /** PAT resolved at build time; null ⇒ caller surfaces the R8 prompt. */
+  /** Secret of the bound platform at build time; null ⇒ caller surfaces the R8 prompt. */
   pat: string | null;
 }
 
@@ -630,10 +650,9 @@ export async function buildQuarantineResolver(
 ): Promise<BuiltQuarantineResolver> {
   const { app } = opts;
   const sha1 = opts.sha1 ?? webCryptoSha1;
-  const secretsStore = new LocalSecretsStore({ app });
-  const pat = await secretsStore.getSecret("pat");
-  const client = new GitHubRestClient({ app, pat: pat ?? "" });
-  const transport = client.restTransport();
+  const remote = await syncRemoteFor(app, opts.binding ?? GITHUB_DEFAULT_BINDING);
+  const pat = remote.token;
+  const transport = remote.transport;
   const adapter = app.vault.adapter;
   const configDir = app.vault.configDir;
   const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;
@@ -657,7 +676,8 @@ export async function buildQuarantineResolver(
     ),
     localFilesFor: (spec) => vaultLocalFilesPort(adapter, spec.localPath),
     sha1,
-    redact: (m) => GitHubRestClient.redactTokens(m),
+    redact: remote.redact,
+    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),
     conflictCache,
     outbox,
   });

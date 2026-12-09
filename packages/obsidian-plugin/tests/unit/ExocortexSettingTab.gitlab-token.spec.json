@@ -1,0 +1,21 @@
+{
+  "_doc": "Revert-verify for req de7e45bc п. 4 — subject = ExocortexSettingTab.ts (the GitLab token row writes its own secret).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/presentation/settings/ExocortexSettingTab.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/ExocortexSettingTab.test.ts 2>&1",
+  "red_re": "› ([A-Z]\\d+\\w*) ",
+  "mutants": {
+    "ST1_gitlab_token_saved_as_pat": {
+      "from": "              GITLAB_PAT_SECRET_KEY,\n              trimmed.length > 0 ? trimmed : null,",
+      "to": "              PAT_SECRET_KEY,\n              trimmed.length > 0 ? trimmed : null,",
+      "expect": ["L1", "L2"]
+    }
+  }
+}

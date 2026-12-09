@@ -34,9 +34,13 @@ import {
   type YamlCodec,
 } from "@kitelev/exocortex-core";
 
-import { GitHubRestClient } from "./GitHubRestClient";
-import { LocalSecretsStore } from "./LocalSecretsStore";
+import { LoggerFactory } from "@plugin/adapters/logging/LoggerFactory";
 import { vaultLocalFilesPort, webCryptoSha1 } from "./SyncDepsFactory";
+import {
+  GITHUB_DEFAULT_BINDING,
+  syncRemoteFor,
+  type SyncHostBinding,
+} from "./SyncHostBinding";
 
 export const PARITY_LOG_FILENAME = "exosync-parity-log.local.jsonl";
 
@@ -135,23 +139,31 @@ export class ParityLogStore {
   }
 }
 
-/** The seam `SyncCommands` consumes (pre-snapshot + post-sync + standalone). */
+/**
+ * The seam `SyncCommands` consumes (pre-snapshot + post-sync + standalone).
+ * `binding` is the host the collected set is bound to (RFC abf58840 Ф5, req
+ * de7e45bc п. 2); absent ⇒ github.com, the pre-Ф5 behaviour.
+ */
 export interface ParityCheck {
   /** Pre-sync dirty snapshot (conservation detector input). Never throws. */
-  captureSnapshot(specs: SyncRepoSpec[]): Promise<ConservationSnapshot | undefined>;
+  captureSnapshot(
+    specs: SyncRepoSpec[],
+    binding?: SyncHostBinding,
+  ): Promise<ConservationSnapshot | undefined>;
   /** Post-sync round: journal + one-line summary for the Notice. */
   runAfterSync(
     specs: SyncRepoSpec[],
     syncResults: RepoSyncResult[],
     snapshot: ConservationSnapshot | undefined,
+    binding?: SyncHostBinding,
   ): Promise<string>;
   /** Standalone round (palette command) — journals with its own trigger. */
-  runStandalone(specs: SyncRepoSpec[]): Promise<string>;
+  runStandalone(specs: SyncRepoSpec[], binding?: SyncHostBinding): Promise<string>;
 }
 
 export interface BuildParityCheckOptions {
   app: App;
-  /** Diagnostic sink for per-repo details (default console.warn). */
+  /** Diagnostic sink for per-repo details (default: the plugin logger). */
   log?: (message: string) => void;
   /** Test seams. */
   sha1?: typeof webCryptoSha1;
@@ -159,25 +171,28 @@ export interface BuildParityCheckOptions {
 }
 
 /**
- * Compose a {@link ParityCheck} over the CURRENTLY stored PAT. Like the
- * engine, the validator is built fresh per invocation so a PAT configured
- * after onload is honoured without a reload.
+ * Compose a {@link ParityCheck} over the CURRENTLY stored secret of the bound
+ * host's platform. Like the engine, the validator is built fresh per
+ * invocation so a token configured after onload is honoured without a reload;
+ * on a GitLab binding it reads through the GitLab provider of the remote port
+ * on that host (RFC abf58840 Ф5).
  */
 export function buildParityCheck(opts: BuildParityCheckOptions): ParityCheck {
   const { app } = opts;
   const adapter = app.vault.adapter;
   const configDir = app.vault.configDir;
   const log =
-    opts.log ?? ((m: string): void => console.warn(m));
+    opts.log ??
+    ((m: string): void => LoggerFactory.create("ExoSyncParity").warn(m));
   const logStore = new ParityLogStore(
     adapter,
     `${configDir}/plugins/exocortex/${PARITY_LOG_FILENAME}`,
   );
 
-  const buildValidator = async (): Promise<ParityValidator> => {
-    const secretsStore = new LocalSecretsStore({ app });
-    const pat = (await secretsStore.getSecret("pat")) ?? "";
-    const client = new GitHubRestClient({ app, pat });
+  const buildValidator = async (
+    binding: SyncHostBinding = GITHUB_DEFAULT_BINDING,
+  ): Promise<ParityValidator> => {
+    const remote = await syncRemoteFor(app, binding);
     const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;
     // READ-ONLY watermark access: the read path reuses the production
     // store's tolerant parser; the write path is structurally absent.
@@ -193,12 +208,13 @@ export function buildParityCheck(opts: BuildParityCheckOptions): ParityCheck {
       },
     });
     return new ParityValidator({
-      transport: client.restTransport(),
+      transport: remote.transport,
+      ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),
       sha1: opts.sha1 ?? webCryptoSha1,
       localFilesFor: (spec) => vaultLocalFilesPort(adapter, spec.localPath),
       watermarks: { get: (repoKey) => readonlyStore.get(repoKey) },
       yaml: parityYamlCodec,
-      redact: (m) => GitHubRestClient.redactTokens(m),
+      redact: remote.redact,
       ...(opts.nowIso !== undefined ? { now: opts.nowIso } : {}),
     });
   };
@@ -229,10 +245,11 @@ export function buildParityCheck(opts: BuildParityCheckOptions): ParityCheck {
   const runRound = async (
     specs: SyncRepoSpec[],
     trigger: "post-sync" | "standalone",
+    binding: SyncHostBinding | undefined,
     syncResults?: RepoSyncResult[],
     snapshot?: ConservationSnapshot,
   ): Promise<string> => {
-    const validator = await buildValidator();
+    const validator = await buildValidator(binding);
     // Escalation input only makes sense for post-sync rounds (the core
     // gates on trigger too — belt and braces).
     const previousRound =
@@ -256,9 +273,9 @@ export function buildParityCheck(opts: BuildParityCheckOptions): ParityCheck {
   };
 
   return {
-    async captureSnapshot(specs) {
+    async captureSnapshot(specs, binding) {
       try {
-        const validator = await buildValidator();
+        const validator = await buildValidator(binding);
         const snapshot = await validator.captureSnapshot(specs);
         for (const w of snapshot.warnings) log(`[ExoSync parity] ${w}`);
         return snapshot;
@@ -269,8 +286,8 @@ export function buildParityCheck(opts: BuildParityCheckOptions): ParityCheck {
         return undefined;
       }
     },
-    runAfterSync: (specs, syncResults, snapshot) =>
-      runRound(specs, "post-sync", syncResults, snapshot),
-    runStandalone: (specs) => runRound(specs, "standalone"),
+    runAfterSync: (specs, syncResults, snapshot, binding) =>
+      runRound(specs, "post-sync", binding, syncResults, snapshot),
+    runStandalone: (specs, binding) => runRound(specs, "standalone", binding),
   };
 }

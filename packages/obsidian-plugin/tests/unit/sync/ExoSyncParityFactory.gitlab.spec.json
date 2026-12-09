@@ -1,0 +1,36 @@
+{
+  "_doc": "Revert-verify for req de7e45bc п. 2 — subject = ExoSyncParityFactory.ts (Check sync status and the post-sync round read the bound host through its provider).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/ExoSyncParityFactory.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/sync/ExoSyncGitLab.integration.test.ts 2>&1",
+  "red_re": "› ([A-Z]\\d+\\w*) ",
+  "mutants": {
+    "PF1_validator_github_binding": {
+      "from": "    const remote = await syncRemoteFor(app, binding);\n",
+      "to": "    const remote = await syncRemoteFor(app, GITHUB_DEFAULT_BINDING);\n",
+      "expect": ["G3", "G6", "G7"]
+    },
+    "PF2_validator_no_remote_factory": {
+      "from": "      ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n      sha1:",
+      "to": "      sha1:",
+      "expect": ["G3", "G6", "G7"]
+    },
+    "PF3_standalone_binding_dropped": {
+      "from": "    runStandalone: (specs, binding) => runRound(specs, \"standalone\", binding),",
+      "to": "    runStandalone: (specs, binding) => runRound(specs, \"standalone\", void binding),",
+      "expect": ["G3", "G7"]
+    },
+    "PF4_after_sync_binding_dropped": {
+      "from": "      runRound(specs, \"post-sync\", binding, syncResults, snapshot),",
+      "to": "      runRound(specs, \"post-sync\", void binding, syncResults, snapshot),",
+      "expect": ["G6"]
+    }
+  }
+}

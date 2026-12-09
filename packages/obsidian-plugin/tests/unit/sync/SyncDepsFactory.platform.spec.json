@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for req bd51bdfc, subject = SyncDepsFactory.ts (plugin refuses a non-GitHub set before the engine and its secret, AC10).",
+  "_doc": "Revert-verify for req bd51bdfc п. 9 (Ф5 form) and req de7e45bc п. 1-2, 4, 6 — subject = SyncDepsFactory.ts (the set binds to one host while collected; engine and resolver get the bound platform's secret, transport and remote factory).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/SyncDepsFactory.ts",
   "symlink_node_modules": [
@@ -9,18 +9,75 @@
     "packages/obsidian-plugin/node_modules",
     "packages/test-utils/node_modules"
   ],
-  "harness": "cd \"$(dirname {subject})/../../../../..\" && node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/sync/SyncDepsFactory.platform.test.ts 2>&1",
-  "red_re": "› ([CAEHTKP]\\d+\\w*) ",
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/sync/SyncDepsFactory.platform.test.ts packages/obsidian-plugin/tests/unit/sync/ExoSyncGitLab.integration.test.ts 2>&1",
+  "red_re": "› ([A-Z]\\d+\\w*) ",
   "mutants": {
-    "SD1_non_github_platform_not_refused": {
-      "from": "    if (h.platform !== \"github\") {\n",
-      "to": "    if (h.platform === \"\\u0000\") {\n",
-      "expect": ["K1", "K4"]
+    "SD1_binding_skipped": {
+      "from": "  const binding = bindSyncHost(\n    acc.hostSet(),\n    await readExpectedHostText(app.vault.adapter),\n  );\n",
+      "to": "  const binding = GITHUB_DEFAULT_BINDING;\n  void bindSyncHost;\n  void readExpectedHostText;\n",
+      "expect": [
+        "G1",
+        "G2",
+        "G3",
+        "G4",
+        "G5",
+        "G6",
+        "G7",
+        "G8",
+        "K1",
+        "K4",
+        "K5",
+        "K6",
+        "K7",
+        "K8"
+      ]
     },
     "SD2_classifier_refusal_dropped": {
       "from": "      acc.refuse(verdict.reason);\n      continue;\n",
       "to": "      void verdict.reason;\n      continue;\n",
       "expect": ["K2"]
+    },
+    "SD3_pin_never_read": {
+      "from": "    await readExpectedHostText(app.vault.adapter),\n",
+      "to": "    null,\n",
+      "expect": [
+        "G1",
+        "G2",
+        "G3",
+        "G4",
+        "G6",
+        "G7",
+        "G8",
+        "K5",
+        "K6",
+        "K7",
+        "K8"
+      ]
+    },
+    "SD4_engine_github_binding": {
+      "from": "  const remote = await syncRemoteFor(app, opts.binding ?? GITHUB_DEFAULT_BINDING);\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // #3590",
+      "to": "  const remote = await syncRemoteFor(app, GITHUB_DEFAULT_BINDING);\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // #3590",
+      "expect": ["G1", "G2", "G3", "G4", "G6", "G7"]
+    },
+    "SD5_engine_no_remote_factory": {
+      "from": "    redact: remote.redact,\n    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n    // SHACL merge-gate deferred",
+      "to": "    redact: remote.redact,\n    // SHACL merge-gate deferred",
+      "expect": ["G1", "G3", "G4", "G6", "G7"]
+    },
+    "SD6_resolver_github_binding": {
+      "from": "  const remote = await syncRemoteFor(app, opts.binding ?? GITHUB_DEFAULT_BINDING);\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // Device-local conflict cache (PR-2)",
+      "to": "  const remote = await syncRemoteFor(app, GITHUB_DEFAULT_BINDING);\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // Device-local conflict cache (PR-2)",
+      "expect": ["G4", "G8"]
+    },
+    "SD7_resolver_no_remote_factory": {
+      "from": "    redact: remote.redact,\n    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n    conflictCache,",
+      "to": "    redact: remote.redact,\n    conflictCache,",
+      "expect": ["G4"]
+    },
+    "SD8_binding_not_returned": {
+      "from": "    mountedNotDeclared,\n    binding,\n  };",
+      "to": "    mountedNotDeclared,\n  };",
+      "expect": ["G1", "G2", "G3", "G4", "G6", "G7", "G8", "K3", "K5", "K8"]
     }
   }
 }

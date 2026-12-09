@@ -27,10 +27,15 @@ import type {
   ResolveResult,
   SyncRepoSpec,
 } from "@kitelev/exocortex-core";
+import { redactTokens } from "@kitelev/exocortex-core";
 
 import { LoggerFactory } from "@plugin/adapters/logging/LoggerFactory";
-import { GitHubRestClient } from "./GitHubRestClient";
 import type { SyncSpecCollection } from "./SyncDepsFactory";
+import {
+  GITHUB_DEFAULT_BINDING,
+  tokenNameFor,
+  type SyncHostBinding,
+} from "./SyncHostBinding";
 
 export interface BuiltQuarantineResolverLike {
   resolver: QuarantineResolver;
@@ -63,7 +68,7 @@ export interface QuarantineResolverCommandsDeps {
   /** Enumerate the materialized sync unit (collectSyncRepoSpecs). */
   collectSpecs: () => Promise<SyncSpecCollection>;
   /** Build a fresh resolver from the current PAT (buildQuarantineResolver). */
-  buildResolver: () => Promise<BuiltQuarantineResolverLike>;
+  buildResolver: (binding: SyncHostBinding) => Promise<BuiltQuarantineResolverLike>;
   /** D11 — profile apply in flight (PluginLocalDataStore). */
   isSwitchInProgress: () => boolean;
   /** D11 — a sync/pull/push in flight (SyncCommands.isBusy). */
@@ -127,16 +132,18 @@ export class QuarantineResolverCommands {
     for (const w of collection.warnings) this.logWarn(`[ExoSync] ${w}`);
     if (collection.specs.length === 0) {
       this.deps.notify(
-        "Nothing to resolve — no materialized AssetSpaces with a GitHub source found",
+        "Nothing to resolve — no materialized AssetSpaces with a sync source found",
       );
       return false;
     }
 
-    const { resolver, pat } = await this.deps.buildResolver();
+    // RFC abf58840 Ф5 — the resolver reads the bound host's secret only.
+    const binding = collection.binding ?? GITHUB_DEFAULT_BINDING;
+    const { resolver, pat } = await this.deps.buildResolver(binding);
     if (pat === null || pat.length === 0) {
       // R8 — never silently degrade to unauthenticated reads.
       this.deps.notify(
-        "ExoSync needs a GitHub PAT — configure it in Settings → Exocortex",
+        `ExoSync needs ${tokenNameFor(binding)} — configure it in Settings → Exocortex`,
       );
       return false;
     }
@@ -233,7 +240,7 @@ export class QuarantineResolverCommands {
   }
 
   private redact(err: unknown): string {
-    return GitHubRestClient.redactTokens(
+    return redactTokens(
       err instanceof Error ? err.message : String(err),
     );
   }
