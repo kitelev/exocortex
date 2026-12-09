@@ -80,15 +80,20 @@ export const GITLAB_COMMIT_BODY_LIMIT_BYTES = 20 * 1024 * 1024;
  * this write" (RFC abf58840 «по документации и исходникам GitLab»): a path
  * changed since `last_commit_id` (`multi_service.rb`), a created path that
  * exists, an updated or deleted path that does not (Gitaly
- * `operation_service.rb`), and the ref update losing a race. Every other
- * refusal of that request is the content's own (push rules, pre-receive,
- * an invalid path) and cannot succeed on a retry.
+ * `operation_service.rb`), and the ref update losing a race — in GitLab's
+ * detailed wording («Could not update refs/heads/…») and in Gitaly's raw one,
+ * which gitlab.com actually answered to two concurrent writers (measured
+ * 2026-12-09: HTTP 400 `{"message":"9:reference update: reference does not
+ * point to expected object."}`). Every other refusal of that request is the
+ * content's own (push rules, pre-receive, an invalid path) and cannot succeed
+ * on a retry.
  */
 const GITLAB_WRITE_RACE_RES: readonly RegExp[] = [
   /The file has changed since you started editing it/,
   /A file with this name already exists/,
   /A file with this name doesn't exist/,
   /Could not update refs\/heads\/[\s\S]*Please refresh and try again/,
+  /reference update: reference does not point to expected object/,
 ];
 
 /** GitLab's tree pages are capped at 100 entries. */

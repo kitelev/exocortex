@@ -143,6 +143,12 @@
       "from": "      branch: params.branch,\n      commit_message: params.message,",
       "to": "      branch: params.branch,\n      start_branch: params.branch,\n      commit_message: params.message,",
       "expect": ["G1"]
+    },
+    "MW24_gitaly_ref_race_not_race": {
+      "_note": "Gitaly's raw ref-update error — what gitlab.com answered to two concurrent writers (measured 2026-12-09) — is not a race.",
+      "from": "  /reference update: reference does not point to expected object/,\n",
+      "to": "",
+      "expect": ["G8"]
     }
   }
 }

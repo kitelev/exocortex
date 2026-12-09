@@ -218,7 +218,7 @@ describe("GitLabRemoteRepository — write half (req 8df8c12c)", () => {
     for (const err of [exists, gone, lost]) expect([String(err), p.classify(err)]).toEqual([String(err), "race"]);
   });
 
-  it(`G8 ${REQ} the classifier reads the four race texts of POST repository/commits — raw or JSON-escaped — and nothing else as race`, () => {
+  it(`G8 ${REQ} the classifier reads the race texts of POST repository/commits (the four of the sources and Gitaly's raw ref-update error gitlab.com answers) — raw or JSON-escaped — and nothing else as race`, () => {
     const post = (status: number, body: string, path = "/repository/commits", method = "POST"): Error =>
       new Error(`GitLab request ${method} https://gitlab.example.org/api/v4/projects/7${path} → HTTP ${status}: ${body}`);
     const msg = (text: string): string => JSON.stringify({ message: text });
@@ -227,6 +227,9 @@ describe("GitLabRemoteRepository — write half (req 8df8c12c)", () => {
       [post(400, msg(FILE_EXISTS_TEXT)), "race"],
       [post(400, msg(FILE_NOT_FOUND_TEXT)), "race"],
       [post(400, msg(refUpdateText("refs/heads/main"))), "race"],
+      // gitlab.com's own answer to two concurrent writers (measured 2026-12-09):
+      // Gitaly's raw ref-update error, not the detailed wording of the sources.
+      [post(400, msg("9:reference update: reference does not point to expected object.")), "race"],
       // JSON may escape characters of the text; the decoded message is read.
       [post(400, '{"message":"A file with this name doesn\\u0027t exist"}'), "race"],
       [post(400, msg("GitLab: Commit message does not follow the pattern '^chore'")), "rejected"],
