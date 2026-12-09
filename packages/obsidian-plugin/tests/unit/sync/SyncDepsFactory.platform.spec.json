@@ -17,6 +17,8 @@
       "to": "  const binding = GITHUB_DEFAULT_BINDING;\n  void bindSyncHost;\n  void readExpectedHostText;\n",
       "expect": [
         "G1",
+        "G10",
+        "G11",
         "G2",
         "G3",
         "G4",
@@ -24,13 +26,16 @@
         "G6",
         "G7",
         "G8",
+        "G9",
         "K1",
+        "K3",
         "K4",
         "K5",
         "K6",
         "K7",
         "K8"
-      ]
+      ],
+      "_note": "G9-G11 (review rounds 1-2) and K3 consume collection.binding; without it they fail."
     },
     "SD2_classifier_refusal_dropped": {
       "from": "      acc.refuse(verdict.reason);\n      continue;\n",
@@ -42,34 +47,39 @@
       "to": "    null,\n",
       "expect": [
         "G1",
+        "G10",
+        "G11",
         "G2",
         "G3",
         "G4",
         "G6",
         "G7",
         "G8",
+        "G9",
         "K5",
         "K6",
         "K7",
         "K8"
-      ]
+      ],
+      "_note": "G9-G11 (review rounds 1-2) collect a GitLab set; without the pin it is refused at collection."
     },
     "SD4_engine_github_binding": {
       "from": "  const remote = await syncRemoteFor(app, opts.binding);\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // #3590",
       "to": "  const remote = await syncRemoteFor(app, { host: \"github.com\", platform: \"github\" as const, expectedHostSource: \"default\" as const });\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // #3590",
-      "expect": ["G1", "G2", "G3", "G4", "G6", "G7"],
-      "_note": "Re-anchored 10.12 (review round 1 of #4720): binding is now required and the GITHUB_DEFAULT_BINDING fallback is gone, so the weaker implementation substitutes a literal github.com binding."
+      "expect": ["G1", "G11", "G2", "G3", "G4", "G6", "G7"],
+      "_note": "Re-anchored 10.12 (review round 1 of #4720): binding is now required and the GITHUB_DEFAULT_BINDING fallback is gone, so the weaker implementation substitutes a literal github.com binding. G11: an engine built for github.com returns the GitHub redact, which does not mask a prefix-less GitLab token value."
     },
     "SD5_engine_no_remote_factory": {
       "from": "    redact: remote.redact,\n    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n    // SHACL merge-gate deferred",
       "to": "    redact: remote.redact,\n    // SHACL merge-gate deferred",
-      "expect": ["G1", "G3", "G4", "G6", "G7"]
+      "expect": ["G1", "G11", "G3", "G4", "G6", "G7"],
+      "_note": "G11 runs a real sync on the GitLab stand; without the GitLab remote factory it fails."
     },
     "SD6_resolver_github_binding": {
       "from": "  const remote = await syncRemoteFor(app, opts.binding);\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // Device-local conflict cache (PR-2)",
       "to": "  const remote = await syncRemoteFor(app, { host: \"github.com\", platform: \"github\" as const, expectedHostSource: \"default\" as const });\n  const pat = remote.token;\n  const transport = remote.transport;\n  const adapter = app.vault.adapter;\n  const configDir = app.vault.configDir;\n  const watermarkPath = `${configDir}/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;\n  // Device-local conflict cache (PR-2)",
-      "expect": ["G4", "G8"],
-      "_note": "Re-anchored 10.12 (review round 1 of #4720): binding is now required and the GITHUB_DEFAULT_BINDING fallback is gone, so the weaker implementation substitutes a literal github.com binding."
+      "expect": ["G11", "G4", "G8"],
+      "_note": "Re-anchored 10.12 (review round 1 of #4720): binding is now required and the GITHUB_DEFAULT_BINDING fallback is gone, so the weaker implementation substitutes a literal github.com binding. G11: a resolver built for github.com returns the GitHub redact, which does not mask a prefix-less GitLab token value."
     },
     "SD7_resolver_no_remote_factory": {
       "from": "    redact: remote.redact,\n    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n    conflictCache,",
@@ -79,7 +89,22 @@
     "SD8_binding_not_returned": {
       "from": "    mountedNotDeclared,\n    binding,\n  };",
       "to": "    mountedNotDeclared,\n  };",
-      "expect": ["G1", "G2", "G3", "G4", "G6", "G7", "G8", "K3", "K5", "K8"]
+      "expect": [
+        "G1",
+        "G10",
+        "G11",
+        "G2",
+        "G3",
+        "G4",
+        "G6",
+        "G7",
+        "G8",
+        "G9",
+        "K3",
+        "K5",
+        "K8"
+      ],
+      "_note": "G9-G11 (review rounds 1-2) consume collection.binding; without it they fail."
     },
     "SD9_engine_redact_identity": {
       "from": "  return { engine, pat, redact: remote.redact, quarantineConfigured: true };",

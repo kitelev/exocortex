@@ -15,12 +15,14 @@
     "ST1_gitlab_token_saved_as_pat": {
       "from": "              GITLAB_PAT_SECRET_KEY,\n              trimmed.length > 0 ? trimmed : null,",
       "to": "              PAT_SECRET_KEY,\n              trimmed.length > 0 ? trimmed : null,",
-      "expect": ["L1", "L2"]
+      "expect": ["L1", "L2", "L4"],
+      "_note": "L4 (review round 1) also presses Save GitLab token and expects «gitlab-pat»."
     },
     "ST2_sync_host_input_ignored": {
       "from": "            const host = await writeExpectedHost(\n              app.vault.adapter,\n              syncHostInputValue,\n            );\n",
       "to": "            const host = await writeExpectedHost(app.vault.adapter, \"\");\n",
-      "expect": ["L3"]
+      "expect": ["L3", "L8", "L9"],
+      "_note": "L8 and L9 (review rounds 1-2) also press Save sync host and expect the shown/typed host to be written, not a clear."
     },
     "ST3_paste_into_pat_row": {
       "from": "              gitLabTextComponent?.setValue(outcome.value);\n              gitLabInputValue = outcome.value;",

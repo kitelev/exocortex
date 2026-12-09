@@ -14,8 +14,9 @@
   "mutants": {
     "PF1_validator_github_binding": {
       "from": "    const remote = await syncRemoteFor(app, binding);\n",
-      "to": "    const remote = await syncRemoteFor(app, GITHUB_DEFAULT_BINDING);\n",
-      "expect": ["G3", "G6", "G7"]
+      "to": "    const remote = await syncRemoteFor(app, { host: \"github.com\", platform: \"github\" as const, expectedHostSource: \"default\" as const });\n",
+      "expect": ["G10", "G3", "G6", "G7"],
+      "_note": "Re-anchored 10.12 (review of #4720): GITHUB_DEFAULT_BINDING is no longer imported here, the old `to` threw ReferenceError on every call (a vacuous kill). G10: the validator reads the GitHub PAT, so the R8 guard sees a token and the round goes to api.github.com."
     },
     "PF2_validator_no_remote_factory": {
       "from": "      ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n      sha1:",
@@ -25,7 +26,8 @@
     "PF3_standalone_binding_dropped": {
       "from": "    runStandalone: (specs, binding) => runRound(specs, \"standalone\", binding),",
       "to": "    runStandalone: (specs, binding) => runRound(specs, \"standalone\", void binding),",
-      "expect": ["G3", "G7"]
+      "expect": ["G10", "G12", "G3", "G7"],
+      "_note": "Since binding is required, a dropped binding no longer defaults to github.com: buildValidator throws on `undefined.platform`, so every standalone round fails — G10 and G12 (round 1/2 axes) included."
     },
     "PF4_after_sync_binding_dropped": {
       "from": "      runRound(specs, \"post-sync\", binding, syncResults, snapshot),",

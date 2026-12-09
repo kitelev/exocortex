@@ -31,8 +31,8 @@
     "SC4_standalone_parity_binding_dropped": {
       "from": "          collection.specs,\n          collection.binding,\n        ),",
       "to": "          collection.specs,\n          { host: \"github.com\", platform: \"github\" as const, expectedHostSource: \"default\" as const },\n        ),",
-      "expect": ["G7"],
-      "_note": "Re-anchored 10.12 (review round 1 of #4720): binding is now required and the GITHUB_DEFAULT_BINDING fallback is gone, so the weaker implementation substitutes a literal github.com binding."
+      "expect": ["G10", "G7"],
+      "_note": "Re-anchored 10.12 (review round 1 of #4720): binding is now required and the GITHUB_DEFAULT_BINDING fallback is gone, so the weaker implementation substitutes a literal github.com binding. G10 (review round 1): with a github.com binding the parity round reads the stored GitHub PAT, skips the GitLab R8 and calls api.github.com."
     }
   }
 }
