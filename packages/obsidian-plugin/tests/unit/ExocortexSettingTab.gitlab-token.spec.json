@@ -1,0 +1,65 @@
+{
+  "_doc": "Revert-verify for req de7e45bc п. 4 — subject = ExocortexSettingTab.ts (the GitLab token row writes its own secret).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/presentation/settings/ExocortexSettingTab.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/ExocortexSettingTab.test.ts 2>&1",
+  "red_re": "› ([A-Z]\\d+\\w*) ",
+  "mutants": {
+    "ST1_gitlab_token_saved_as_pat": {
+      "from": "              GITLAB_PAT_SECRET_KEY,\n              trimmed.length > 0 ? trimmed : null,",
+      "to": "              PAT_SECRET_KEY,\n              trimmed.length > 0 ? trimmed : null,",
+      "expect": ["L1", "L2", "L4"],
+      "_note": "L4 (review round 1) also presses Save GitLab token and expects «gitlab-pat»."
+    },
+    "ST2_sync_host_input_ignored": {
+      "from": "            const host = await writeExpectedHost(\n              app.vault.adapter,\n              syncHostInputValue,\n            );\n",
+      "to": "            const host = await writeExpectedHost(app.vault.adapter, \"\");\n",
+      "expect": ["L3", "L8", "L9"],
+      "_note": "L8 and L9 (review rounds 1-2) also press Save sync host and expect the shown/typed host to be written, not a clear."
+    },
+    "ST3_paste_into_pat_row": {
+      "from": "              gitLabTextComponent?.setValue(outcome.value);\n              gitLabInputValue = outcome.value;",
+      "to": "              patTextComponent?.setValue(outcome.value);\n              patInputValue = outcome.value;",
+      "expect": ["L4"]
+    },
+    "ST4_gitlab_field_not_password": {
+      "from": "        text.inputEl.type = \"password\";\n        text.setPlaceholder(\"glpat-…\");",
+      "to": "        text.setPlaceholder(\"glpat-…\");",
+      "expect": ["L5"]
+    },
+    "ST5_gitlab_hint_reads_pat": {
+      "from": "      const stored = await secretsStore.getSecret(GITLAB_PAT_SECRET_KEY);",
+      "to": "      const stored = await secretsStore.getSecret(\"pat\");",
+      "expect": ["L6"]
+    },
+    "ST6_pin_error_shown_as_info": {
+      "from": "            notifier.error(`Save sync host failed: ${errorMessage(error)}`);",
+      "to": "            notifier.info(`Save sync host failed: ${errorMessage(error)}`);",
+      "expect": ["L7"]
+    },
+    "ST7_no_pin_prefill": {
+      "from": "        if (pinned !== null && !syncHostTyped) {",
+      "to": "        if (false as boolean) {",
+      "expect": ["L8"]
+    },
+    "ST8_paste_also_feeds_pat_save": {
+      "from": "              gitLabTextComponent?.setValue(outcome.value);\n              gitLabInputValue = outcome.value;",
+      "to": "              gitLabTextComponent?.setValue(outcome.value);\n              gitLabInputValue = outcome.value;\n              patInputValue = outcome.value;",
+      "expect": ["L4"],
+      "_note": "review round 2 of #4720 (J8)"
+    },
+    "ST9_pin_overwrites_typed_host": {
+      "from": "        if (pinned !== null && !syncHostTyped) {",
+      "to": "        if (pinned !== null) {",
+      "expect": ["L9"],
+      "_note": "review round 2 of #4720 (J9)"
+    }
+  }
+}

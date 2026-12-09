@@ -138,6 +138,7 @@ async function bench(files: Record<string, string>): Promise<Bench> {
       app,
       localDataStore,
       asUidByRepoKey: collection.asUidByRepoKey,
+      binding: collection.binding,
       sha1: sha1Hex,
     });
     return engine.syncAll(collection.specs);
@@ -151,7 +152,11 @@ async function bench(files: Record<string, string>): Promise<Bench> {
   };
   const resolveLocal = async (p: string): Promise<void> => {
     const collection = await collectSyncRepoSpecs(app);
-    const { resolver } = await buildQuarantineResolver({ app, sha1: sha1Hex });
+    const { resolver } = await buildQuarantineResolver({
+      app,
+      binding: collection.binding,
+      sha1: sha1Hex,
+    });
     const result = await resolver.resolve(collection.specs[0], p, { take: "local" });
     expect(result.awaitingPush).toBe(true);
   };
@@ -162,7 +167,7 @@ async function bench(files: Record<string, string>): Promise<Bench> {
       sha1: sha1Hex,
       nowIso: () => "2026-12-05T00:00:00.000Z",
       log: () => {},
-    }).runStandalone(collection.specs);
+    }).runStandalone(collection.specs, collection.binding);
   };
   return { repo, adapter, log, sync, syncAny, resolveLocal, parity };
 }

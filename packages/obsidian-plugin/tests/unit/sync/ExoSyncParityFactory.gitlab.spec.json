@@ -1,0 +1,50 @@
+{
+  "_doc": "Revert-verify for req de7e45bc п. 2 — subject = ExoSyncParityFactory.ts (Check sync status and the post-sync round read the bound host through its provider).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/ExoSyncParityFactory.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/sync/ExoSyncGitLab.integration.test.ts packages/obsidian-plugin/tests/unit/sync/ExoSyncRequestUrlParity.integration.test.ts 2>&1",
+  "red_re": "› ([A-Z]\\d+\\w*) ",
+  "mutants": {
+    "PF1_validator_github_binding": {
+      "from": "    const remote = await syncRemoteFor(app, binding);\n",
+      "to": "    const remote = await syncRemoteFor(app, { host: \"github.com\", platform: \"github\" as const, expectedHostSource: \"default\" as const });\n",
+      "expect": ["G10", "G3", "G6", "G7"],
+      "_note": "Re-anchored 10.12 (review of #4720): GITHUB_DEFAULT_BINDING is no longer imported here, the old `to` threw ReferenceError on every call (a vacuous kill). G10: the validator reads the GitHub PAT, so the R8 guard sees a token and the round goes to api.github.com."
+    },
+    "PF2_validator_no_remote_factory": {
+      "from": "      ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n      sha1:",
+      "to": "      sha1:",
+      "expect": ["G3", "G6", "G7"]
+    },
+    "PF3_standalone_binding_dropped": {
+      "from": "    runStandalone: (specs, binding) => runRound(specs, \"standalone\", binding),",
+      "to": "    runStandalone: (specs, binding) => runRound(specs, \"standalone\", void binding),",
+      "expect": ["G10", "G12", "G3", "G7"],
+      "_note": "Since binding is required, a dropped binding no longer defaults to github.com: buildValidator throws on `undefined.platform`, so every standalone round fails — G10 and G12 (round 1/2 axes) included."
+    },
+    "PF4_after_sync_binding_dropped": {
+      "from": "      runRound(specs, \"post-sync\", binding, syncResults, snapshot),",
+      "to": "      runRound(specs, \"post-sync\", void binding, syncResults, snapshot),",
+      "expect": ["G6"]
+    },
+    "PF5_no_r8_on_gitlab": {
+      "from": "    if (binding.platform !== \"github\" && remote.token === null) {",
+      "to": "    if (false as boolean) {",
+      "expect": ["G10"],
+      "_note": "review MEDIUM of #4720: Check sync status without a GitLab token must name the token, not report VACUOUS"
+    },
+    "PF6_r8_on_github_too": {
+      "from": "binding.platform !== \"github\" && remote.token === null",
+      "to": "remote.token === null",
+      "expect": ["G12"],
+      "_note": "review round 2 of #4720 (J7): github.com without a PAT keeps its anonymous read"
+    }
+  }
+}

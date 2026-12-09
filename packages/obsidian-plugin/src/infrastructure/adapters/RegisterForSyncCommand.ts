@@ -23,21 +23,53 @@
  */
 
 import {
+  GITHUB_HOST,
   buildAssetSpaceDescriptor,
   deriveUrl,
   type YamlCodec,
 } from "@kitelev/exocortex-core";
+
+import type { SyncHostBinding } from "./SyncHostBinding";
+
+/** A refusal the command shows as is — not a failure to inspect the packs. */
+export class RegisterForSyncRefusal extends Error {}
+
+/**
+ * The packs «Register for sync» may register from a collected sync set. The
+ * command writes a descriptor with a GitHub source and probes push access with
+ * the GitHub PAT, so on a vault bound to another host it refuses BEFORE any
+ * request and any write (RFC abf58840 Ф5, req de7e45bc Non-goals: a GitLab pack
+ * is connected by the CLI). Without this the command reached the GitHub API
+ * with the GitHub PAT on a GitLab-bound vault and wrote a descriptor that then
+ * put the set on two hosts — every later sync refused (review of #4720).
+ */
+export function registrablePacks(collection: {
+  binding: SyncHostBinding;
+  mountedNotDeclared: string[];
+}): string[] {
+  if (collection.binding.platform !== "github") {
+    throw new RegisterForSyncRefusal(
+      `this vault syncs with ${collection.binding.host}, and the plugin registers only ${GITHUB_HOST} packs — connect a GitLab pack with the CLI (assetspace-add --platform gitlab)`,
+    );
+  }
+  return collection.mountedNotDeclared;
+}
 
 /** Resolved ownership of a pack — drives the honest pull-only-vs-push notice. */
 export type PackOwnership = "owned" | "read-only" | "unknown";
 
 export interface RegisterForSyncDeps {
   /**
-   * Mount folders (`assetspaces/<owner>/<repo>`) present on disk but carrying NO
-   * `exo__AssetSpace` descriptor — the registrable set
-   * (`collectSyncRepoSpecs(app).mountedNotDeclared`).
+   * The collected sync set (`collectSyncRepoSpecs(app)`): its host binding and
+   * the mount folders (`assetspaces/<owner>/<repo>`) present on disk but
+   * carrying NO `exo__AssetSpace` descriptor. The command itself refuses a
+   * binding other than github.com ({@link registrablePacks}) — the binding is
+   * required here, so the wiring cannot skip the refusal (review of #4720).
    */
-  listUnregisteredPacks: () => Promise<string[]>;
+  collectMountedPacks: () => Promise<{
+    binding: SyncHostBinding;
+    mountedNotDeclared: string[];
+  }>;
   /**
    * Pick a pack when several are unregistered. Resolves the chosen mount path,
    * or `null` if the user cancelled. Unused when exactly one pack is registrable.
@@ -80,10 +112,12 @@ export class RegisterForSyncCommand {
   async invoke(): Promise<void> {
     let packs: string[];
     try {
-      packs = await this.d.listUnregisteredPacks();
+      packs = registrablePacks(await this.d.collectMountedPacks());
     } catch (e) {
       this.d.notify(
-        `Register for sync: could not inspect mounted packs — ${msg(e)}`,
+        e instanceof RegisterForSyncRefusal
+          ? `Register for sync: ${e.message}`
+          : `Register for sync: could not inspect mounted packs — ${msg(e)}`,
       );
       return;
     }

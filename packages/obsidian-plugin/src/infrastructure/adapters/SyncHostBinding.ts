@@ -86,6 +86,30 @@ export async function readExpectedHostText(adapter: DataAdapter): Promise<string
 }
 
 /**
+ * Pin (or unpin) the device's expected host through `vault.adapter` — the same
+ * file and the same core parser as the CLI, on desktop AND mobile (req
+ * de7e45bc п. 1, 7: without it a phone could not bind a GitLab set at all).
+ * A blank value removes the pin (the device then expects github.com). A value
+ * the core parser refuses throws and nothing is written. Returns the pinned
+ * host, lower-cased, or `null`.
+ */
+export async function writeExpectedHost(
+  adapter: DataAdapter,
+  value: string | null,
+): Promise<string | null> {
+  const trimmed = (value ?? "").trim();
+  if (trimmed.length === 0) {
+    if (await adapter.exists(EXPECTED_HOST_PATH)) await adapter.remove(EXPECTED_HOST_PATH);
+    return null;
+  }
+  const host = parseExpectedHostText(`${trimmed}\n`);
+  const dir = EXPECTED_HOST_PATH.slice(0, EXPECTED_HOST_PATH.lastIndexOf("/"));
+  if (!(await adapter.exists(dir))) await adapter.mkdir(dir);
+  await adapter.write(EXPECTED_HOST_PATH, `${host}\n`);
+  return host;
+}
+
+/**
  * Bind the declared host set to the device's expected host. Throws
  * {@link SpaceSetRefusalError} — the refusal the sync commands surface as
  * «ExoSync refused before the first request» — when the pin is malformed, the
@@ -188,7 +212,9 @@ export async function syncRemoteFor(
   const value = token ?? "";
   return {
     binding,
-    token,
+    // An empty stored secret is no token: `null`, so the callers' R8 notice
+    // (`token === null`) names the token to set (review round 3 of #4719).
+    token: value.length > 0 ? value : null,
     transport:
       value.length > 0
         ? gitLabRequestUrlTransport({ apiBase, token: value })

@@ -38,6 +38,8 @@ import {
   collectSyncRepoSpecs,
 } from "../../../src/infrastructure/adapters/SyncDepsFactory";
 import { PluginLocalDataStore } from "../../../src/infrastructure/adapters/PluginLocalDataStore";
+import { buildParityCheck } from "../../../src/infrastructure/adapters/ExoSyncParityFactory";
+import { SyncCommands } from "../../../src/infrastructure/adapters/SyncCommands";
 import {
   InMemoryAdapter,
   assetSpaceFm,
@@ -61,6 +63,7 @@ const asset = (uid: string, label: string, extra?: string): string =>
 interface Harness {
   repo: FakeGitHubRepo;
   adapter: InMemoryAdapter;
+  app: App;
   sync: () => Promise<
     Awaited<ReturnType<import("@kitelev/exocortex-core").SyncEngine["syncAll"]>>
   >;
@@ -102,14 +105,49 @@ async function makeHarness(opts: {
       app,
       localDataStore,
       asUidByRepoKey: collection.asUidByRepoKey,
+      binding: collection.binding,
       sha1: sha1Hex,
     });
     expect(pat).toBe(PAT);
     return engine.syncAll(collection.specs);
   };
 
-  return { repo, adapter, sync };
+  return { repo, adapter, app, sync };
 }
+
+// RFC abf58840 Ф5 (req de7e45bc п. 4) — the R8 of «Check sync status» is
+// GitLab-only: on github.com a missing PAT keeps the anonymous read of public
+// repositories, as before the GitLab work (review round 2 of #4720).
+describe("Check sync status on github.com without a PAT (req de7e45bc п. 4)", () => {
+  beforeEach(() => {
+    requestUrlMock.mockReset();
+  });
+
+  it("G12 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 runs the parity round anonymously — no R8 notice, no Authorization header", async () => {
+    const h = await makeHarness({ initialFiles: { "a.md": asset("u1", "one") } });
+    expect((await h.sync())[0].status).toBe("synced");
+    // The PAT is gone; the round must still read the public repository.
+    h.adapter.seedFile(`.obsidian/plugins/exocortex/data.local.json`, JSON.stringify({}));
+    requestUrlMock.mockClear();
+    const notices: string[] = [];
+    const commands = new SyncCommands({
+      collectSpecs: () => collectSyncRepoSpecs(h.app),
+      buildEngine: (() => {
+        throw new Error("not used");
+      }) as never,
+      isSwitchInProgress: () => false,
+      notify: (m) => notices.push(m),
+      log: () => undefined,
+      parity: buildParityCheck({ app: h.app, log: () => undefined, sha1: sha1Hex, nowIso: () => "2026-12-10T00:00:00Z" }),
+    });
+    await commands.invokeParityReport();
+    expect(notices.join("\n")).not.toMatch(/ExoSync needs/);
+    expect(notices).toContain("ExoSync parity: M1=0, M2=∅ (1 repo(s) checked)");
+    const calls = requestUrlMock.mock.calls as Array<[{ headers?: Record<string, string> }]>;
+    expect(calls.length).toBeGreaterThan(0);
+    for (const [req] of calls) expect(req.headers?.Authorization).toBeUndefined();
+  });
+});
 
 describe("ExoSync over requestUrl (desktop parity, AC#3)", () => {
   beforeEach(() => {

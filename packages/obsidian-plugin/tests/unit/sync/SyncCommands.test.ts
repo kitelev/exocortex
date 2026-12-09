@@ -8,12 +8,16 @@ jest.mock("obsidian", () => ({
   requestUrl: jest.fn(),
 }));
 
-import { SyncCommands } from "../../../src/infrastructure/adapters/SyncCommands";
+import {
+  SyncCommands,
+  type PostSyncReindex,
+} from "../../../src/infrastructure/adapters/SyncCommands";
 import type {
   BuiltSyncEngine,
   SyncSpecCollection,
 } from "../../../src/infrastructure/adapters/SyncDepsFactory";
 import type { ParityCheck } from "../../../src/infrastructure/adapters/ExoSyncParityFactory";
+import { GITHUB_DEFAULT_BINDING } from "../../../src/infrastructure/adapters/SyncHostBinding";
 import type {
   RepoSyncResult,
   SyncEngine,
@@ -86,6 +90,12 @@ interface HarnessOptions {
   progressEvents?: SyncProgressEvent[];
   /** FINDING-3 — mounted-but-undeclared pack folders surfaced by the run. */
   mountedNotDeclared?: string[];
+  /** The built engine's masking (default: identity). */
+  redact?: (message: string) => string;
+  /** syncAll rejects with this message. */
+  syncAllThrows?: string;
+  /** RFC 8f93ff95 — post-sync reindex seam. */
+  reindex?: PostSyncReindex;
 }
 
 function makeHarness(opts: HarnessOptions = {}) {
@@ -100,6 +110,7 @@ function makeHarness(opts: HarnessOptions = {}) {
       onProgress?: (event: SyncProgressEvent) => void,
     ): Promise<RepoSyncResult[]> => {
       if (opts.syncAllGate !== undefined) await opts.syncAllGate;
+      if (opts.syncAllThrows !== undefined) throw new Error(opts.syncAllThrows);
       // #3498 — replay synthetic in-flight progress so the routing
       // (info channel + verbose file sink) is observable in the test.
       for (const e of opts.progressEvents ?? []) onProgress?.(e);
@@ -113,10 +124,12 @@ function makeHarness(opts: HarnessOptions = {}) {
     asUidByRepoKey: new Map(),
     warnings: [],
     mountedNotDeclared: opts.mountedNotDeclared ?? [],
+    binding: GITHUB_DEFAULT_BINDING,
   };
   const built: BuiltSyncEngine = {
     engine: { syncAll } as unknown as SyncEngine,
     pat: opts.pat === undefined ? "ghp_x" : opts.pat,
+    redact: opts.redact ?? ((m: string) => m),
     quarantineConfigured: opts.quarantineConfigured ?? true,
   };
   const commands = new SyncCommands({
@@ -132,9 +145,53 @@ function makeHarness(opts: HarnessOptions = {}) {
       ? { stepNoticesEnabled: (): boolean => opts.stepNoticesEnabled === true }
       : {}),
     ...(opts.parity !== undefined ? { parity: opts.parity } : {}),
+    ...(opts.reindex !== undefined ? { reindex: opts.reindex } : {}),
   });
   return { commands, notices, logs, infoLogs, verboseLogs, syncAll };
 }
+
+describe("SyncCommands — notices masked by the built engine (req de7e45bc п. 5)", () => {
+  const value = "selfmanaged-token-value-0042";
+  const mask = (m: string): string => m.split(value).join("***");
+
+  it("SM1 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 a thrown run is noticed through the engine's redact — a GitLab token without a known prefix never shows", async () => {
+    const h = makeHarness({ redact: mask, syncAllThrows: `boom near ${value} end` });
+    await h.commands.invokeSync();
+    const text = [...h.notices, ...h.logs].join("\n");
+    expect(h.notices).toContain("Sync failed: boom near *** end");
+    expect(text).not.toContain(value);
+  });
+
+  it("SM2 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 a failed post-sync parity round is noticed through the engine's redact too", async () => {
+    const parity: ParityCheck = {
+      captureSnapshot: async () => undefined,
+      runAfterSync: async () => {
+        throw new Error(`parity boom near ${value}`);
+      },
+      runStandalone: async () => "unused",
+    };
+    const h = makeHarness({ redact: mask, parity });
+    await h.commands.invokeSync();
+    const text = [...h.notices, ...h.logs].join("\n");
+    expect(h.notices).toContain("ExoSync parity check failed: parity boom near ***");
+    expect(text).not.toContain(value);
+  });
+
+  it("SM3 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 a failed post-sync reindex is logged through the engine's redact too", async () => {
+    const h = makeHarness({
+      redact: mask,
+      results: [result("o/r#main", "synced", { pulledCount: 1, pulledPaths: ["x.md"] })],
+      reindex: {
+        run: async () => {
+          throw new Error(`reindex boom near ${value}`);
+        },
+      },
+    });
+    await h.commands.invokeSync();
+    expect(h.logs).toContain("[ExoSync] post-sync reindex failed: reindex boom near ***");
+    expect([...h.notices, ...h.logs].join("\n")).not.toContain(value);
+  });
+});
 
 describe("SyncCommands", () => {
   it("refuses a second invocation while one is running (D11 handler flag)", async () => {
@@ -541,10 +598,12 @@ describe("SyncCommands — #3489 explicit success signal (info console + Notice)
         asUidByRepoKey: new Map(),
         warnings: [],
         mountedNotDeclared: [],
+        binding: GITHUB_DEFAULT_BINDING,
       }),
       buildEngine: async () => ({
         engine: { syncAll: async (specs: SyncRepoSpec[]) => specs.map((s) => result(s.repoKey, "synced")) } as unknown as import("@kitelev/exocortex-core").SyncEngine,
         pat: "ghp_x",
+        redact: (m: string) => m,
         quarantineConfigured: true,
       }),
       isSwitchInProgress: () => false,
@@ -765,6 +824,7 @@ describe("SyncCommands — #3495 quarantine-sink degraded-mode warn", () => {
         asUidByRepoKey: new Map(),
         warnings: [],
         mountedNotDeclared: [],
+        binding: GITHUB_DEFAULT_BINDING,
       }),
       buildEngine: async () => ({
         engine: {
@@ -772,6 +832,7 @@ describe("SyncCommands — #3495 quarantine-sink degraded-mode warn", () => {
             specs.map((s) => result(s.repoKey, "synced", { quarantinedCount: 1 })),
         } as unknown as SyncEngine,
         pat: "ghp_x",
+        redact: (m: string) => m,
         quarantineConfigured: false,
       }),
       isSwitchInProgress: () => false,
@@ -1027,6 +1088,7 @@ describe("SyncCommands — #3499 opt-in per-step Notice toggle", () => {
         asUidByRepoKey: new Map(),
         warnings: [],
         mountedNotDeclared: [],
+        binding: GITHUB_DEFAULT_BINDING,
       }),
       buildEngine: async () => ({
         engine: {
@@ -1034,6 +1096,7 @@ describe("SyncCommands — #3499 opt-in per-step Notice toggle", () => {
             specs.map((s) => result(s.repoKey, "synced", { pushedCount: 1 })),
         } as unknown as SyncEngine,
         pat: "ghp_x",
+        redact: (m: string) => m,
         quarantineConfigured: true,
       }),
       isSwitchInProgress: () => false,

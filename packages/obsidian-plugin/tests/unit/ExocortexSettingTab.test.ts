@@ -14,6 +14,9 @@ interface CapturedToggle {
 }
 interface CapturedText {
   onChangeCb?: (value: string) => void;
+  inputEl?: Record<string, unknown>;
+  /** Every setValue the tab made on this field. */
+  values: string[];
 }
 interface CapturedSetting {
   name?: string;
@@ -25,6 +28,8 @@ interface CapturedSetting {
 interface CapturedButton {
   text?: string;
   onClick?: () => void | Promise<void>;
+  /** Name of the Setting row the button belongs to. */
+  owner?: string;
 }
 
 const capture: { settings: CapturedSetting[]; buttons: CapturedButton[] } = {
@@ -51,15 +56,34 @@ jest.mock("obsidian", () => ({
 // persistent inline status. Controllable so the test exercises both the
 // no-PAT-stored and the valid-token paths through the real callback.
 let mockStoredPat: string | null = "ghp_settings_default";
+// RFC abf58840 Ф5 (req de7e45bc п. 4) — every setSecret call, so an axis can
+// assert WHICH secret key a Save button writes.
+const mockSetSecretCalls: Array<[string, string | null]> = [];
+// RFC abf58840 Ф5 (req de7e45bc п. 1, 7) — the device-pin writer the «Sync
+// host» row calls; the real module is kept for everything else.
+const mockWriteExpectedHostCalls: Array<string | null> = [];
+let mockPinnedHostText: string | null = null;
+let mockWriteExpectedHostError: string | null = null;
+let mockStoredGitLab: string | null = null;
+jest.mock("../../src/infrastructure/adapters/SyncHostBinding", () => ({
+  ...jest.requireActual("../../src/infrastructure/adapters/SyncHostBinding"),
+  readExpectedHostText: async () => mockPinnedHostText,
+  writeExpectedHost: async (_adapter: unknown, value: string | null) => {
+    mockWriteExpectedHostCalls.push(value);
+    if (mockWriteExpectedHostError !== null) throw new Error(mockWriteExpectedHostError);
+    return value === null || value.trim() === "" ? null : value.trim().toLowerCase();
+  },
+}));
 jest.mock("../../src/infrastructure/adapters/LocalSecretsStore", () => ({
   // Class form (not jest.fn().mockImplementation): under ts-jest a jest.fn used
   // as a constructor does not reliably return the object literal, so the real
   // class shape is mirrored here (test-fixture-realism).
   LocalSecretsStore: class {
-    async getSecret(): Promise<string | null> {
-      return mockStoredPat;
+    async getSecret(key: string): Promise<string | null> {
+      return key === "gitlab-pat" ? mockStoredGitLab : mockStoredPat;
     }
-    async setSecret(): Promise<void> {
+    async setSecret(key: string, value: string | null): Promise<void> {
+      mockSetSecretCalls.push([key, value]);
       return undefined;
     }
   },
@@ -104,6 +128,11 @@ describe("ExocortexSettingTab", () => {
   beforeEach(() => {
     capture.settings = [];
     capture.buttons = [];
+    mockSetSecretCalls.length = 0;
+    mockWriteExpectedHostCalls.length = 0;
+    mockPinnedHostText = null;
+    mockWriteExpectedHostError = null;
+    mockStoredGitLab = null;
     mockStoredPat = "ghp_settings_default";
     mockRateLimitThrows = false;
     mockRateLimitError = null;
@@ -229,16 +258,20 @@ describe("ExocortexSettingTab", () => {
           return setting;
         }),
         addText: jest.fn().mockImplementation((cb: any) => {
-          const captured: CapturedText = {};
+          const captured: CapturedText = { values: [] };
           const text: any = {
             setPlaceholder: jest.fn(() => text),
-            setValue: jest.fn(() => text),
+            setValue: jest.fn((v: string) => {
+              captured.values.push(v);
+              return text;
+            }),
             onChange: jest.fn((fn: any) => {
               captured.onChangeCb = fn;
               return text;
             }),
             inputEl: { type: "" } as Record<string, unknown>,
           };
+          captured.inputEl = text.inputEl;
           record.texts.push(captured);
           cb(text);
           return setting;
@@ -254,7 +287,7 @@ describe("ExocortexSettingTab", () => {
           return setting;
         }),
         addButton: jest.fn().mockImplementation((cb: any) => {
-          const captured: CapturedButton = {};
+          const captured: CapturedButton = { owner: record.name };
           capture.buttons.push(captured);
           const button: any = {
             setButtonText: jest.fn((t: string) => {
@@ -292,8 +325,10 @@ describe("ExocortexSettingTab", () => {
       // removed "Auto-execute SPARQL code blocks" toggle = 47, minus the
       // removed dead «Switch cache» section (its heading + the «Cache stats»
       // row = 2 Settings) = 45, minus the removed «Quarantine repo URL» row
-      // (synced quarantine store retired — offline-resolution program) = 44.
-      expect(MockSetting).toHaveBeenCalledTimes(44);
+      // (synced quarantine store retired — offline-resolution program) = 44,
+      // plus the «Sync host» and «GitLab token» rows (RFC abf58840 Ф5, req
+      // de7e45bc п. 1, 4) = 46.
+      expect(MockSetting).toHaveBeenCalledTimes(46);
     });
 
     it("renders the settings-homoiconization toggle", () => {
@@ -516,6 +551,110 @@ describe("ExocortexSettingTab", () => {
       const last = descCalls[descCalls.length - 1] as string;
       expect(last).toMatch(/Stored: …wxyz\./);
       expect(last).not.toContain("ghp_stored_token_for_hint_wxyz");
+    });
+  });
+  // RFC abf58840 Ф5 — the GitLab token has its own secret, on both platforms.
+  describe("GitLab token (req de7e45bc п. 4)", () => {
+    it("L1 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 the GitLab token row saves into «gitlab-pat», never into the GitHub «pat»", async () => {
+      settingTab.display();
+      const row = findSetting("GitLab token");
+      expect(row).toBeDefined();
+      row!.texts[0]!.onChangeCb!("  glpat-entered-token-value-0001  ");
+      const save = capture.buttons.find((b) => b.text === "Save GitLab token");
+      expect(save).toBeDefined();
+      await save!.onClick!();
+      expect(mockSetSecretCalls).toEqual([["gitlab-pat", "glpat-entered-token-value-0001"]]);
+    });
+
+    it("L3 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 the «Sync host» row pins the typed host through the device-pin writer", async () => {
+      settingTab.display();
+      const row = findSetting("Sync host");
+      expect(row).toBeDefined();
+      row!.texts[0]!.onChangeCb!("gitlab.example.org");
+      const save = capture.buttons.find((b) => b.text === "Save sync host");
+      expect(save).toBeDefined();
+      await save!.onClick!();
+      expect(mockWriteExpectedHostCalls).toEqual(["gitlab.example.org"]);
+      expect(mockSetSecretCalls).toEqual([]);
+    });
+
+    it("L2 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 an empty field clears «gitlab-pat» and leaves «pat» alone", async () => {
+      settingTab.display();
+      const save = capture.buttons.find((b) => b.text === "Save GitLab token");
+      await save!.onClick!();
+      expect(mockSetSecretCalls).toEqual([["gitlab-pat", null]]);
+    });
+
+    const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+    const descsOf = (name: string): string[] => {
+      const obj = MockSetting.mock.results.find(
+        (r: any) => r.value?.setName?.mock?.calls?.[0]?.[0] === name,
+      )?.value;
+      return (obj.setDesc as jest.Mock).mock.calls.map((c: any[]) => c[0] as string);
+    };
+
+    it("L4 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 Paste on the GitLab row fills the GitLab field and Save stores it as «gitlab-pat» — the GitHub PAT row is untouched", async () => {
+      const pasted = "glpat-pasted-token-value-0004";
+      Object.defineProperty(navigator, "clipboard", {
+        value: { readText: async () => pasted },
+        configurable: true,
+      });
+      settingTab.display();
+      const paste = capture.buttons.find((b) => b.text === "Paste" && b.owner === "GitLab token");
+      expect(paste).toBeDefined();
+      await paste!.onClick!();
+      expect(findSetting("GitLab token")!.texts[0]!.values).toContain(pasted);
+      expect(findSetting("Personal access token")!.texts[0]!.values).not.toContain(pasted);
+      await capture.buttons.find((b) => b.text === "Save GitLab token")!.onClick!();
+      expect(mockSetSecretCalls).toEqual([["gitlab-pat", pasted]]);
+      // The GitHub row's own Save must not carry the pasted GitLab token.
+      await capture.buttons.find((b) => b.text === "Save PAT")!.onClick!();
+      expect(mockSetSecretCalls.filter(([k, v]) => k === "pat" && v === pasted)).toEqual([]);
+    });
+
+    it("L5 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 the GitLab token field is a password field", () => {
+      settingTab.display();
+      expect(findSetting("GitLab token")!.texts[0]!.inputEl!.type).toBe("password");
+    });
+
+    it("L6 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 the GitLab row hint shows the tail of «gitlab-pat», never the GitHub PAT", async () => {
+      mockStoredPat = "ghp_github_token_tail_wxyz";
+      mockStoredGitLab = "glpat-gitlab-token-tail-q9z8";
+      settingTab.display();
+      await flush();
+      const last = descsOf("GitLab token").at(-1)!;
+      expect(last).toMatch(/Stored: …q9z8\./);
+      expect(last).not.toMatch(/wxyz/);
+    });
+
+    it("L7 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 a pin the writer refuses is reported as an error, not as pinned", async () => {
+      mockWriteExpectedHostError = "the pin is not a host name";
+      settingTab.display();
+      findSetting("Sync host")!.texts[0]!.onChangeCb!("not a host");
+      await capture.buttons.find((b) => b.text === "Save sync host")!.onClick!();
+      expect(mockPlugin.notifier.error).toHaveBeenCalledWith(
+        "Save sync host failed: the pin is not a host name",
+      );
+      expect(mockPlugin.notifier.info).not.toHaveBeenCalled();
+    });
+
+    it("L8 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 the Sync host field shows the current pin, so Save with an untouched field keeps it", async () => {
+      mockPinnedHostText = "gitlab.example.org\n";
+      settingTab.display();
+      await flush();
+      expect(findSetting("Sync host")!.texts[0]!.values).toEqual(["gitlab.example.org"]);
+      await capture.buttons.find((b) => b.text === "Save sync host")!.onClick!();
+      expect(mockWriteExpectedHostCalls).toEqual(["gitlab.example.org"]);
+    });
+
+    it("L9 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 a host typed before the pin is read is not overwritten by the pin", async () => {
+      mockPinnedHostText = "gitlab.example.org\n";
+      settingTab.display();
+      findSetting("Sync host")!.texts[0]!.onChangeCb!("gitlab.other.org");
+      await flush();
+      expect(findSetting("Sync host")!.texts[0]!.values).toEqual([]);
+      await capture.buttons.find((b) => b.text === "Save sync host")!.onClick!();
+      expect(mockWriteExpectedHostCalls).toEqual(["gitlab.other.org"]);
     });
   });
 });

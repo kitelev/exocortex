@@ -1,0 +1,27 @@
+{
+  "_doc": "Revert-verify for req de7e45bc п. 2, 4 — subject = QuarantineResolverCommands.ts (the resolver is built for the collected binding; the R8 notice names its token).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/QuarantineResolverCommands.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/sync/ExoSyncGitLab.integration.test.ts 2>&1",
+  "red_re": "› ([A-Z]\\d+\\w*) ",
+  "mutants": {
+    "QR1_resolver_github_binding": {
+      "from": "    const binding = collection.binding;\n    const { resolver, pat, redact } = await this.deps.buildResolver(binding);",
+      "to": "    const binding = { host: \"github.com\", platform: \"github\" as const, expectedHostSource: \"default\" as const };\n    const { resolver, pat, redact } = await this.deps.buildResolver(binding);",
+      "expect": ["G8"],
+      "_note": "Re-anchored 10.12 (review round 1 of #4720): binding is now required and the GITHUB_DEFAULT_BINDING fallback is gone, so the weaker implementation substitutes a literal github.com binding."
+    },
+    "QR2_r8_names_github": {
+      "from": "        `ExoSync needs ${tokenNameFor(binding)} — configure it in Settings → Exocortex`,\n      );\n      return false;",
+      "to": "        `ExoSync needs a GitHub PAT — configure it in Settings → Exocortex`,\n      );\n      return false;",
+      "expect": ["G8"]
+    }
+  }
+}

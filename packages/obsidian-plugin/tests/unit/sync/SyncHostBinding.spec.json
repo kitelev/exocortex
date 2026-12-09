@@ -45,7 +45,7 @@
     "HB7_pin_never_read": {
       "from": "  if (!(await adapter.exists(EXPECTED_HOST_PATH))) return null;\n",
       "to": "  return null;\n",
-      "expect": ["B6"]
+      "expect": ["B6", "W1"]
     },
     "HB8_gitlab_redact_no_value": {
       "from": "    redact: (m) => redactTokens(m, value),\n",
@@ -60,7 +60,7 @@
     "HB10_pin_source_lost": {
       "from": "  const expectedHostSource = expectedHostText === null ? \"default\" : \"device\";\n",
       "to": "  const expectedHostSource = \"default\";\n",
-      "expect": ["B3", "B4"]
+      "expect": ["B3", "B4", "W1"]
     },
     "HB11_no_token_transport_dropped": {
       "from": "      value.length > 0\n        ? gitLabRequestUrlTransport({ apiBase, token: value })\n        : noTokenTransport(binding.host),\n",
@@ -82,9 +82,29 @@
       "to": "    const client = new GitHubRestClient({ app, pat: \"\" });\n",
       "expect": ["S1b"]
     },
+    "HB15_pin_not_validated": {
+      "from": "  const host = parseExpectedHostText(`${trimmed}\\n`);\n",
+      "to": "  const host = trimmed.toLowerCase();\n",
+      "expect": ["W3"]
+    },
+    "HB16_blank_keeps_pin": {
+      "from": "    if (await adapter.exists(EXPECTED_HOST_PATH)) await adapter.remove(EXPECTED_HOST_PATH);\n",
+      "to": "",
+      "expect": ["W2"]
+    },
+    "HB17_pin_dir_not_created": {
+      "from": "  if (!(await adapter.exists(dir))) await adapter.mkdir(dir);\n",
+      "to": "",
+      "expect": ["W1", "W2", "W3"]
+    },
     "HB18_empty_stored_token_used": {
       "from": "      value.length > 0\n",
       "to": "      token !== null\n",
+      "expect": ["S3"]
+    },
+    "HB19_empty_secret_returned_as_token": {
+      "from": "    token: value.length > 0 ? value : null,\n",
+      "to": "    token,\n",
       "expect": ["S3"]
     }
   }

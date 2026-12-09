@@ -1,5 +1,5 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
-import { normaliseExcludedFolders } from "@kitelev/exocortex-core";
+import { GITHUB_HOST, normaliseExcludedFolders } from "@kitelev/exocortex-core";
 import type ExocortexPlugin from "@plugin/ExocortexPlugin";
 import { DEFAULT_DISPLAY_NAME_TEMPLATE } from "@plugin/domain/display-name/DisplayNameTemplateEngine";
 import { DisplayNameResolver } from "@plugin/domain/display-name/DisplayNameResolver";
@@ -11,6 +11,11 @@ import {
 } from "@plugin/domain/settings/ExocortexSettings";
 import { GitHubRestClient } from "@plugin/infrastructure/adapters/GitHubRestClient";
 import { LocalSecretsStore } from "@plugin/infrastructure/adapters/LocalSecretsStore";
+import {
+  GITLAB_PAT_SECRET_KEY,
+  readExpectedHostText,
+  writeExpectedHost,
+} from "@plugin/infrastructure/adapters/SyncHostBinding";
 import { OperationsLogReader } from "@plugin/infrastructure/adapters/OperationsLogReader";
 import { resolvePastedSecret } from "@plugin/presentation/settings/patClipboard";
 import { renderPatSetupHelper } from "@plugin/presentation/settings/patSetupHelper";
@@ -934,6 +939,148 @@ export class ExocortexSettingTab extends PluginSettingTab {
 
     // ─────── ExoSync (RFC 4e4dc453 Phase B) ───────
     new Setting(containerEl).setName("ExoSync").setHeading();
+
+    // RFC abf58840 Ф5 (req de7e45bc п. 1, 7) — the device pin of the sync host
+    // (`.exocortex/exosync-host`, device-local). The CLI writes it at
+    // `bootstrap --platform gitlab`; this row is the way to set it where there
+    // is no CLI — a phone. Written through vault.adapter: no Platform gate.
+    const syncHostDescBase =
+      "Host this device syncs with, pinned in .exocortex/exosync-host " +
+      `(device-local, never synced). Empty = ${GITHUB_HOST}. A vault whose sync ` +
+      "units point at another host is refused before any token is read.";
+    let syncHostInputValue = "";
+    let syncHostTyped = false;
+    let syncHostTextComponent: { setValue(value: string): void } | undefined;
+    const syncHostSetting = new Setting(containerEl)
+      .setName("Sync host")
+      .setDesc(syncHostDescBase);
+    const refreshSyncHostHint = async (): Promise<void> => {
+      try {
+        const pinned = await readExpectedHostText(app.vault.adapter);
+        // The field shows the current pin, so «Save» with an untouched field
+        // keeps it instead of clearing it (review LOW of #4720).
+        if (pinned !== null && !syncHostTyped) {
+          syncHostInputValue = pinned.trim();
+          syncHostTextComponent?.setValue(syncHostInputValue);
+        }
+        syncHostSetting.setDesc(
+          pinned === null
+            ? `${syncHostDescBase} Pinned: none (${GITHUB_HOST}).`
+            : `${syncHostDescBase} Pinned: ${pinned.trim()}.`,
+        );
+      } catch (error) {
+        syncHostSetting.setDesc(
+          `${syncHostDescBase} The pin could not be read: ${errorMessage(error)}.`,
+        );
+      }
+    };
+    void refreshSyncHostHint();
+    syncHostSetting
+      .addText((text) => {
+        syncHostTextComponent = text;
+        text.setPlaceholder(GITHUB_HOST);
+        text.onChange((value) => {
+          syncHostTyped = true;
+          syncHostInputValue = value;
+        });
+      })
+      .addButton((button) =>
+        button.setButtonText("Save sync host").onClick(async () => {
+          try {
+            const host = await writeExpectedHost(
+              app.vault.adapter,
+              syncHostInputValue,
+            );
+            notifier.info(
+              host === null
+                ? `Sync host cleared — this device expects ${GITHUB_HOST}.`
+                : `Sync host pinned: ${host}.`,
+            );
+            void refreshSyncHostHint();
+          } catch (error) {
+            notifier.error(`Save sync host failed: ${errorMessage(error)}`);
+          }
+        }),
+      );
+
+    // RFC abf58840 Ф5 (req de7e45bc п. 4) — the token of a vault whose sync set
+    // is bound to a GitLab host (`.exocortex/exosync-host`). Its own secret: the
+    // GitHub PAT above is never sent to a GitLab host, nor this token to
+    // the GitHub host. Stored in data.local.json like the PAT; no Platform gate
+    // (Desktop↔Mobile parity — the Paste button covers the phone keyboard).
+    const gitLabDescBase =
+      "Token of the GitLab host this vault syncs with (pinned in " +
+      ".exocortex/exosync-host): scope api for a writer, read_api for a " +
+      `reader. Used only for that host — never sent to ${GITHUB_HOST}. Leave ` +
+      "blank and click Save GitLab token to clear.";
+    let gitLabInputValue = "";
+    let gitLabTextComponent: { setValue(value: string): void } | undefined;
+    const gitLabSetting = new Setting(containerEl)
+      .setName("GitLab token")
+      .setDesc(gitLabDescBase);
+    const refreshStoredGitLabHint = async (): Promise<void> => {
+      const stored = await secretsStore.getSecret(GITLAB_PAT_SECRET_KEY);
+      gitLabSetting.setDesc(
+        stored !== null && stored.length > 0
+          ? `${gitLabDescBase} Stored: ${patTail(stored)}.`
+          : `${gitLabDescBase} No token stored.`,
+      );
+    };
+    void refreshStoredGitLabHint();
+    gitLabSetting
+      .addText((text) => {
+        gitLabTextComponent = text;
+        text.inputEl.type = "password";
+        text.setPlaceholder("glpat-…");
+        text.onChange((value) => {
+          gitLabInputValue = value;
+        });
+      })
+      .addButton((button) =>
+        button
+          .setButtonText("Paste")
+          .setTooltip("Paste a GitLab token from the clipboard")
+          .onClick(async () => {
+            try {
+              const outcome = resolvePastedSecret(
+                await navigator.clipboard.readText(),
+              );
+              if (outcome.kind === "empty") {
+                notifier.warn(
+                  "Clipboard is empty — copy your token first, then Paste.",
+                );
+                return;
+              }
+              gitLabTextComponent?.setValue(outcome.value);
+              gitLabInputValue = outcome.value;
+              notifier.info(
+                "Pasted from clipboard. Click Save GitLab token to store it.",
+              );
+            } catch (error) {
+              notifier.error(
+                `Couldn't read the clipboard (${errorMessage(error)}) — ` +
+                  "paste into the field manually instead.",
+              );
+            }
+          }),
+      )
+      .addButton((button) =>
+        button.setButtonText("Save GitLab token").onClick(async () => {
+          try {
+            const trimmed = gitLabInputValue.trim();
+            await secretsStore.setSecret(
+              GITLAB_PAT_SECRET_KEY,
+              trimmed.length > 0 ? trimmed : null,
+            );
+            notifier.info(
+              trimmed.length > 0 ? "GitLab token saved." : "GitLab token cleared.",
+            );
+            void refreshStoredGitLabHint();
+          } catch (error) {
+            notifier.error(`Save GitLab token failed: ${errorMessage(error)}`);
+          }
+        }),
+      );
     // NB: the "Quarantine repo URL" setting was removed — the synced git-repo
     // quarantine store is retired; conflicts are preserved in the device-local
     // conflict cache and resolved offline (offline-resolution program). The

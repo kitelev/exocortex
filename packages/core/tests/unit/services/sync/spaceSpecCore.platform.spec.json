@@ -66,7 +66,8 @@
     "PM10_expected_host_shape_unchecked": {
       "from": "  if (!HOST_LINE_RE.test(host)) {\n",
       "to": "  if (!HOST_LINE_RE.test(host) && host === \"\\u0000\") {\n",
-      "expect": ["E2", "H8"]
+      "expect": ["E2", "H8", "K6"],
+      "_note": "K6 (plugin, RFC abf58840 Ф5): the plugin binds through the same parseExpectedHostText — a pin «https://gl.corp/» accepted as a host turns the malformed-pin refusal into a host-mismatch refusal."
     }
   }
 }

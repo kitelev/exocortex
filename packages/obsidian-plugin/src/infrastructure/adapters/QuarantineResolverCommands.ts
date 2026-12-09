@@ -27,14 +27,20 @@ import type {
   ResolveResult,
   SyncRepoSpec,
 } from "@kitelev/exocortex-core";
+import { redactTokens } from "@kitelev/exocortex-core";
 
 import { LoggerFactory } from "@plugin/adapters/logging/LoggerFactory";
-import { GitHubRestClient } from "./GitHubRestClient";
 import type { SyncSpecCollection } from "./SyncDepsFactory";
+import { tokenNameFor, type SyncHostBinding } from "./SyncHostBinding";
 
 export interface BuiltQuarantineResolverLike {
   resolver: QuarantineResolver;
   pat: string | null;
+  /**
+   * Error-text masking of the bound platform — on GitLab it masks the stored
+   * token VALUE (req de7e45bc п. 5); every notice of the session goes through it.
+   */
+  redact: (message: string) => string;
 }
 
 /** Everything the injected modal needs to render + drive the resolver. */
@@ -63,7 +69,7 @@ export interface QuarantineResolverCommandsDeps {
   /** Enumerate the materialized sync unit (collectSyncRepoSpecs). */
   collectSpecs: () => Promise<SyncSpecCollection>;
   /** Build a fresh resolver from the current PAT (buildQuarantineResolver). */
-  buildResolver: () => Promise<BuiltQuarantineResolverLike>;
+  buildResolver: (binding: SyncHostBinding) => Promise<BuiltQuarantineResolverLike>;
   /** D11 — profile apply in flight (PluginLocalDataStore). */
   isSwitchInProgress: () => boolean;
   /** D11 — a sync/pull/push in flight (SyncCommands.isBusy). */
@@ -79,6 +85,8 @@ export interface QuarantineResolverCommandsDeps {
 export class QuarantineResolverCommands {
   private readonly deps: QuarantineResolverCommandsDeps;
   private running = false;
+  /** Masking of the current session (set once the resolver is built). */
+  private sessionRedact: (message: string) => string = (m) => m;
 
   constructor(deps: QuarantineResolverCommandsDeps) {
     this.deps = deps;
@@ -127,16 +135,20 @@ export class QuarantineResolverCommands {
     for (const w of collection.warnings) this.logWarn(`[ExoSync] ${w}`);
     if (collection.specs.length === 0) {
       this.deps.notify(
-        "Nothing to resolve — no materialized AssetSpaces with a GitHub source found",
+        "Nothing to resolve — no materialized AssetSpaces with a sync source found",
       );
       return false;
     }
 
-    const { resolver, pat } = await this.deps.buildResolver();
+    // RFC abf58840 Ф5 — the resolver reads the bound host's secret only.
+    const binding = collection.binding;
+    const { resolver, pat, redact } = await this.deps.buildResolver(binding);
+    // The masking of this session's notices — the bound token value included.
+    this.sessionRedact = redact;
     if (pat === null || pat.length === 0) {
       // R8 — never silently degrade to unauthenticated reads.
       this.deps.notify(
-        "ExoSync needs a GitHub PAT — configure it in Settings → Exocortex",
+        `ExoSync needs ${tokenNameFor(binding)} — configure it in Settings → Exocortex`,
       );
       return false;
     }
@@ -233,8 +245,8 @@ export class QuarantineResolverCommands {
   }
 
   private redact(err: unknown): string {
-    return GitHubRestClient.redactTokens(
-      err instanceof Error ? err.message : String(err),
+    return redactTokens(
+      this.sessionRedact(err instanceof Error ? err.message : String(err)),
     );
   }
 

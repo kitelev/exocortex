@@ -83,11 +83,6 @@
       "count": 1
     },
     {
-      "file": "packages/obsidian-plugin/src/infrastructure/adapters/ExoSyncParityFactory.ts",
-      "rule": "no-console",
-      "count": 1
-    },
-    {
       "file": "packages/obsidian-plugin/src/infrastructure/adapters/lazyNodeModules.ts",
       "rule": "(no-rule)",
       "count": 1

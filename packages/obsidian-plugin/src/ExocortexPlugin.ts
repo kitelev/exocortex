@@ -3366,11 +3366,12 @@ export default class ExocortexPlugin extends Plugin {
     const resolverHolder: { commands?: QuarantineResolverCommands } = {};
     const syncCommands = new SyncCommands({
       collectSpecs: () => collectSyncRepoSpecs(this.app),
-      buildEngine: (asUidByRepoKey) =>
+      buildEngine: (asUidByRepoKey, binding) =>
         buildSyncEngine({
           app: this.app,
           localDataStore,
           asUidByRepoKey,
+          binding,
         }),
       isSwitchInProgress: () => localDataStore.isSwitchInProgress(),
       isResolverBusy: () => resolverHolder.commands?.isBusy() ?? false,
@@ -3450,9 +3451,10 @@ export default class ExocortexPlugin extends Plugin {
     // its busy flag feeds the sync/apply guards (a resolution WRITES).
     const quarantineResolverCommands = new QuarantineResolverCommands({
       collectSpecs: () => collectSyncRepoSpecs(this.app),
-      buildResolver: () =>
+      buildResolver: (binding) =>
         buildQuarantineResolver({
           app: this.app,
+          binding,
         }),
       isSwitchInProgress: () => localDataStore.isSwitchInProgress(),
       isSyncBusy: () => syncCommands.isBusy(),
@@ -4617,9 +4619,9 @@ export default class ExocortexPlugin extends Plugin {
    */
   private registerRegisterForSyncCommand(): void {
     const command = new RegisterForSyncCommand({
-      // The registrable set = mounted folders carrying NO descriptor (FINDING-3).
-      listUnregisteredPacks: async () =>
-        (await collectSyncRepoSpecs(this.app)).mountedNotDeclared,
+      // The registrable set = mounted folders carrying NO descriptor
+      // (FINDING-3); the command refuses a non-GitHub binding itself.
+      collectMountedPacks: () => collectSyncRepoSpecs(this.app),
       // Multi-pack picker — reuse the shared fuzzy modal keyed by mount path.
       pickPack: (mountPaths) =>
         new Promise<string | null>((resolve) => {
