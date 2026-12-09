@@ -16,13 +16,17 @@
  */
 
 import { describe, expect, it } from "@jest/globals";
+import * as yaml from "js-yaml";
 import {
+  GatedStructuredMerger,
   LocalConflictCacheStore,
   LocalOutboxStore,
   QuarantineResolver,
+  StructuredMerger,
   SyncEngine,
   gitLabRemoteFor,
   type MergeLayerPort,
+  type YamlCodec,
   type SyncRepoSpec,
   type WatermarkFileIO,
 } from "../../../../src";
@@ -55,6 +59,8 @@ function memIO(): WatermarkFileIO {
 const GITHUB_PAT = `ghp_${"a1B2".repeat(10)}`;
 const GITLAB_PAT = `glpat-${"x9Y8".repeat(6)}`;
 
+const PRIVATE_KEY_HEADER = ["-----BEGIN", "RSA PRIVATE KEY-----"].join(" ");
+
 const SECRET_FILE = "assets/secret.md";
 const CLEAN_FILE = "assets/clean.md";
 
@@ -63,11 +69,25 @@ const forceQuarantine: MergeLayerPort = {
   resolve: async () => ({ action: "quarantine", reason: "unmergeable (test)" }),
 };
 
+/** The production merge layer, as the CLI wires it (exosync-sync.ts). */
+const codec: YamlCodec = {
+  parse: (t) => yaml.load(t, { schema: yaml.CORE_SCHEMA }),
+  stringify: (v) => yaml.dump(v, { schema: yaml.CORE_SCHEMA, lineWidth: -1 }),
+};
+const realMerger = (): MergeLayerPort => new GatedStructuredMerger(new StructuredMerger(codec));
+
+/** A five-line asset in the form the merge layer prints (no quotes). */
+function doc(uid: string, first = "line one", last = "line five"): string {
+  return `---\nexo__Asset_uid: ${uid}\nexo__Asset_label: Asset ${uid}\n---\n\n${first}\n\nline two\n\nline three\n\nline four\n\n${last}\n`;
+}
+
 interface Stand {
   spec: SyncRepoSpec;
   headText(path: string): string | undefined;
   headSha(): string | undefined;
   commitDirect(files: Record<string, string>): void;
+  /** GitHub only: commit `files` right after the outbox flush read the head, so the batch CAS aborts. */
+  raceNextFlush?(files: Record<string, string>): void;
   deps(): Pick<ConstructorParameters<typeof SyncEngine>[0], "transport" | "remoteFor">;
 }
 
@@ -81,6 +101,16 @@ function githubStand(files: Record<string, string>): Stand {
       gh.commitDirect("main", f, "another device");
     },
     deps: () => ({ transport: gh.transport() }),
+    raceNextFlush: (f) => {
+      // Call #1 = the flush's head read, #2 = restCreateCommit's own ref read.
+      let calls = 0;
+      gh.onGetRef = (): void => {
+        if (++calls === 2) {
+          gh.onGetRef = undefined;
+          gh.commitDirect("main", f, "device C in-window");
+        }
+      };
+    },
   };
 }
 
@@ -113,10 +143,17 @@ function gitlabStand(files: Record<string, string>): Stand {
 async function resolvedInOutbox(
   make: (files: Record<string, string>) => Stand,
   locals: Record<string, string>,
+  opts: {
+    mergeLayer?: MergeLayerPort;
+    base?: Record<string, string>;
+    remote?: Record<string, string>;
+    /** Content resolved as `merged` instead of `local`, per path. */
+    merged?: Record<string, string>;
+  } = {},
 ) {
   const base: Record<string, string> = {};
   let n = 0;
-  for (const p of Object.keys(locals)) base[p] = mdAsset(`u${++n}`, "base body");
+  for (const p of Object.keys(locals)) base[p] = opts.base?.[p] ?? mdAsset(`u${++n}`, "base body");
   const stand = make(base);
   const cache = new LocalConflictCacheStore({ io: memIO() });
   const outbox = new LocalOutboxStore({ io: memIO() });
@@ -130,7 +167,7 @@ async function resolvedInOutbox(
     sha1: sha1Hex,
     quarantine: cache,
     outbox,
-    mergeLayer: forceQuarantine,
+    mergeLayer: opts.mergeLayer ?? forceQuarantine,
   });
   const resolver = new QuarantineResolver({
     ...stand.deps(),
@@ -143,16 +180,17 @@ async function resolvedInOutbox(
   expect((await engine.sync(stand.spec)).status).toBe("synced");
   const remoteEdits: Record<string, string> = {};
   n = 0;
-  for (const p of Object.keys(locals)) remoteEdits[p] = mdAsset(`u${++n}`, "REMOTE edit");
+  for (const p of Object.keys(locals)) remoteEdits[p] = opts.remote?.[p] ?? mdAsset(`u${++n}`, "REMOTE edit");
   stand.commitDirect(remoteEdits);
   for (const [p, c] of Object.entries(locals)) disk.files.set(p, c);
   expect((await engine.sync(stand.spec)).quarantinedCount).toBe(Object.keys(locals).length);
   for (const p of Object.keys(locals)) {
-    const r = await resolver.resolve(stand.spec, p, { take: "local" });
+    const m = opts.merged?.[p];
+    const r = await resolver.resolve(stand.spec, p, m !== undefined ? { take: "merged", content: m } : { take: "local" });
     expect(r.awaitingPush).toBe(true);
   }
   expect(await outbox.listForRepo(stand.spec.repoKey)).toHaveLength(Object.keys(locals).length);
-  return { stand, engine, resolver, outbox, disk, remoteEdits };
+  return { stand, engine, resolver, outbox, cache, disk, remoteEdits };
 }
 
 const PLATFORMS: Array<{ id: string; name: string; make: (f: Record<string, string>) => Stand; secret: string; kind: string }> = [
@@ -181,8 +219,9 @@ describe("ExoSync outbox flush runs the R5 secret scan (ems__Bug 87faf4ff)", () 
     });
 
     it(`O2${id} ${REQ} ${name}: the skip is named (path + ${kind}), never the token`, async () => {
+      // Two kinds in one resolution — the line names every kind, not the first.
       const s = await resolvedInOutbox(make, {
-        [SECRET_FILE]: mdAsset("u1", `keep mine — token: ${secret}`),
+        [SECRET_FILE]: mdAsset("u1", `keep mine — token: ${secret}\n\n${PRIVATE_KEY_HEADER}`),
       });
 
       const r = await s.engine.sync(s.stand.spec);
@@ -191,6 +230,7 @@ describe("ExoSync outbox flush runs the R5 secret scan (ems__Bug 87faf4ff)", () 
       expect(line).toBeDefined();
       expect(line).toContain(SECRET_FILE);
       expect(line).toContain(kind);
+      expect(line).toContain("private-key");
       expect(warned).not.toContain(secret);
     });
 
@@ -227,5 +267,64 @@ describe("ExoSync outbox flush runs the R5 secret scan (ems__Bug 87faf4ff)", () 
     const r = await s.engine.sync(s.stand.spec);
     expect(r.outboxPushedCount).toBe(1);
     expect(s.stand.headText(SECRET_FILE)).toBe(fixed);
+  });
+  it(`O5 ${REQ} a merged resolution with a token that then merges cleanly stays local: no conflict, the main push scan holds it`, async () => {
+    // Production merge layer. The conflict (both sides edited line one) is
+    // resolved as `merged`: the remote's line one plus a token in line five.
+    // Out of the outbox, the path merges cleanly (line one agrees, line five
+    // only changed locally) — no conflict to open; the main loop's own scan
+    // keeps the file off the remote.
+    const merged = doc("u1", "line one REMOTE", `line five — token: ${GITHUB_PAT}`);
+    const s = await resolvedInOutbox(
+      githubStand,
+      { [SECRET_FILE]: doc("u1", "line one LOCAL") },
+      {
+        mergeLayer: realMerger(),
+        base: { [SECRET_FILE]: doc("u1") },
+        remote: { [SECRET_FILE]: doc("u1", "line one REMOTE") },
+        merged: { [SECRET_FILE]: merged },
+      },
+    );
+
+    const r = await s.engine.sync(s.stand.spec);
+
+    expect(r.outboxPushedCount ?? 0).toBe(0);
+    expect(s.stand.headText(SECRET_FILE)).toBe(doc("u1", "line one REMOTE"));
+    expect(await s.outbox.listForRepo(s.stand.spec.repoKey)).toHaveLength(0);
+    expect(s.disk.files.get(SECRET_FILE)).toBe(merged);
+    // No conflict was re-derived — and none is claimed.
+    expect(await s.resolver.listOpenConflicts([s.stand.spec])).toHaveLength(0);
+    const outboxLine = r.warnings.find((w) => w.includes("secret-scan") && w.includes("outbox"));
+    expect(outboxLine).toBeDefined();
+    expect(outboxLine).not.toMatch(/conflict is open again/);
+    // The main loop's scan skipped the file from its push.
+    expect(r.warnings.some((w) => /secret-scan \(R5\): skipped/.test(w) && w.includes(SECRET_FILE))).toBe(true);
+  });
+
+  it(`O6 ${REQ} the batch commit is refused: the clean resolution stays queued, only the secret one left the outbox`, async () => {
+    const s = await resolvedInOutbox(githubStand, {
+      [SECRET_FILE]: mdAsset("u1", `keep mine — token: ${GITHUB_PAT}`),
+      [CLEAN_FILE]: mdAsset("u2", "a clean local edit"),
+    });
+    s.stand.raceNextFlush?.({ "assets/other.md": mdAsset("u9", "another device") });
+
+    const r = await s.engine.sync(s.stand.spec);
+
+    expect(r.outboxPushedCount ?? 0).toBe(0);
+    const queued = (await s.outbox.listForRepo(s.stand.spec.repoKey)).map((e) => e.path);
+    expect(queued).toEqual([CLEAN_FILE]);
+  });
+
+  it(`O7 ${REQ} a push-only run: the secret resolution is not marked resolved — the cached conflict versions stay`, async () => {
+    const s = await resolvedInOutbox(githubStand, {
+      [SECRET_FILE]: mdAsset("u1", `keep mine — token: ${GITHUB_PAT}`),
+    });
+
+    await s.engine.sync(s.stand.spec, "push");
+
+    expect(await s.outbox.listForRepo(s.stand.spec.repoKey)).toHaveLength(0);
+    const cached = await s.cache.get(s.stand.spec.repoKey, SECRET_FILE);
+    expect(cached).not.toBeNull();
+    expect(cached?.remoteContent).toBe(s.remoteEdits[SECRET_FILE]);
   });
 });

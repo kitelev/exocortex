@@ -2235,14 +2235,17 @@ export class SyncEngine {
       // loop: a resolution whose chosen content matches a secret shape is
       // NEVER committed. It leaves the outbox (its snapshot would only be
       // refused again on every sync, and the resolver hides queued paths) and
-      // is NOT marked resolved: the path stays pinned, so its conflict is open
-      // again — the cache still holds its three versions and this sync's
-      // detect re-derives it from the disk, which keeps the user's choice. No
-      // redacted QuarantineEntry is written here: the device-local cache
-      // replaces a record whole, so an entry carrying only the redacted local
-      // copy would drop the cached base/remote versions the resolver reads.
-      // The rest of the batch ships. The warning names path + kind, never the
-      // secret.
+      // is NOT marked resolved (the cached conflict versions stay); the path
+      // stays pinned and returns to the normal sync, where the disk keeps the
+      // user's choice. If it still conflicts, detect re-derives the conflict;
+      // if it now merges cleanly, the file is an ordinary local change and the
+      // main loop's own scan keeps it off the remote. No redacted
+      // QuarantineEntry is written here: the device-local cache replaces a
+      // record whole, so an entry carrying only the redacted local copy would
+      // drop the cached base/remote versions the resolver reads. Only this
+      // entry leaves the outbox — a refused batch commit below keeps the clean
+      // ones queued. The rest of the batch ships. The warning names path +
+      // every kind found, never the secret.
       const kinds = [
         ...new Set(
           scanForSecrets(new Map([[entry.path, entry.chosenContent]])).map(
@@ -2254,7 +2257,7 @@ export class SyncEngine {
         await outbox.remove(entry.repoKey, entry.path);
         warnings.push(
           redact(
-            `secret-scan (R5): outbox resolution for ${entry.path} carries ${kinds.join(", ")} — NOT pushed (the secret is never shipped); the conflict is open again: REVOKE the credential, remove it from the file, then resolve again`,
+            `secret-scan (R5): outbox resolution for ${entry.path} carries ${kinds.join(", ")} — NOT pushed (the secret is never shipped); it left the outbox and the path returns to the normal sync (a conflict opens again, a clean merge stays local, held by the push scan): REVOKE the credential, remove it from the file, then resolve or sync again`,
           ),
         );
         continue;
