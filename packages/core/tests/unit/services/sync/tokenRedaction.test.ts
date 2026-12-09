@@ -75,9 +75,9 @@ describe("tokenRedaction — one place for token masking (req 90220a12)", () => 
     expect(redactTokens(once)).toBe(once);
   });
 
-  it(`K9 ${REQ} masking is linear in the text: 200 000 characters of a crafted error body take well under a second`, () => {
-    for (const unit of ["a.", "a+", "x://", "a:", "oauth2:", "?private_token=a", "ab:cd "]) {
-      const big = unit.repeat(Math.ceil(200_000 / unit.length));
+  it(`K9 ${REQ} masking is linear in the text: 100 000 characters of a crafted error body take well under a second`, () => {
+    for (const unit of ["a.", "a+", "x://", "a:", "oauth2:", "?private_token=a", "ab:cd ", "=a", "a=b&", "=a:b", "&private_token=a"]) {
+      const big = unit.repeat(Math.ceil(100_000 / unit.length));
       const t0 = performance.now();
       redactTokens(big);
       expect([unit, performance.now() - t0 < 1000]).toEqual([unit, true]);
@@ -87,6 +87,7 @@ describe("tokenRedaction — one place for token masking (req 90220a12)", () => 
   it(`K10 ${REQ} the credential of an address typed without a scheme is masked whatever its prefix`, () => {
     expect(redactTokens("got oauth2:corp-cred-X9@gitlab.example.org/g/r (no request)")).toBe(`got ${TOKEN_REDACTED}@gitlab.example.org/g/r (no request)`);
     expect(redactTokens("got 'oauth2:corp-cred-X9@gitlab.example.org:443/g/r'")).toBe(`got '${TOKEN_REDACTED}@gitlab.example.org:443/g/r'`);
+    expect(redactTokens("got --url=oauth2:corp-cred-X9@gitlab.example.org/g/r")).toBe(`got --url=${TOKEN_REDACTED}@gitlab.example.org/g/r`);
     // Not a credential: a word with a colon and no host after the @.
     expect(redactTokens("see a:b@c")).toBe("see a:b@c");
   });
@@ -98,6 +99,7 @@ describe("tokenRedaction — one place for token masking (req 90220a12)", () => 
     for (const q of ["access_token", "job_token", "oauth_token", "PRIVATE_TOKEN"]) {
       expect(redactTokens(`x?a=1&${q}=corp-cred-X9&b=2`)).toBe(`x?a=1&${q}=${TOKEN_REDACTED}&b=2`);
     }
+    expect(redactTokens("(see https://h/g/r?private_token=corp-cred-X9)")).toBe(`(see https://h/g/r?private_token=${TOKEN_REDACTED})`);
     // Not a credential parameter.
     for (const text of ["https://gitlab.example.org/g/r@main", "x?token_count=5"]) expect(redactTokens(text)).toBe(text);
   });

@@ -119,6 +119,12 @@
       "from": ".replace(QUERY_TOKEN_RE, `$1${TOKEN_REDACTED}`)",
       "to": "",
       "expect": ["K11"]
+    },
+    "MT20_bare_userinfo_unbounded": {
+      "_note": "The scheme-less credential pattern lets `=` into the user part and drops its bounds again — quadratic on `a=b&a=b…` (review r3 of PR #4715: 160 KB took 10 s). K10 reddens too (measured): with `=` back in the user part, `got --url=oauth2:<token>@host/` loses its `--url=` — the behavioural half of the same exclusion.",
+      "from": "[^\\s/?#@:\"'<>()=]{1,64}:[^\\s/?#@\"'<>()]{1,256}@",
+      "to": "[^\\s/?#@:\"'<>()]+:[^\\s/?#@\"'<>()]+@",
+      "expect": ["K9", "K10"]
     }
   }
 }

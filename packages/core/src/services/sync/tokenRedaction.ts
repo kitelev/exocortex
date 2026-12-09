@@ -68,12 +68,14 @@ const URL_USERINFO_RE = /(^|[^A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/)[
 /**
  * `user:<token>@host/` or `user:<token>@host:` typed without a scheme. Starts
  * only at the text's start or after whitespace, a quote, `(`, `<` or `=`
- * (kept by group 1).
+ * (kept by group 1, so `--url=` stays). The user part cannot hold a start
+ * character (`=`) and both parts are bounded, so a long `a=b&a=b…` costs one
+ * bounded try per `=` — not a rescan to the end (review r3 of PR #4715).
  */
-const BARE_USERINFO_RE = /(^|[\s"'(<=])[^\s/?#@:"'<>()]+:[^\s/?#@"'<>()]+@(?=[A-Za-z0-9.-]+[/:])/g;
+const BARE_USERINFO_RE = /(^|[\s"'(<=])[^\s/?#@:"'<>()=]{1,64}:[^\s/?#@"'<>()]{1,256}@(?=[A-Za-z0-9.-]+[/:])/g;
 
 /** The value of a credential query parameter. */
-const QUERY_TOKEN_RE = /([?&](?:private_token|access_token|job_token|oauth_token)=)[^&#\s"'<>@]+/gi;
+const QUERY_TOKEN_RE = /([?&](?:private_token|access_token|job_token|oauth_token)=)[^&#\s"'<>@()/]+/gi;
 
 /**
  * Mask every token in `text`: the configured `secret` by value (when it is at
