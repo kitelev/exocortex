@@ -96,6 +96,11 @@
       "from": "  if (!(await adapter.exists(dir))) await adapter.mkdir(dir);\n",
       "to": "",
       "expect": ["W1", "W2", "W3"]
+    },
+    "HB18_empty_stored_token_used": {
+      "from": "      value.length > 0\n",
+      "to": "      token !== null\n",
+      "expect": ["S3"]
     }
   }
 }

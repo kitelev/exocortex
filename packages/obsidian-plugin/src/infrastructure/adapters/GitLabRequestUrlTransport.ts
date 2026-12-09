@@ -25,9 +25,9 @@ import {
  *    that does not start with `<origin>/`) is refused BEFORE `requestUrl`, so
  *    no consumer can address the token to another host. ⛔ Redirects are NOT
  *    covered: `requestUrl` follows them itself and gives no way to stop or see
- *    them — measured 10.12.2026 on Obsidian desktop 1.8.4 (Electron 33): a 302
- *    to another origin is followed and `Authorization` is sent there too.
- *    Mobile was not measured;
+ *    them — measured 10.12.2026 on Obsidian desktop 1.8.4 (Electron 33) with a
+ *    local pair of servers: a 302 to another origin is followed and
+ *    `Authorization` is sent there too. Mobile was not measured;
  *  - a non-2xx answer throws `GitLab request {METHOD} {url} → HTTP {status}:
  *    {body}` — the head the GitLab provider classifies by — with the
  *    rate-limit fields attached as own properties (message unchanged); only the
@@ -38,12 +38,12 @@ import {
  *  - HEAD answers carry no body, `responseType: "bytes"` hands the raw
  *    `arrayBuffer` back, an opted-in 304 is a success — as on the GitHub side.
  *
- * ⛔ The repository archive is NOT readable through this transport on desktop:
- * Obsidian's `requestUrl` adds `Sec-Fetch-Mode: no-cors` (with
- * `Sec-Fetch-Site: none`, `Sec-Fetch-Dest: empty`), and gitlab.com answers
- * `repository/archive.tar.gz` with 406 to any `Sec-Fetch-Mode` but `navigate`
- * (measured 10.12.2026; the CLI's ems__Bug 68b1c4a1 is the same refusal for
- * `cors`). The plugin's sync commands never read the archive (only mounting
+ * ⛔ The repository archive of gitlab.com is NOT readable through this
+ * transport on desktop: Obsidian's `requestUrl` adds `Sec-Fetch-Mode: no-cors`
+ * (with `Sec-Fetch-Site: none`, `Sec-Fetch-Dest: empty`), and gitlab.com
+ * answers `repository/archive.tar.gz` with 406 to any `Sec-Fetch-Mode` but
+ * `navigate` (measured 10.12.2026; the CLI's ems__Bug 68b1c4a1 is the same
+ * refusal for `cors`). A self-managed GitLab was not measured. The plugin's sync commands never read the archive (only mounting
  * does — a non-goal of the plugin delivery); head, commit, tree, raw blob,
  * HEAD of a file, history and the batch commit answer normally (measured the
  * same day against gitlab.com through `requestUrl`).
@@ -59,7 +59,12 @@ export const GITLAB_REQUEST_TIMEOUT_MS = 120_000;
 const ERROR_BODY_LIMIT = 512;
 
 export interface GitLabRequestUrlTransportOptions {
-  /** `https://<host>/api/v4` of the bound host — the origin every request must stay on. */
+  /**
+   * `https://<host>/api/v4` of the bound host — the origin every request must
+   * stay on. Pass it in the canonical form `platformApiBase` prints (lower-case
+   * host, no default port): the prefix check compares the TEXT of each URL, so
+   * another spelling of the same origin refuses every request (safe side).
+   */
   apiBase: string;
   /** The GitLab token of the bound host; empty ⇒ no `Authorization` header. */
   token: string;

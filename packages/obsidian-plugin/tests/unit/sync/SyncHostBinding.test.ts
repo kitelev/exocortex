@@ -191,6 +191,15 @@ describe("syncRemoteFor — the secret of the bound platform (req de7e45bc п. 4
     await expect(remote.transport({ method: "GET", url: `https://${GL}/api/v4/version` })).rejects.toThrow(
       `no GitLab token for ${GL} is stored; no request was made`,
     );
+    // A stored EMPTY secret (a hand-edited data.local.json) is no token either.
+    const empty = await syncRemoteFor(appWithSecrets({ [GITLAB_PAT_SECRET_KEY]: "" }), {
+      host: GL,
+      platform: "gitlab",
+      expectedHostSource: "device",
+    });
+    await expect(empty.transport({ method: "GET", url: `https://${GL}/api/v4/version` })).rejects.toThrow(
+      `no GitLab token for ${GL} is stored; no request was made`,
+    );
     expect(requestUrlMock).not.toHaveBeenCalled();
   });
 
