@@ -1,0 +1,131 @@
+{
+  "_doc": "Revert-verify for req de7e45bc п. 3, 5 — subject = GitLabRequestUrlTransport.ts (plugin GitLab transport over requestUrl).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/GitLabRequestUrlTransport.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/sync/GitLabRequestUrlTransport.test.ts 2>&1",
+  "red_re": "› ([A-Z]\\d+\\w*) ",
+  "mutants": {
+    "GT1_other_origin_allowed": {
+      "from": "    if (!url.startsWith(boundPrefix) || originOf(url) !== boundOrigin) {\n",
+      "to": "    if (originOf(url) === \"\\u0000\") {\n",
+      "expect": ["T2"]
+    },
+    "GT2_caller_owned_headers_forwarded": {
+      "from": "      if (!OWNED_HEADERS.has(k.toLowerCase())) headers[k] = v;\n",
+      "to": "      headers[k] = v;\n",
+      "expect": ["T1", "T8"]
+    },
+    "GT3_github_accept": {
+      "from": "    headers.Accept = \"application/json\";\n",
+      "to": "    headers.Accept = \"application/vnd.github+json\";\n",
+      "expect": ["T1"]
+    },
+    "GT4_token_not_sent": {
+      "from": "    if (token.length > 0) headers.Authorization = `Bearer ${token}`;\n",
+      "to": "    if (token.length < 0) headers.Authorization = `Bearer ${token}`;\n",
+      "expect": ["T1"]
+    },
+    "GT5_empty_token_sends_bearer": {
+      "from": "    if (token.length > 0) headers.Authorization = `Bearer ${token}`;\n",
+      "to": "    headers.Authorization = `Bearer ${token}`;\n",
+      "expect": ["T8"]
+    },
+    "GT6_github_error_label": {
+      "from": "            `GitLab request ${method} ${url} → HTTP ${resp.status}: ${truncate(redact(body), ERROR_BODY_LIMIT)}`,\n",
+      "to": "            `GitHub request ${method} ${url} → HTTP ${resp.status}: ${truncate(redact(body), ERROR_BODY_LIMIT)}`,\n",
+      "expect": ["T3", "T4"]
+    },
+    "GT7_body_not_shortened": {
+      "from": "${truncate(redact(body), ERROR_BODY_LIMIT)}`,\n",
+      "to": "${redact(body)}`,\n",
+      "expect": ["T3"]
+    },
+    "GT8_no_value_masking": {
+      "from": "  const redact = (m: string): string => redactTokens(m, token);\n",
+      "to": "  const redact = (m: string): string => redactTokens(m);\n",
+      "expect": ["T5"]
+    },
+    "GT9_no_rate_limit_fields": {
+      "from": "      throw enrichRateLimitError(\n",
+      "to": "      throw ((e: Error, _g: unknown): Error => e)(\n",
+      "expect": ["T4"]
+    },
+    "GT10_head_reads_body": {
+      "from": "    if (method === \"HEAD\") return { status: resp.status, headers: getHeader };\n",
+      "to": "",
+      "expect": ["T6"]
+    },
+    "GT11_bytes_ignored": {
+      "from": "    if (request.responseType === \"bytes\") {\n",
+      "to": "    if (request.responseType === \"\\u0000\") {\n",
+      "expect": ["T6"]
+    },
+    "GT12_304_not_success": {
+      "from": "    if (resp.status === 304 && request.acceptNotModified === true) {\n",
+      "to": "    if (resp.status === 304 && request.acceptNotModified === false) {\n",
+      "expect": ["T6"]
+    },
+    "GT13_http_base_allowed": {
+      "from": "  if (base.protocol !== \"https:\") {\n",
+      "to": "  if (base.protocol === \"\\u0000\") {\n",
+      "expect": ["T9"]
+    },
+    "GT14_unsafe_json_getter": {
+      "from": "    let json: unknown;\n    try {\n      json = text.length > 0 ? JSON.parse(text) : undefined;\n    } catch {\n      json = undefined;\n    }\n",
+      "to": "    const json: unknown = resp.json;\n",
+      "expect": ["T7"]
+    },
+    "GT15_no_deadline": {
+      "from": "  const timeoutMs = Math.max(0, opts.requestTimeoutMs ?? GITLAB_REQUEST_TIMEOUT_MS);\n",
+      "to": "  const timeoutMs = 0;\n",
+      "expect": ["T10"]
+    },
+    "GT16_requestUrl_throws": {
+      "from": "          throw: false,\n",
+      "to": "          throw: true,\n",
+      "expect": ["T1"]
+    },
+    "GT17_content_type_dropped": {
+      "from": "          ...(request.contentType !== undefined ? { contentType: request.contentType } : {}),\n",
+      "to": "",
+      "expect": ["T8"]
+    },
+    "GT18_body_dropped": {
+      "from": "          ...(request.body !== undefined ? { body: request.body } : {}),\n",
+      "to": "",
+      "expect": ["T8"]
+    },
+    "GT19_prefix_check_dropped": {
+      "from": "    if (!url.startsWith(boundPrefix) || originOf(url) !== boundOrigin) {\n",
+      "to": "    if (originOf(url) !== boundOrigin) {\n",
+      "expect": ["T2"]
+    },
+    "GT20_masked_after_cut": {
+      "from": "${truncate(redact(body), ERROR_BODY_LIMIT)}`,\n",
+      "to": "${truncate(body, ERROR_BODY_LIMIT)}`,\n",
+      "expect": ["T5"]
+    },
+    "GT21_refusal_unmasked": {
+      "from": "      throw new Error(\n        redact(`GitLab request ${method} ${url} refused — not on ${boundOrigin}; no request was made`),\n      );\n",
+      "to": "      throw new Error(\n        `GitLab request ${method} ${url} refused — not on ${boundOrigin}; no request was made`,\n      );\n",
+      "expect": ["T2"]
+    },
+    "GT22_304_without_opt_in": {
+      "from": "    if (resp.status === 304 && request.acceptNotModified === true) {\n",
+      "to": "    if (resp.status === 304) {\n",
+      "expect": ["T6"]
+    },
+    "GT23_caller_auth_kept_without_token": {
+      "from": "      if (!OWNED_HEADERS.has(k.toLowerCase())) headers[k] = v;\n",
+      "to": "      if (token.length === 0 || !OWNED_HEADERS.has(k.toLowerCase())) headers[k] = v;\n",
+      "expect": ["T8"]
+    }
+  }
+}

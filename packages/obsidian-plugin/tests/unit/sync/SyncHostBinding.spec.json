@@ -1,0 +1,91 @@
+{
+  "_doc": "Revert-verify for req de7e45bc п. 1-4, 6 — subject = SyncHostBinding.ts (plugin host binding, secret per platform, GitLab port).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/SyncHostBinding.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/sync/SyncHostBinding.test.ts 2>&1",
+  "red_re": "› ([A-Z]\\d+\\w*) ",
+  "mutants": {
+    "HB1_foreign_host_bound": {
+      "from": "  if (declared.host !== expectedHost) {\n",
+      "to": "  if (declared.host === \"\\u0000\") {\n",
+      "expect": ["B2", "B4"]
+    },
+    "HB2_two_hosts_bound": {
+      "from": "  if (hosts.length > 1) {\n",
+      "to": "  if (hosts.length > 99) {\n",
+      "expect": ["B4"]
+    },
+    "HB3_malformed_pin_defaults": {
+      "from": "    throw new SpaceSetRefusalError([e instanceof Error ? e.message : String(e)]);\n",
+      "to": "    expectedHost = GITHUB_HOST;\n",
+      "expect": ["B4"]
+    },
+    "HB4_github_secret_everywhere": {
+      "from": "  return platform === \"github\" ? GITHUB_PAT_SECRET_KEY : GITLAB_PAT_SECRET_KEY;\n",
+      "to": "  return GITHUB_PAT_SECRET_KEY;\n",
+      "expect": ["S2", "S3", "P1"]
+    },
+    "HB5_no_gitlab_factory": {
+      "from": "    remoteFor: gitLabRemoteFor({ host: binding.host, baseURL: apiBase }),\n",
+      "to": "",
+      "expect": ["S2", "P1"]
+    },
+    "HB6_empty_set_github": {
+      "from": "      platform: expectedHost === GITHUB_HOST ? \"github\" : \"gitlab\",\n",
+      "to": "      platform: \"github\",\n",
+      "expect": ["B5"]
+    },
+    "HB7_pin_never_read": {
+      "from": "  if (!(await adapter.exists(EXPECTED_HOST_PATH))) return null;\n",
+      "to": "  return null;\n",
+      "expect": ["B6"]
+    },
+    "HB8_gitlab_redact_no_value": {
+      "from": "    redact: (m) => redactTokens(m, value),\n",
+      "to": "    redact: (m) => redactTokens(m),\n",
+      "expect": ["S2"]
+    },
+    "HB9_github_path_skipped": {
+      "from": "  if (binding.platform === \"github\") {\n",
+      "to": "  if (binding.platform === \"\\u0000\") {\n",
+      "expect": ["S1", "S1b"]
+    },
+    "HB10_pin_source_lost": {
+      "from": "  const expectedHostSource = expectedHostText === null ? \"default\" : \"device\";\n",
+      "to": "  const expectedHostSource = \"default\";\n",
+      "expect": ["B3", "B4"]
+    },
+    "HB11_no_token_transport_dropped": {
+      "from": "      value.length > 0\n        ? gitLabRequestUrlTransport({ apiBase, token: value })\n        : noTokenTransport(binding.host),\n",
+      "to": "      gitLabRequestUrlTransport({ apiBase, token: value }),\n",
+      "expect": ["S3"]
+    },
+    "HB12_github_falls_back_to_gitlab_secret": {
+      "from": "  const token = await secrets.getSecret(secretKeyFor(binding.platform));\n",
+      "to": "  const token =\n    (await secrets.getSecret(secretKeyFor(binding.platform))) ??\n    (await secrets.getSecret(GITLAB_PAT_SECRET_KEY));\n",
+      "expect": ["S1b"]
+    },
+    "HB13_github_redact_identity": {
+      "from": "      redact: (m) => GitHubRestClient.redactTokens(m),\n",
+      "to": "      redact: (m) => m,\n",
+      "expect": ["S1b"]
+    },
+    "HB14_github_pat_dropped": {
+      "from": "    const client = new GitHubRestClient({ app, pat: token ?? \"\" });\n",
+      "to": "    const client = new GitHubRestClient({ app, pat: \"\" });\n",
+      "expect": ["S1b"]
+    },
+    "HB18_empty_stored_token_used": {
+      "from": "      value.length > 0\n",
+      "to": "      token !== null\n",
+      "expect": ["S3"]
+    }
+  }
+}
