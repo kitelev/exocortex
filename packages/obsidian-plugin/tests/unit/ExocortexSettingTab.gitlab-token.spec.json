@@ -16,6 +16,11 @@
       "from": "              GITLAB_PAT_SECRET_KEY,\n              trimmed.length > 0 ? trimmed : null,",
       "to": "              PAT_SECRET_KEY,\n              trimmed.length > 0 ? trimmed : null,",
       "expect": ["L1", "L2"]
+    },
+    "ST2_sync_host_input_ignored": {
+      "from": "            const host = await writeExpectedHost(\n              app.vault.adapter,\n              syncHostInputValue,\n            );\n",
+      "to": "            const host = await writeExpectedHost(app.vault.adapter, \"\");\n",
+      "expect": ["L3"]
     }
   }
 }

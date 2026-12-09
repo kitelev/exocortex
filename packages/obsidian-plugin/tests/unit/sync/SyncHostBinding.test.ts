@@ -34,6 +34,7 @@ import {
   bindSyncHost,
   readExpectedHostText,
   secretKeyFor,
+  writeExpectedHost,
   syncRemoteFor,
   tokenNameFor,
 } from "../../../src/infrastructure/adapters/SyncHostBinding";
@@ -117,6 +118,33 @@ describe("bindSyncHost — the CLI rules on the plugin (req de7e45bc п. 1)", ()
     adapter.mkdirAll(".exocortex");
     adapter.files.set(".exocortex/exosync-host", `${GL}\n`);
     expect(await readExpectedHostText(adapter as never)).toBe(`${GL}\n`);
+  });
+});
+
+describe("writeExpectedHost — the device pin through vault.adapter, desktop and mobile (req de7e45bc п. 1, 7)", () => {
+  it(`W1 ${R} pins the host lower-cased in .exocortex/exosync-host — read back, it binds a GitLab set`, async () => {
+    const adapter = new InMemoryAdapter();
+    expect(await writeExpectedHost(adapter as never, "  GitLab.Stand.Test  ")).toBe(GL);
+    expect(adapter.files.get(".exocortex/exosync-host")).toBe(`${GL}\n`);
+    const pin = await readExpectedHostText(adapter as never);
+    expect(bindSyncHost([gitlabHost()], pin)).toEqual({ host: GL, platform: "gitlab", expectedHostSource: "device" });
+  });
+
+  it(`W2 ${R} a blank value removes the pin — the device expects github.com again`, async () => {
+    const adapter = new InMemoryAdapter();
+    await writeExpectedHost(adapter as never, GL);
+    expect(await writeExpectedHost(adapter as never, "   ")).toBeNull();
+    expect(adapter.files.has(".exocortex/exosync-host")).toBe(false);
+    expect(await readExpectedHostText(adapter as never)).toBeNull();
+  });
+
+  it(`W3 ${R} a value the core parser refuses throws and leaves the pin unchanged`, async () => {
+    const adapter = new InMemoryAdapter();
+    await writeExpectedHost(adapter as never, GL);
+    for (const bad of ["https://gitlab.stand.test/", "a.test\nb.test", "gitlab.stand.test/group"]) {
+      await expect(writeExpectedHost(adapter as never, bad)).rejects.toThrow("invalid expected-host file");
+    }
+    expect(adapter.files.get(".exocortex/exosync-host")).toBe(`${GL}\n`);
   });
 });
 

@@ -11,7 +11,11 @@ import {
 } from "@plugin/domain/settings/ExocortexSettings";
 import { GitHubRestClient } from "@plugin/infrastructure/adapters/GitHubRestClient";
 import { LocalSecretsStore } from "@plugin/infrastructure/adapters/LocalSecretsStore";
-import { GITLAB_PAT_SECRET_KEY } from "@plugin/infrastructure/adapters/SyncHostBinding";
+import {
+  GITLAB_PAT_SECRET_KEY,
+  readExpectedHostText,
+  writeExpectedHost,
+} from "@plugin/infrastructure/adapters/SyncHostBinding";
 import { OperationsLogReader } from "@plugin/infrastructure/adapters/OperationsLogReader";
 import { resolvePastedSecret } from "@plugin/presentation/settings/patClipboard";
 import { renderPatSetupHelper } from "@plugin/presentation/settings/patSetupHelper";
@@ -935,6 +939,59 @@ export class ExocortexSettingTab extends PluginSettingTab {
 
     // ─────── ExoSync (RFC 4e4dc453 Phase B) ───────
     new Setting(containerEl).setName("ExoSync").setHeading();
+
+    // RFC abf58840 Ф5 (req de7e45bc п. 1, 7) — the device pin of the sync host
+    // (`.exocortex/exosync-host`, device-local). The CLI writes it at
+    // `bootstrap --platform gitlab`; this row is the way to set it where there
+    // is no CLI — a phone. Written through vault.adapter: no Platform gate.
+    const syncHostDescBase =
+      "Host this device syncs with, pinned in .exocortex/exosync-host " +
+      "(device-local, never synced). Empty = github.com. A vault whose sync " +
+      "units point at another host is refused before any token is read.";
+    let syncHostInputValue = "";
+    const syncHostSetting = new Setting(containerEl)
+      .setName("Sync host")
+      .setDesc(syncHostDescBase);
+    const refreshSyncHostHint = async (): Promise<void> => {
+      try {
+        const pinned = await readExpectedHostText(app.vault.adapter);
+        syncHostSetting.setDesc(
+          pinned === null
+            ? `${syncHostDescBase} Pinned: none (github.com).`
+            : `${syncHostDescBase} Pinned: ${pinned.trim()}.`,
+        );
+      } catch (error) {
+        syncHostSetting.setDesc(
+          `${syncHostDescBase} The pin could not be read: ${errorMessage(error)}.`,
+        );
+      }
+    };
+    void refreshSyncHostHint();
+    syncHostSetting
+      .addText((text) => {
+        text.setPlaceholder("github.com");
+        text.onChange((value) => {
+          syncHostInputValue = value;
+        });
+      })
+      .addButton((button) =>
+        button.setButtonText("Save sync host").onClick(async () => {
+          try {
+            const host = await writeExpectedHost(
+              app.vault.adapter,
+              syncHostInputValue,
+            );
+            notifier.info(
+              host === null
+                ? "Sync host cleared — this device expects github.com."
+                : `Sync host pinned: ${host}.`,
+            );
+            void refreshSyncHostHint();
+          } catch (error) {
+            notifier.error(`Save sync host failed: ${errorMessage(error)}`);
+          }
+        }),
+      );
 
     // RFC abf58840 Ф5 (req de7e45bc п. 4) — the token of a vault whose sync set
     // is bound to a GitLab host (`.exocortex/exosync-host`). Its own secret: the

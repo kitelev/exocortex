@@ -54,6 +54,17 @@ let mockStoredPat: string | null = "ghp_settings_default";
 // RFC abf58840 Ф5 (req de7e45bc п. 4) — every setSecret call, so an axis can
 // assert WHICH secret key a Save button writes.
 const mockSetSecretCalls: Array<[string, string | null]> = [];
+// RFC abf58840 Ф5 (req de7e45bc п. 1, 7) — the device-pin writer the «Sync
+// host» row calls; the real module is kept for everything else.
+const mockWriteExpectedHostCalls: Array<string | null> = [];
+jest.mock("../../src/infrastructure/adapters/SyncHostBinding", () => ({
+  ...jest.requireActual("../../src/infrastructure/adapters/SyncHostBinding"),
+  readExpectedHostText: async () => null,
+  writeExpectedHost: async (_adapter: unknown, value: string | null) => {
+    mockWriteExpectedHostCalls.push(value);
+    return value === null || value.trim() === "" ? null : value.trim().toLowerCase();
+  },
+}));
 jest.mock("../../src/infrastructure/adapters/LocalSecretsStore", () => ({
   // Class form (not jest.fn().mockImplementation): under ts-jest a jest.fn used
   // as a constructor does not reliably return the object literal, so the real
@@ -109,6 +120,7 @@ describe("ExocortexSettingTab", () => {
     capture.settings = [];
     capture.buttons = [];
     mockSetSecretCalls.length = 0;
+    mockWriteExpectedHostCalls.length = 0;
     mockStoredPat = "ghp_settings_default";
     mockRateLimitThrows = false;
     mockRateLimitError = null;
@@ -298,8 +310,9 @@ describe("ExocortexSettingTab", () => {
       // removed dead «Switch cache» section (its heading + the «Cache stats»
       // row = 2 Settings) = 45, minus the removed «Quarantine repo URL» row
       // (synced quarantine store retired — offline-resolution program) = 44,
-      // plus the «GitLab token» row (RFC abf58840 Ф5, req de7e45bc п. 4) = 45.
-      expect(MockSetting).toHaveBeenCalledTimes(45);
+      // plus the «Sync host» and «GitLab token» rows (RFC abf58840 Ф5, req
+      // de7e45bc п. 1, 4) = 46.
+      expect(MockSetting).toHaveBeenCalledTimes(46);
     });
 
     it("renders the settings-homoiconization toggle", () => {
@@ -535,6 +548,18 @@ describe("ExocortexSettingTab", () => {
       expect(save).toBeDefined();
       await save!.onClick!();
       expect(mockSetSecretCalls).toEqual([["gitlab-pat", "glpat-entered-token-value-0001"]]);
+    });
+
+    it("L3 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 the «Sync host» row pins the typed host through the device-pin writer", async () => {
+      settingTab.display();
+      const row = findSetting("Sync host");
+      expect(row).toBeDefined();
+      row!.texts[0]!.onChangeCb!("gitlab.example.org");
+      const save = capture.buttons.find((b) => b.text === "Save sync host");
+      expect(save).toBeDefined();
+      await save!.onClick!();
+      expect(mockWriteExpectedHostCalls).toEqual(["gitlab.example.org"]);
+      expect(mockSetSecretCalls).toEqual([]);
     });
 
     it("L2 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 an empty field clears «gitlab-pat» and leaves «pat» alone", async () => {
