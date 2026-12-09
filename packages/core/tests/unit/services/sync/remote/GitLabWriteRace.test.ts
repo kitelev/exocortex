@@ -15,16 +15,21 @@
  *    pulls A's change;
  *  - create-create and update-against-delete ⇒ `race`; no version is lost.
  *
- * Mutants: GitLabWriteRace.spec.json.
+ * Mutants: GitLabWriteRace.engine.spec.json, GitLabWriteRace.provider.spec.json.
  */
 
 import * as yaml from "js-yaml";
 import {
   GatedStructuredMerger,
+  LocalConflictCacheStore,
+  LocalOutboxStore,
+  QuarantineResolver,
   StructuredMerger,
   SyncEngine,
   gitLabRemoteFor,
+  type MergeLayerPort,
   type SyncRepoSpec,
+  type WatermarkFileIO,
   type YamlCodec,
 } from "../../../../../src";
 import { FakeGitLabRepo } from "../fakeGitLab";
@@ -195,7 +200,7 @@ describe("GitLab writer race through the sync engine (req 8df8c12c, AC3)", () =>
     expect(stand.headText("a.md")).toBeUndefined();
     expect(text(b.local.files.get("a.md"))).toBe(doc("u1", "line one by B"));
   });
-  it(`W5 ${REQ} the engine hands the tree it read to the provider — a push lists the head tree once, never twice`, async () => {
+  it(`W5 ${REQ} the engine hands the tree it read to the provider — a push lists the head tree once, never twice, and probes no path`, async () => {
     const stand = new FakeGitLabRepo({ "a.md": doc("u1"), "b.md": doc("u2") });
     const c = client(stand, { "a.md": doc("u1"), "b.md": doc("u2") });
     expect((await c.engine.sync(SPEC)).status).toBe("synced");
@@ -211,6 +216,105 @@ describe("GitLab writer race through the sync engine (req 8df8c12c, AC3)", () =>
     // Up to the commit: the one listing the engine made (fast path) — the
     // provider decided create/update from it instead of listing again.
     expect(run.slice(0, post).filter((r) => r.path.includes("/repository/tree?")).length).toBe(1);
+    expect(run.slice(0, post).filter((r) => r.method === "HEAD")).toHaveLength(0);
     expect(stand.headText("a.md")).toBe(doc("u1", "edited"));
+  });
+  it(`W6 ${REQ} delete against an edit: the deletion of a file another client changed is refused as race — the edit is not lost`, async () => {
+    const { stand, a, b } = await twoClients({ "a.md": doc("u1"), "keep.md": doc("u2") });
+    a.local.files.set("a.md", doc("u1", "line one by A"));
+    b.local.files.delete("a.md");
+    b.beforeNextCommit(async () => {
+      expect((await a.engine.sync(SPEC, "push")).status).toBe("synced");
+    });
+
+    const out = await b.engine.sync(SPEC);
+
+    expect(out.warnings.join("\n")).toMatch(/non-fast-forward push \(attempt 1\//);
+    expect(stand.headText("a.md")).toBe(doc("u1", "line one by A"));
+  });
+
+  it(`W7 ${REQ} the outbox on GitLab: a commit of the same path between the server's check and its commit is named per path (no branch compare-and-swap)`, async () => {
+    const FILE = "assets/a.md";
+    const stand = new FakeGitLabRepo({ [FILE]: doc("u1") });
+    const memIO = (): WatermarkFileIO => {
+      let content: string | null = null;
+      return { read: async () => content, writeAtomic: async (c: string) => { content = c; } };
+    };
+    const cache = new LocalConflictCacheStore({ io: memIO() });
+    const outbox = new LocalOutboxStore({ io: memIO() });
+    const watermarks = new FakeWatermarkStore();
+    const disk = new FakeLocalFiles({ [FILE]: doc("u1") });
+    const remoteFor = gitLabRemoteFor({ host: stand.host });
+    const quarantineAll: MergeLayerPort = { resolve: async () => ({ action: "quarantine", reason: "test" }) };
+    const transport = standTransport((url, init) => stand.fetch(url, init));
+    const engine = new SyncEngine({
+      transport, watermarkStore: watermarks, materializationCheck: alwaysMaterialized(), localFilesFor: () => disk,
+      sha1: sha1Hex, quarantine: cache, outbox, mergeLayer: quarantineAll, remoteFor,
+    });
+    const resolver = new QuarantineResolver({
+      transport, watermarkStore: watermarks, localFilesFor: () => disk, sha1: sha1Hex, conflictCache: cache, outbox, remoteFor,
+    });
+    expect((await engine.sync(SPEC)).status).toBe("synced");
+    stand.commitDirect({ [FILE]: doc("u1", "remote edit") });
+    disk.files.set(FILE, doc("u1", "local edit"));
+    expect((await engine.sync(SPEC)).quarantinedCount).toBe(1);
+    await resolver.resolve(SPEC, FILE, { take: "local" });
+    expect(await outbox.listForRepo(SPEC.repoKey)).toHaveLength(1);
+
+    // Another client commits the same path after GitLab's last_commit_id check.
+    let concurrent = "";
+    stand.onAfterValidate = () => {
+      stand.onAfterValidate = undefined;
+      concurrent = stand.commitDirect({ [FILE]: doc("u1", "in the window") });
+    };
+    const before = stand.requests.length;
+    const flush = await engine.sync(SPEC);
+    // The flush hands the tree it read for its TOCTOU check to the provider: no path probe.
+    expect(stand.requests.slice(before).filter((r) => r.method === "HEAD")).toHaveLength(0);
+
+    expect(concurrent).not.toBe("");
+    expect(stand.headText(FILE)).toBe(doc("u1", "local edit"));
+    expect(flush.warnings.join("\n")).toContain(
+      `race-window: concurrent commit ${concurrent} changed ${FILE} between the outbox check`,
+    );
+  });
+
+  it(`W8 ${REQ} a quarantine resolution on GitLab is one commit: the path is probed at the head (no second tree listing), update with last_commit_id`, async () => {
+    const FILE = "assets/a.md";
+    const stand = new FakeGitLabRepo({ [FILE]: doc("u1"), "b.md": doc("u2") });
+    const memIO = (): WatermarkFileIO => {
+      let content: string | null = null;
+      return { read: async () => content, writeAtomic: async (c: string) => { content = c; } };
+    };
+    const cache = new LocalConflictCacheStore({ io: memIO() });
+    const watermarks = new FakeWatermarkStore();
+    const disk = new FakeLocalFiles({ [FILE]: doc("u1"), "b.md": doc("u2") });
+    const remoteFor = gitLabRemoteFor({ host: stand.host });
+    const quarantineAll: MergeLayerPort = { resolve: async () => ({ action: "quarantine", reason: "test" }) };
+    const transport = standTransport((url, init) => stand.fetch(url, init));
+    const engine = new SyncEngine({
+      transport, watermarkStore: watermarks, materializationCheck: alwaysMaterialized(), localFilesFor: () => disk,
+      sha1: sha1Hex, quarantine: cache, mergeLayer: quarantineAll, remoteFor,
+    });
+    const resolver = new QuarantineResolver({
+      transport, watermarkStore: watermarks, localFilesFor: () => disk, sha1: sha1Hex, conflictCache: cache, remoteFor,
+    });
+    expect((await engine.sync(SPEC)).status).toBe("synced");
+    stand.commitDirect({ [FILE]: doc("u1", "remote edit") });
+    disk.files.set(FILE, doc("u1", "local edit"));
+    expect((await engine.sync(SPEC)).quarantinedCount).toBe(1);
+    const head = stand.headSha()!;
+    const before = stand.requests.length;
+
+    await resolver.resolve(SPEC, FILE, { take: "local" });
+
+    const run = stand.requests.slice(before);
+    expect(run.filter((r) => r.method === "POST")).toHaveLength(1);
+    // One listing: the resolver's own read of the remote version. The write
+    // probes the one path instead of listing the tree again.
+    expect(run.filter((r) => r.path.includes("/repository/tree?"))).toHaveLength(1);
+    expect(run.some((r) => r.method === "HEAD" && r.path.includes(`/repository/files/${encodeURIComponent(FILE)}?ref=${head}`))).toBe(true);
+    expect(stand.headText(FILE)).toBe(doc("u1", "local edit"));
+    expect(stand.store.commit(stand.headSha()!)!.parents).toEqual([head]);
   });
 });

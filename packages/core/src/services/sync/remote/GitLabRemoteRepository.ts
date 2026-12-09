@@ -96,6 +96,14 @@ const GITLAB_WRITE_RACE_RES: readonly RegExp[] = [
   /reference update: reference does not point to expected object/,
 ];
 
+/**
+ * A batch of at most this many written paths learns which of them exist by
+ * one `HEAD repository/files/<path>?ref=<examined head>` each, instead of
+ * listing the whole tree (a 34 000-file project is ~340 pages); a larger
+ * batch lists the tree.
+ */
+export const GITLAB_PATH_PROBE_LIMIT = 32;
+
 /** GitLab's tree pages are capped at 100 entries. */
 const PAGE_SIZE = 100;
 
@@ -120,6 +128,9 @@ export const GITLAB_CAPS: RemoteCaps = Object.freeze({
   treeEntrySize: false,
   emptyTreeRejected: false,
   etag: false,
+  // No "move the branch only if it did not move": `last_commit_id` is checked
+  // per path, before and not atomically with the commit (req 8df8c12c).
+  branchCompareAndSwap: false,
 });
 
 /** An error the GitLab provider raises itself — it carries its own kind. */
@@ -689,10 +700,19 @@ export class GitLabRemoteRepository implements RemoteRepository {
    *    binary file byte for byte), so no text is re-encoded on the way.
    *
    * The examined head is `examinedHead`, else `requireHead`, else the branch
-   * head read here. Its tree is the caller's `headTree` when given (the sync
-   * engine read it this iteration), else read here. `requireHead` cannot be a
-   * branch compare-and-swap on GitLab: the guard is per path, through
-   * `last_commit_id` (RFC abf58840 §Ч2 «Outbox»).
+   * head read here. Which written paths exist AT THE EXAMINED HEAD — never at
+   * the branch as it is now: a path created since then must go as `create`
+   * and be refused (race), not as an `update` that GitLab would pass for a
+   * path with no last commit at `last_commit_id` (issue 438657) — comes from
+   * the caller's `headTree` when given (the sync engine read it this
+   * iteration), else from a `HEAD repository/files` probe per path for a
+   * batch of at most {@link GITLAB_PATH_PROBE_LIMIT} paths, else from the
+   * tree of the examined head. `requireHead` cannot be a branch
+   * compare-and-swap on GitLab: the guard is per path, through
+   * `last_commit_id` ({@link GITLAB_CAPS} `branchCompareAndSwap: false`).
+   *
+   * Deletions go first in the action list, so a file replaced by a folder of
+   * the same name (or the reverse) within one batch is not refused.
    *
    * Refused before the commit request: an empty batch, a path both written and
    * deleted, a body above {@link GITLAB_COMMIT_BODY_LIMIT_BYTES}.
@@ -712,21 +732,20 @@ export class GitLabRemoteRepository implements RemoteRepository {
     }
     const state = await this.project();
     const head = params.examinedHead ?? params.requireHead ?? (await this.headSha(params.branch));
-    const tree: ReadonlyMap<string, string> =
-      params.headTree ?? new Map((await this.listTree(head)).map((e) => [e.path, e.blobSha] as const));
+    const exists = await this.existingAt(head, [...params.writes.keys()], params.headTree);
     const actions: GitLabCommitAction[] = [];
+    for (const path of deletions) {
+      actions.push({ action: "delete", file_path: path, last_commit_id: head });
+    }
     for (const [path, content] of params.writes) {
-      const exists = tree.has(path);
+      const present = exists.has(path);
       actions.push({
-        action: exists ? "update" : "create",
+        action: present ? "update" : "create",
         file_path: path,
         encoding: "base64",
         content: base64Content(content),
-        ...(exists ? { last_commit_id: head } : {}),
+        ...(present ? { last_commit_id: head } : {}),
       });
-    }
-    for (const path of deletions) {
-      actions.push({ action: "delete", file_path: path, last_commit_id: head });
     }
     const body = JSON.stringify({
       branch: params.branch,
@@ -738,7 +757,7 @@ export class GitLabRemoteRepository implements RemoteRepository {
     if (size > GITLAB_COMMIT_BODY_LIMIT_BYTES) {
       throw new GitLabRemoteError(
         "rejected",
-        `ExoSync: the commit to GitLab ${where} is ${size} bytes, above the limit of ${GITLAB_COMMIT_BODY_LIMIT_BYTES} bytes (20 MiB) — nothing was sent; push fewer or smaller files at a time (RFC abf58840, decision big-commit)`,
+        `ExoSync: the commit to GitLab ${where} is ${size} bytes, above the limit of ${GITLAB_COMMIT_BODY_LIMIT_BYTES} bytes (20 MiB) — nothing was sent. ExoSync cannot split it: put the large files on GitLab by hand (RFC abf58840, decision big-commit); until then this repository's local changes stay unsent, and \`exosync pull\` still brings the remote ones`,
       );
     }
     const resp = await this.t({
@@ -752,6 +771,29 @@ export class GitLabRemoteRepository implements RemoteRepository {
       throw new GitLabRemoteError("fatal", `ExoSync: malformed commit response for ${where} (no id)`);
     }
     return id;
+  }
+
+  /** Which of `paths` exist at `head` — see {@link commitBatch}. */
+  private async existingAt(
+    head: string,
+    paths: readonly string[],
+    headTree: ReadonlyMap<string, string> | undefined,
+  ): Promise<{ has(path: string): boolean }> {
+    if (headTree !== undefined) return headTree;
+    if (paths.length <= GITLAB_PATH_PROBE_LIMIT) {
+      const found = new Set<string>();
+      for (const path of paths) {
+        try {
+          await this.blobIdAt(path, head);
+          found.add(path);
+        } catch (err) {
+          // 404 on the file at that revision: the path is absent there.
+          if (this.classify(err) !== "not-found") throw err;
+        }
+      }
+      return found;
+    }
+    return new Map((await this.listTree(head)).map((e) => [e.path, e.blobSha] as const));
   }
 
   classify(error: unknown): RemoteErrorKind {

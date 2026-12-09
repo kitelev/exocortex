@@ -7,14 +7,14 @@
   "red_re": "› (G\\d+) ",
   "mutants": {
     "MW1_always_create": {
-      "_note": "Every written path is created — an existing path is never updated. G3 reddens too (measured): it asserts an existing path goes as update.",
-      "from": "        action: exists ? \"update\" : \"create\",",
+      "_note": "Every written path is created — an existing path is never updated. G3 reddens too (measured): it asserts an existing path goes as update. Re-anchored 2026-12-09 (review r1): the variable is `present`. G12 reddens too (measured, review r1): it asserts the existing paths of a large batch go as update.",
+      "from": "        action: present ? \"update\" : \"create\",",
       "to": "        action: \"create\",",
-      "expect": ["G1", "G2", "G3", "G6", "G7", "G9"]
+      "expect": ["G1", "G2", "G3", "G6", "G7", "G9", "G12"]
     },
     "MW2_update_without_last_commit": {
-      "_note": "An update carries no last_commit_id — a concurrent change of the path is overwritten.",
-      "from": "        ...(exists ? { last_commit_id: head } : {}),\n",
+      "_note": "An update carries no last_commit_id — a concurrent change of the path is overwritten. Re-anchored 2026-12-09 (review r1): the variable is `present`.",
+      "from": "        ...(present ? { last_commit_id: head } : {}),\n",
       "to": "",
       "expect": ["G1", "G3", "G6"]
     },
@@ -31,10 +31,10 @@
       "expect": ["G1"]
     },
     "MW5_examined_head_ignored": {
-      "_note": "The examined head is ignored — the provider writes from the head it reads now, so a concurrent change passes the per-path check. G5 and G10 redden too (measured): they run on a minimal recording transport that answers only the version, the project and the commit, so a mutant that makes the provider read the branch head or list the tree gets a malformed answer — the two axes also lock \"no extra read before the commit\".",
+      "_note": "The examined head is ignored — the provider writes from the head it reads now, so a concurrent change passes the per-path check. G5 and G10 redden too (measured): they run on a minimal recording transport that answers only the version, the project and the commit, so a mutant that makes the provider read the branch head or list the tree gets a malformed answer — the two axes also lock \"no extra read before the commit\". G11 reddens too (measured, review r1): a path created after the examined head is seen as existing at the current head. G14 reddens too (measured): its minimal transport answers only the version, the project and the probe, so any extra read before the commit fails it — the axis also locks \"no extra read\".",
       "from": "    const head = params.examinedHead ?? params.requireHead ?? (await this.headSha(params.branch));",
       "to": "    const head = params.requireHead ?? (await this.headSha(params.branch));",
-      "expect": ["G5", "G6", "G10"]
+      "expect": ["G5", "G6", "G10", "G11", "G14"]
     },
     "MW6_require_head_ignored": {
       "_note": "requireHead does not stand in for a missing examined head — the outbox writes from a fresh head read.",
@@ -43,9 +43,9 @@
       "expect": ["G3"]
     },
     "MW7_head_tree_ignored": {
-      "_note": "The caller's head tree is ignored — the provider lists the tree again. G5 and G10 redden too (measured): they run on a minimal recording transport that answers only the version, the project and the commit, so a mutant that makes the provider read the branch head or list the tree gets a malformed answer — the two axes also lock \"no extra read before the commit\".",
-      "from": "      params.headTree ?? new Map(",
-      "to": "      new Map(",
+      "_note": "The caller's head tree is ignored — the provider probes or lists again. Re-anchored 2026-12-09 (review r1): existence now comes from existingAt.",
+      "from": "    if (headTree !== undefined) return headTree;\n",
+      "to": "",
       "expect": ["G2", "G5", "G10"]
     },
     "MW8_size_limit_doubled": {
@@ -79,10 +79,10 @@
       "expect": ["G6", "G7", "G8"]
     },
     "MW13_file_exists_not_race": {
-      "_note": "The 'already exists' refusal is not a race.",
+      "_note": "The 'already exists' refusal is not a race. G11 reddens too (measured): its refusal is «already exists».",
       "from": "  /A file with this name already exists/,\n",
       "to": "",
-      "expect": ["G7", "G8"]
+      "expect": ["G7", "G8", "G11"]
     },
     "MW14_file_missing_not_race": {
       "_note": "The 'doesn't exist' refusal is not a race.",
@@ -97,10 +97,10 @@
       "expect": ["G7", "G8"]
     },
     "MW16_race_is_rejected": {
-      "_note": "No write refusal is a race.",
+      "_note": "No write refusal is a race. G11 reddens too (measured): its refusal must be a race.",
       "from": "    return GITLAB_WRITE_RACE_RES.some((re) => re.test(text)) ? \"race\" : \"rejected\";",
       "to": "    return \"rejected\";",
-      "expect": ["G6", "G7", "G8"]
+      "expect": ["G6", "G7", "G8", "G11"]
     },
     "MW17_rejected_is_fatal": {
       "_note": "A content refusal is fatal, not rejected.",
@@ -149,6 +149,42 @@
       "from": "  /reference update: reference does not point to expected object/,\n",
       "to": "",
       "expect": ["G8"]
+    },
+    "MW25_probe_at_branch_head": {
+      "_note": "Existence is probed at the branch as it is now, not at the examined head (review r1 M1): a path created since then goes as a silent update. G3 reddens too (measured): its outbox-shaped call must read no branch head. G14 reddens too (measured): its minimal transport answers only the version, the project and the probe, so any extra read before the commit fails it — the axis also locks \"no extra read\".",
+      "from": "          await this.blobIdAt(path, head);",
+      "to": "          await this.blobIdAt(path, await this.headSha(\"main\"));",
+      "expect": ["G3", "G11", "G14"]
+    },
+    "MW26_probe_never": {
+      "_note": "A small batch lists the whole tree instead of probing its paths (review r1 L2). G14 reddens too (measured): its minimal transport answers only the version, the project and the probe, so any extra read before the commit fails it — the axis also locks \"no extra read\".",
+      "from": "    if (paths.length <= GITLAB_PATH_PROBE_LIMIT) {",
+      "to": "    if (paths.length < 0) {",
+      "expect": ["G2", "G12", "G14"]
+    },
+    "MW27_probe_limit_exclusive": {
+      "_note": "A batch of exactly the probe limit lists the tree.",
+      "from": "    if (paths.length <= GITLAB_PATH_PROBE_LIMIT) {",
+      "to": "    if (paths.length < GITLAB_PATH_PROBE_LIMIT) {",
+      "expect": ["G12"]
+    },
+    "MW28_probe_error_swallowed": {
+      "_note": "A probe failure other than 404 reads as an absent path — the write goes on with a guess.",
+      "from": "          if (this.classify(err) !== \"not-found\") throw err;\n",
+      "to": "",
+      "expect": ["G14"]
+    },
+    "MW29_deletions_last": {
+      "_note": "Deletions go after the writes (review r1 L4: a file replaced by a folder of the same name is refused).",
+      "from": "      actions,\n      stats: false,",
+      "to": "      actions: [...actions.filter((a) => a.action !== \"delete\"), ...actions.filter((a) => a.action === \"delete\")],\n      stats: false,",
+      "expect": ["G1"]
+    },
+    "MW30_caps_branch_cas": {
+      "_note": "GitLab claims a branch compare-and-swap it does not have — the outbox would skip its race-window check.",
+      "from": "  branchCompareAndSwap: false,\n",
+      "to": "  branchCompareAndSwap: true,\n",
+      "expect": ["G13"]
     }
   }
 }

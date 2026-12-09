@@ -11,7 +11,10 @@
  */
 
 import {
+  GITHUB_CAPS,
+  GITLAB_CAPS,
   GITLAB_COMMIT_BODY_LIMIT_BYTES,
+  GITLAB_PATH_PROBE_LIMIT,
   GitLabRemoteError,
   GitLabRemoteRepository,
   classifyGitLabError,
@@ -64,7 +67,7 @@ const CYRILLIC = "заметки/Новая заметка.md";
 const CYRILLIC_TEXT = "﻿Текст — «кириллица».\n";
 
 describe("GitLabRemoteRepository — write half (req 8df8c12c)", () => {
-  it(`G1 ${REQ} an edit, a new file and a deletion go as ONE commit: update/delete carry last_commit_id = the examined head, create does not, content is base64`, async () => {
+  it(`G1 ${REQ} an edit, a new file and a deletion go as ONE commit: deletions first, update/delete carry last_commit_id = the examined head, create does not, content is base64`, async () => {
     const stand = new FakeGitLabRepo({ "a.md": "a\n", "b.md": "b\n" });
     const head = stand.headSha()!;
     const log: RestCommitRequest[] = [];
@@ -86,10 +89,10 @@ describe("GitLabRemoteRepository — write half (req 8df8c12c)", () => {
     expect(body.start_branch).toBeUndefined();
     expect(body.start_sha).toBeUndefined();
     expect(body.actions).toEqual([
+      { action: "delete", file_path: "b.md", last_commit_id: head },
       { action: "update", file_path: "a.md", encoding: "base64", content: Buffer.from("a edited\n").toString("base64"), last_commit_id: head },
       { action: "create", file_path: CYRILLIC, encoding: "base64", content: Buffer.from(CYRILLIC_TEXT, "utf-8").toString("base64") },
       { action: "create", file_path: "bin/x.bin", encoding: "base64", content: Buffer.from(BINARY).toString("base64") },
-      { action: "delete", file_path: "b.md", last_commit_id: head },
     ]);
     // The result is the new head; its parent is the examined head.
     expect(sha).toBe(stand.headSha());
@@ -100,7 +103,7 @@ describe("GitLabRemoteRepository — write half (req 8df8c12c)", () => {
     expect(stand.headText("b.md")).toBeUndefined();
   });
 
-  it(`G2 ${REQ} the caller's head tree decides create or update — no tree is read; without it the provider reads the tree of the examined head`, async () => {
+  it(`G2 ${REQ} the caller's head tree decides create or update — nothing is read; without it a small batch probes each path at the examined head (HEAD files), no tree listing`, async () => {
     const stand = new FakeGitLabRepo({ "a.md": "a\n" });
     const head = stand.headSha()!;
     // A tree the caller read: it says a.md is absent ⇒ create (the stand then
@@ -116,7 +119,8 @@ describe("GitLabRemoteRepository — write half (req 8df8c12c)", () => {
     const ownHead = own.headSha()!;
     const log: RestCommitRequest[] = [];
     await provider(own, log).commitBatch({ branch: "main", examinedHead: ownHead, writes: new Map([["a.md", "y\n"]]), message: "m" });
-    expect(own.requests.some((r) => r.path.includes(`/repository/tree?ref=${ownHead}`))).toBe(true);
+    expect(own.requests.some((r) => r.method === "HEAD" && r.path.endsWith(`/repository/files/a.md?ref=${ownHead}`))).toBe(true);
+    expect(own.requests.some((r) => r.path.includes("/repository/tree?"))).toBe(false);
     expect(commitBody(log).actions[0].action).toBe("update");
   });
 
@@ -267,5 +271,60 @@ describe("GitLabRemoteRepository — write half (req 8df8c12c)", () => {
       .catch((e: unknown) => e);
     expect(String(err)).toContain("malformed commit response");
     expect(p.classify(err)).toBe("fatal");
+  });
+  it(`G11 ${REQ} existence is judged AT THE EXAMINED HEAD: a path another client created after it goes as create and is refused (race) — never a silent update`, async () => {
+    const stand = new FakeGitLabRepo({ "a.md": "a\n" });
+    const examined = stand.headSha()!;
+    stand.commitDirect({ "n.md": "theirs\n" });
+    const log: RestCommitRequest[] = [];
+    const p = provider(stand, log);
+    const err = await p
+      .commitBatch({ branch: "main", examinedHead: examined, writes: new Map([["n.md", "mine\n"]]), message: "m" })
+      .catch((e: unknown) => e);
+    expect(commitBody(log).actions[0].action).toBe("create");
+    expect(String(err)).toContain(FILE_EXISTS_TEXT);
+    expect(p.classify(err)).toBe("race");
+    expect(stand.headText("n.md")).toBe("theirs\n");
+  });
+
+  it(`G12 ${REQ} a batch of more than ${GITLAB_PATH_PROBE_LIMIT} paths lists the tree of the examined head once instead of probing each path`, async () => {
+    expect(GITLAB_PATH_PROBE_LIMIT).toBe(32);
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 40; i++) files[`f${i}.md`] = `v${i}\n`;
+    const stand = new FakeGitLabRepo(files);
+    const head = stand.headSha()!;
+    const writes = (n: number): Map<string, string> => new Map(Array.from({ length: n }, (_, i) => [`f${i}.md`, `w${i}\n`] as [string, string]));
+
+    const log: RestCommitRequest[] = [];
+    await provider(stand, log).commitBatch({ branch: "main", examinedHead: head, writes: writes(33), message: "m" });
+    expect(stand.requests.filter((r) => r.path.includes(`/repository/tree?ref=${head}`))).toHaveLength(1);
+    expect(stand.requests.filter((r) => r.method === "HEAD")).toHaveLength(0);
+    expect(commitBody(log).actions.every((a) => a.action === "update")).toBe(true);
+
+    const small = new FakeGitLabRepo(files);
+    await provider(small).commitBatch({ branch: "main", examinedHead: small.headSha()!, writes: writes(32), message: "m" });
+    expect(small.requests.filter((r) => r.method === "HEAD")).toHaveLength(32);
+    expect(small.requests.some((r) => r.path.includes("/repository/tree?"))).toBe(false);
+  });
+
+  it(`G13 ${REQ} GitLab has no branch compare-and-swap; GitHub has one`, () => {
+    expect(GITLAB_CAPS.branchCompareAndSwap).toBe(false);
+    expect(GITHUB_CAPS.branchCompareAndSwap).toBe(true);
+  });
+  it(`G14 ${REQ} a path probe that fails for another reason than 404 fails the write — no commit request is sent`, async () => {
+    const sent: RestCommitRequest[] = [];
+    const failing: RestCommitTransport = async (req) => {
+      sent.push(req);
+      if (req.url.endsWith("/version")) return { status: 200, json: { version: "18.6.0" } };
+      if (/\/projects\/[^/]+$/.test(req.url)) return { status: 200, json: { id: 7 } };
+      if (req.method === "HEAD") throw new Error(`GitLab request HEAD ${req.url} → HTTP 500: boom`);
+      return { status: 201, json: { id: "c".repeat(40) } };
+    };
+    const p = new GitLabRemoteRepository({ transport: failing, host: "gitlab.example.org", projectPath: "group/repo" });
+    const err = await p
+      .commitBatch({ branch: "main", examinedHead: "e".repeat(40), writes: new Map([["a.md", "x"]]), message: "m" })
+      .catch((e: unknown) => e);
+    expect(String(err)).toContain("HTTP 500");
+    expect(sent.filter((r) => r.method === "POST")).toHaveLength(0);
   });
 });
