@@ -153,13 +153,32 @@ describe("syncRemoteFor — the secret of the bound platform (req de7e45bc п. 4
     expect(remote.redact(`x ${GITLAB_TOKEN} y`)).toBe("x ***REDACTED*** y");
   });
 
-  it(`S3 ${R} no GitLab secret ⇒ token null (the caller shows the R8 notice), the GitHub PAT is not substituted`, async () => {
+  it(`S3 ${R} no GitLab secret ⇒ token null and a transport that refuses before requestUrl — the GitHub PAT is not substituted`, async () => {
     const remote = await syncRemoteFor(appWithSecrets({ pat: GITHUB_PAT }), {
       host: GL,
       platform: "gitlab",
       expectedHostSource: "device",
     });
     expect(remote.token).toBeNull();
+    await expect(remote.transport({ method: "GET", url: `https://${GL}/api/v4/version` })).rejects.toThrow(
+      `no GitLab token for ${GL} is stored; no request was made`,
+    );
+    expect(requestUrlMock).not.toHaveBeenCalled();
+  });
+
+  it(`S1b ${R} the GitHub binding reads «pat» only, sends it as Bearer and masks it; a GitLab secret is never used for GitHub`, async () => {
+    const only = await syncRemoteFor(appWithSecrets({ [GITLAB_PAT_SECRET_KEY]: GITLAB_TOKEN }), GITHUB_DEFAULT_BINDING);
+    expect(only.token).toBeNull();
+    requestUrlMock.mockResolvedValue({ status: 200, headers: {}, text: "{}", json: {}, arrayBuffer: new ArrayBuffer(0) });
+    await only.transport({ method: "GET", url: "https://api.github.com/repos/o/r" });
+    const anon = requestUrlMock.mock.calls[0][0] as { headers: Record<string, string> };
+    expect(anon.headers.Authorization).toBeUndefined();
+
+    const remote = await syncRemoteFor(appWithSecrets({ pat: GITHUB_PAT }), GITHUB_DEFAULT_BINDING);
+    await remote.transport({ method: "GET", url: "https://api.github.com/repos/o/r" });
+    const sent = requestUrlMock.mock.calls[1][0] as { headers: Record<string, string> };
+    expect(sent.headers.Authorization).toBe(`Bearer ${GITHUB_PAT}`);
+    expect(remote.redact(`x ${GITHUB_PAT} y`)).toBe("x ***REDACTED*** y");
   });
 });
 
@@ -203,7 +222,11 @@ describe("the GitLab provider over the plugin transport on the stand (req de7e45
 
     expect(log.filter((r) => isGitHubHost(r.url))).toEqual([]);
     expect(log.every((r) => new URL(r.url).host === GL)).toBe(true);
-    // The transport adds no Sec-Fetch-* header (the stand refuses the archive for Sec-Fetch-Mode: cors).
+    // The TRANSPORT adds no Sec-Fetch-* header. What the layer BELOW requestUrl
+    // adds is invisible to this stand (ems__Bug 68b1c4a1 п. 3): measured live on
+    // 10.12.2026, Obsidian desktop's requestUrl itself sends Sec-Fetch-Mode:
+    // no-cors and gitlab.com answers the archive with 406 — see the docstring of
+    // GitLabRequestUrlTransport. The plugin's sync commands do not read the archive.
     expect(log.some((r) => Object.keys(r.headers).some((k) => k.toLowerCase().startsWith("sec-fetch")))).toBe(false);
     expect(log.some((r) => r.url.includes("/repository/archive.tar.gz"))).toBe(true);
     expect(log.some((r) => r.method === "POST" && r.url.endsWith("/repository/commits"))).toBe(true);

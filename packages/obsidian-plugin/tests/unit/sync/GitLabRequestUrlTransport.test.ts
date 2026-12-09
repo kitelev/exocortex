@@ -66,12 +66,23 @@ describe("gitLabRequestUrlTransport (req de7e45bc п. 3, 5)", () => {
       "http://gitlab.example.org/api/v4/projects/1",
       "https://gitlab.example.org:8443/api/v4/projects/1",
       "https://evil.test/?u=https://gitlab.example.org/api/v4",
+      // Parsers disagree on user info and backslashes — the text must start with the origin.
+      "https://user@gitlab.example.org/api/v4/projects/1",
+      "https://gitlab.example.org\\@evil.test/api/v4/projects/1",
+      // Host-suffix look-alikes.
+      "https://evilgitlab.example.org/api/v4/projects/1",
+      "https://x.gitlab.example.org/api/v4/projects/1",
+      "https://gitlab.example.org.evil.test/api/v4/projects/1",
     ]) {
       await expect(t({ method: "GET", url })).rejects.toThrow(
         `refused — not on https://gitlab.example.org; no request was made`,
       );
     }
     expect(requestUrlMock).not.toHaveBeenCalled();
+    // The refusal text masks a token carried in the refused URL.
+    const msg = ((await t({ method: "GET", url: `https://evil.test/x?private_token=${TOKEN}` }).catch((e: Error) => e)) as Error)
+      .message;
+    expect(msg).not.toContain(TOKEN);
   });
 
   it(`T3 ${R} a non-2xx answer throws the GitLab error contract; only the BODY is shortened`, async () => {
@@ -102,6 +113,12 @@ describe("gitLabRequestUrlTransport (req de7e45bc п. 3, 5)", () => {
     expect(msg).not.toContain("glpat-aaaa");
     expect(msg).toContain("***REDACTED***");
 
+    // T5b — a token crossing the 512-character cut is masked BEFORE the cut:
+    // no prefix of it (8+ characters) survives in the message.
+    requestUrlMock.mockResolvedValue(reply(401, "x".repeat(500) + TOKEN));
+    const cut = ((await t({ method: "GET", url: `${BASE}/projects/1` }).catch((e: Error) => e)) as Error).message;
+    expect(cut).not.toContain(TOKEN.slice(0, 8));
+
     requestUrlMock.mockRejectedValue(new Error(`socket closed for ${TOKEN}`));
     const msg2 = ((await t({ method: "GET", url: `${BASE}/projects/1` }).catch((e: Error) => e)) as Error).message;
     expect(msg2).toBe("GitLab request failed: socket closed for ***REDACTED***");
@@ -124,6 +141,8 @@ describe("gitLabRequestUrlTransport (req de7e45bc п. 3, 5)", () => {
     requestUrlMock.mockResolvedValue(reply(304));
     const nm = await t({ method: "GET", url: `${BASE}/projects/1`, acceptNotModified: true });
     expect(nm.status).toBe(304);
+    // Without the opt-in, 304 is an HTTP failure like any non-2xx answer.
+    await expect(t({ method: "GET", url: `${BASE}/projects/1` })).rejects.toThrow("→ HTTP 304");
   });
 
   it(`T7 ${R} a JSON answer is parsed; a non-JSON 2xx body is text with json undefined (no throw)`, async () => {
@@ -139,11 +158,18 @@ describe("gitLabRequestUrlTransport (req de7e45bc п. 3, 5)", () => {
   it(`T8 ${R} body and content type reach requestUrl; an empty token sends no Authorization`, async () => {
     requestUrlMock.mockResolvedValue(reply(201, '{"id":"c"}'));
     const t = gitLabRequestUrlTransport({ apiBase: BASE, token: "" });
-    await t({ method: "POST", url: `${BASE}/projects/1/repository/commits`, body: '{"a":1}', contentType: "application/json" });
+    await t({
+      method: "POST",
+      url: `${BASE}/projects/1/repository/commits`,
+      body: '{"a":1}',
+      contentType: "application/json",
+      headers: { Authorization: "Bearer stolen", "Private-Token": "stolen" },
+    });
     const sent = requestUrlMock.mock.calls[0][0] as Record<string, unknown> & { headers: Record<string, string> };
     expect(sent.body).toBe('{"a":1}');
     expect(sent.contentType).toBe("application/json");
     expect(Object.keys(sent.headers).map((k) => k.toLowerCase())).not.toContain("authorization");
+    expect(Object.keys(sent.headers).map((k) => k.toLowerCase())).not.toContain("private-token");
   });
 
   it(`T9 ${R} an API base that is not https is refused at construction`, () => {
