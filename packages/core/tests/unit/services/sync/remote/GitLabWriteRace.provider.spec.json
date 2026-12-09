@@ -1,0 +1,46 @@
+{
+  "_doc": "Revert-verify for req 8df8c12c (RFC abf58840 Ф4, AC3), subject GitLabRemoteRepository.ts — the writer race through the sync engine: the provider's race classification and per-path guard drive the engine's re-read-merge-retry.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/remote/GitLabRemoteRepository.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/services/sync/remote/GitLabWriteRace.test.ts --verbose 2>&1",
+  "red_re": "› (W\\d+) ",
+  "mutants": {
+    "MR1_race_is_rejected": {
+      "_note": "No write refusal is a race — the engine never re-reads and merges. W6 reddens too (measured, review r1): the deletion's refusal must be a race.",
+      "from": "    return GITLAB_WRITE_RACE_RES.some((re) => re.test(text)) ? \"race\" : \"rejected\";",
+      "to": "    return \"rejected\";",
+      "expect": ["W1", "W3", "W4", "W6"]
+    },
+    "MR2_update_without_last_commit": {
+      "_note": "An update carries no last_commit_id — the second client overwrites the first one's edit of the same file. Re-anchored 2026-12-09 (review r1): the variable is `present`.",
+      "from": "        ...(present ? { last_commit_id: head } : {}),\n",
+      "to": "",
+      "expect": ["W1"]
+    },
+    "MR3_always_create": {
+      "_note": "Every written path is created. Re-anchored 2026-12-09 (review r1): the variable is `present`. W6, W7, W8 redden too (measured, review r1): an existing path sent as create is refused in each of them — the first client's own update in W6, the outbox flush in W7, the quarantine resolution in W8. W9, W10 redden too (measured, review r2): their outbox flush sends the existing path as create.",
+      "from": "        action: present ? \"update\" : \"create\",",
+      "to": "        action: \"create\",",
+      "expect": ["W1", "W2", "W4", "W5", "W6", "W7", "W8", "W9", "W10"]
+    },
+    "MR4_delete_without_last_commit": {
+      "_note": "A deletion carries no last_commit_id — the second client deletes the first one's edit (review r1 L1).",
+      "from": "      actions.push({ action: \"delete\", file_path: path, last_commit_id: head });",
+      "to": "      actions.push({ action: \"delete\", file_path: path });",
+      "expect": ["W6"]
+    },
+    "MR5_caps_branch_cas": {
+      "_note": "GitLab claims a branch compare-and-swap — the outbox skips its race-window check (review r1 H1). W10 reddens too (measured, review r2): the check does not run, so no «check failed» line.",
+      "from": "  branchCompareAndSwap: false,\n",
+      "to": "  branchCompareAndSwap: true,\n",
+      "expect": ["W7", "W10"]
+    },
+    "MR6_probe_never": {
+      "_note": "A small batch lists the whole tree instead of probing (review r1 L2).",
+      "from": "    if (paths.length <= GITLAB_PATH_PROBE_LIMIT) {",
+      "to": "    if (paths.length < 0) {",
+      "expect": ["W8"]
+    }
+  }
+}

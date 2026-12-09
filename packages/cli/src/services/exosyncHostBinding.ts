@@ -15,9 +15,9 @@
  *
  * A GitLab-bound run goes through the GitLab provider of the remote port (RFC
  * abf58840 Ф3, req 10ae04a4): {@link remoteDepsFor} gives the command its
- * transport options and remote factory. Writing to GitLab arrives with Ф4 — the
- * provider refuses it without a request. Nothing in this module talks to the
- * network.
+ * transport options and remote factory; the same provider writes to GitLab
+ * (one `POST repository/commits` per batch, req 8df8c12c). Nothing in this
+ * module talks to the network.
  */
 
 import { readFileSync } from "node:fs";

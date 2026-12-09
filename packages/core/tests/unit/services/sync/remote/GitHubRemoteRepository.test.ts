@@ -296,6 +296,7 @@ describe("GitHubRemoteRepository — archive and caps", () => {
       treeEntrySize: true,
       emptyTreeRejected: true,
       etag: true,
+      branchCompareAndSwap: true,
     });
     expect(remote.caps).toBe(GITHUB_CAPS);
   });

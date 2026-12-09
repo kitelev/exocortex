@@ -160,19 +160,9 @@ describe("GitLab reader mode — CLI (req ee0da967)", () => {
     expect(spy.countDomain("github.com")).toBe(0);
   });
 
-  it(`U6 ${R} outside the reader mode a GitLab push is refused naming the reader mode — no write request`, async () => {
-    const { exo, reg, route } = gitlabHost();
-    install(route);
-    const s = sinks();
-    expect(await runBootstrap({ vault, exo: EXO_URL, platform: "gitlab" }, { env, ...s.deps })).toBe(0);
-    expect(await runAssetSpaceAdd({ vault, url: REG_URL, platform: "gitlab" }, { env, ...s.deps })).toBe(0);
-    expect(await runExosyncSync("pull", { vault }, { env, ...s.deps })).toBe(0);
-    writeFileSync(path.join(vault, "assetspaces/my.group/exoas-exo/exo/a.md"), mdAsset("u-a", "local change"));
-    const push = sinks();
-    expect(await runExosyncSync("push", { vault }, { env, ...push.deps })).not.toBe(0);
-    expect(push.text()).toContain('mark it pull-only: a "my.group/exoas-exo" line in .exocortex/exosync-pull-only');
-    expect([...exo.requests, ...reg.requests].some((r) => r.method === "POST")).toBe(false);
-  });
+  // U6 (the phase-Ф4 refusal naming the reader mode) was retired with req
+  // ee0da967 п. 5; a Reporter token's real refused write is
+  // gitlab-write-chain.test.ts C3 (req 8df8c12c).
 
   it(`U7 ${R} --pull-only on the GitHub path lists owner/repo of the URL (before the first request) — a non-repo URL is refused`, async () => {
     const { route } = gitlabHost();

@@ -305,14 +305,8 @@ describe("GitLabRemoteRepository — read half (req d72584ab)", () => {
     expect(await p.firstParentAncestor(head, "", 150)).toBeNull();
   });
 
-  it(`L10 ${REQ} writing to GitLab in this phase is refused without a single request`, async () => {
-    const stand = new FakeGitLabRepo({ "a.md": "a" });
-    const p = provider(stand);
-    const attempt = p.commitBatch({ branch: "main", writes: new Map([["a.md", "b"]]), message: "m" });
-    await expect(attempt).rejects.toThrow(/phase Ф4 — nothing was sent/);
-    await expect(attempt.catch((e: unknown) => p.classify(e))).resolves.toBe("rejected");
-    expect(stand.requests).toHaveLength(0);
-  });
+  // L10 (the phase-Ф4 write refusal) was retired with req d72584ab п. 10: the
+  // write half is GitLabRemoteRepository.write.test.ts (req 8df8c12c).
 
   const glErr = (method: string, path: string, status: number, body = ""): Error =>
     new Error(`GitLab request ${method} https://gl.test/api/v4/projects/7${path} → HTTP ${status}: ${body}`);

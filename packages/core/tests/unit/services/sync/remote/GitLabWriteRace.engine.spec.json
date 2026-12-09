@@ -1,0 +1,52 @@
+{
+  "_doc": "Revert-verify for req 8df8c12c (RFC abf58840 Ф4), subject SyncEngine.ts — the engine hands the head tree it read to the provider's commitBatch.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/SyncEngine.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/services/sync/remote/GitLabWriteRace.test.ts --verbose 2>&1",
+  "red_re": "› (W\\d+) ",
+  "mutants": {
+    "ME1_head_tree_not_passed": {
+      "_note": "The engine does not pass the head tree — the provider lists it a second time before the commit.",
+      "from": "          ...(headTreeByPath !== undefined ? { headTree: headTreeByPath } : {}),\n",
+      "to": "",
+      "expect": ["W5"]
+    },
+    "ME2_outbox_window_unchecked": {
+      "_note": "The outbox never looks at the parent of its commit on a provider without branch compare-and-swap (review r1 H1): the overwrite is silent. W10 reddens too (measured, review r2): without the check there is no «race-window check failed» line.",
+      "from": "    if (!this.remote(spec).caps.branchCompareAndSwap) {\n      await this.checkOutboxRaceWindow(",
+      "to": "    if (spec.repo === \"\\u0000\") {\n      await this.checkOutboxRaceWindow(",
+      "expect": ["W7", "W10"]
+    },
+    "ME3_outbox_window_wrong_compare": {
+      "_note": "The window check names the paths that did NOT change. W9 reddens too (measured, review r2): the unchanged batch path is named.",
+      "from": "        if (parentShaByPath.get(path) !== headShaByPath.get(path)) {",
+      "to": "        if (parentShaByPath.get(path) === headShaByPath.get(path)) {",
+      "expect": ["W7", "W9"]
+    },
+    "ME4_outbox_head_tree_not_passed": {
+      "_note": "The outbox does not hand its tree to the provider — the provider probes the path again (review r1 L2).",
+      "from": "        headTree: remoteShaByPath,\n",
+      "to": "",
+      "expect": ["W7"]
+    },
+    "ME5_outbox_window_warn_always": {
+      "_note": "The window check names every batch path once the parent moved, whatever the concurrent commit touched (review r2 L-R2-2): a false «recoverable from git history» line.",
+      "from": "        if (parentShaByPath.get(path) !== headShaByPath.get(path)) {",
+      "to": "        if (path !== \"\\u0000\") {",
+      "expect": ["W9"]
+    },
+    "ME6_window_probe_never": {
+      "_note": "The window check lists the parent's whole tree even for a small batch (review r2 L-R2-3).",
+      "from": "      if (paths.length <= OUTBOX_WINDOW_PROBE_LIMIT) {",
+      "to": "      if (paths.length < 0) {",
+      "expect": ["W7", "W10"]
+    },
+    "ME7_window_probe_error_swallowed": {
+      "_note": "A failed probe of the parent reads as an absent path — a false race-window line instead of «check failed».",
+      "from": "            if (remote.classify(err) !== \"not-found\") throw err;\n",
+      "to": "",
+      "expect": ["W10"]
+    }
+  }
+}

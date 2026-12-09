@@ -62,6 +62,7 @@ export const GITHUB_CAPS: RemoteCaps = Object.freeze({
   treeEntrySize: true,
   emptyTreeRejected: true,
   etag: true,
+  branchCompareAndSwap: true,
 });
 
 function messageOf(error: unknown): string {

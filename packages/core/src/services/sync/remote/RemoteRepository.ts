@@ -64,9 +64,18 @@ export interface CommitBatchParams {
    */
   examinedHead?: string;
   /**
+   * The tree of {@link examinedHead} (path → blob SHA) when the caller already
+   * read it this iteration. A provider whose write API tells creating a file
+   * from updating one (GitLab `create` / `update`) decides from it; absent ⇒
+   * that provider reads the tree itself. GitHub does not use it.
+   */
+  headTree?: ReadonlyMap<string, string>;
+  /**
    * Compare-and-swap: refuse to commit when the branch head is no longer this
    * SHA (GitHub: `expectedHeadSha` of the 4-call chain). Absent ⇒ no check —
-   * the historical behaviour of the main push loop.
+   * the historical behaviour of the main push loop. A provider without a
+   * branch compare-and-swap (GitLab) guards per path instead: every touched
+   * path must still be as it was at this SHA (RFC abf58840 §Ч2 «Outbox»).
    */
   requireHead?: string;
   /** Repo-relative path → content (UTF-8 text, or a base64 binary payload). */
@@ -111,6 +120,14 @@ export interface RemoteCaps {
   emptyTreeRejected: boolean;
   /** Conditional reads by ETag are honoured. */
   etag: boolean;
+  /**
+   * A write can be made conditional on the branch head as a whole
+   * (`requireHead` is a compare-and-swap of the ref). False ⇒ the provider
+   * guards per path only, and a concurrent commit can land between its check
+   * and its commit (GitLab, RFC abf58840 «Риски»): a caller that relies on
+   * `requireHead` must look at the new commit's parent itself.
+   */
+  branchCompareAndSwap: boolean;
 }
 
 export interface RemoteRepository {

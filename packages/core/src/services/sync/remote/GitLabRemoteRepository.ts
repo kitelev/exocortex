@@ -1,8 +1,7 @@
 /**
- * GitLab provider of the remote-repository port — the READ half (req
- * d72584ab-402a-4fa2-a509-61d04543cdd8, RFC abf58840 §Ч2). Writing
- * (`commitBatch`) arrives with phase Ф4; until then it refuses without a
- * request.
+ * GitLab provider of the remote-repository port — reading (req
+ * d72584ab-402a-4fa2-a509-61d04543cdd8, RFC abf58840 §Ч2) and writing (req
+ * 8df8c12c-d514-4ece-bf48-91fc2720f811, RFC abf58840 §Ч2 «Запись», phase Ф4).
  *
  * GitLab REST v4, as established in RFC abf58840 «что установлено по
  * документации и исходникам GitLab»:
@@ -26,7 +25,12 @@
  *    `repository/commits?ref_name=&first_parent=true`, pages of 100;
  *  - archive — the full SHA first, then `repository/archive.tar.gz?sha=<sha>`;
  *    the single root folder (its name is undocumented, GitLab work item
- *    297471) is stripped WITHOUT reading a SHA from it.
+ *    297471) is stripped WITHOUT reading a SHA from it;
+ *  - write — ONE `POST repository/commits` per batch (see
+ *    {@link GitLabRemoteRepository.commitBatch}). GitLab has no "move the
+ *    branch only if it did not move" and no low-level Git Data API, so the
+ *    guard against a concurrent writer is per PATH: `last_commit_id` on every
+ *    `update` / `delete`, the server's own existence check on every `create`.
  *
  * Errors: the transport's own error travels untouched (its message reaches
  * users and logs as before); {@link GitLabRemoteRepository.classify} reads the
@@ -35,7 +39,13 @@
  * provider raises itself are {@link GitLabRemoteError} and carry their kind.
  */
 
-import type { RestCommitTransport, RestCommitResponse } from "../../../infrastructure/github/restCommit";
+import {
+  isBinaryPayload,
+  type CommitFileContent,
+  type RestCommitResponse,
+  type RestCommitTransport,
+} from "../../../infrastructure/github/restCommit";
+import { utf8ToBase64 } from "../../../utilities/base64";
 import { parseSingleRootArchive } from "../../assetspace/AssetSpaceMount";
 import type { RemoteTreeEntry } from "../githubRepoReader";
 import type {
@@ -55,6 +65,44 @@ export const GITLAB_MIN_VERSION: readonly [number, number] = [15, 10];
 
 /** From this release `repository/commits?path=` follows renames by default. */
 const GITLAB_FOLLOW_DEFAULT_VERSION: readonly [number, number] = [18, 10];
+
+/**
+ * The largest commit request body the provider sends (RFC abf58840 §Ч2
+ * «Большая пачка», decision big-commit): GitLab ≥ 18.7 throttles bodies above
+ * 20 MB to 3 requests per 30 s and refuses them above 300 MB. A batch whose
+ * JSON body is larger is refused before the request — 20 MiB of body is about
+ * 15 MiB of content, since every file travels base64-encoded.
+ */
+export const GITLAB_COMMIT_BODY_LIMIT_BYTES = 20 * 1024 * 1024;
+
+/**
+ * The refusals of `POST repository/commits` that mean "the branch moved under
+ * this write" (RFC abf58840 «по документации и исходникам GitLab»): a path
+ * changed since `last_commit_id` (`multi_service.rb`), a created path that
+ * exists, an updated or deleted path that does not (Gitaly
+ * `operation_service.rb`), and the ref update losing a race — in GitLab's
+ * detailed wording («Could not update refs/heads/…») and in Gitaly's raw one,
+ * which gitlab.com actually answered to two concurrent writers (measured
+ * 2026-12-09: HTTP 400 `{"message":"9:reference update: reference does not
+ * point to expected object."}`). Every other refusal of that request is the
+ * content's own (push rules, pre-receive, an invalid path) and cannot succeed
+ * on a retry.
+ */
+const GITLAB_WRITE_RACE_RES: readonly RegExp[] = [
+  /The file has changed since you started editing it/,
+  /A file with this name already exists/,
+  /A file with this name doesn't exist/,
+  /Could not update refs\/heads\/[\s\S]*Please refresh and try again/,
+  /reference update: reference does not point to expected object/,
+];
+
+/**
+ * A batch of at most this many written paths learns which of them exist by
+ * one `HEAD repository/files/<path>?ref=<examined head>` each, instead of
+ * listing the whole tree (a 34 000-file project is ~340 pages); a larger
+ * batch lists the tree.
+ */
+export const GITLAB_PATH_PROBE_LIMIT = 32;
 
 /** GitLab's tree pages are capped at 100 entries. */
 const PAGE_SIZE = 100;
@@ -80,6 +128,9 @@ export const GITLAB_CAPS: RemoteCaps = Object.freeze({
   treeEntrySize: false,
   emptyTreeRejected: false,
   etag: false,
+  // No "move the branch only if it did not move": `last_commit_id` is checked
+  // per path, before and not atomically with the commit (req 8df8c12c).
+  branchCompareAndSwap: false,
 });
 
 /** An error the GitLab provider raises itself — it carries its own kind. */
@@ -222,9 +273,11 @@ const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
  *     `repository/branches/…`.
  *  5. `commit-unknown` — 404 on `repository/commits/<sha>`.
  *  6. `not-found` — any other 404.
- *  7. `fatal` — everything else (5xx, network, malformed answers). The write
- *     refusals of `POST repository/commits` (race texts, pre-receive) are
- *     classified with the write path, phase Ф4.
+ *  7. 400 on `POST repository/commits` (req 8df8c12c): `race` when the
+ *     message is one of {@link GITLAB_WRITE_RACE_RES}, `rejected` otherwise —
+ *     the server refused the content itself (push rules, pre-receive, an
+ *     invalid path), so a retry of the same batch cannot succeed.
+ *  8. `fatal` — everything else (5xx, network, malformed answers).
  */
 export function classifyGitLabError(error: unknown): RemoteErrorKind {
   if (error instanceof GitLabRemoteError) return error.kind;
@@ -258,7 +311,42 @@ export function classifyGitLabError(error: unknown): RemoteErrorKind {
     if (endpoint !== undefined && /^\/repository\/commits\/[^/]+$/.test(endpoint)) return "commit-unknown";
     return "not-found";
   }
+  if (status === 400 && method === "POST" && endpoint === "/repository/commits") {
+    const text = `${messageText(body)}\n${body}`;
+    return GITLAB_WRITE_RACE_RES.some((re) => re.test(text)) ? "race" : "rejected";
+  }
   return "fatal";
+}
+
+/**
+ * The `message` of a GitLab error body (`{"message": "…"}`), decoded from its
+ * JSON — so a text the server escaped is read as written; the raw body when
+ * it is not JSON.
+ */
+function messageText(body: string): string {
+  try {
+    const parsed = asRecord(JSON.parse(body));
+    const msg = parsed?.message;
+    if (typeof msg === "string") return msg;
+    if (msg !== undefined) return JSON.stringify(msg);
+  } catch {
+    /* not JSON — the raw body is the text */
+  }
+  return body;
+}
+
+/** The base64 form of a commit file's bytes: text as UTF-8, binary as given. */
+function base64Content(content: CommitFileContent): string {
+  return isBinaryPayload(content) ? content.base64 : utf8ToBase64(content);
+}
+
+/** One action of a GitLab commit request. */
+interface GitLabCommitAction {
+  action: "create" | "update" | "delete";
+  file_path: string;
+  encoding?: "base64";
+  content?: string;
+  last_commit_id?: string;
 }
 
 export class GitLabRemoteRepository implements RemoteRepository {
@@ -598,13 +686,114 @@ export class GitLabRemoteRepository implements RemoteRepository {
     return { commitSha, files };
   }
 
-  commitBatch(_params: CommitBatchParams): Promise<string> {
-    return Promise.reject(
-      new GitLabRemoteError(
+  /**
+   * Commit `writes` + `deletions` on `branch` with ONE
+   * `POST repository/commits` (req 8df8c12c, RFC abf58840 §Ч2 «Запись»):
+   *
+   *  - a written path present in the tree of the examined head is `update`,
+   *    an absent one `create`; a deletion is `delete`;
+   *  - `update` and `delete` carry `last_commit_id` = the examined head: the
+   *    server refuses the commit when the path's last commit on the branch is
+   *    no longer its last commit there (a concurrent writer touched it) —
+   *    `race`, re-read and retry ({@link classifyGitLabError});
+   *  - content always travels `encoding: base64` (text as its UTF-8 bytes, a
+   *    binary file byte for byte), so no text is re-encoded on the way.
+   *
+   * The examined head is `examinedHead`, else `requireHead`, else the branch
+   * head read here. Which written paths exist AT THE EXAMINED HEAD — never at
+   * the branch as it is now: a path created since then must go as `create`
+   * and be refused (race), not as an `update` that GitLab would pass for a
+   * path with no last commit at `last_commit_id` (issue 438657) — comes from
+   * the caller's `headTree` when given (the sync engine read it this
+   * iteration), else from a `HEAD repository/files` probe per path for a
+   * batch of at most {@link GITLAB_PATH_PROBE_LIMIT} paths, else from the
+   * tree of the examined head. `requireHead` cannot be a branch
+   * compare-and-swap on GitLab: the guard is per path, through
+   * `last_commit_id` ({@link GITLAB_CAPS} `branchCompareAndSwap: false`).
+   *
+   * Deletions go first in the action list, so a file replaced by a folder of
+   * the same name (or the reverse) within one batch is not refused.
+   *
+   * Refused before the commit request: an empty batch, a path both written and
+   * deleted, a body above {@link GITLAB_COMMIT_BODY_LIMIT_BYTES}.
+   */
+  async commitBatch(params: CommitBatchParams): Promise<string> {
+    const where = `${this.host}/${this.projectPath}@${params.branch}`;
+    const deletions = params.deletions ?? [];
+    if (params.writes.size === 0 && deletions.length === 0) {
+      throw new GitLabRemoteError("rejected", `ExoSync: an empty commit to GitLab ${where} — nothing was sent`);
+    }
+    const both = deletions.filter((p) => params.writes.has(p));
+    if (both.length > 0) {
+      throw new GitLabRemoteError(
+        "fatal",
+        `ExoSync: ${both.join(", ")} both written and deleted in one commit to GitLab ${where} — nothing was sent`,
+      );
+    }
+    const state = await this.project();
+    const head = params.examinedHead ?? params.requireHead ?? (await this.headSha(params.branch));
+    const exists = await this.existingAt(head, [...params.writes.keys()], params.headTree);
+    const actions: GitLabCommitAction[] = [];
+    for (const path of deletions) {
+      actions.push({ action: "delete", file_path: path, last_commit_id: head });
+    }
+    for (const [path, content] of params.writes) {
+      const present = exists.has(path);
+      actions.push({
+        action: present ? "update" : "create",
+        file_path: path,
+        encoding: "base64",
+        content: base64Content(content),
+        ...(present ? { last_commit_id: head } : {}),
+      });
+    }
+    const body = JSON.stringify({
+      branch: params.branch,
+      commit_message: params.message,
+      actions,
+      stats: false,
+    });
+    const size = new TextEncoder().encode(body).byteLength;
+    if (size > GITLAB_COMMIT_BODY_LIMIT_BYTES) {
+      throw new GitLabRemoteError(
         "rejected",
-        `ExoSync: writing to GitLab (${this.host}/${this.projectPath}) arrives with RFC abf58840 phase Ф4 — nothing was sent. To only read this repository, mark it pull-only: a "${this.projectPath}" line in .exocortex/exosync-pull-only`,
-      ),
-    );
+        `ExoSync: the commit to GitLab ${where} is ${size} bytes, above the limit of ${GITLAB_COMMIT_BODY_LIMIT_BYTES} bytes (20 MiB) — nothing was sent. ExoSync cannot split it: put the large files on GitLab by hand (RFC abf58840, decision big-commit); until then this repository's local changes stay unsent, and \`exosync pull\` still brings the remote ones`,
+      );
+    }
+    const resp = await this.t({
+      method: "POST",
+      url: `${this.projectBase(state)}/repository/commits`,
+      contentType: "application/json",
+      body,
+    });
+    const id = asRecord(resp.json)?.id;
+    if (typeof id !== "string" || id.length === 0) {
+      throw new GitLabRemoteError("fatal", `ExoSync: malformed commit response for ${where} (no id)`);
+    }
+    return id;
+  }
+
+  /** Which of `paths` exist at `head` — see {@link commitBatch}. */
+  private async existingAt(
+    head: string,
+    paths: readonly string[],
+    headTree: ReadonlyMap<string, string> | undefined,
+  ): Promise<{ has(path: string): boolean }> {
+    if (headTree !== undefined) return headTree;
+    if (paths.length <= GITLAB_PATH_PROBE_LIMIT) {
+      const found = new Set<string>();
+      for (const path of paths) {
+        try {
+          await this.blobIdAt(path, head);
+          found.add(path);
+        } catch (err) {
+          // 404 on the file at that revision: the path is absent there.
+          if (this.classify(err) !== "not-found") throw err;
+        }
+      }
+      return found;
+    }
+    return new Map((await this.listTree(head)).map((e) => [e.path, e.blobSha] as const));
   }
 
   classify(error: unknown): RemoteErrorKind {

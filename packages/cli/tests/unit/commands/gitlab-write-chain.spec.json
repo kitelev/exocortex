@@ -1,0 +1,28 @@
+{
+  "_doc": "Revert-verify for req 8df8c12c (RFC abf58840 Ф4, AC1 for the write commands; AC1-отказ «host substitution outside the descriptor»), subject exosyncHostBinding.ts — the GitLab-bound run writes through the GitLab provider on the bound host.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/exosyncHostBinding.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js --maxWorkers=2 packages/cli/tests/unit/commands/gitlab-write-chain.test.ts 2>&1",
+  "red_re": "› (C\\d+) ",
+  "mutants": {
+    "MC1_github_provider_for_gitlab": {
+      "_note": "A GitLab-bound run gets no GitLab remote factory — the engine falls back to the GitHub provider (api.github.com): the host substituted outside the descriptor.",
+      "from": "    remoteFor: gitLabRemoteFor({ host: binding.host, baseURL: base }),\n",
+      "to": "",
+      "expect": ["C1", "C2", "C3"]
+    },
+    "MC2_api_base_off_host": {
+      "_note": "The API base is not derived from the bound host.",
+      "from": "  const base = apiBase ?? `https://${boundHost ?? binding.host}/api/v4`;",
+      "to": "  const base = apiBase ?? `https://api.github.com/api/v4`;",
+      "expect": ["C1", "C2", "C3"]
+    }
+  }
+}

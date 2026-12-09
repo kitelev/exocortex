@@ -20,6 +20,7 @@ import { createTar } from "nanotar";
 import { GitHubRemoteRepository, GitLabRemoteRepository } from "@kitelev/exocortex-core";
 import { BootstrapAssetSpaceService } from "../../../src/services/BootstrapAssetSpaceService";
 import { RestPushService } from "../../../src/services/RestPushService";
+import { FakeGitLabRepo } from "../../../../core/tests/unit/services/sync/fakeGitLab";
 
 const R = "@req:8523b2d5-8544-4c09-8e40-c981ac38af7a";
 
@@ -159,13 +160,11 @@ describe("CLI consumers on the remote-repository port", () => {
     expect(batch.mock.calls[0][0]).toEqual({ branch: "main", writes: new Map([["a.md", "x"]]), message: "msg" });
   });
 
-  it(`Y4 ${R} RestPushService.push on GitLab is the GitLab provider's write — refused until phase Ф4, no write request sent`, async () => {
+  it(`Y4 ${R} RestPushService.push on GitLab is the GitLab provider's write — one POST repository/commits on the project (req 8df8c12c)`, async () => {
     const batch = jest.spyOn(GitLabRemoteRepository.prototype, "commitBatch");
-    const requests: string[] = [];
-    const fetchImpl = (async (url: string, init?: RequestInit) => {
-      requests.push(`${init?.method ?? "GET"} ${url}`);
-      return new Response("{}", { status: 200 });
-    }) as unknown as typeof fetch;
+    const stand = new FakeGitLabRepo({ "a.md": "a" }, { host: "gitlab.example.test", projectPath: "group/repo", token: "glpat-x" });
+    const fetchImpl = ((url: string, init?: Parameters<FakeGitLabRepo["fetch"]>[1]) =>
+      stand.fetch(url, init)) as unknown as typeof fetch;
     const svc = new RestPushService({
       token: "glpat-x",
       platform: "gitlab",
@@ -173,11 +172,28 @@ describe("CLI consumers on the remote-repository port", () => {
       fetchImpl,
     });
 
-    const err = await svc.push("group", "repo", "main", new Map([["a.md", "x"]]), "msg").catch((e: unknown) => e);
+    const sha = await svc.push("group", "repo", "main", new Map([["a.md", "x"]]), "msg");
 
     expect(batch).toHaveBeenCalledTimes(1);
-    expect(err).toBeInstanceOf(Error);
-    expect((err as Error).message).toMatch(/Ф4/);
-    expect(requests.filter((r) => !r.startsWith("GET "))).toEqual([]);
+    expect(sha).toBe(stand.headSha());
+    expect(stand.headText("a.md")).toBe("x");
+    // Reads (GET, and the HEAD probe of the written path) aside, one write request.
+    expect(stand.requests.filter((r) => r.method !== "GET" && r.method !== "HEAD")).toEqual([
+      { method: "POST", path: `/api/v4/projects/${stand.projectId}/repository/commits` },
+    ]);
+  });
+  it(`Y9 ${R} a long Cyrillic path absent on GitLab is created through the CLI transport: the path probe's 404 keeps its status (req 8df8c12c)`, async () => {
+    const stand = new FakeGitLabRepo({ "a.md": "a" }, { host: "gitlab.example.test", projectPath: "group/repo", token: "glpat-x" });
+    const fetchImpl = ((url: string, init?: Parameters<FakeGitLabRepo["fetch"]>[1]) =>
+      stand.fetch(url, init)) as unknown as typeof fetch;
+    const svc = new RestPushService({ token: "glpat-x", platform: "gitlab", apiBase: "https://gitlab.example.test/api/v4", fetchImpl });
+    // ≈ 650 characters once percent-encoded: past the 512-character cut of a body.
+    const long = `заметки/${"очень-длинное-имя-".repeat(6)}.md`;
+    expect(long.length).toBeGreaterThan(100);
+
+    await svc.push("group", "repo", "main", new Map([[long, "x"]]), "msg");
+
+    expect(stand.headText(long)).toBe("x");
+    expect(stand.requests.some((r) => r.method === "HEAD")).toBe(true);
   });
 });

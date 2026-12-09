@@ -96,12 +96,6 @@
       "to": "          done = buffer.length === 0 || nextPage !== \"\\u0000\";",
       "expect": ["L9", "L19"]
     },
-    "M16_write_kind_fatal": {
-      "_note": "The phase-Ф4 write refusal is classified fatal, not rejected.",
-      "from": "      new GitLabRemoteError(\n        \"rejected\",\n        `ExoSync: writing to GitLab",
-      "to": "      new GitLabRemoteError(\n        \"fatal\",\n        `ExoSync: writing to GitLab",
-      "expect": ["L10"]
-    },
     "M17_403_read_is_read_only": {
       "_note": "A 403 insufficient_scope on a READ is read-only instead of auth.",
       "from": "      WRITE_METHODS.has(method) &&",

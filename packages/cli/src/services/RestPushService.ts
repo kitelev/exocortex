@@ -238,9 +238,8 @@ export class RestPushService {
   /**
    * Commit+push the given files to `owner/repo@branch` through the
    * remote-repository port (req 8523b2d5): GitHub — the shared 4-call REST
-   * core, request for request as before; GitLab — the GitLab provider, which
-   * refuses a write until phase Ф4 without sending one. Returns the new
-   * commit SHA.
+   * core, request for request as before; GitLab — the GitLab provider's ONE
+   * `POST repository/commits` (req 8df8c12c). Returns the new commit SHA.
    */
   async push(
     owner: string,
@@ -378,13 +377,16 @@ export class RestPushService {
         // `Headers.get()` is already case-insensitive; tolerate a headerless
         // response (some test fakes omit it).
         const get: HeaderGetter = headerGetter;
+        // Only the BODY is shortened: the head «<label> request <method> <url> →
+        // HTTP <status>» is what a provider classifies by, and a long percent-
+        // encoded path (≈ 60 Cyrillic characters and up) pushed the status past
+        // a cut of the whole message — a 404 read as fatal (req 8df8c12c).
+        // The body is masked before the cut, so a token split by it cannot slip
+        // through half-masked.
         throw enrichRateLimitError(
           new Error(
-            truncate(
-              redact(
-                `${label} request ${req.method} ${req.url} → HTTP ${resp.status}: ${text}`,
-              ),
-              512,
+            redact(
+              `${label} request ${req.method} ${req.url} → HTTP ${resp.status}: ${truncate(redact(text), 512)}`,
             ),
           ),
           get,

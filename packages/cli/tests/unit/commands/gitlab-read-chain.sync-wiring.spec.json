@@ -16,7 +16,7 @@
       "_note": "The engine falls back to the GitHub provider for a GitLab set. Re-anchored 2026-12-05 (req 10ae04a4 п. 6 changed): the comment that followed the line moved above it with the history-base skip gone; expect measured again. P35 reddens too (measured): it shares P20's setup, whose GitLab pull fails without the provider.",
       "from": "    ...(remote.remoteFor !== undefined ? { remoteFor: remote.remoteFor } : {}),\n  });\n",
       "to": "  });\n",
-      "expect": ["P4", "P5", "P6", "P7", "P8", "P9", "P20", "P23", "P35"]
+      "expect": ["P4", "P5", "P7", "P8", "P9", "P20", "P23", "P35"]
     },
     "SW2_history_probes_off_on_gitlab": {
       "_note": "req 10ae04a4 п. 6 (changed 2026-12-05): the history-base probes ride the GitLab provider on a GitLab set. The mutant puts the old skip back (historyBaseRequestBudget 0): P7 sees no raw-blob probe on the GitLab project. Replaces SW2_history_probes_on, which guarded the skip itself.",

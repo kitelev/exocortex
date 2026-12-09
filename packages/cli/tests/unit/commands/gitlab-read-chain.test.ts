@@ -236,20 +236,8 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     expect(readFileSync(path.join(vault, "assetspaces/group/exoas-exo/exo/b.md"), "utf8")).toBe(mdAsset("u-b", "beta edited there"));
   });
 
-  it(`P6 ${R} writing to a GitLab repo in this phase is the provider's refusal — no write request reaches the host`, async () => {
-    const { exo, reg, route } = gitlabHost();
-    install(route);
-    const s = sinks();
-    expect(await runBootstrap({ vault, exo: EXO_URL, platform: "gitlab" }, { env, ...s.deps })).toBe(0);
-    expect(await runAssetSpaceAdd({ vault, url: REG_URL, platform: "gitlab" }, { env, ...s.deps })).toBe(0);
-    expect(await runExosyncSync("pull", { vault }, { env, ...s.deps })).toBe(0);
-    writeFileSync(path.join(vault, "assetspaces/group/exoas-exo/exo/a.md"), mdAsset("u-a", "local change"));
-    const code = await runExosyncSync("push", { vault }, { env, ...s.deps });
-    expect(code).not.toBe(0);
-    expect(s.out.concat(s.err).join("\n")).toMatch(/phase Ф4 — nothing was sent/);
-    expect([...exo.requests, ...reg.requests].some((r) => r.method === "POST")).toBe(false);
-    expect(spy.countDomain("github.com")).toBe(0);
-  });
+  // P6 (the phase-Ф4 write refusal) was retired with req 10ae04a4 п. 7: the
+  // write commands are gitlab-write-chain.test.ts (req 8df8c12c).
 
   it(`P7 ${R} a conflict with no recorded base probes the history through the GitLab provider on the bound host — no request to github.com`, async () => {
     const { exo, route } = gitlabHost();

@@ -754,6 +754,12 @@ function quarantinedPathsOf(merge: MergeResolution): string[] {
   ];
 }
 
+/**
+ * The outbox race-window check (req 8df8c12c) asks the parent commit for each
+ * batch path when the batch has at most this many paths, else lists its tree.
+ */
+const OUTBOX_WINDOW_PROBE_LIMIT = 32;
+
 export class SyncEngine {
   private readonly deps: SyncEngineDeps;
   /**
@@ -2293,6 +2299,14 @@ export class SyncEngine {
     // aborts the WHOLE batch via `expectedHeadSha` → every entry stays queued
     // (zero-loss, never a partial/forced overwrite), and the next sync re-checks
     // each per-path TOCTOU and re-conflicts only those whose remote truly moved.
+    // ⛔ GitLab has no branch compare-and-swap (RFC abf58840 §Ч2 «Outbox»,
+    // caps.branchCompareAndSwap false): there `requireHead` is enforced per PATH
+    // through `last_commit_id`, and the server checks it BEFORE, not atomically
+    // with, its commit. A concurrent writer of another path does not abort the
+    // batch; one of a batch path is refused when it landed before the check,
+    // and is overwritten when it landed between the check and the commit — that
+    // last case is detected after the commit (checkOutboxRaceWindow) and named
+    // per path, as the main loop's race window does (req 8df8c12c).
     const batchFiles = new Map<string, string>();
     for (const { entry } of pushable) {
       batchFiles.set(entry.path, entry.chosenContent);
@@ -2309,10 +2323,13 @@ export class SyncEngine {
       }
     }
     const deletions = [...batchDeletions];
+    let committed: string;
     try {
-      await this.remote(spec).commitBatch({
+      committed = await this.remote(spec).commitBatch({
         branch: spec.branch,
         examinedHead: head,
+        // The tree read above for the TOCTOU check IS the tree of `head`.
+        headTree: remoteShaByPath,
         writes: batchFiles,
         ...(deletions.length > 0 ? { deletions } : {}),
         message:
@@ -2323,7 +2340,8 @@ export class SyncEngine {
       });
     } catch (err) {
       // The whole batch is deferred — a concurrent external writer moved the
-      // head (CAS abort) or the commit raced (422). Leave EVERY entry queued;
+      // head (GitHub: CAS abort) or the commit raced (GitHub 422; GitLab 400,
+      // the per-path last_commit_id refusal). Leave EVERY entry queued;
       // never a partial/forced overwrite. The next sync re-checks each per-path
       // TOCTOU and re-conflicts only those whose remote genuinely moved.
       warnings.push(
@@ -2358,10 +2376,67 @@ export class SyncEngine {
         );
       }
     }
+    // After the finalisation, which does not depend on it: the window check
+    // reads the remote, and a process stopped during it must not leave the
+    // landed resolutions queued (review r2 of PR #4714).
+    if (!this.remote(spec).caps.branchCompareAndSwap) {
+      await this.checkOutboxRaceWindow(spec, head, remoteShaByPath, committed, batchFiles, deletions, warnings);
+    }
     if (pushed > 0) {
       warnings.push(`pushed ${pushed} resolved conflict(s)`);
     }
     return { pushed, reconflicted };
+  }
+
+  /**
+   * The outbox commit on a provider without a branch compare-and-swap (GitLab,
+   * req 8df8c12c): when the commit's parent is not the head the flush examined,
+   * another commit landed in between, and a batch path it changed was
+   * overwritten by the resolved version (the server's per-path check ran
+   * before it landed). Named per path, as the main loop's race window does —
+   * the concurrent version is recoverable from git history.
+   */
+  private async checkOutboxRaceWindow(
+    spec: SyncRepoSpec,
+    head: string,
+    headShaByPath: ReadonlyMap<string, string>,
+    committed: string,
+    writes: ReadonlyMap<string, string>,
+    deletions: readonly string[],
+    warnings: string[],
+  ): Promise<void> {
+    try {
+      const remote = this.remote(spec);
+      const parent = (await remote.commit(committed)).parents[0];
+      if (parent === undefined || parent === head) return;
+      const paths = [...writes.keys(), ...deletions];
+      // A small batch asks the parent for its own paths only; a larger one
+      // lists the parent's tree once (a 34 000-file project is ~340 pages).
+      const parentShaByPath = new Map<string, string>();
+      if (paths.length <= OUTBOX_WINDOW_PROBE_LIMIT) {
+        for (const path of paths) {
+          try {
+            parentShaByPath.set(path, await remote.blobIdAt(path, parent));
+          } catch (err) {
+            if (remote.classify(err) !== "not-found") throw err;
+          }
+        }
+      } else {
+        for (const e of await remote.listTree((await remote.commit(parent)).treeId)) {
+          parentShaByPath.set(e.path, e.blobSha);
+        }
+      }
+      for (const path of paths) {
+        if (parentShaByPath.get(path) !== headShaByPath.get(path)) {
+          warnings.push(
+            `race-window: concurrent commit ${parent} changed ${path} between the outbox check (head ${head}) and its commit — the resolved version won; the concurrent version is recoverable from git history`,
+          );
+        }
+      }
+    } catch (err) {
+      const redact = this.deps.redact ?? ((m: string): string => m);
+      warnings.push(`race-window check failed: ${redact(errMsg(err))}`);
+    }
   }
 
   /**
@@ -3051,6 +3126,10 @@ export class SyncEngine {
         pushedSha = await this.remote(spec).commitBatch({
           branch: spec.branch,
           examinedHead,
+          // The tree of examinedHead read above (remote diff or fast path) —
+          // a provider that tells create from update (GitLab) decides from it
+          // instead of reading it again (req 8df8c12c).
+          ...(headTreeByPath !== undefined ? { headTree: headTreeByPath } : {}),
           writes: new Map(
             [...pushFiles].map(([p, c]) => [p, toCommitContent(c)]),
           ),
