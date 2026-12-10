@@ -16,14 +16,14 @@
     "L1_the_path_lookup_answers_nothing": {
       "from": "    pathByRef: async (ref: string) => (await locate(ref))?.path ?? null,",
       "to": "    pathByRef: async () => null,",
-      "expect": ["S19", "S19b", "S20", "S21"],
-      "_note": "S19b ends with `create` under the shared project on the cached path — it needs the RFC's path too."
+      "expect": ["S19", "S19b", "S20", "S21", "S24"],
+      "_note": "S19b ends with `create` under the shared project on the cached path — it needs the RFC's path too. S24 (review round 1) admits a task through `create` by a statement whose subject is the project's label/alias in another case; without object paths the assetspace is \"\" and it is refused."
     },
     "L2_the_session_gets_no_statement_lookup": {
       "from": "    ...createFsAssetLookups(fs),\n    statementsAbout,\n",
       "to": "    ...createFsAssetLookups(fs),\n",
-      "expect": ["S19", "S19b", "S20", "S21"],
-      "_note": "S19b ends with `create` under the shared project on the cached path."
+      "expect": ["S19", "S19b", "S20", "S21", "S24"],
+      "_note": "S19b ends with `create` under the shared project on the cached path. S24 (review round 1) admits a task through `create` by a statement whose subject is the project's label/alias in another case; without a statement lookup it is refused."
     }
   }
 }

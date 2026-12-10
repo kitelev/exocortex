@@ -689,6 +689,11 @@ describe("creation gate — a reified direction link (RFC f6aa0aec)", () => {
     expect((await byAlias.judge(underPilot())).allowed).toBe(true);
     const byLabel = reifiedVault(statement({ subject: '"[[Проект в общем ассетспейсе]]"' }));
     expect((await byLabel.judge(underPilot())).allowed).toBe(true);
+    // any case — every surface judges alike, whatever its own label lookup
+    const byOtherCase = reifiedVault(statement({ subject: '"[[проект в общем АССЕТСПЕЙСЕ]]"' }));
+    expect((await byOtherCase.judge(underPilot())).allowed).toBe(true);
+    const byUpperUid = reifiedVault(statement({ subject: link(PRJ_S.toUpperCase()), predicate: link(P.relates.toUpperCase()) }));
+    expect((await byUpperUid.judge(underPilot())).allowed).toBe(true);
   });
 
   it(`G39 ${REQ} a statement written earlier in the same execution counts (execution journal)`, async () => {
@@ -727,5 +732,65 @@ describe("creation gate — a reified direction link (RFC f6aa0aec)", () => {
     expect(assetSpaceOf("assetspaces/kitelev/x.md")).toBe("");
     expect(assetSpaceOf("inbox/x.md")).toBe("");
     expect(assetSpaceOf("x.md")).toBe("");
+    expect(assetSpaceOf("assetspaces\\kitelev\\exoas-exodev\\a\\b.md")).toBe(EXODEV);
+    expect(assetSpaceOf(`./${EXODEV}/inbox/x.md`)).toBe(EXODEV);
+  });
+
+  // ── review round 1: several statements, one failing clause skips only that statement ──
+  const ST_2 = "5757aaaa-0000-4000-8000-000000000002";
+  const withStatements = (...stmts: [string, Fm][]): FixtureVault => {
+    const v = reifiedVault(null);
+    for (const [uid, fm] of stmts) v.put(`${EXODEV}/inbox/${uid}.md`, { ...fm, exo__Asset_uid: uid });
+    return v;
+  };
+
+  it(`G42 ${REQ} a deprecated statement listed FIRST does not hide a live one`, async () => {
+    const v = withStatements([ST_1, statement({}, { exo__Asset_deprecatedBy: link(NOTE) })], [ST_2, statement()]);
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G43 ${REQ} a statement about another node listed FIRST does not hide one about this node`, async () => {
+    const v = withStatements([ST_1, statement({ subject: link(PRJ_OTHER) })], [ST_2, statement()]);
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G44 ${REQ} a statement with another predicate listed FIRST does not decide`, async () => {
+    const v = withStatements([ST_1, statement({ predicate: link(P.effortParent) })], [ST_2, statement()]);
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G45 ${REQ} a statement about a TWIN with the same label (named by UID) does not admit this node`, async () => {
+    const TWIN = "bbbb0000-0000-4000-8000-0000000000e4";
+    const v = reifiedVault(statement({ subject: link(TWIN) })).put(
+      `${SHARED}/shared-private-efforts/${TWIN}.md`,
+      effort(TWIN, '"Проект в общем ассетспейсе"', [C.project]),
+    );
+    expectRefused(await v.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G46 ${REQ} a direction and a statement both OUTSIDE any assetspace do not admit (no assetspace to share)`, async () => {
+    const v = reifiedVault(statement({ object: link(RFC_A) }), `inbox/${ST_1}.md`);
+    expectRefused(await v.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G47 ${REQ} a BROKEN reference never borrows its alias — predicate, class and subject`, async () => {
+    const MISSING = "deadbeef-0000-4000-8000-000000000001";
+    const byPredicate = reifiedVault(statement({ predicate: `"[[${MISSING}|exo__Asset_relates]]"` }));
+    expectRefused(await byPredicate.judge(underPilot()), /оборвалась/);
+    const byClass = reifiedVault(statement({}, { exo__Instance_class: [`"[[${MISSING}|exo__Statement]]"`] }));
+    expectRefused(await byClass.judge(underPilot()), /оборвалась/);
+    const bySubject = reifiedVault(statement({ subject: `"[[${MISSING}|${PRJ_S}]]"` }));
+    expectRefused(await bySubject.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G48 ${REQ} exo__Asset_deprecatedBy as text or true retires a statement; false does not`, async () => {
+    expectRefused(await reifiedVault(statement({}, { exo__Asset_deprecatedBy: "true" })).judge(underPilot()), /оборвалась/);
+    expectRefused(await reifiedVault(statement({}, { exo__Asset_deprecatedBy: '"см. новое"' })).judge(underPilot()), /оборвалась/);
+    expect((await reifiedVault(statement({}, { exo__Asset_deprecatedBy: "false" })).judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G49 ${REQ} a dual type [subclass, exo__Statement] counts — it is declared a plain statement`, async () => {
+    const v = reifiedVault(statement({}, { exo__Instance_class: [link(STMT_SUB), link(STMT)] }));
+    expect((await v.judge(underPilot())).allowed).toBe(true);
   });
 });

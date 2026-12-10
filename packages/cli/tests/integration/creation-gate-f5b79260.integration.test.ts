@@ -33,7 +33,7 @@ const { PlanningFsAdapter } = await import("../../src/adapters/PlanningFsAdapter
 const { createFsPolicySource, isCreationGateClassObject } = await import(
   "../../src/services/CreationGateCli.js"
 );
-const { createFsStatementsAbout, isStatementClassObject } = await import(
+const { createFsStatementsAbout, isStatementClassObject, statementsAboutFromPaths } = await import(
   "../../src/services/CreationGateStatements.js"
 );
 const { NodeFsAdapter } = await import("../../src/adapters/NodeFsAdapter.js");
@@ -1208,7 +1208,7 @@ describe("creation gate at the CLI write points (req f5b79260)", () => {
   const SHARED_EFFORTS = "assetspaces/kitelev/exoas-shared-private/shared-private-efforts";
   const stmtAt = (dir: string): string => `${dir}/${ST_1}.md`;
 
-  function reifiedVault(statementDir: string | null = EXODEV_INBOX): string {
+  function reifiedVault(statementDir: string | null = EXODEV_INBOX, subject: string = link(PRJ_S)): string {
     const v = vault();
     writeAsset(v, `assetspaces/kitelev/exoas-exo/exo/${STMT}.md`, {
       exo__Asset_uid: STMT,
@@ -1223,6 +1223,7 @@ describe("creation gate at the CLI write points (req f5b79260)", () => {
     writeAsset(v, `${SHARED_EFFORTS}/${PRJ_S}.md`, {
       exo__Asset_uid: PRJ_S,
       exo__Asset_label: '"Проект в общем ассетспейсе"',
+      aliases: ['"Пилот"'],
       exo__Instance_class: [link(C.project)],
       ems__Effort_status: link(BACKLOG),
     });
@@ -1231,7 +1232,7 @@ describe("creation gate at the CLI write points (req f5b79260)", () => {
         exo__Asset_uid: ST_1,
         exo__Asset_label: '"Statement: project relates RFC"',
         exo__Instance_class: [link(STMT)],
-        exo__Statement_subject: link(PRJ_S),
+        exo__Statement_subject: subject,
         exo__Statement_predicate: link(PROP.relates),
         exo__Statement_object: link(RFC_S),
       });
@@ -1326,5 +1327,34 @@ describe("creation gate at the CLI write points (req f5b79260)", () => {
     expect(isStatementClassObject(`obsidian://vault/assetspaces/kitelev/exoas-exo/exo/${STMT.toUpperCase()}.md`)).toBe(true);
     expect(isStatementClassObject("https://exocortex.my/ontology/exo#TestStatement")).toBe(false);
     expect(isStatementClassObject("https://exocortex.my/ontology/exo#StatementSet")).toBe(false);
+  });
+
+  it(`S24 ${REQ} create: a statement naming the project by its label in ANOTHER case, or by its alias, admits (as in the plugin)`, async () => {
+    for (const subject of ['"[[проект в общем ассетспейсе]]"', '"[[Пилот]]"', '"[[пилот]]"']) {
+      const v = reifiedVault(EXODEV_INBOX, subject);
+      expectNaturalExit((await runCreate(v, [...underPilot("Задача пилота"), "--dry-run"])).exit);
+    }
+  });
+
+  it(`S25 ${REQ} a statement the cache holds no triples for (unknownPaths) is still a candidate`, async () => {
+    const v = reifiedVault();
+    const about = createFsStatementsAbout(new PlanningFsAdapter(v), async () => ({
+      paths: [],
+      unknownPaths: [stmtAt(EXODEV_INBOX)],
+    }));
+    expect((await about([PRJ_S])).map((s) => s.path)).toEqual([stmtAt(EXODEV_INBOX)]);
+  });
+
+  it(`S26 ${REQ} a failed candidate load is not kept — the next lookup loads again`, async () => {
+    const v = reifiedVault();
+    let calls = 0;
+    const about = statementsAboutFromPaths(new PlanningFsAdapter(v), async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("EIO: listing");
+      return [stmtAt(EXODEV_INBOX)];
+    });
+    await expect(about([PRJ_S])).rejects.toThrow(/EIO/);
+    expect((await about([PRJ_S])).map((s) => s.path)).toEqual([stmtAt(EXODEV_INBOX)]);
+    expect(calls).toBe(2);
   });
 });

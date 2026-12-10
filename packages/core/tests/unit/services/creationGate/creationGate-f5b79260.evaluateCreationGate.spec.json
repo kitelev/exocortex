@@ -48,6 +48,14 @@
         "G39",
         "G39b",
         "G40",
+        "G42",
+        "G43",
+        "G44",
+        "G45",
+        "G46",
+        "G47",
+        "G48",
+        "G49",
         "G4b",
         "G5",
         "G6",
@@ -56,7 +64,7 @@
         "G8i",
         "G9"
       ],
-      "_note": "G27a/G27b (depth boundary, added after review): G27a expects a pass, G27b expects the reason «глубже 12» — the delivery control refuses everything with its own reason. RFC f6aa0aec: G30–G40 either expect a pass or a refusal with the reason «оборвалась»; the control refuses with its own reason. G41 is a pure function."
+      "_note": "G27a/G27b (depth boundary, added after review): G27a expects a pass, G27b expects the reason «глубже 12» — the delivery control refuses everything with its own reason. RFC f6aa0aec: G30–G40 either expect a pass or a refusal with the reason «оборвалась»; the control refuses with its own reason. G41 is a pure function. Review round 1: G42–G49 expect a pass or a refusal with the reason «оборвалась»; the control refuses everything with its own reason."
     },
     "M1_a_broken_chain_is_let_through": {
       "from": "    if (!parent) {\n",
@@ -81,10 +89,14 @@
         "G36",
         "G39",
         "G4",
+        "G45",
+        "G46",
+        "G47",
+        "G48",
         "G6",
         "G9"
       ],
-      "_note": "G29 judges a task WITHOUT a parent through writeFile — with the broken chain let through it is written. RFC f6aa0aec: every refusal of the reified-link axes (G30/G39 refusal halves, G31–G36, G33's first half) is the chain breaking on the shared project."
+      "_note": "G29 judges a task WITHOUT a parent through writeFile — with the broken chain let through it is written. RFC f6aa0aec: every refusal of the reified-link axes (G30/G39 refusal halves, G31–G36, G33's first half) is the chain breaking on the shared project. Review round 1: G45–G48 refuse because the chain breaks on the shared project (twin subject, no assetspace, broken aliases, retired statement) — a let-through broken chain admits them."
     },
     "M2_classes_compared_without_superclass_closure": {
       "from": "    for (const key of await this.closureOf(classRef)) {",
@@ -115,10 +127,15 @@
         "G39",
         "G39b",
         "G40",
+        "G42",
+        "G43",
+        "G44",
+        "G48",
+        "G49",
         "G4b",
         "G5"
       ],
-      "_note": "G27a ends its 12-hop chain on an approved project — no anchor recognised ⇒ the chain breaks and the task is refused. RFC f6aa0aec: a reified link is consulted only for an anchor; no anchor ⇒ every admitting reified axis is refused."
+      "_note": "G27a ends its 12-hop chain on an approved project — no anchor recognised ⇒ the chain breaks and the task is refused. RFC f6aa0aec: a reified link is consulted only for an anchor; no anchor ⇒ every admitting reified axis is refused. Review round 1 (G42–G49): G42–G44, G48's `false` case and G49 pass only through a statement; no anchor ⇒ the statement is never consulted."
     },
     "M5_only_the_first_allowed_status_counts": {
       "from": "  const allowedKeys = await reasoner.keysOfAll(policy.allowedStatus);",
@@ -192,9 +209,14 @@
         "G38",
         "G39",
         "G39b",
-        "G40"
+        "G40",
+        "G42",
+        "G43",
+        "G44",
+        "G48",
+        "G49"
       ],
-      "_note": "RFC f6aa0aec: the reified predicate is matched by the identity keys of the direction PROPERTY asset; raw-target keys leave the rule's label key and the statement's UID key disjoint, so every admitting reified axis is refused."
+      "_note": "RFC f6aa0aec: the reified predicate is matched by the identity keys of the direction PROPERTY asset; raw-target keys leave the rule's label key and the statement's UID key disjoint, so every admitting reified axis is refused. Review round 1 (G42–G49): G42–G44, G48's `false` case and G49 pass only through a statement whose predicate is written as the property UID; raw-target keys of the rule's label key do not contain it."
     },
     "M24_an_exempt_class_passes_without_evidence": {
       "from": "  if (allExempt && policy.exemptEvidence) {",

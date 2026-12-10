@@ -51,9 +51,10 @@
         "S19",
         "S19b",
         "S2",
+        "S24",
         "S4b"
       ],
-      "_note": "a7181947: the price and timer axes measure a create UNDER the approved project; without its properties judged that create is refused, so all of them fail on the exit before measuring. RFC f6aa0aec: S19/S19b give the parent through --property; judged from the flags alone, the task has no parent and is refused."
+      "_note": "a7181947: the price and timer axes measure a create UNDER the approved project; without its properties judged that create is refused, so all of them fail on the exit before measuring. RFC f6aa0aec: S19/S19b give the parent through --property; judged from the flags alone, the task has no parent and is refused. S24 (review round 1) admits a task through `create` by a statement whose subject is the project's label/alias in another case — the same admission path as S19, refused under the mutant."
     },
     "M39_the_refusal_is_not_typed_so_create_exits_1": {
       "from": "          throw toCliCreationGateError(error);",

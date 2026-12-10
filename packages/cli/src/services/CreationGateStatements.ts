@@ -20,7 +20,9 @@ import { StderrLogger } from "../infrastructure/StderrLogger.js";
  * only decides where to look, at the cost each command can afford.
  *
  * The lookup runs only when an anchor of the chain has no direct allowed
- * direction — never on the ordinary path. Candidate PATHS are found once per
+ * direction: a project without one, a sub-project or task under a project
+ * linked by a statement. Never for a chain that meets a direct link first, nor
+ * in a vault without a rule asset. Candidate PATHS are found once per
  * session; frontmatter is read FRESH at every lookup (a composite command may
  * rewrite a statement between two judgements — the same reason
  * `createFsFrontmatterByRef` keeps only its name listing).

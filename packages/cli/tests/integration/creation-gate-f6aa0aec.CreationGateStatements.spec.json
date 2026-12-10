@@ -31,13 +31,14 @@
     "C4_no_candidate_is_ever_returned": {
       "from": "      if (subject && wanted.has(subject.target.toLowerCase())) out.push({ path, frontmatter });",
       "to": "      if (subject && wanted.has(subject.target.toLowerCase()) && wanted.size < 0) out.push({ path, frontmatter });",
-      "expect": ["S19", "S19b", "S20", "S21"]
+      "expect": ["S19", "S19b", "S20", "S21", "S24", "S25", "S26"],
+      "_note": "S24 (review round 1) admits a task through `create` by a statement whose subject is the project's label/alias in another case (no candidate ⇒ refused); S25/S26 assert the candidate list itself, which the mutant empties."
     },
     "C5_the_walk_prefilter_is_inverted": {
       "from": "      if (STATEMENT_MENTION.test(text)) out.push(path);",
       "to": "      if (!STATEMENT_MENTION.test(text)) out.push(path);",
-      "expect": ["S19", "S19b", "S21"],
-      "_note": "The pre-filter runs on the narrowed candidates too (S19b) and on create-batch's walk (S21)."
+      "expect": ["S19", "S19b", "S21", "S24", "S25"],
+      "_note": "The pre-filter runs on the narrowed candidates too (S19b) and on create-batch's walk (S21). S24 (review round 1) admits a task through `create` by a statement whose subject is the project's label/alias in another case through the walk; S25's unknown path carries the subject key and the inverted pre-filter drops it. S26 calls the path-level lookup, which has no pre-filter."
     },
     "C6_apply_finds_no_statement_in_the_store": {
       "from": "      if (path) paths.add(path);",
@@ -48,6 +49,24 @@
       "from": "        if (answer && answer.unknownPaths.length <= PlanningFsAdapter.MAX_UNKNOWN_PATHS) {",
       "to": "        if (answer && answer.unknownPaths.length < 0) {",
       "expect": ["S19b"]
+    },
+    "C8_files_without_cached_triples_are_dropped": {
+      "from": "          found = [...answer.paths, ...answer.unknownPaths];",
+      "to": "          found = [...answer.paths];",
+      "expect": ["S25"],
+      "_note": "Review round 1 (CLI Cb): a statement the cache holds no triples for must stay a candidate."
+    },
+    "C9_a_failed_candidate_load_is_kept": {
+      "from": "        if (paths === loading) paths = undefined;",
+      "to": "        if (paths === loading) paths = loading;",
+      "expect": ["S26"],
+      "_note": "Review round 1 (CLI Cc): a failed load must not be memoised for the session."
+    },
+    "C10_the_candidate_subject_is_compared_case_sensitively": {
+      "from": "      if (subject && wanted.has(subject.target.toLowerCase())) out.push({ path, frontmatter });",
+      "to": "      if (subject && wanted.has(subject.target)) out.push({ path, frontmatter });",
+      "expect": ["S24"],
+      "_note": "Review round 1 (MEDIUM, CLI case): the core asks with lower-cased names; a subject written «Пилот» must still be a candidate."
     }
   }
 }

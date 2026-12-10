@@ -11,45 +11,96 @@
   "harness": "cd \"$(dirname {subject})/../../../\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/creationGate/evaluateCreationGate.test.ts --verbose 2>&1",
   "mutants": {
     "R1_the_subject_is_not_checked": {
-      "from": "    if (!subject || !(await ctx.keysOf(subject)).has(identity)) continue;",
+      "from": "    if (!subject || !nameSet.has(subject.target.toLowerCase())) continue;",
       "to": "    if (!subject) continue;",
-      "expect": ["G33"]
+      "expect": ["G33", "G45", "G47"],
+      "_note": "G47's subject half writes a BROKEN reference aliased as the project UID; with the subject unchecked that statement admits."
+    },
+    "R1b_subject_names_are_case_sensitive": {
+      "from": "    if (!subject || !nameSet.has(subject.target.toLowerCase())) continue;",
+      "to": "    if (!subject || !nameSet.has(subject.target)) continue;",
+      "expect": ["G38"]
+    },
+    "R1c_a_subject_mismatch_ends_the_search": {
+      "from": "    if (!subject || !nameSet.has(subject.target.toLowerCase())) continue;",
+      "to": "    if (!subject || !nameSet.has(subject.target.toLowerCase())) return false;",
+      "expect": ["G43"]
     },
     "R2_the_predicate_is_not_checked": {
-      "from": "    if (!predicate || !intersects(await ctx.keysOf(predicate), predicateKeys)) continue;",
-      "to": "    if (!predicate) continue;",
-      "expect": ["G31"]
+      "from": "    if (!directionKeys.has(predicate.target.toLowerCase())) continue;",
+      "to": "    if (directionKeys.size < 0) continue;",
+      "expect": ["G31", "G47"]
+    },
+    "R2b_a_predicate_mismatch_ends_the_search": {
+      "from": "    if (!directionKeys.has(predicate.target.toLowerCase())) continue;",
+      "to": "    if (!directionKeys.has(predicate.target.toLowerCase())) return false;",
+      "expect": ["G44"]
     },
     "R3_the_predicate_is_compared_by_spelling": {
-      "from": "    if (!predicate || !intersects(await ctx.keysOf(predicate), predicateKeys)) continue;",
-      "to": "    if (!predicate || predicate.target.toLowerCase() !== ctx.directionKey.toLowerCase()) continue;",
-      "expect": ["G30", "G33", "G34b", "G37", "G38", "G39", "G39b", "G40"],
-      "_note": "The fixture writes the predicate by UID (all admitting axes) and by alias (G37's second case); only G37's label case survives the spelling comparison."
+      "from": "    directionKeys ??= await ctx.keysOf({ target: ctx.directionKey, alias: null });",
+      "to": "    directionKeys ??= new Set([ctx.directionKey.toLowerCase()]);",
+      "expect": [
+        "G30",
+        "G33",
+        "G34b",
+        "G37",
+        "G38",
+        "G39",
+        "G39b",
+        "G40",
+        "G42",
+        "G43",
+        "G44",
+        "G48",
+        "G49"
+      ],
+      "_note": "Every admitting axis writes the predicate as the property UID; compared with the rule's key spelling only, all of them are refused (G30 is the one that names this clause)."
     },
     "R4_the_direction_status_is_not_checked": {
       "from": "    if (direction && (await ctx.statusAllowed(direction))) return true;",
       "to": "    if (direction) return true;",
       "expect": ["G32"]
     },
-    "R5_the_assetspace_is_not_checked": {
-      "from": "    if (objectPath === null || assetSpaceOf(objectPath) !== assetSpaceOf(statement.path)) continue;",
-      "to": "    if (objectPath === null) continue;",
+    "R5_the_assetspace_is_not_compared": {
+      "from": "    if (space === \"\" || space !== assetSpaceOf(statement.path)) continue;",
+      "to": "    if (space === \"\") continue;",
       "expect": ["G34"]
     },
+    "R5b_two_paths_outside_assetspaces_share_one": {
+      "from": "    if (space === \"\" || space !== assetSpaceOf(statement.path)) continue;",
+      "to": "    if (space !== assetSpaceOf(statement.path)) continue;",
+      "expect": ["G46"]
+    },
     "R6_the_folder_is_compared_instead_of_the_assetspace": {
-      "from": "    if (objectPath === null || assetSpaceOf(objectPath) !== assetSpaceOf(statement.path)) continue;",
-      "to": "    if (objectPath === null || objectPath.replace(/\\/[^/]*$/, \"\") !== statement.path.replace(/\\/[^/]*$/, \"\")) continue;",
+      "from": "    if (space === \"\" || space !== assetSpaceOf(statement.path)) continue;",
+      "to": "    if (space === \"\" || objectPath?.replace(/\\/[^/]*$/, \"\") !== statement.path.replace(/\\/[^/]*$/, \"\")) continue;",
       "expect": ["G34b"]
     },
     "R7_a_deprecated_statement_counts": {
-      "from": "    if (refsOf(fm.exo__Asset_deprecatedBy).length > 0) continue;",
-      "to": "    if (refsOf(fm.exo__Asset_deprecatedBy).length < 0) continue;",
-      "expect": ["G35"]
+      "from": "    if (isDeprecated(fm)) continue;",
+      "to": "    if (isDeprecated(fm) && fm === null) continue;",
+      "expect": ["G35", "G48"]
+    },
+    "R7b_a_deprecated_statement_ends_the_search": {
+      "from": "    if (isDeprecated(fm)) continue;",
+      "to": "    if (isDeprecated(fm)) return false;",
+      "expect": ["G42"]
+    },
+    "R7c_deprecatedBy_false_retires": {
+      "from": "    if (value === null || value === undefined || value === false) return false;",
+      "to": "    if (value === null || value === undefined) return false;",
+      "expect": ["G48"]
+    },
+    "R7d_text_deprecatedBy_does_not_retire": {
+      "from": "      return ![\"\", \"false\", \"null\", \"~\"].includes(value.trim().replace(/^[\"']|[\"']$/g, \"\").trim().toLowerCase());",
+      "to": "      return value.length < 0;",
+      "expect": ["G35", "G48"],
+      "_note": "G35 writes exo__Asset_deprecatedBy as a quoted wikilink — a string in the frontmatter, so it no longer retires either."
     },
     "R8_any_class_counts_as_a_statement": {
-      "from": "    if (keys.has(STATEMENT_CLASS_UID) || keys.has(STATEMENT_CLASS_LABEL.toLowerCase())) {",
-      "to": "    if (keys.size > 0) {",
-      "expect": ["G36"]
+      "from": "    PLAIN_STATEMENT.has(ref.target.toLowerCase()),",
+      "to": "    ref.target.length > 0,",
+      "expect": ["G36", "G47"]
     },
     "R9_the_assetspace_is_the_owner_folder": {
       "from": "  return parts.slice(0, 3).join(\"/\").toLowerCase();",
@@ -65,6 +116,26 @@
       "from": "  if (parts.length < 4 || parts[0].toLowerCase() !== MOUNT_ROOT) return \"\";",
       "to": "  if (parts.length < 3 || parts[0].toLowerCase() !== MOUNT_ROOT) return \"\";",
       "expect": ["G41"]
+    },
+    "R12_a_leading_dot_segment_is_kept": {
+      "from": "    .filter((part) => part.length > 0 && part !== \".\");",
+      "to": "    .filter((part) => part.length > 0);",
+      "expect": ["G41"]
+    },
+    "R13_backslashes_are_not_separators": {
+      "from": "    .replace(/\\\\/g, \"/\")",
+      "to": "    .replace(/\\\\/g, \"\\\\\")",
+      "expect": ["G41"]
+    },
+    "R14_the_lookup_ignores_aliases": {
+      "from": "    ...valuesOf(node.aliases),\n",
+      "to": "",
+      "expect": ["G38"]
+    },
+    "R15_node_names_are_case_sensitive": {
+      "from": "    if (text) names.add(text.toLowerCase());",
+      "to": "    if (text) names.add(text);",
+      "expect": ["G38"]
     }
   }
 }

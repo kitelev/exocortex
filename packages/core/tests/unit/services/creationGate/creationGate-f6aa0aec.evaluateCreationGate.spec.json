@@ -13,8 +13,22 @@
     "E1_no_reified_branch": {
       "from": "    return hasReifiedDirection(node, {",
       "to": "    return false && hasReifiedDirection(node, {",
-      "expect": ["G30", "G33", "G34b", "G37", "G38", "G39", "G39b", "G40"],
-      "_note": "Every axis that admits through a statement goes red (G30, G33's control half, G34b, G37–G40)."
+      "expect": [
+        "G30",
+        "G33",
+        "G34b",
+        "G37",
+        "G38",
+        "G39",
+        "G39b",
+        "G40",
+        "G42",
+        "G43",
+        "G44",
+        "G48",
+        "G49"
+      ],
+      "_note": "Every axis that admits through a statement goes red (G30, G33's control half, G34b, G37–G40). Review round 1 (G42–G49): G42–G44, G48's `false` case and G49 pass only through a statement — without the branch they are refused."
     },
     "E2_a_direct_link_hides_the_reified_one": {
       "from": "    return hasReifiedDirection(node, {",

@@ -44,23 +44,29 @@ export interface ReifiedDirectionContext {
   readonly statusAllowed: (direction: Record<string, unknown>) => Promise<boolean>;
 }
 
-const intersects = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => {
-  for (const key of a) if (b.has(key)) return true;
-  return false;
-};
+const PLAIN_STATEMENT = new Set([STATEMENT_CLASS_UID, STATEMENT_CLASS_LABEL.toLowerCase()]);
 
-/** A statement counts only when typed `exo__Statement` ITSELF — a subclass may mean something else. */
-async function isPlainStatement(
-  frontmatter: Record<string, unknown>,
-  ctx: ReifiedDirectionContext,
-): Promise<boolean> {
-  for (const ref of refsOf(frontmatter.exo__Instance_class)) {
-    const keys = await ctx.keysOf(ref);
-    if (keys.has(STATEMENT_CLASS_UID) || keys.has(STATEMENT_CLASS_LABEL.toLowerCase())) {
-      return true;
+/**
+ * A statement counts only when typed `exo__Statement` ITSELF — by the class's
+ * UID or label as written; a subclass may mean something else, and a broken
+ * reference does not borrow its display alias (`[[<missing>|…]]`). A dual type
+ * `[subclass, exo__Statement]` counts: it IS declared a plain statement.
+ */
+function isPlainStatement(frontmatter: Record<string, unknown>): boolean {
+  return refsOf(frontmatter.exo__Instance_class).some((ref) =>
+    PLAIN_STATEMENT.has(ref.target.toLowerCase()),
+  );
+}
+
+/** `exo__Asset_deprecatedBy` carries anything at all — a link, text or `true` (`false` / empty do not). */
+function isDeprecated(frontmatter: Record<string, unknown>): boolean {
+  return valuesOf(frontmatter.exo__Asset_deprecatedBy).some((value) => {
+    if (value === null || value === undefined || value === false) return false;
+    if (typeof value === "string") {
+      return !["", "false", "null", "~"].includes(value.trim().replace(/^["']|["']$/g, "").trim().toLowerCase());
     }
-  }
-  return false;
+    return true;
+  });
 }
 
 /** The names a statement's subject may use for `node`: UID, label, aliases (lower-cased). */
@@ -79,18 +85,31 @@ function namesOf(node: Record<string, unknown>): string[] {
 
 /**
  * Is `node` linked to an allowed direction by a reified statement? (RFC
- * f6aa0aec §А.) A statement counts when ALL of these hold:
+ * f6aa0aec §А.) A statement counts when ALL of these hold — every statement
+ * about the node is tried, one failing clause skips only that statement:
  *
  * - it is typed `exo__Statement` itself (not a subclass) and carries no
  *   `exo__Asset_deprecatedBy`;
- * - its subject names `node` (by the node's UID, or its label when it has
- *   none);
- * - its predicate is the rule's direction property — by the identity of the
- *   property ASSET, not by the spelling of a frontmatter key;
- * - its object lies in the SAME assetspace as the statement — so a statement
- *   written into a shared assetspace, where other participants write, cannot
- *   open admission for a direction that lives elsewhere;
+ * - its subject is written as one of the node's names — UID, label or alias,
+ *   any case — so every surface judges alike, whatever its own label lookup;
+ * - its predicate is the rule's direction property — written as the UID or
+ *   the label of the property ASSET (its identity), not matched by the
+ *   spelling of the rule's frontmatter key;
+ * - its object lies in the SAME mounted assetspace as the statement (a path
+ *   outside `assetspaces/` is in none);
  * - its object carries an allowed status (the same test as a direct link).
+ *
+ * ⛔ What the assetspace clause guarantees — and what it does not: a statement
+ * vouches only for a direction in its OWN assetspace, so a statement in a
+ * shared assetspace cannot open admission with a direction that lives
+ * elsewhere (an Approved RFC of the development space). It does not stop a
+ * participant who writes into the shared assetspace from placing there both a
+ * look-alike direction and a statement about it: the rule does not check the
+ * direction's CLASS, only its status — exactly as for a direct link written on
+ * a project of that space.
+ *
+ * A reference is judged by its TARGET; a display alias never stands in for it
+ * (a missing target aliased as the property is not the property).
  */
 export async function hasReifiedDirection(
   node: Record<string, unknown>,
@@ -98,21 +117,26 @@ export async function hasReifiedDirection(
 ): Promise<boolean> {
   const { deps } = ctx;
   if (!deps.statementsAbout || !deps.pathByRef) return false;
-  const identity = (textOf(node.exo__Asset_uid) ?? textOf(node.exo__Asset_label))?.toLowerCase();
-  if (!identity) return false;
-  const predicateKeys = await ctx.keysOf({ target: ctx.directionKey, alias: null });
-  for (const statement of await deps.statementsAbout(namesOf(node))) {
+  const names = namesOf(node);
+  if (names.length === 0) return false;
+  const nameSet = new Set(names);
+  let directionKeys: Set<string> | undefined;
+  for (const statement of await deps.statementsAbout(names)) {
     const fm = statement.frontmatter;
-    if (refsOf(fm.exo__Asset_deprecatedBy).length > 0) continue;
+    if (isDeprecated(fm)) continue;
     const subject = refsOf(fm[STATEMENT_SUBJECT_KEY])[0];
-    if (!subject || !(await ctx.keysOf(subject)).has(identity)) continue;
-    if (!(await isPlainStatement(fm, ctx))) continue;
+    if (!subject || !nameSet.has(subject.target.toLowerCase())) continue;
+    if (!isPlainStatement(fm)) continue;
     const predicate = refsOf(fm[STATEMENT_PREDICATE_KEY])[0];
-    if (!predicate || !intersects(await ctx.keysOf(predicate), predicateKeys)) continue;
+    if (!predicate) continue;
+    // the property asset's identity keys (UID, label) — resolved once, and only when needed
+    directionKeys ??= await ctx.keysOf({ target: ctx.directionKey, alias: null });
+    if (!directionKeys.has(predicate.target.toLowerCase())) continue;
     const object = refsOf(fm[STATEMENT_OBJECT_KEY])[0];
     if (!object) continue;
     const objectPath = await deps.pathByRef(object.target);
-    if (objectPath === null || assetSpaceOf(objectPath) !== assetSpaceOf(statement.path)) continue;
+    const space = objectPath === null ? "" : assetSpaceOf(objectPath);
+    if (space === "" || space !== assetSpaceOf(statement.path)) continue;
     const direction = await deps.frontmatterByRef(object.target);
     if (direction && (await ctx.statusAllowed(direction))) return true;
   }
@@ -133,7 +157,7 @@ export function assetSpaceOf(path: string): string {
   const parts = path
     .replace(/\\/g, "/")
     .split("/")
-    .filter((part) => part.length > 0);
+    .filter((part) => part.length > 0 && part !== ".");
   if (parts.length < 4 || parts[0].toLowerCase() !== MOUNT_ROOT) return "";
   return parts.slice(0, 3).join("/").toLowerCase();
 }
