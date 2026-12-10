@@ -14,6 +14,7 @@ import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 
 import {
+  DIAGNOSTIC_STEP_TIMEOUT_MS,
   formatSyncNetworkDiagnostics,
   isUnfollowedRedirect,
   runSyncNetworkDiagnostics,
@@ -31,6 +32,8 @@ interface Seen {
   path: string;
   auth: boolean;
   ifNoneMatch: string | null;
+  apiVersion: string | null;
+  accept: string | null;
 }
 
 let seen: Seen[] = [];
@@ -45,6 +48,7 @@ const knobs = {
   getStatus: 200,
   getBody: '{"object":{"sha":"x"}}',
   markdownBody: "<p>Exocortex network diagnostics</p>",
+  gitlabRate: false as boolean,
 };
 
 function listen(server: http.Server): Promise<number> {
@@ -61,6 +65,8 @@ beforeAll(async () => {
       path: req.url ?? "",
       auth: req.headers.authorization !== undefined,
       ifNoneMatch: (req.headers["if-none-match"] as string | undefined) ?? null,
+      apiVersion: (req.headers["x-github-api-version"] as string | undefined) ?? null,
+      accept: (req.headers.accept as string | undefined) ?? null,
     });
     req.resume();
     req.on("end", () => {
@@ -82,8 +88,9 @@ beforeAll(async () => {
         }
         const headers: Record<string, string> = {
           "Content-Type": "application/json",
-          "x-ratelimit-remaining": "4999",
         };
+        if (knobs.gitlabRate) headers["RateLimit-Remaining"] = "1999";
+        else headers["x-ratelimit-remaining"] = "4999";
         if (knobs.etag) headers.ETag = '"e1"';
         if (knobs.getStatus >= 300 && knobs.getStatus < 400) headers.Location = `http://localhost:${bPort}/api-moved`;
         res.writeHead(knobs.getStatus, headers);
@@ -101,6 +108,8 @@ beforeAll(async () => {
       path: req.url ?? "",
       auth: req.headers.authorization !== undefined,
       ifNoneMatch: null,
+      apiVersion: null,
+      accept: null,
     });
     res.writeHead(200, { "Content-Type": "application/octet-stream" });
     res.end("archive");
@@ -120,6 +129,7 @@ beforeEach(() => {
   knobs.etag = true;
   knobs.honour304 = true;
   knobs.markdownBody = "<p>Exocortex network diagnostics</p>";
+  knobs.gitlabRate = false;
   knobs.getStatus = 200;
   knobs.getBody = '{"object":{"sha":"x"}}';
 });
@@ -145,13 +155,14 @@ describe(`Sync network diagnostics (fetch) ${R}`, () => {
   it(`D1 ${R} — all five steps run read-only and are OK; the token goes only to the API base`, async () => {
     const report = await runSyncNetworkDiagnostics(opts());
     expect(report.steps.map((s) => [s.id, s.outcome])).toEqual([
+      ["redirect", "ok"],
       ["get", "ok"],
       ["conditional-get", "ok"],
       ["head", "ok"],
       ["post", "ok"],
-      ["redirect", "ok"],
     ]);
     expect(report.authenticated).toBe(true);
+    expect(report.tokenWithheld).toBe(false);
     const apiCalls = seen.filter((s) => s.srv === "A" && s.path !== "/tarball");
     expect(apiCalls.map((s) => `${s.method} ${s.path}`)).toEqual([
       `GET ${READ_PATH}`,
@@ -184,6 +195,17 @@ describe(`Sync network diagnostics (fetch) ${R}`, () => {
     expect(seen.filter((s) => s.srv === "B")).toHaveLength(1);
   });
 
+  it(`D16 ${R} — when the redirect step fails, the token is withheld and the API steps run anonymously`, async () => {
+    const following: FetchLike = (url, init) => fetch(url, { ...init, redirect: "follow" });
+    const report = await runSyncNetworkDiagnostics(opts({ fetch: following }));
+    expect(report.steps[0]?.id).toBe("redirect");
+    expect(report.authenticated).toBe(false);
+    expect(report.tokenWithheld).toBe(true);
+    expect(seen.filter((s) => s.srv === "A").length).toBeGreaterThan(1);
+    expect(seen.every((s) => !s.auth)).toBe(true);
+    expect(formatSyncNetworkDiagnostics(report)[0]).toContain("token withheld");
+  });
+
   it(`D4 ${R} — the token value never reaches the report, even when the server echoes it`, async () => {
     knobs.getStatus = 401;
     knobs.getBody = `{"message":"bad credentials ${TOKEN}"}`;
@@ -212,23 +234,19 @@ describe(`Sync network diagnostics (fetch) ${R}`, () => {
   });
 
   it(`D6 ${R} — a failing step does not stop the others`, async () => {
-    let first = true;
-    const flaky: FetchLike = (url, init) => {
-      if (first) {
-        first = false;
-        return Promise.reject(new TypeError("Load failed"));
-      }
-      return fetch(url, init);
-    };
+    const flaky: FetchLike = (url, init) =>
+      url.endsWith(READ_PATH) && init.method === "GET"
+        ? Promise.reject(new TypeError("Load failed"))
+        : fetch(url, init);
     const report = await runSyncNetworkDiagnostics(opts({ fetch: flaky }));
     expect(report.steps.map((s) => [s.id, s.outcome])).toEqual([
+      ["redirect", "ok"],
       ["get", "fail"],
       ["conditional-get", "skipped"],
       ["head", "ok"],
       ["post", "ok"],
-      ["redirect", "ok"],
     ]);
-    expect(report.steps[0]?.detail).toContain("Load failed");
+    expect(report.steps[1]?.detail).toContain("Load failed");
   });
 
   it(`D7 ${R} — without an ETag the conditional GET is skipped and not sent`, async () => {
@@ -248,7 +266,7 @@ describe(`Sync network diagnostics (fetch) ${R}`, () => {
     const post = report.steps.find((s) => s.id === "post");
     expect(post?.outcome).toBe("fail");
     expect(post?.detail).toContain("no answer within 200 ms");
-    expect(report.steps.find((s) => s.id === "redirect")?.outcome).toBe("ok");
+    expect(report.steps.find((s) => s.id === "head")?.outcome).toBe("ok");
   });
 
   it(`D9 ${R} — every step asks fetch for redirect "manual" and no cache`, async () => {
@@ -277,7 +295,8 @@ describe(`Sync network diagnostics (fetch) ${R}`, () => {
     expect(lines[0]).toContain("mobile");
     expect(lines[0]).toContain("host github.com");
     expect(lines).toHaveLength(7);
-    expect(lines[1]).toMatch(/^OK GET \(read\) — HTTP 200, type \w+, \d+ ms — /);
+    expect(lines[1]).toMatch(/^OK Redirect is not followed — HTTP 302, type \w+, \d+ ms — /);
+    expect(lines[2]).toMatch(/^OK GET \(read\) — HTTP 200, type \w+, \d+ ms — /);
     expect(lines[6]).toBe("Result: 5/5 ok");
   });
 
@@ -310,5 +329,84 @@ describe(`Sync network diagnostics (fetch) ${R}`, () => {
     expect(get?.outcome).toBe("fail");
     expect(get?.detail).toBe("the API answered a redirect");
     expect(seen.filter((s) => s.srv === "B")).toEqual([]);
+  });
+
+  it(`D17 ${R} — a token crossing the 300-char cut leaves no prefix: the text is masked whole before it is cut`, async () => {
+    knobs.getStatus = 401;
+    knobs.getBody = `${"x".repeat(300 - "HTTP 401: ".length - 12)}${TOKEN}`;
+    const report = await runSyncNetworkDiagnostics(opts());
+    const get = report.steps.find((s) => s.id === "get");
+    expect(get?.outcome).toBe("fail");
+    expect(get?.detail).not.toContain(TOKEN.slice(0, 12));
+  });
+
+  it(`D18 ${R} — a token of a known family that is NOT the stored one is masked too`, async () => {
+    const other = `ghp_${"Q".repeat(36)}`;
+    knobs.getStatus = 401;
+    knobs.getBody = `{"message":"see ${other}"}`;
+    const report = await runSyncNetworkDiagnostics(opts());
+    const text = formatSyncNetworkDiagnostics(report).join("\n");
+    expect(text).toContain("see ");
+    expect(text).not.toContain(other);
+  });
+
+  it(`D19 ${R} — the default per-step deadline is 20 s`, async () => {
+    expect(DIAGNOSTIC_STEP_TIMEOUT_MS).toBe(20_000);
+    jest.useFakeTimers();
+    try {
+      const hang: FetchLike = () => new Promise<Response>(() => undefined);
+      const o = opts({ fetch: hang });
+      delete o.stepTimeoutMs;
+      const pending = runSyncNetworkDiagnostics(o);
+      for (let i = 0; i < 6; i++) await jest.advanceTimersByTimeAsync(20_000);
+      const report = await pending;
+      expect(report.steps[0]?.detail).toContain("no answer within 20000 ms");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it(`D20 ${R} — a trailing slash of the API base is dropped (no double slash in the path)`, async () => {
+    await runSyncNetworkDiagnostics(opts({ apiBase: `${aBase}/` }));
+    const paths = seen.filter((s) => s.srv === "A" && s.path !== "/tarball").map((s) => s.path);
+    expect(paths).toEqual([READ_PATH, READ_PATH, READ_PATH, "/markdown"]);
+  });
+
+  it(`D21 ${R} — GitLab: no GitHub headers, Accept application/json`, async () => {
+    await runSyncNetworkDiagnostics(opts({ sourcePlatform: "gitlab", host: "gitlab.example.org" }));
+    const api = seen.filter((s) => s.srv === "A" && s.path !== "/tarball");
+    expect(api.length).toBe(4);
+    expect(api.every((s) => s.apiVersion === null && s.accept === "application/json")).toBe(true);
+    const gh = seen.filter((s) => s.path === "/tarball");
+    expect(gh[0]?.accept).toBe("application/vnd.github+json");
+  });
+
+  it(`D22 ${R} — a followed redirect's body is cancelled, not downloaded`, async () => {
+    const cancel = jest.fn(() => Promise.resolve());
+    const followed: FetchLike = (url, init) =>
+      url.endsWith("/tarball")
+        ? Promise.resolve({ type: "cors", status: 200, url: "http://x/landed", body: { cancel } } as unknown as Response)
+        : fetch(url, init);
+    const report = await runSyncNetworkDiagnostics(opts({ fetch: followed }));
+    expect(report.steps[0]?.outcome).toBe("fail");
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it(`D23 ${R} — the GitLab rate-limit header counts as readable`, async () => {
+    knobs.gitlabRate = true;
+    const report = await runSyncNetworkDiagnostics(opts({ sourcePlatform: "gitlab", host: "gitlab.example.org" }));
+    expect(report.steps.find((s) => s.id === "get")?.detail).toContain("rate limit readable");
+    knobs.gitlabRate = false;
+    knobs.etag = true;
+  });
+
+  it(`D24 ${R} — an error of the redirect step names the possible cause`, async () => {
+    const refused: FetchLike = (url, init) =>
+      url.endsWith("/tarball") ? Promise.reject(new TypeError("Load failed")) : fetch(url, init);
+    const report = await runSyncNetworkDiagnostics(opts({ fetch: refused }));
+    expect(report.steps[0]?.detail).toBe(
+      "error — the redirect may have been followed and refused by CORS: TypeError: Load failed",
+    );
+    expect(report.tokenWithheld).toBe(true);
   });
 });

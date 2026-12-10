@@ -13,14 +13,15 @@
   "red_re": "› ([A-Z]\\d+\\w*) ",
   "mutants": {
     "K1_secret_always_github": {
-      "from": "      const token = await this.deps.readSecret(secretKeyFor(target.sourcePlatform));\n",
-      "to": "      const token = await this.deps.readSecret(\"pat\");\n",
+      "from": "        token = await this.deps.readSecret(secretKeyFor(target.sourcePlatform));\n",
+      "to": "        token = await this.deps.readSecret(\"pat\");\n",
       "expect": ["C4"]
     },
     "K2_github_spec_ignored": {
       "from": "      spec === undefined\n",
       "to": "      spec !== null\n",
-      "expect": ["C1"]
+      "expect": ["C1", "C11"],
+      "_note": "C11 builds the path from a sync unit too."
     },
     "K3_branch_encoded_whole": {
       "from": "            .split(\"/\")\n            .map(encodeURIComponent)\n            .join(\"/\")}`;\n",
@@ -35,7 +36,8 @@
     "K5_refusal_propagates": {
       "from": "        target = diagnosticsTargetFor(await this.deps.collectSpecs());\n      } catch (err) {\n",
       "to": "        target = diagnosticsTargetFor(await this.deps.collectSpecs());\n      } catch (err) {\n        throw err;\n",
-      "expect": ["C6"]
+      "expect": ["C6", "C12"],
+      "_note": "C12 is the second refusal axis."
     },
     "K6_no_reentry_guard": {
       "from": "    if (this.running) {\n",
@@ -45,17 +47,44 @@
     "K7_no_log": {
       "from": "      for (const line of lines) this.deps.log(`[ExoSync diagnostics] ${line}`);\n",
       "to": "",
-      "expect": ["C5"]
+      "expect": ["C5", "C14"],
+      "_note": "C14 asserts the log lines carry the report when the modal fails."
     },
     "K8_no_report": {
-      "from": "      this.deps.showReport(lines);\n",
+      "from": "        this.deps.showReport(lines);\n",
       "to": "",
-      "expect": ["C5", "C8"]
+      "expect": ["C5", "C8", "C10", "C14"],
+      "_note": "C5, C8, C10, C14 count shown reports or read the fallback notice."
     },
     "K9_command_id": {
       "from": "export const SYNC_NETWORK_DIAGNOSTICS_COMMAND_ID = \"exosync-diagnose-network\";\n",
       "to": "export const SYNC_NETWORK_DIAGNOSTICS_COMMAND_ID = \"exosync-diagnose\";\n",
       "expect": ["C7"]
+    },
+    "K10_busy_never_released": {
+      "from": "    } finally {\n      this.running = false;\n    }\n",
+      "to": "    } finally {\n      void 0;\n    }\n",
+      "expect": ["C10"]
+    },
+    "K11_owner_repo_raw": {
+      "from": "        : `/repos/${encodeURIComponent(spec.owner)}/${encodeURIComponent(spec.repo)}/git/ref/heads/",
+      "to": "        : `/repos/${spec.owner}/${spec.repo}/git/ref/heads/",
+      "expect": ["C11"]
+    },
+    "K12_refusal_unmasked": {
+      "from": "        this.deps.notify(`Sync network diagnostics: no host binding — ${redactTokens(message)}`);\n",
+      "to": "        this.deps.notify(`Sync network diagnostics: no host binding — ${message}`);\n",
+      "expect": ["C12"]
+    },
+    "K13_secret_error_throws": {
+      "from": "      } catch (err) {\n        const message = err instanceof Error ? err.message : String(err);\n        this.deps.notify(`Sync network diagnostics: the stored token could not be read",
+      "to": "      } catch (err) {\n        throw err;\n        const message = err instanceof Error ? err.message : String(err);\n        this.deps.notify(`Sync network diagnostics: the stored token could not be read",
+      "expect": ["C13"]
+    },
+    "K14_report_error_throws": {
+      "from": "      } catch {\n        // The log lines above already carry the report.\n",
+      "to": "      } catch (e) {\n        throw e;\n        // The log lines above already carry the report.\n",
+      "expect": ["C14"]
     }
   }
 }

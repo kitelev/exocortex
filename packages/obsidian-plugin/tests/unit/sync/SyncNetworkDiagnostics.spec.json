@@ -15,7 +15,8 @@
     "N1_api_redirect_follow": {
       "from": "    opts.fetch(url, { ...init, redirect: \"manual\", cache: \"no-store\" });\n",
       "to": "    opts.fetch(url, { ...init, redirect: \"follow\", cache: \"no-store\" });\n",
-      "expect": ["D9", "D15"]
+      "expect": ["D9", "D15"],
+      "_note": "D15: the API redirect would be followed to server B."
     },
     "N2_api_cache_default": {
       "from": "    opts.fetch(url, { ...init, redirect: \"manual\", cache: \"no-store\" });\n",
@@ -23,15 +24,16 @@
       "expect": ["D9"]
     },
     "N3_probe_follows": {
-      "from": "      headers: { Accept: \"application/vnd.github+json\" },\n      redirect: \"manual\",\n",
-      "to": "      headers: { Accept: \"application/vnd.github+json\" },\n      redirect: \"follow\",\n",
-      "expect": ["D1", "D2", "D6", "D8", "D9", "D11", "D15"],
-      "_note": "D15 also reddens: its assertion «server B got no request» covers the whole run, and the followed archive probe lands on B."
+      "from": "        headers: { Accept: \"application/vnd.github+json\" },\n        redirect: \"manual\",\n",
+      "to": "        headers: { Accept: \"application/vnd.github+json\" },\n        redirect: \"follow\",\n",
+      "expect": ["D1", "D2", "D6", "D9", "D11", "D15"],
+      "_note": "Probe goes on to B: redirect step fails (D1/D2/D6/D11), B gets a request (D15), the probe init loses manual (D9)."
     },
     "N4_probe_carries_token": {
-      "from": "      headers: { Accept: \"application/vnd.github+json\" },\n",
-      "to": "      headers: { Accept: \"application/vnd.github+json\", ...(token !== null ? { Authorization: `Bearer ${token}` } : {}) },\n",
-      "expect": ["D2"]
+      "from": "        headers: { Accept: \"application/vnd.github+json\" },\n",
+      "to": "        headers: { Accept: \"application/vnd.github+json\", ...(storedToken !== null ? { Authorization: `Bearer ${storedToken}` } : {}) },\n",
+      "expect": ["D2", "D16"],
+      "_note": "D16 asserts no request carries Authorization when the redirect step fails — the probe itself would."
     },
     "N5_token_never_sent": {
       "from": "    if (token !== null) headers.Authorization = `Bearer ${token}`;\n",
@@ -39,13 +41,14 @@
       "expect": ["D1"]
     },
     "N6_step_detail_unmasked": {
-      "from": "      steps.push({ id, title, ...r, detail: redact(truncate(r.detail, DETAIL_LIMIT)), ms: now() - start });\n",
-      "to": "      steps.push({ id, title, ...r, detail: truncate(r.detail, DETAIL_LIMIT), ms: now() - start });\n",
-      "expect": ["D4"]
+      "from": "      result = { id, title, ...r, detail: mask(r.detail), ms: now() - start };\n",
+      "to": "      result = { id, title, ...r, ms: now() - start };\n",
+      "expect": ["D4", "D17", "D18"],
+      "_note": "D17/D18 put the token into a 401 body that reaches the detail through the success path."
     },
     "N7_error_detail_unmasked": {
-      "from": "        detail: redact(truncate(errMsg(err), DETAIL_LIMIT)),\n",
-      "to": "        detail: truncate(errMsg(err), DETAIL_LIMIT),\n",
+      "from": "        detail: mask(`${errorPrefix}${errMsg(err)}`),\n",
+      "to": "        detail: `${errorPrefix}${errMsg(err)}`,\n",
       "expect": ["D12"]
     },
     "N8_no_opaqueredirect": {
@@ -56,7 +59,8 @@
     "N9_no_raw_3xx": {
       "from": "  return resp.type === \"opaqueredirect\" || (resp.status >= 300 && resp.status < 400);\n",
       "to": "  return resp.type === \"opaqueredirect\";\n",
-      "expect": ["D1", "D2", "D6", "D8", "D10", "D11", "D15"]
+      "expect": ["D1", "D2", "D6", "D10", "D11", "D15"],
+      "_note": "Node answers 302 (not opaqueredirect): every axis that expects the redirect step OK reddens."
     },
     "N10_upper_bound_inclusive": {
       "from": "  return resp.type === \"opaqueredirect\" || (resp.status >= 300 && resp.status < 400);\n",
@@ -71,7 +75,8 @@
     "N12_conditional_never_skipped": {
       "from": "  if (seen.etag === null) {\n",
       "to": "  if (seen.etag === \"\\u0000\") {\n",
-      "expect": ["D6", "D7"]
+      "expect": ["D6", "D7"],
+      "_note": "D6 expects the conditional step skipped after the failed GET."
     },
     "N13_conditional_any_ok": {
       "from": "        outcome: resp.status === 304 ? \"ok\" : \"fail\",\n",
@@ -89,20 +94,21 @@
       "expect": ["D14"]
     },
     "N16_get_redirect_unnamed": {
-      "from": "    if (isUnfollowedRedirect(resp)) {\n",
-      "to": "    if (resp.status === -1) {\n",
+      "from": "    if (isUnfollowedRedirect(resp)) {\n      return { outcome: \"fail\"",
+      "to": "    if (resp.status === -1) {\n      return { outcome: \"fail\"",
       "expect": ["D15"]
     },
     "N17_get_always_ok": {
-      "from": "    return {\n      outcome: resp.ok ? \"ok\" : \"fail\",\n      status: resp.status,\n      responseType: resp.type,\n      detail: resp.ok\n",
-      "to": "    return {\n      outcome: \"ok\",\n      status: resp.status,\n      responseType: resp.type,\n      detail: resp.ok\n",
-      "expect": ["D4"],
-      "_note": "Not D15: an API redirect returns through the earlier isUnfollowedRedirect branch (held by N16), never reaching this outcome."
+      "from": "    return {\n      outcome: resp.ok ? \"ok\" : \"fail\",\n      status: resp.status,\n      responseType: resp.type,\n      detail: resp.ok\n        ? `${text.length}",
+      "to": "    return {\n      outcome: \"ok\",\n      status: resp.status,\n      responseType: resp.type,\n      detail: resp.ok\n        ? `${text.length}",
+      "expect": ["D4", "D17"],
+      "_note": "D17 asserts the 401 GET is a fail."
     },
     "N18_no_deadline": {
       "from": "      const r = await promiseWithDeadline(\n        run(),\n        timeoutMs,\n        () => new Error(`no answer within ${timeoutMs} ms`),\n      );\n",
       "to": "      const r = await run();\n",
-      "expect": ["D8"]
+      "expect": ["D8", "D19"],
+      "_note": "D19 (default deadline) and D8 (explicit one) both hang without the race."
     },
     "N19_platform_swapped": {
       "from": "    platform: opts.isMobile ? \"mobile\" : \"desktop\",\n",
@@ -112,12 +118,70 @@
     "N20_authenticated_always": {
       "from": "    authenticated: token !== null,\n",
       "to": "    authenticated: true,\n",
-      "expect": ["D5"]
+      "expect": ["D5", "D16"],
+      "_note": "D16 expects authenticated=false when the token is withheld."
     },
     "N21_empty_token_is_token": {
-      "from": "  const token = typeof opts.token === \"string\" && opts.token.length > 0 ? opts.token : null;\n",
-      "to": "  const token = typeof opts.token === \"string\" ? opts.token : null;\n",
+      "from": "  const storedToken = typeof opts.token === \"string\" && opts.token.length > 0 ? opts.token : null;\n",
+      "to": "  const storedToken = typeof opts.token === \"string\" ? opts.token : null;\n",
       "expect": ["D5"]
+    },
+    "N22_cut_before_mask": {
+      "from": "  const mask = (m: string): string => truncate(redactTokens(m, storedToken ?? \"\"), DETAIL_LIMIT);\n",
+      "to": "  const mask = (m: string): string => redactTokens(truncate(m, DETAIL_LIMIT), storedToken ?? \"\");\n",
+      "expect": ["D17"]
+    },
+    "N23_value_only_mask": {
+      "from": "  const mask = (m: string): string => truncate(redactTokens(m, storedToken ?? \"\"), DETAIL_LIMIT);\n",
+      "to": "  const mask = (m: string): string => truncate(storedToken ? m.split(storedToken).join(\"***\") : m, DETAIL_LIMIT);\n",
+      "expect": ["D18"]
+    },
+    "N24_token_despite_redirect_fail": {
+      "from": "  const token = redirect.outcome === \"ok\" ? storedToken : null;\n",
+      "to": "  const token = storedToken;\n",
+      "expect": ["D16", "D24"],
+      "_note": "D24 reaches the withheld-token path through a refused probe."
+    },
+    "N25_default_deadline": {
+      "from": "export const DIAGNOSTIC_STEP_TIMEOUT_MS = 20_000;\n",
+      "to": "export const DIAGNOSTIC_STEP_TIMEOUT_MS = 2_000_000_000;\n",
+      "expect": ["D19"]
+    },
+    "N26_slash_kept": {
+      "from": "  const apiBase = opts.apiBase.replace(/\\/+$/, \"\");\n",
+      "to": "  const apiBase = opts.apiBase;\n",
+      "expect": ["D20"]
+    },
+    "N27_github_header_everywhere": {
+      "from": "    if (opts.sourcePlatform === \"github\") headers[\"X-GitHub-Api-Version\"] = \"2022-11-28\";\n",
+      "to": "    headers[\"X-GitHub-Api-Version\"] = \"2022-11-28\";\n",
+      "expect": ["D21"]
+    },
+    "N28_body_not_cancelled": {
+      "from": "      if (!unfollowed) void resp.body?.cancel().catch(() => undefined);\n",
+      "to": "",
+      "expect": ["D22"]
+    },
+    "N29_gitlab_rate_ignored": {
+      "from": "resp.headers.get(\"x-ratelimit-remaining\") !== null || resp.headers.get(\"ratelimit-remaining\") !== null",
+      "to": "resp.headers.get(\"x-ratelimit-remaining\") !== null",
+      "expect": ["D23"]
+    },
+    "N30_redirect_error_cause_dropped": {
+      "from": "    \"error — the redirect may have been followed and refused by CORS: \",\n",
+      "to": "    \"\",\n",
+      "expect": ["D24"]
+    },
+    "N31_withheld_flag_false": {
+      "from": "  const tokenWithheld = storedToken !== null && token === null;\n",
+      "to": "  const tokenWithheld = false;\n",
+      "expect": ["D16", "D24"],
+      "_note": "D16 and D24 both assert tokenWithheld."
+    },
+    "N32_api_accept_github_on_gitlab": {
+      "from": "    opts.sourcePlatform === \"github\" ? \"application/vnd.github+json\" : \"application/json\";\n",
+      "to": "    \"application/vnd.github+json\";\n",
+      "expect": ["D21"]
     }
   }
 }

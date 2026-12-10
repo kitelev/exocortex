@@ -1,4 +1,4 @@
-import { platformApiBase } from "@kitelev/exocortex-core";
+import { platformApiBase, redactTokens } from "@kitelev/exocortex-core";
 
 import type { SyncSpecCollection } from "./SyncDepsFactory";
 import { secretKeyFor } from "./SyncHostBinding";
@@ -87,10 +87,17 @@ export class SyncNetworkDiagnosticsCommand {
         target = diagnosticsTargetFor(await this.deps.collectSpecs());
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        this.deps.notify(`Sync network diagnostics: no host binding — ${message}`);
+        this.deps.notify(`Sync network diagnostics: no host binding — ${redactTokens(message)}`);
         return null;
       }
-      const token = await this.deps.readSecret(secretKeyFor(target.sourcePlatform));
+      let token: string | null;
+      try {
+        token = await this.deps.readSecret(secretKeyFor(target.sourcePlatform));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.deps.notify(`Sync network diagnostics: the stored token could not be read — ${redactTokens(message)}`);
+        return null;
+      }
       this.deps.notify(`Sync network diagnostics: checking ${target.host}…`);
       const report = await runSyncNetworkDiagnostics({
         fetch: this.deps.fetch,
@@ -105,7 +112,12 @@ export class SyncNetworkDiagnosticsCommand {
       });
       const lines = formatSyncNetworkDiagnostics(report);
       for (const line of lines) this.deps.log(`[ExoSync diagnostics] ${line}`);
-      this.deps.showReport(lines);
+      try {
+        this.deps.showReport(lines);
+      } catch {
+        // The log lines above already carry the report.
+        this.deps.notify("Sync network diagnostics: the report could not be shown — see the plugin log");
+      }
       return report;
     } finally {
       this.running = false;

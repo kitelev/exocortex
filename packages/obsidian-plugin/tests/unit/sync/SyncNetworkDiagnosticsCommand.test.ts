@@ -190,4 +190,48 @@ describe(`Diagnose sync network (fetch) — command ${R}`, () => {
     expect(probe[0]?.init.credentials).toBe("omit");
     expect(probe[0]?.init.redirect).toBe("manual");
   });
+
+  it(`C10 ${R} — after a run completes, the command runs again (the busy flag is released)`, async () => {
+    const d = deps();
+    const cmd = new SyncNetworkDiagnosticsCommand(d.deps);
+    expect(await cmd.invoke()).not.toBeNull();
+    expect(await cmd.invoke()).not.toBeNull();
+    expect(d.reports).toHaveLength(2);
+  });
+
+  it(`C11 ${R} — owner and repo are encoded as path segments`, () => {
+    const odd: SyncRepoSpec = { ...SPEC, owner: "o w", repo: "r#1", branch: "main" };
+    expect(diagnosticsTargetFor({ specs: [odd], binding: GH }).readPath).toBe(
+      "/repos/o%20w/r%231/git/ref/heads/main",
+    );
+  });
+
+  it(`C12 ${R} — a refusal that repeats a credential URL is masked in the notice`, async () => {
+    const leaked = `ghp_${"Z".repeat(36)}`;
+    const d = deps({
+      collectSpecs: () => Promise.reject(new SpaceSetRefusalError([`https://oauth2:${leaked}@host/x`])),
+    });
+    await new SyncNetworkDiagnosticsCommand(d.deps).invoke();
+    expect(d.notices.join("\n")).toContain("no host binding");
+    expect(d.notices.join("\n")).not.toContain(leaked);
+  });
+
+  it(`C13 ${R} — an unreadable secret: a notice, no request, no throw`, async () => {
+    const d = deps({ readSecret: () => Promise.reject(new Error("store unreadable")) });
+    await expect(new SyncNetworkDiagnosticsCommand(d.deps).invoke()).resolves.toBeNull();
+    expect(d.calls).toEqual([]);
+    expect(d.notices.join("\n")).toContain("the stored token could not be read");
+  });
+
+  it(`C14 ${R} — a report that cannot be shown still returns, with a notice and the log lines`, async () => {
+    const d = deps({
+      showReport: () => {
+        throw new Error("no modal");
+      },
+    });
+    const report = await new SyncNetworkDiagnosticsCommand(d.deps).invoke();
+    expect(report).not.toBeNull();
+    expect(d.logs.length).toBeGreaterThan(0);
+    expect(d.notices.join("\n")).toContain("the report could not be shown");
+  });
 });

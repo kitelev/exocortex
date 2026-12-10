@@ -48,6 +48,8 @@ export interface NetworkDiagnosticsReport {
   host: string;
   /** True when a token was sent to the bound host. */
   authenticated: boolean;
+  /** True when a token is stored but was NOT sent: the redirect step did not prove `redirect: "manual"`. */
+  tokenWithheld: boolean;
   steps: DiagnosticStep[];
 }
 
@@ -103,17 +105,86 @@ export function isUnfollowedRedirect(resp: Pick<Response, "type" | "status">): b
 /**
  * Run the read-only `fetch` diagnostics and return the report. Never throws:
  * a step that fails is reported as `fail` and the remaining steps still run.
+ *
+ * Order matters for the token: the redirect step runs FIRST and without any
+ * credentials. The token goes to the authenticated steps only when that step
+ * proved this platform's `fetch` honours `redirect: "manual"`; otherwise they
+ * run anonymously and the report says the token was withheld — so the probe
+ * never relies on the very property it is there to measure.
  */
 export async function runSyncNetworkDiagnostics(
   opts: NetworkDiagnosticsOptions,
 ): Promise<NetworkDiagnosticsReport> {
-  const token = typeof opts.token === "string" && opts.token.length > 0 ? opts.token : null;
-  const redact = (m: string): string => redactTokens(m, token ?? "");
+  const storedToken = typeof opts.token === "string" && opts.token.length > 0 ? opts.token : null;
+  // Mask the WHOLE text first, cut it after: a token crossing the cut would
+  // otherwise leave a prefix neither the value nor the family patterns match.
+  const mask = (m: string): string => truncate(redactTokens(m, storedToken ?? ""), DETAIL_LIMIT);
   const now = opts.now ?? (() => Date.now());
   const timeoutMs = Math.max(1, opts.stepTimeoutMs ?? DIAGNOSTIC_STEP_TIMEOUT_MS);
   const apiBase = opts.apiBase.replace(/\/+$/, "");
   const accept =
     opts.sourcePlatform === "github" ? "application/vnd.github+json" : "application/json";
+
+  const steps: DiagnosticStep[] = [];
+  const step = async (
+    id: string,
+    title: string,
+    run: () => Promise<Omit<DiagnosticStep, "id" | "title" | "ms">>,
+    errorPrefix = "",
+  ): Promise<DiagnosticStep> => {
+    const start = now();
+    let result: DiagnosticStep;
+    try {
+      const r = await promiseWithDeadline(
+        run(),
+        timeoutMs,
+        () => new Error(`no answer within ${timeoutMs} ms`),
+      );
+      result = { id, title, ...r, detail: mask(r.detail), ms: now() - start };
+    } catch (err) {
+      result = {
+        id,
+        title,
+        outcome: "fail",
+        status: null,
+        responseType: null,
+        ms: now() - start,
+        detail: mask(`${errorPrefix}${errMsg(err)}`),
+      };
+    }
+    steps.push(result);
+    return result;
+  };
+
+  // (д) FIRST: a redirect to another origin is NOT followed — no credentials at all.
+  const redirect = await step(
+    "redirect",
+    "Redirect is not followed",
+    async () => {
+      const resp = await opts.fetch(opts.redirectProbeUrl, {
+        method: "GET",
+        headers: { Accept: "application/vnd.github+json" },
+        redirect: "manual",
+        cache: "no-store",
+        credentials: "omit",
+      });
+      const unfollowed = isUnfollowedRedirect(resp);
+      // A followed redirect would download the whole archive — drop the body.
+      if (!unfollowed) void resp.body?.cancel().catch(() => undefined);
+      return {
+        outcome: unfollowed ? "ok" : "fail",
+        status: resp.status,
+        responseType: resp.type,
+        detail: unfollowed
+          ? "redirect returned unfollowed"
+          : `the redirect was followed (HTTP ${resp.status}, type ${resp.type}${resp.url ? `, ${resp.url}` : ""})`,
+      };
+    },
+    "error — the redirect may have been followed and refused by CORS: ",
+  );
+
+  const token = redirect.outcome === "ok" ? storedToken : null;
+  const tokenWithheld = storedToken !== null && token === null;
 
   const apiHeaders = (extra: Record<string, string> = {}): Record<string, string> => {
     const headers: Record<string, string> = { Accept: accept, ...extra };
@@ -122,48 +193,23 @@ export async function runSyncNetworkDiagnostics(
     return headers;
   };
 
-  /** The authenticated steps: every URL is `apiBase` + a fixed path, never a server-given address. */
+  /** The API steps: every URL is `apiBase` + a fixed path, never a server-given address. */
   const apiFetch = (url: string, init: RequestInit): Promise<Response> =>
     opts.fetch(url, { ...init, redirect: "manual", cache: "no-store" });
-
-  const steps: DiagnosticStep[] = [];
-  const step = async (
-    id: string,
-    title: string,
-    run: () => Promise<Omit<DiagnosticStep, "id" | "title" | "ms">>,
-  ): Promise<void> => {
-    const start = now();
-    try {
-      const r = await promiseWithDeadline(
-        run(),
-        timeoutMs,
-        () => new Error(`no answer within ${timeoutMs} ms`),
-      );
-      steps.push({ id, title, ...r, detail: redact(truncate(r.detail, DETAIL_LIMIT)), ms: now() - start });
-    } catch (err) {
-      steps.push({
-        id,
-        title,
-        outcome: "fail",
-        status: null,
-        responseType: null,
-        ms: now() - start,
-        detail: redact(truncate(errMsg(err), DETAIL_LIMIT)),
-      });
-    }
-  };
 
   const readUrl = `${apiBase}${opts.readPath.startsWith("/") ? "" : "/"}${opts.readPath}`;
   // Holder: an assignment inside the step callback is invisible to TS narrowing.
   const seen: { etag: string | null } = { etag: null };
 
-  // (а) GET — the answer is readable and carries ETag.
+  // (а) GET — the answer is readable; ETag presence is reported (it gates step б).
   await step("get", "GET (read)", async () => {
     const resp = await apiFetch(readUrl, { method: "GET", headers: apiHeaders() });
     const text = await resp.text();
     seen.etag = resp.headers.get("etag");
     const rate =
-      resp.headers.get("x-ratelimit-remaining") !== null ? "rate limit readable" : "no rate-limit header";
+      resp.headers.get("x-ratelimit-remaining") !== null || resp.headers.get("ratelimit-remaining") !== null
+        ? "rate limit readable"
+        : "rate-limit header not exposed";
     if (isUnfollowedRedirect(resp)) {
       return { outcome: "fail", status: resp.status, responseType: resp.type, detail: "the API answered a redirect" };
     }
@@ -230,30 +276,11 @@ export async function runSyncNetworkDiagnostics(
     };
   });
 
-  // (д) a redirect to another origin is NOT followed — no credentials on this request.
-  await step("redirect", "Redirect is not followed", async () => {
-    const resp = await opts.fetch(opts.redirectProbeUrl, {
-      method: "GET",
-      headers: { Accept: "application/vnd.github+json" },
-      redirect: "manual",
-      cache: "no-store",
-      credentials: "omit",
-    });
-    const unfollowed = isUnfollowedRedirect(resp);
-    return {
-      outcome: unfollowed ? "ok" : "fail",
-      status: resp.status,
-      responseType: resp.type,
-      detail: unfollowed
-        ? "redirect returned unfollowed"
-        : `the redirect was followed (HTTP ${resp.status}, type ${resp.type}${resp.url ? `, ${resp.url}` : ""})`,
-    };
-  });
-
   return {
     platform: opts.isMobile ? "mobile" : "desktop",
     host: opts.host,
     authenticated: token !== null,
+    tokenWithheld,
     steps,
   };
 }
@@ -265,7 +292,11 @@ export function formatSyncNetworkDiagnostics(report: NetworkDiagnosticsReport): 
   const ok = report.steps.filter((s) => s.outcome === "ok").length;
   const lines = [
     `Sync network diagnostics (fetch) — ${report.platform}, host ${report.host}, ${
-      report.authenticated ? "with token" : "without token (anonymous)"
+      report.authenticated
+        ? "with token"
+        : report.tokenWithheld
+          ? "token withheld — the redirect step failed, API steps ran anonymously"
+          : "without token (anonymous)"
     }`,
   ];
   for (const s of report.steps) {
