@@ -1877,12 +1877,21 @@ export class SyncEngine {
       // remote-wins copies) are skipped — their pin cleared because the
       // conflict settled NOW, and auto-resolving would tombstone the
       // record before the user ever saw it (advisor round-2 must-fix).
+      // The same holds for the R5 secret-scan records flushed above (ems__Bug
+      // 4b159e4d): a pinned conflict that merges cleanly into content carrying
+      // a secret clears its pin in this very cycle, and closing the path here
+      // would drop the redacted copy the warning just announced.
       await this.resolveClearedPins(
         spec,
         persistedWatermark,
         pinnedPaths,
         warnings,
-        new Set(merge.resolvedQuarantineEntries.map((e) => e.path)),
+        new Set(
+          [
+            ...merge.resolvedQuarantineEntries,
+            ...loop.secretQuarantineEntries,
+          ].map((e) => e.path),
+        ),
       );
 
       return result("synced", {
