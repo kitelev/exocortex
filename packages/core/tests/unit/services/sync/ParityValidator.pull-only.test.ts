@@ -99,4 +99,27 @@ describe("ParityValidator × pull-only repos (req c0810b83)", () => {
     expect(errored.repos[0].status).toBe("auth-required");
     expect(errored.repos[0].pullOnly).toBe(true);
   });
+  it("V3 ems__Bug a1666e2b: a local delete in a pull-only repo is not promised to propagate — the next pull restores the file", async () => {
+    const h = setup();
+    await h.engine.sync(h.spec); // bootstrap the watermark (disk == remote)
+    h.local.files.delete(FILE);
+    const ro = await h.validator.runRound([h.pullOnly], { trigger: "standalone" });
+    const d = ro.repos[0].discrepancies;
+    expect(d).toMatchObject([
+      { path: FILE, presence: "remote-only", cls: "deferred-local-delete" },
+    ]);
+    expect(d[0].detail).toMatch(/pull-only/);
+    expect(d[0].detail).toMatch(/next pull restores the file/);
+    expect(d[0].detail).not.toMatch(/propagates/);
+    // the class and the round verdict are unchanged — only the text differs
+    expect(ro.ok).toBe(false);
+    // control: an ordinary repo keeps the propagate wording byte-for-byte
+    const rw = await h.validator.runRound([h.spec], { trigger: "standalone" });
+    expect(rw.repos[0].discrepancies[0].detail).toBe(
+      "locally deleted; the delete propagates on the next sync (#3476) — escalates if it survives a converged round",
+    );
+    // and the promise in the pull-only text is true: a pull brings the file back
+    await h.engine.sync(h.pullOnly, "pull");
+    expect(h.local.files.get(FILE)).toBe(BASE);
+  });
 });

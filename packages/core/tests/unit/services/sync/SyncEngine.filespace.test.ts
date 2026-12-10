@@ -257,6 +257,20 @@ describe("SyncEngine file-mode — guards", () => {
     expect(local.files.get(IMG)).toEqual(PNG_V2); // disk untouched
   });
 
+  it("B1 ems__Bug 58bd6e7e: the missing-sink refusal names the device-local conflict cache, not the retired quarantine repo setting", async () => {
+    const gh = new FakeGitHubRepo({ [IMG]: PNG_V1 });
+    const local = new FakeLocalFiles({ [IMG]: PNG_V2 });
+    const { engine } = makeEngine(gh, local, { quarantine: undefined });
+
+    const result = await engine.sync(gh.spec("file"));
+
+    expect(result.status).toBe("error");
+    expect(result.detail).toMatch(/quarantine sink/);
+    expect(result.detail).toMatch(/exosync-conflicts\.local\.json/);
+    expect(result.detail).not.toMatch(/quarantine repo/);
+    expect(local.files.get(IMG)).toEqual(PNG_V2); // disk untouched
+  });
+
   it("withholds the destructive remote-wins apply when the quarantine flush FAILS (reviewer CRITICAL, AC2)", async () => {
     const gh = new FakeGitHubRepo({ [IMG]: PNG_V1 });
     const local = new FakeLocalFiles({ [IMG]: PNG_V1 });

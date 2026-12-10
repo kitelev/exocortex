@@ -1274,7 +1274,7 @@ export class SyncEngine {
         // Reviewer CRITICAL (AC2 zero-data-loss).
         return result("error", {
           detail:
-            "file-mode repo requires a quarantine sink (D18 remote-wins preserves losing local bytes there) — configure the quarantine repo before syncing FileSpaces",
+            "file-mode repo requires a quarantine sink (D18 remote-wins preserves losing local bytes there) — the caller must wire the device-local conflict cache (exosync-conflicts.local.json) as the engine's quarantine port before syncing FileSpaces",
         });
       }
 

@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for req c0810b83, subject = ParityValidator.ts. Axes: P* (CLI exosync-sync.pull-only.test.ts) and V* (core ParityValidator.pull-only.test.ts).",
+  "_doc": "Revert-verify for req c0810b83, subject = ParityValidator.ts. Axes: P* (CLI exosync-sync.pull-only.test.ts) and V* (core ParityValidator.pull-only.test.ts). MV3 — ems__Bug a1666e2b (pull-only delete wording, axis V3).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/ParityValidator.ts",
   "symlink_node_modules": [
@@ -21,6 +21,12 @@
       "from": "    if (spec.pullOnly === true) return [];\n",
       "to": "    if (spec.pullOnly === false) return [];\n",
       "expect": ["V1"]
+    },
+    "MV3_pull_only_delete_promises_propagation": {
+      "_note": "ems__Bug a1666e2b: the pull-only deferred-local-delete wording is selected by spec.pullOnly; flipping the guard gives a pull-only repo the ordinary «propagates on the next sync» text — V3 reds on it (and on its byte-for-byte control of the ordinary wording).",
+      "from": "              spec.pullOnly === true\n                ? \"locally deleted, but the repo is pull-only",
+      "to": "              spec.pullOnly === false\n                ? \"locally deleted, but the repo is pull-only",
+      "expect": ["V3"]
     }
   }
 }
