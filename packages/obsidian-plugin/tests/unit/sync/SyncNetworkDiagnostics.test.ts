@@ -288,13 +288,19 @@ describe(`Sync network diagnostics (fetch) ${R}`, () => {
     expect(inits.every((i) => i.redirect === "manual" && i.cache === "no-store")).toBe(true);
   });
 
-  it(`D10 ${R} — isUnfollowedRedirect: opaqueredirect and raw 3xx yes, a followed 200 no`, () => {
+  it(`D10 ${R} — isUnfollowedRedirect: opaqueredirect, or a redirect status WITH Location; 304 / no Location / 2xx no`, () => {
+    const loc = { get: (k: string) => (k.toLowerCase() === "location" ? "https://elsewhere/x" : null) };
+    const none = { get: () => null };
     expect(isUnfollowedRedirect({ type: "opaqueredirect", status: 0 })).toBe(true);
-    expect(isUnfollowedRedirect({ type: "basic", status: 302 })).toBe(true);
-    expect(isUnfollowedRedirect({ type: "basic", status: 399 })).toBe(true);
-    expect(isUnfollowedRedirect({ type: "cors", status: 200 })).toBe(false);
-    expect(isUnfollowedRedirect({ type: "basic", status: 400 })).toBe(false);
-    expect(isUnfollowedRedirect({ type: "basic", status: 299 })).toBe(false);
+    for (const st of [301, 302, 303, 307, 308]) {
+      expect(isUnfollowedRedirect({ type: "basic", status: st, headers: loc })).toBe(true);
+    }
+    expect(isUnfollowedRedirect({ type: "basic", status: 302, headers: none })).toBe(false);
+    expect(isUnfollowedRedirect({ type: "basic", status: 302 })).toBe(false);
+    expect(isUnfollowedRedirect({ type: "basic", status: 304, headers: loc })).toBe(false);
+    expect(isUnfollowedRedirect({ type: "basic", status: 300, headers: loc })).toBe(false);
+    expect(isUnfollowedRedirect({ type: "cors", status: 200, headers: loc })).toBe(false);
+    expect(isUnfollowedRedirect({ type: "basic", status: 400, headers: loc })).toBe(false);
   });
 
   it(`D11 ${R} — the report names the platform, each step and the total`, async () => {
@@ -453,5 +459,34 @@ describe(`Sync network diagnostics (fetch) ${R}`, () => {
     const report = await runSyncNetworkDiagnostics(opts({ token: null }));
     expect(report.tokenWithheld).toBe(false);
     expect(formatSyncNetworkDiagnostics(report)[0]).toContain("without token (anonymous)");
+  });
+
+  it(`D27 ${R} — the redirect step tells «followed» from «not measured» term by term; the token is withheld in all`, async () => {
+    const probe = `${aBase}/tarball`;
+    const cases: { name: string; resp: Record<string, unknown>; want: "followed" | "not measured" }[] = [
+      { name: "redirected flag", resp: { status: 404, redirected: true, url: probe }, want: "followed" },
+      { name: "other address", resp: { status: 404, url: `${aBase}/landed` }, want: "followed" },
+      { name: "2xx at the probe address", resp: { status: 200, url: probe }, want: "followed" },
+      { name: "403 without an address", resp: { status: 403, url: "" }, want: "not measured" },
+      { name: "same address, other spelling", resp: { status: 404, url: probe.replace("http://", "HTTP://") }, want: "not measured" },
+      { name: "304", resp: { status: 304, url: probe, headers: { get: () => "https://elsewhere/x" } }, want: "not measured" },
+    ];
+    for (const c of cases) {
+      seen = [];
+      const stub: FetchLike = (url, init) =>
+        url.endsWith("/tarball")
+          ? Promise.resolve({
+              type: "basic",
+              headers: { get: () => null },
+              body: null,
+              ...c.resp,
+            } as unknown as Response)
+          : fetch(url, init);
+      const report = await runSyncNetworkDiagnostics(opts({ fetch: stub }));
+      expect([c.name, report.steps[0]?.outcome]).toEqual([c.name, "fail"]);
+      expect([c.name, report.steps[0]?.detail.startsWith(c.want === "followed" ? "the redirect was followed" : "not measured")]).toEqual([c.name, true]);
+      expect([c.name, report.tokenWithheld]).toEqual([c.name, true]);
+      expect([c.name, seen.some((x) => x.auth)]).toEqual([c.name, false]);
+    }
   });
 });

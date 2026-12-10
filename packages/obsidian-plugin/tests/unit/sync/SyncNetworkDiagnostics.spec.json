@@ -51,27 +51,6 @@
       "to": "        detail: `${errorPrefix}${errMsg(err)}`,\n",
       "expect": ["D12"]
     },
-    "N8_no_opaqueredirect": {
-      "from": "  return resp.type === \"opaqueredirect\" || (resp.status >= 300 && resp.status < 400);\n",
-      "to": "  return resp.status >= 300 && resp.status < 400;\n",
-      "expect": ["D10"]
-    },
-    "N9_no_raw_3xx": {
-      "from": "  return resp.type === \"opaqueredirect\" || (resp.status >= 300 && resp.status < 400);\n",
-      "to": "  return resp.type === \"opaqueredirect\";\n",
-      "expect": ["D1", "D2", "D6", "D10", "D11", "D15"],
-      "_note": "Node answers 302 (not opaqueredirect): every axis that expects the redirect step OK reddens."
-    },
-    "N10_upper_bound_inclusive": {
-      "from": "  return resp.type === \"opaqueredirect\" || (resp.status >= 300 && resp.status < 400);\n",
-      "to": "  return resp.type === \"opaqueredirect\" || (resp.status >= 300 && resp.status <= 400);\n",
-      "expect": ["D10"]
-    },
-    "N11_lower_bound_low": {
-      "from": "  return resp.type === \"opaqueredirect\" || (resp.status >= 300 && resp.status < 400);\n",
-      "to": "  return resp.type === \"opaqueredirect\" || (resp.status >= 299 && resp.status < 400);\n",
-      "expect": ["D10"]
-    },
     "N12_conditional_never_skipped": {
       "from": "  if (seen.etag === null) {\n",
       "to": "  if (seen.etag === \"\\u0000\") {\n",
@@ -139,8 +118,8 @@
     "N24_token_despite_redirect_fail": {
       "from": "  const token = redirect.outcome === \"ok\" ? storedToken : null;\n",
       "to": "  const token = storedToken;\n",
-      "expect": ["D16", "D24", "D25"],
-      "_note": "D24 (refused probe) and D25 (403 probe) reach the withheld-token path."
+      "expect": ["D16", "D24", "D25", "D27"],
+      "_note": "D24, D25, D27 reach the withheld-token path (refused / 403 / table of non-redirect answers)."
     },
     "N25_default_deadline": {
       "from": "export const DIAGNOSTIC_STEP_TIMEOUT_MS = 20_000;\n",
@@ -176,8 +155,8 @@
     "N31_withheld_flag_false": {
       "from": "  const tokenWithheld = storedToken !== null && token === null;\n",
       "to": "  const tokenWithheld = false;\n",
-      "expect": ["D16", "D24", "D25"],
-      "_note": "D16, D24, D25 assert tokenWithheld."
+      "expect": ["D16", "D24", "D25", "D27"],
+      "_note": "D16, D24, D25, D27 assert tokenWithheld."
     },
     "N32_api_accept_github_on_gitlab": {
       "from": "    opts.sourcePlatform === \"github\" ? \"application/vnd.github+json\" : \"application/json\";\n",
@@ -208,8 +187,8 @@
     "N37_r5_token_unless_200": {
       "from": "  const token = redirect.outcome === \"ok\" ? storedToken : null;\n",
       "to": "  const token = redirect.status !== null && redirect.status !== 200 ? storedToken : null;\n",
-      "expect": ["D25"],
-      "_note": "Review round 2 (R5): a 403 probe must not release the token — D25."
+      "expect": ["D25", "D27"],
+      "_note": "Review round 2 (R5): a non-200 probe must not release the token — D25 and the D27 table."
     },
     "N38_r6_withheld_without_token": {
       "from": "  const tokenWithheld = storedToken !== null && token === null;\n",
@@ -218,16 +197,67 @@
       "_note": "D5 and D26 expect «without token» when nothing is stored."
     },
     "N39_followed_always": {
-      "from": "        resp.redirected === true || (typeof resp.url === \"string\" && resp.url !== \"\" && resp.url !== opts.redirectProbeUrl);\n",
+      "from": "        resp.redirected === true ||\n        (resp.status >= 200 && resp.status < 300) ||\n        (typeof resp.url === \"string\" && resp.url !== \"\" && !sameUrl(resp.url, opts.redirectProbeUrl));\n",
       "to": "        true;\n",
-      "expect": ["D22b", "D25"],
-      "_note": "D22b and D25: answers without a redirect are «not measured», not «followed»."
+      "expect": ["D22b", "D25", "D27"],
+      "_note": "D22b, D25 and the D27 «not measured» rows."
     },
     "N40_followed_never": {
-      "from": "        resp.redirected === true || (typeof resp.url === \"string\" && resp.url !== \"\" && resp.url !== opts.redirectProbeUrl);\n",
+      "from": "        resp.redirected === true ||\n        (resp.status >= 200 && resp.status < 300) ||\n        (typeof resp.url === \"string\" && resp.url !== \"\" && !sameUrl(resp.url, opts.redirectProbeUrl));\n",
       "to": "        false;\n",
-      "expect": ["D3", "D22"],
-      "_note": "D3 (real followed redirect) and D22 (redirected flag) expect «the redirect was followed»."
+      "expect": ["D3", "D22", "D27"],
+      "_note": "D3, D22 and the D27 «followed» rows."
+    },
+    "N8_no_opaqueredirect": {
+      "from": "  if (resp.type === \"opaqueredirect\") return true;\n",
+      "to": "",
+      "expect": ["D10"]
+    },
+    "N9_no_raw_redirect": {
+      "from": "  return REDIRECT_STATUSES.has(resp.status) && (resp.headers?.get(\"location\") ?? \"\") !== \"\";\n",
+      "to": "  return false;\n",
+      "expect": ["D1", "D2", "D6", "D10", "D11", "D15"],
+      "_note": "Node answers 302 with Location (not opaqueredirect): every axis that expects the redirect step OK reddens."
+    },
+    "N10_304_counts": {
+      "from": "const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);\n",
+      "to": "const REDIRECT_STATUSES = new Set([301, 302, 303, 304, 307, 308]);\n",
+      "expect": ["D10", "D27"],
+      "_note": "D27 has a 304 probe answer that must stay «not measured»."
+    },
+    "N11_location_not_required": {
+      "from": "  return REDIRECT_STATUSES.has(resp.status) && (resp.headers?.get(\"location\") ?? \"\") !== \"\";\n",
+      "to": "  return REDIRECT_STATUSES.has(resp.status);\n",
+      "expect": ["D10"]
+    },
+    "N41_redirected_term_dropped": {
+      "from": "        resp.redirected === true ||\n        (resp.status >= 200",
+      "to": "        (resp.status >= 200",
+      "expect": ["D27"],
+      "_note": "Review round 3 (F1): D27 row «redirected flag» (404 at the probe address)."
+    },
+    "N42_2xx_term_dropped": {
+      "from": "        (resp.status >= 200 && resp.status < 300) ||\n",
+      "to": "",
+      "expect": ["D27"]
+    },
+    "N43_url_term_dropped": {
+      "from": "        (resp.status >= 200 && resp.status < 300) ||\n        (typeof resp.url === \"string\" && resp.url !== \"\" && !sameUrl(resp.url, opts.redirectProbeUrl));\n",
+      "to": "        (resp.status >= 200 && resp.status < 300);\n",
+      "expect": ["D27"],
+      "_note": "Review round 3 (F2): D27 row «other address» (404)."
+    },
+    "N44_empty_url_counts": {
+      "from": "(typeof resp.url === \"string\" && resp.url !== \"\" && !sameUrl(",
+      "to": "(typeof resp.url === \"string\" && !sameUrl(",
+      "expect": ["D27"],
+      "_note": "Review round 3 (F3): D27 row «403 without an address»."
+    },
+    "N45_no_normalisation": {
+      "from": "!sameUrl(resp.url, opts.redirectProbeUrl)",
+      "to": "resp.url !== opts.redirectProbeUrl",
+      "expect": ["D27"],
+      "_note": "D27 row «same address, other spelling» (HTTP:// scheme)."
     }
   }
 }

@@ -97,9 +97,30 @@ function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n)}…` : s;
 }
 
-/** A redirect answer that was NOT followed: `opaqueredirect` (browsers) or a raw 3xx (Node). */
-export function isUnfollowedRedirect(resp: Pick<Response, "type" | "status">): boolean {
-  return resp.type === "opaqueredirect" || (resp.status >= 300 && resp.status < 400);
+/** Statuses that redirect: 304 and the rest of 3xx carry no new address. */
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * A redirect answer that was NOT followed: `opaqueredirect` (browsers) or a
+ * raw redirect status WITH a `Location` (fetch outside a browser, e.g. Node).
+ * A 304 or a 3xx without `Location` proves nothing about redirects.
+ */
+export function isUnfollowedRedirect(resp: {
+  type: string;
+  status: number;
+  headers?: Pick<Headers, "get">;
+}): boolean {
+  if (resp.type === "opaqueredirect") return true;
+  return REDIRECT_STATUSES.has(resp.status) && (resp.headers?.get("location") ?? "") !== "";
+}
+
+/** Same address after URL normalisation (host case, default port); falls back to text. */
+function sameUrl(a: string, b: string): boolean {
+  try {
+    return new URL(a).href === new URL(b).href;
+  } catch {
+    return a === b;
+  }
 }
 
 /**
@@ -174,10 +195,14 @@ export async function runSyncNetworkDiagnostics(
       // Not the expected 3xx: whatever came back, its body is not needed (a
       // followed redirect would download the whole archive).
       void resp.body?.cancel().catch(() => undefined);
-      // Followed only when fetch says so; any other answer (rate limit, 5xx)
-      // measured nothing about redirects — the token stays withheld either way.
+      // Followed when fetch says so, when the answer is 2xx (the probe address
+      // itself never answers 2xx) or when it came from another address; any
+      // other answer (rate limit, 5xx) measured nothing about redirects. The
+      // token stays withheld either way.
       const followed =
-        resp.redirected === true || (typeof resp.url === "string" && resp.url !== "" && resp.url !== opts.redirectProbeUrl);
+        resp.redirected === true ||
+        (resp.status >= 200 && resp.status < 300) ||
+        (typeof resp.url === "string" && resp.url !== "" && !sameUrl(resp.url, opts.redirectProbeUrl));
       return {
         outcome: "fail",
         status: resp.status,
