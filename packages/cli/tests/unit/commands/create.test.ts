@@ -139,6 +139,11 @@ jest.unstable_mockModule("@kitelev/exocortex-core", () => ({
   IRI: class IRI {},
   iriToVaultPath: jest.fn(() => null),
   isUuid: jest.fn(() => false),
+  // RFC f6aa0aec — CreationGateStatements (reified direction links); shape-stubs as above.
+  STATEMENT_CLASS_UID: "7920028c-8613-4756-9761-95846155ce9c",
+  STATEMENT_CLASS_LABEL: "exo__Statement",
+  STATEMENT_SUBJECT_KEY: "exo__Statement_subject",
+  refsOf: jest.fn(() => []),
 }));
 
 // Mock fs-extra (NodeFsAdapter dependency)

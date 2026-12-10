@@ -18,6 +18,10 @@
       "to": "    engineWriter: (writer) => writer,",
       "expect": [
         "U1",
+        "U10",
+        "U12",
+        "U13",
+        "U14",
         "U5",
         "U6",
         "U6b",
@@ -29,7 +33,7 @@
         "U7",
         "U8"
       ],
-      "_note": "U6–U6h, U7 and U8 drive the gate THROUGH the engine writer: with the writer ungated the gate is never consulted, so the disk / frontmatter-index counters stay at zero (U6, U7) and no arriving / edited / written / once-unreadable rule refuses anything (U6b–U6h, U8)."
+      "_note": "U6–U6h, U7 and U8 drive the gate THROUGH the engine writer: with the writer ungated the gate is never consulted, so the disk / frontmatter-index counters stay at zero (U6, U7) and no arriving / edited / written / once-unreadable rule refuses anything (U6b–U6h, U8). RFC f6aa0aec: U10's refusal half, U12 and U13 are refusals through the engine writer. Round 2: U14 now also expects label/alias subjects REFUSED — an ungated writer writes them."
     },
     "M57_the_service_adapter_is_not_gated": {
       "from": "    serviceAdapter: (adapter) => withCreationGate(adapter, scope),",
@@ -44,12 +48,14 @@
     "M52_frontmatter_comes_from_metadataCache_not_disk": {
       "from": "      return parseCandidateFrontmatter(await this.app.vault.read(file));",
       "to": "      return ((this.app.metadataCache.getFileCache(file)?.frontmatter as Record<string, unknown> | undefined) ?? null) ?? parseCandidateFrontmatter(await this.app.vault.read(file));",
-      "expect": ["U4"]
+      "expect": ["U12", "U4"],
+      "_note": "RFC f6aa0aec: U12 deprecates the statement on disk while metadataCache still shows it live; read from the cache, it admits."
     },
     "M53_a_cold_start_reads_no_rule_from_disk": {
       "from": "        text = entry\n          ? await this.app.vault.read(file)\n          : await this.app.vault.cachedRead(file);",
       "to": "        text = file.path.length < 0 ? await this.app.vault.read(file) : null;",
       "expect": [
+        "U14",
         "U5",
         "U6",
         "U6b",
@@ -64,7 +70,7 @@
         "U9c",
         "U9d"
       ],
-      "_note": "Every cold-start axis needs the disk: U6/U6f count reads, the others expect a refusal from a rule only the disk can show."
+      "_note": "Every cold-start axis needs the disk: U6/U6f count reads, the others expect a refusal from a rule only the disk can show. Round 2: U14's cold half expects label/alias subjects refused — with no rule read cold, they are written."
     },
     "M60_the_cold_index_is_not_kept_across_commands": {
       "from": "      if (entry && entry.fp === fp) {",

@@ -21,6 +21,10 @@ import {
   isCreationGateClassObject,
 } from "../services/CreationGateCli.js";
 import {
+  createFsStatementsAbout,
+  isStatementClassObject,
+} from "../services/CreationGateStatements.js";
+import {
   CreateContext,
   planCreate,
   type CreateCommandOptions,
@@ -713,6 +717,11 @@ export function createBatchCommand(): Command {
           createFsPolicySource(fsAdapter, async () =>
             (await ctx.cacheManager()).instanceClassPaths(
               isCreationGateClassObject,
+            ),
+          ),
+          createFsStatementsAbout(fsAdapter, async () =>
+            (await ctx.cacheManager()).instanceClassPaths(
+              isStatementClassObject,
             ),
           ),
         );

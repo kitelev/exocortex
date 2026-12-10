@@ -23,11 +23,14 @@
         "S13b",
         "S13c",
         "S17b",
+        "S19",
         "S1d",
         "S1m",
+        "S22",
+        "S24",
         "S6"
       ],
-      "_note": "a7181947: S13/S13b/S13c too (their non-vacuity check refuses a parentless task with exit 4 on the same vault — judge() does not refuse) and S17b (a refusal reported as allowed:false needs the refusal)."
+      "_note": "a7181947: S13/S13b/S13c too (their non-vacuity check refuses a parentless task with exit 4 on the same vault — judge() does not refuse) and S17b (a refusal reported as allowed:false needs the refusal). RFC f6aa0aec: S19's refusal half (statement removed) and S22 (statement outside the RFC's assetspace) are refusals of create. Round 2: S24 now expects label/alias subjects REFUSED by `create` — without the gate they are created."
     },
     "M31_the_main_class_is_lost_when_a_property_adds_classes": {
       "from": "        const gateCandidate = creationService.buildAsset(config);",
@@ -46,16 +49,19 @@
         "S16c",
         "S16d",
         "S16e",
+        "S19",
+        "S19b",
         "S2",
+        "S24",
         "S4b"
       ],
-      "_note": "a7181947: the price and timer axes measure a create UNDER the approved project; without its properties judged that create is refused, so all of them fail on the exit before measuring."
+      "_note": "a7181947: the price and timer axes measure a create UNDER the approved project; without its properties judged that create is refused, so all of them fail on the exit before measuring. RFC f6aa0aec: S19/S19b give the parent through --property; judged from the flags alone, the task has no parent and is refused. S24 (review round 1) admits a task through `create` by a statement whose subject is the project's label/alias in another case — the same admission path as S19, refused under the mutant."
     },
     "M39_the_refusal_is_not_typed_so_create_exits_1": {
       "from": "          throw toCliCreationGateError(error);",
       "to": "          throw error;",
-      "expect": ["S1", "S13", "S13b", "S13c", "S17b"],
-      "_note": "a7181947: S13/S13b/S13c (their non-vacuity check requires exit 4) and S17b (it asserts the refused create exits 4)."
+      "expect": ["S1", "S13", "S13b", "S13c", "S17b", "S19", "S22"],
+      "_note": "a7181947: S13/S13b/S13c (their non-vacuity check requires exit 4) and S17b (it asserts the refused create exits 4). RFC f6aa0aec: S19's refusal half and S22 assert exit 4."
     }
   }
 }

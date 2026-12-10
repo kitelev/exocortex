@@ -139,10 +139,17 @@ interface FakeVault {
  * entries models the cold start.
  */
 function makeVault(
-  options: { cold?: boolean; staleCache?: Record<string, Fm>; withoutRule?: boolean } = {},
+  options: {
+    cold?: boolean;
+    staleCache?: Record<string, Fm>;
+    withoutRule?: boolean;
+    /** More files on "disk" (and in metadataCache unless cold), by path. */
+    extra?: Record<string, Fm>;
+  } = {},
 ): FakeVault {
   const files = baseFiles();
   if (options.withoutRule) files.delete(`exodev/${RULE}.md`);
+  for (const [p, fm] of Object.entries(options.extra ?? {})) files.set(p, md(fm));
   const mtimes = new Map<string, number>([...files.keys()].map((p) => [p, 1_000]));
   let clock = 2_000;
   const calls = { read: 0, cachedRead: 0, getFileCache: 0 };
@@ -527,3 +534,88 @@ describe("creation gate in the plugin (req f5b79260)", () => {
   });
 });
 
+// ── RFC f6aa0aec: a reified direction link ─────────────────────────────────
+const STMT = "7920028c-8613-4756-9761-95846155ce9c";
+const RFC_S = "aaaa0000-0000-4000-8000-0000000000e1";
+const PRJ_S = "bbbb0000-0000-4000-8000-0000000000e1";
+const ST_1 = "5757aaaa-0000-4000-8000-000000000001";
+const EXODEV_INBOX = "assetspaces/kitelev/exoas-exodev/inbox";
+const SHARED_EFFORTS = "assetspaces/kitelev/exoas-shared-private/shared-private-efforts";
+const statementFm = (extra: Fm = {}): Fm => ({
+  exo__Asset_uid: ST_1,
+  exo__Asset_label: '"Statement: project relates RFC"',
+  exo__Instance_class: [link(STMT)],
+  exo__Statement_subject: link(PRJ_S),
+  exo__Statement_predicate: link(PROP.relates),
+  exo__Statement_object: link(RFC_S),
+  ...extra,
+});
+function reifiedFiles(statementDir: string | null = EXODEV_INBOX, statement: Fm = statementFm()): Record<string, Fm> {
+  const out: Record<string, Fm> = {
+    [`exo/${STMT}.md`]: { exo__Asset_uid: STMT, exo__Asset_label: "exo__Statement" },
+    [`${EXODEV_INBOX}/${RFC_S}.md`]: {
+      exo__Asset_uid: RFC_S,
+      exo__Asset_label: '"RFC пилота"',
+      exodev__RFC_status: link(APPROVED),
+    },
+    [`${SHARED_EFFORTS}/${PRJ_S}.md`]: {
+      exo__Asset_uid: PRJ_S,
+      exo__Asset_label: '"Проект в общем ассетспейсе"',
+      aliases: ['"Пилот"'],
+      exo__Instance_class: [link(C.project)],
+    },
+  };
+  if (statementDir) out[`${statementDir}/${ST_1}.md`] = statement;
+  return out;
+}
+const underPilot = (): string => task(NEW_TASK, { ems__Effort_parent: link(PRJ_S) });
+
+describe("creation gate in the plugin — a reified direction link (RFC f6aa0aec)", () => {
+  it(`U10 ${REQ} warm: a statement next to the RFC admits a task under the shared project; without it — refused`, async () => {
+    const admitted = makeVault({ extra: reifiedFiles() });
+    await createPluginCreationGate(admitted.app).engineWriter(admitted.writer).createFile(`inbox/${NEW_TASK}.md`, underPilot());
+    expect(admitted.files.has(`inbox/${NEW_TASK}.md`)).toBe(true);
+    const bare = makeVault({ extra: reifiedFiles(null) });
+    await expect(
+      createPluginCreationGate(bare.app).engineWriter(bare.writer).createFile(`inbox/${NEW_TASK}.md`, underPilot()),
+    ).rejects.toThrow(/CREATION_GATE_REFUSED/);
+  });
+
+  it(`U11 ${REQ} cold: the statement is found on disk (metadataCache not ready)`, async () => {
+    const v = makeVault({ cold: true, extra: reifiedFiles() });
+    await createPluginCreationGate(v.app).engineWriter(v.writer).createFile(`inbox/${NEW_TASK}.md`, underPilot());
+    expect(v.files.has(`inbox/${NEW_TASK}.md`)).toBe(true);
+  });
+
+  it(`U12 ${REQ} the statement is judged as it is on DISK — a stale metadataCache entry does not decide`, async () => {
+    // The cache still shows the statement live; on disk it has been deprecated.
+    const files = reifiedFiles(EXODEV_INBOX, statementFm({ exo__Asset_deprecatedBy: link(RFC_A) }));
+    const v = makeVault({ extra: files, staleCache: { [`${EXODEV_INBOX}/${ST_1}.md`]: statementFm() } });
+    await expect(
+      createPluginCreationGate(v.app).engineWriter(v.writer).createFile(`inbox/${NEW_TASK}.md`, underPilot()),
+    ).rejects.toThrow(/CREATION_GATE_REFUSED/);
+  });
+
+  it(`U13 ${REQ} a statement written into the shared assetspace (not next to the RFC) does not admit`, async () => {
+    const v = makeVault({ extra: reifiedFiles(SHARED_EFFORTS) });
+    await expect(
+      createPluginCreationGate(v.app).engineWriter(v.writer).createFile(`inbox/${NEW_TASK}.md`, underPilot()),
+    ).rejects.toThrow(/CREATION_GATE_REFUSED/);
+  });
+
+  it(`U14 ${REQ} the subject is the project's UID in any case — a statement naming it by label or alias is not found`, async () => {
+    for (const cold of [false, true]) {
+      for (const subject of [link(PRJ_S.toUpperCase()), `"[[${PRJ_S}|Пилот]]"`]) {
+        const v = makeVault({ cold, extra: reifiedFiles(EXODEV_INBOX, statementFm({ exo__Statement_subject: subject })) });
+        await createPluginCreationGate(v.app).engineWriter(v.writer).createFile(`inbox/${NEW_TASK}.md`, underPilot());
+        expect(v.files.has(`inbox/${NEW_TASK}.md`)).toBe(true);
+      }
+      for (const subject of ['"[[Проект в общем ассетспейсе]]"', '"[[Пилот]]"']) {
+        const v = makeVault({ cold, extra: reifiedFiles(EXODEV_INBOX, statementFm({ exo__Statement_subject: subject })) });
+        await expect(
+          createPluginCreationGate(v.app).engineWriter(v.writer).createFile(`inbox/${NEW_TASK}.md`, underPilot()),
+        ).rejects.toThrow(/CREATION_GATE_REFUSED/);
+      }
+    }
+  });
+});

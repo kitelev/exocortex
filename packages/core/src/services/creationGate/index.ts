@@ -13,7 +13,20 @@ export {
   type CreationGateDeps,
   type CreationGateEvidence,
   type FrontmatterByRef,
+  type PathByRef,
+  type StatementsAbout,
 } from "./CreationGatePolicy";
+export {
+  STATEMENT_CLASS_UID,
+  STATEMENT_CLASS_LABEL,
+  STATEMENT_SUBJECT_KEY,
+  STATEMENT_PREDICATE_KEY,
+  STATEMENT_OBJECT_KEY,
+  assetSpaceOf,
+  hasReifiedDirection,
+  type LocatedFrontmatter,
+  type ReifiedDirectionContext,
+} from "./reifiedDirection";
 export {
   evaluateCreationGate,
   type CreationGateCandidate,

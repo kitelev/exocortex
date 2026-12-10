@@ -1,0 +1,236 @@
+{
+  "_doc": "Revert-verify mutants for the REIFIED direction link of the creation gate (RFC f6aa0aec, req f5b79260-f87c-4e73-8a34-19da341c7ec9 delta of 10.12.2026, carrier eba6ccd2). Each mutant removes one clause of the semantics and must red exactly the axes that pin it. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (both absolute).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/creationGate/reifiedDirection.ts",
+  "harness": "cd \"$(dirname {subject})/../../../\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/creationGate/evaluateCreationGate.test.ts --verbose 2>&1",
+  "mutants": {
+    "R1_the_subject_is_not_checked": {
+      "from": "    if (!subject || subject.target.trim().toLowerCase() !== uid) continue;",
+      "to": "    if (!subject) continue;",
+      "expect": ["G33", "G38", "G45", "G47"],
+      "_note": "G47's subject half writes a BROKEN reference aliased as the project UID; with the subject unchecked that statement admits. Round 2: G38's label/alias subjects are refused only by this check."
+    },
+    "R1b_subject_names_are_case_sensitive": {
+      "from": "    if (!subject || subject.target.trim().toLowerCase() !== uid) continue;",
+      "to": "    if (!subject || subject.target.trim() !== uid) continue;",
+      "expect": ["G38", "G39c"],
+      "_note": "G39c's journal statement writes the UID in upper case."
+    },
+    "R1c_a_subject_mismatch_ends_the_search": {
+      "from": "    if (!subject || subject.target.trim().toLowerCase() !== uid) continue;",
+      "to": "    if (!subject || subject.target.trim().toLowerCase() !== uid) return false;",
+      "expect": ["G43"]
+    },
+    "R2_the_predicate_is_not_checked": {
+      "from": "    if (!directionKeys.has(predicate.target.toLowerCase())) continue;",
+      "to": "    if (directionKeys.size < 0) continue;",
+      "expect": ["G31", "G47"]
+    },
+    "R2b_a_predicate_mismatch_ends_the_search": {
+      "from": "    if (!directionKeys.has(predicate.target.toLowerCase())) continue;",
+      "to": "    if (!directionKeys.has(predicate.target.toLowerCase())) return false;",
+      "expect": ["G44"]
+    },
+    "R3_the_predicate_is_compared_by_spelling": {
+      "from": "    directionKeys ??= await directionKeysOf(ctx);",
+      "to": "    directionKeys ??= new Set([ctx.directionKey.toLowerCase()]);",
+      "expect": [
+        "G30",
+        "G33",
+        "G34b",
+        "G37",
+        "G38",
+        "G39",
+        "G39b",
+        "G39c",
+        "G40",
+        "G42",
+        "G43",
+        "G44",
+        "G48",
+        "G49",
+        "G50",
+        "G51",
+        "G52",
+        "G53",
+        "G54",
+        "G55",
+        "G56",
+        "G58"
+      ],
+      "_note": "Every admitting axis writes the predicate as the property UID; compared with the rule's key spelling only, all of them are refused (G30 is the one that names this clause). Round 2: the new admitting axes write the predicate as the property UID too. Round 3: G56 and G58 admit only through a statement whose predicate is the property UID."
+    },
+    "R4_the_direction_status_is_not_checked": {
+      "from": "    if (direction && (await ctx.statusAllowed(direction))) return true;",
+      "to": "    if (direction) return true;",
+      "expect": ["G32", "G54"],
+      "_note": "G54's reversed list puts the Proposed RFC first — unchecked, it admits."
+    },
+    "R5_the_assetspace_is_not_compared": {
+      "from": "    if (space === \"\" || space !== assetSpaceOf(statement.path)) continue;",
+      "to": "    if (space === \"\") continue;",
+      "expect": ["G34"]
+    },
+    "R5b_two_paths_outside_assetspaces_share_one": {
+      "from": "    if (space === \"\" || space !== assetSpaceOf(statement.path)) continue;",
+      "to": "    if (space !== assetSpaceOf(statement.path)) continue;",
+      "expect": ["G46"]
+    },
+    "R6_the_folder_is_compared_instead_of_the_assetspace": {
+      "from": "    if (space === \"\" || space !== assetSpaceOf(statement.path)) continue;",
+      "to": "    if (space === \"\" || objectPath?.replace(/\\/[^/]*$/, \"\") !== statement.path.replace(/\\/[^/]*$/, \"\")) continue;",
+      "expect": ["G34b"]
+    },
+    "R7_a_deprecated_statement_counts": {
+      "from": "    if (isDeprecated(fm)) continue;",
+      "to": "    if (isDeprecated(fm) && fm === null) continue;",
+      "expect": ["G35", "G48"]
+    },
+    "R7b_a_deprecated_statement_ends_the_search": {
+      "from": "    if (isDeprecated(fm)) continue;",
+      "to": "    if (isDeprecated(fm)) return false;",
+      "expect": ["G42"]
+    },
+    "R7c_deprecatedBy_false_retires": {
+      "from": "    if (value === null || value === undefined || value === false) return false;",
+      "to": "    if (value === null || value === undefined) return false;",
+      "expect": ["G48"]
+    },
+    "R7d_text_deprecatedBy_does_not_retire": {
+      "from": "      return ![\"\", \"false\", \"null\", \"~\"].includes(value.trim().replace(/^[\"']|[\"']$/g, \"\").trim().toLowerCase());",
+      "to": "      return value.length < 0;",
+      "expect": ["G35", "G48"],
+      "_note": "G35 writes exo__Asset_deprecatedBy as a quoted wikilink — a string in the frontmatter, so it no longer retires either."
+    },
+    "R8_any_class_counts_as_a_statement": {
+      "from": "    PLAIN_STATEMENT.has(ref.target.toLowerCase()),",
+      "to": "    ref.target.length > 0,",
+      "expect": ["G36", "G47"]
+    },
+    "R9_the_assetspace_is_the_owner_folder": {
+      "from": "  return parts.slice(0, 3).join(\"/\").toLowerCase();",
+      "to": "  return parts.slice(0, 2).join(\"/\").toLowerCase();",
+      "expect": ["G34", "G41"]
+    },
+    "R10_the_assetspace_is_case_sensitive": {
+      "from": "  if (parts.length < 4 || parts[0].toLowerCase() !== MOUNT_ROOT) return \"\";",
+      "to": "  if (parts.length < 4 || parts[0] !== MOUNT_ROOT) return \"\";",
+      "expect": ["G41"]
+    },
+    "R11_a_file_under_the_owner_folder_is_an_assetspace": {
+      "from": "  if (parts.length < 4 || parts[0].toLowerCase() !== MOUNT_ROOT) return \"\";",
+      "to": "  if (parts.length < 3 || parts[0].toLowerCase() !== MOUNT_ROOT) return \"\";",
+      "expect": ["G41"]
+    },
+    "R12_a_leading_dot_segment_is_kept": {
+      "from": "    .filter((part) => part.length > 0 && part !== \".\");",
+      "to": "    .filter((part) => part.length > 0);",
+      "expect": ["G41"]
+    },
+    "R13_backslashes_are_not_separators": {
+      "from": "    .replace(/\\\\/g, \"/\")",
+      "to": "    .replace(/\\\\/g, \"\\\\\")",
+      "expect": ["G41"]
+    },
+    "R14_a_label_subject_counts": {
+      "from": "    if (!subject || subject.target.trim().toLowerCase() !== uid) continue;",
+      "to": "    if (!subject || (subject.target.trim().toLowerCase() !== uid && subject.target.trim().toLowerCase() !== textOf(node.exo__Asset_label)?.toLowerCase())) continue;",
+      "expect": ["G38"],
+      "_note": "Review round 2 (MEDIUM, Q1): the subject is the node's UID only; a label subject must not admit."
+    },
+    "R16_the_direction_property_is_looked_up_by_label": {
+      "from": "  if (ref && UUID_SHAPE.test(ref)) {",
+      "to": "  if (ref && UUID_SHAPE.test(ref) && ref.length < 0) {",
+      "expect": ["G55"],
+      "_note": "Review round 2 (LOW, Q3): a lookup by label meets the twin property first and the UID predicate no longer matches."
+    },
+    "R17_the_property_uid_is_not_a_key": {
+      "from": "    return new Set([ref.toLowerCase(), ctx.directionKey.toLowerCase()]);",
+      "to": "    return new Set([ctx.directionKey.toLowerCase()]);",
+      "expect": [
+        "G30",
+        "G33",
+        "G34b",
+        "G37",
+        "G38",
+        "G39",
+        "G39b",
+        "G39c",
+        "G40",
+        "G42",
+        "G43",
+        "G44",
+        "G48",
+        "G49",
+        "G50",
+        "G51",
+        "G52",
+        "G53",
+        "G54",
+        "G55",
+        "G56"
+      ],
+      "_note": "Every predicate written as the property UID is refused; driver fills the full set. Every admitting axis writes the predicate as the property UID; without the UID key all are refused. Round 3: G56 too. G58 is not red: its rule names the property by label, the reasoner branch supplies the UID."
+    },
+    "R18_a_not_allowed_direction_ends_the_search": {
+      "from": "    if (direction && (await ctx.statusAllowed(direction))) return true;\n  }",
+      "to": "    if (direction && (await ctx.statusAllowed(direction))) return true;\n    return false;\n  }",
+      "expect": ["G50"],
+      "_note": "Review round 2 (MEDIUM, V1): order axes."
+    },
+    "R19_a_foreign_assetspace_ends_the_search": {
+      "from": "    if (space === \"\" || space !== assetSpaceOf(statement.path)) continue;",
+      "to": "    if (space === \"\" || space !== assetSpaceOf(statement.path)) return false;",
+      "expect": ["G51"],
+      "_note": "Review round 2 (MEDIUM, V2)."
+    },
+    "R20_a_subclass_statement_ends_the_search": {
+      "from": "    if (!isPlainStatement(fm)) continue;",
+      "to": "    if (!isPlainStatement(fm)) return false;",
+      "expect": ["G52"],
+      "_note": "Review round 2 (MEDIUM, V3)."
+    },
+    "R21_a_missing_object_ends_the_search": {
+      "from": "    if (!object) continue;",
+      "to": "    if (!object) return false;",
+      "expect": ["G53"],
+      "_note": "Review round 2 (MEDIUM, V4)."
+    },
+    "R22_the_last_object_decides": {
+      "from": "    const object = refsOf(fm[STATEMENT_OBJECT_KEY])[0];",
+      "to": "    const object = refsOf(fm[STATEMENT_OBJECT_KEY]).slice(-1)[0];",
+      "expect": ["G54"],
+      "_note": "Review round 2 (LOW, V5)."
+    },
+    "R7e_quoted_false_retires": {
+      "from": "      return ![\"\", \"false\", \"null\", \"~\"].includes(value.trim().replace(/^[\"']|[\"']$/g, \"\").trim().toLowerCase());",
+      "to": "      return ![\"\", \"null\", \"~\"].includes(value.trim().replace(/^[\"']|[\"']$/g, \"\").trim().toLowerCase());",
+      "expect": ["G48"],
+      "_note": "Review round 2 (LOW, V6): a quoted \"false\" does not retire."
+    },
+    "R23_a_missing_predicate_ends_the_search": {
+      "from": "    if (!predicate) continue;",
+      "to": "    if (!predicate) return false;",
+      "expect": ["G56"],
+      "_note": "Review round 3 (LOW, K9): the last clause without an order axis."
+    },
+    "R24_a_node_without_uid_falls_back_to_its_label": {
+      "from": "  const uid = textOf(node.exo__Asset_uid)?.trim().toLowerCase();",
+      "to": "  const uid = (textOf(node.exo__Asset_uid) ?? textOf(node.exo__Asset_label))?.trim().toLowerCase();",
+      "expect": ["G57"],
+      "_note": "Review round 3 (LOW, K5): no UID ⇒ no reified link."
+    },
+    "R25_a_label_form_rule_skips_the_reasoner": {
+      "from": "  if (ref && UUID_SHAPE.test(ref)) {",
+      "to": "  if (ref) {",
+      "expect": ["G58"],
+      "_note": "Review round 3 (LOW, K1): a rule naming the property by label must still resolve its UID."
+    }
+  }
+}

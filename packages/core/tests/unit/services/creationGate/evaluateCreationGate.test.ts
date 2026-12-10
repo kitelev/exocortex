@@ -13,10 +13,12 @@ import * as fs from "fs";
 import * as path from "path";
 import {
   CreationGateSession,
+  assetSpaceOf,
   parseCandidateFrontmatter,
   withCreationGate,
   type CreationGatePolicySource,
   type CreationGateVerdict,
+  type LocatedFrontmatter,
 } from "../../../../src/services/creationGate";
 
 const REQ = "@req:f5b79260-f87c-4e73-8a34-19da341c7ec9";
@@ -158,9 +160,7 @@ class FixtureVault {
     return this;
   }
 
-  readonly frontmatterByRef = async (
-    ref: string,
-  ): Promise<Record<string, unknown> | null> => {
+  private locate(ref: string): LocatedFrontmatter | null {
     const wanted = ref.trim().toLowerCase();
     for (const [path, text] of this.files) {
       const fm = parseCandidateFrontmatter(text);
@@ -171,11 +171,28 @@ class FixtureVault {
         path.replace(/^.*\//, "").replace(/\.md$/, ""),
       ];
       if (names.some((n) => typeof n === "string" && n.trim().toLowerCase() === wanted)) {
-        return fm;
+        return { path, frontmatter: fm };
       }
     }
     return null;
-  };
+  }
+
+  readonly frontmatterByRef = async (
+    ref: string,
+  ): Promise<Record<string, unknown> | null> => this.locate(ref)?.frontmatter ?? null;
+
+  readonly pathByRef = async (ref: string): Promise<string | null> =>
+    this.locate(ref)?.path ?? null;
+
+  /**
+   * RFC f6aa0aec — EVERY file carrying a statement subject, whatever it names:
+   * a superset on purpose, so the evaluator's own subject check is what the
+   * axes judge (a surface narrows by name; the evaluator must not rely on it).
+   */
+  readonly statementsAbout = async (): Promise<LocatedFrontmatter[]> =>
+    [...this.files]
+      .map(([path, text]) => ({ path, frontmatter: parseCandidateFrontmatter(text) }))
+      .filter((file) => file.frontmatter.exo__Statement_subject !== undefined);
 
   readonly source: CreationGatePolicySource = {
     candidates: async () =>
@@ -186,11 +203,16 @@ class FixtureVault {
   };
 
   async judge(frontmatter: Fm, body = "", path = `inbox/${NEW}.md`): Promise<CreationGateVerdict> {
-    const session = new CreationGateSession({
+    return this.session().judge(path, md(frontmatter, body));
+  }
+
+  session(): CreationGateSession {
+    return new CreationGateSession({
       source: this.source,
       frontmatterByRef: this.frontmatterByRef,
+      statementsAbout: this.statementsAbout,
+      pathByRef: this.pathByRef,
     });
-    return session.judge(path, md(frontmatter, body));
   }
 }
 
@@ -551,5 +573,300 @@ describe("creation gate — semantics over a vault-shaped fixture", () => {
     const illegal = md(task());
     await writer.writeFile(`inbox/old.md`, illegal);
     expect(disk.get(`inbox/old.md`)).toBe(illegal);
+  });
+});
+
+// ── RFC f6aa0aec: a reified direction link next to the direction ─────────────
+// The anchor lives in an assetspace mounted in more vaults than its direction's,
+// so it carries no direct link; an `exo__Statement` lies next to the RFC instead.
+const STMT = "7920028c-8613-4756-9761-95846155ce9c";
+const STMT_SUB = "5757c1a5-0000-4000-8000-000000000001";
+const EXODEV = "assetspaces/kitelev/exoas-exodev";
+const SHARED = "assetspaces/kitelev/exoas-shared-private";
+const RFC_S = "aaaa0000-0000-4000-8000-0000000000e1";
+const RFC_SP = "aaaa0000-0000-4000-8000-0000000000e2";
+const PRJ_S = "bbbb0000-0000-4000-8000-0000000000e1";
+const PRJ_OTHER = "bbbb0000-0000-4000-8000-0000000000e2";
+const TASK_S = "bbbb0000-0000-4000-8000-0000000000e3";
+const ST_1 = "5757aaaa-0000-4000-8000-000000000001";
+
+function statement(slots: { subject?: string; predicate?: string; object?: string } = {}, extra: Fm = {}): Fm {
+  return {
+    exo__Asset_uid: ST_1,
+    exo__Asset_label: '"Statement: project relates RFC"',
+    exo__Instance_class: [link(STMT)],
+    exo__Statement_subject: slots.subject ?? link(PRJ_S),
+    exo__Statement_predicate: slots.predicate ?? link(P.relates),
+    exo__Statement_object: slots.object ?? link(RFC_S),
+    ...extra,
+  };
+}
+
+/** baseVault + a project in a shared assetspace whose direction lives in exoas-exodev. */
+function reifiedVault(stmt: Fm | null = statement(), at = `${EXODEV}/inbox/${ST_1}.md`): FixtureVault {
+  const v = baseVault()
+    .put(`exo/${STMT}.md`, classAsset(STMT, "exo__Statement"))
+    .put(`exo/${STMT_SUB}.md`, classAsset(STMT_SUB, "exo__TestStatement", [STMT]))
+    .put(`${EXODEV}/inbox/${RFC_S}.md`, {
+      exo__Asset_uid: RFC_S,
+      exo__Asset_label: '"RFC пилота"',
+      exodev__RFC_status: link(ST.approved),
+    })
+    .put(`${EXODEV}/inbox/${RFC_SP}.md`, {
+      exo__Asset_uid: RFC_SP,
+      exo__Asset_label: '"RFC пилота предложенный"',
+      exodev__RFC_status: link(ST.proposed),
+    })
+    .put(
+      `${SHARED}/shared-private-efforts/${PRJ_S}.md`,
+      effort(PRJ_S, '"Проект в общем ассетспейсе"', [C.project], { aliases: ['"Пилот"'] }),
+    )
+    .put(`${SHARED}/shared-private-efforts/${PRJ_OTHER}.md`, effort(PRJ_OTHER, '"Чужой проект"', [C.project]))
+    .put(
+      `${SHARED}/shared-private-efforts/${TASK_S}.md`,
+      effort(TASK_S, '"Задача пилота"', [C.task], { ems__Effort_parent: link(PRJ_S) }),
+    );
+  if (stmt) v.put(at, stmt);
+  return v;
+}
+
+const underPilot = (): Fm => task({ ems__Effort_parent: link(PRJ_S) });
+
+describe("creation gate — a reified direction link (RFC f6aa0aec)", () => {
+  it(`G30 ${REQ} a statement next to an Approved RFC admits the project's tasks; without it — refused`, async () => {
+    const v = reifiedVault();
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+    expect((await v.judge(task({ ems__Effort_parent: link(TASK_S) }))).allowed).toBe(true);
+    v.remove(`${EXODEV}/inbox/${ST_1}.md`);
+    expectRefused(await v.judge(underPilot()), /оборвалась на «Проект в общем ассетспейсе»/);
+  });
+
+  it(`G31 ${REQ} a statement with another predicate does not admit`, async () => {
+    const v = reifiedVault(statement({ predicate: link(P.effortParent) }));
+    expectRefused(await v.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G32 ${REQ} a statement whose RFC is not in an allowed status does not admit`, async () => {
+    const v = reifiedVault(statement({ object: link(RFC_SP) }));
+    expectRefused(await v.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G33 ${REQ} a statement about ANOTHER node does not admit this one`, async () => {
+    const v = reifiedVault(statement({ subject: link(PRJ_OTHER) }));
+    expectRefused(await v.judge(underPilot()), /оборвалась/);
+    expect((await v.judge(task({ ems__Effort_parent: link(PRJ_OTHER) }))).allowed).toBe(true);
+  });
+
+  it(`G34 ${REQ} a statement outside the RFC's assetspace (in the shared one) does not admit`, async () => {
+    const v = reifiedVault(statement(), `${SHARED}/shared-private-efforts/${ST_1}.md`);
+    expectRefused(await v.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G34b ${REQ} a statement in ANOTHER folder of the RFC's assetspace admits — the assetspace counts, not the folder`, async () => {
+    const v = reifiedVault(statement(), `${EXODEV}/exodev/${ST_1}.md`);
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G35 ${REQ} a deprecated statement does not admit`, async () => {
+    const v = reifiedVault(statement({}, { exo__Asset_deprecatedBy: link(NOTE) }));
+    expectRefused(await v.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G36 ${REQ} a statement typed as a SUBCLASS of exo__Statement does not admit`, async () => {
+    const v = reifiedVault(statement({}, { exo__Instance_class: [link(STMT_SUB)] }));
+    expectRefused(await v.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G37 ${REQ} the predicate is matched by the property ASSET — label form and UID form both admit`, async () => {
+    const byLabel = reifiedVault(statement({ predicate: '"[[exo__Asset_relates]]"' }));
+    expect((await byLabel.judge(underPilot())).allowed).toBe(true);
+    const byAlias = reifiedVault(statement({ predicate: `"[[${P.relates}|связано с]]"` }));
+    expect((await byAlias.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G38 ${REQ} the subject is the node's UID (any case) — a label, an alias or a name another asset shares never admit`, async () => {
+    const byUpperUid = reifiedVault(statement({ subject: link(PRJ_S.toUpperCase()), predicate: link(P.relates.toUpperCase()) }));
+    expect((await byUpperUid.judge(underPilot())).allowed).toBe(true);
+    const byUidWithAlias = reifiedVault(statement({ subject: `"[[${PRJ_S}|Пилот]]"` }));
+    expect((await byUidWithAlias.judge(underPilot())).allowed).toBe(true);
+    for (const subject of ['"[[Пилот]]"', '"[[Проект в общем ассетспейсе]]"', '"[[проект в общем АССЕТСПЕЙСЕ]]"']) {
+      expectRefused(await reifiedVault(statement({ subject })).judge(underPilot()), /оборвалась/);
+    }
+    // review round 2 (Q1): another project LABELLED with this project's alias — a statement about it admits neither
+    const PILOT_C = "bbbb0000-0000-4000-8000-0000000000e5";
+    const shared = reifiedVault(statement({ subject: '"[[Пилот]]"' })).put(
+      `${SHARED}/shared-private-efforts/${PILOT_C}.md`,
+      effort(PILOT_C, '"Пилот"', [C.project]),
+    );
+    expectRefused(await shared.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G39 ${REQ} a statement written earlier in the same execution counts (execution journal)`, async () => {
+    const v = reifiedVault(null);
+    const session = v.session();
+    session.remember(`${EXODEV}/inbox/${ST_1}.md`, md(statement()));
+    expect((await session.judge(`inbox/${NEW}.md`, md(underPilot()))).allowed).toBe(true);
+    expectRefused(await v.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G39c ${REQ} a journal statement naming the node's UID in upper case counts`, async () => {
+    const session = reifiedVault(null).session();
+    session.remember(`${EXODEV}/inbox/${ST_1}.md`, md(statement({ subject: link(PRJ_S.toUpperCase()) })));
+    expect((await session.judge(`inbox/${NEW}.md`, md(underPilot()))).allowed).toBe(true);
+  });
+
+  it(`G39b ${REQ} a direction AND its statement both written earlier in the same execution count`, async () => {
+    const RFC_J = "aaaa0000-0000-4000-8000-0000000000e9";
+    const v = reifiedVault(null);
+    const session = v.session();
+    session.remember(`${EXODEV}/inbox/${RFC_J}.md`, md({
+      exo__Asset_uid: RFC_J,
+      exo__Asset_label: '"RFC этого исполнения"',
+      exodev__RFC_status: link(ST.approved),
+    }));
+    session.remember(`${EXODEV}/inbox/${ST_1}.md`, md(statement({ object: link(RFC_J) })));
+    expect((await session.judge(`inbox/${NEW}.md`, md(underPilot()))).allowed).toBe(true);
+  });
+
+  it(`G40 ${REQ} a direct link to a non-RFC does not hide a reified link to an Approved RFC ("or")`, async () => {
+    const v = reifiedVault().put(
+      `${SHARED}/shared-private-efforts/${PRJ_S}.md`,
+      effort(PRJ_S, '"Проект в общем ассетспейсе"', [C.project], { exo__Asset_relates: link(NOTE) }),
+    );
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G41 ${REQ} the assetspace of a path is its assetspaces/<owner>/<repo> prefix, "" outside one`, () => {
+    expect(assetSpaceOf(`${EXODEV}/inbox/x.md`)).toBe(EXODEV);
+    expect(assetSpaceOf("Assetspaces/Kitelev/Exoas-Exodev/a/b.md")).toBe(EXODEV);
+    expect(assetSpaceOf(`${SHARED}/x.md`)).toBe(SHARED);
+    expect(assetSpaceOf("assetspaces/kitelev/x.md")).toBe("");
+    expect(assetSpaceOf("inbox/x.md")).toBe("");
+    expect(assetSpaceOf("x.md")).toBe("");
+    expect(assetSpaceOf("assetspaces\\kitelev\\exoas-exodev\\a\\b.md")).toBe(EXODEV);
+    expect(assetSpaceOf(`./${EXODEV}/inbox/x.md`)).toBe(EXODEV);
+  });
+
+  // ── review round 1: several statements, one failing clause skips only that statement ──
+  const ST_2 = "5757aaaa-0000-4000-8000-000000000002";
+  const withStatements = (...stmts: [string, Fm][]): FixtureVault => {
+    const v = reifiedVault(null);
+    for (const [uid, fm] of stmts) v.put(`${EXODEV}/inbox/${uid}.md`, { ...fm, exo__Asset_uid: uid });
+    return v;
+  };
+
+  it(`G42 ${REQ} a deprecated statement listed FIRST does not hide a live one`, async () => {
+    const v = withStatements([ST_1, statement({}, { exo__Asset_deprecatedBy: link(NOTE) })], [ST_2, statement()]);
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G43 ${REQ} a statement about another node listed FIRST does not hide one about this node`, async () => {
+    const v = withStatements([ST_1, statement({ subject: link(PRJ_OTHER) })], [ST_2, statement()]);
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G44 ${REQ} a statement with another predicate listed FIRST does not decide`, async () => {
+    const v = withStatements([ST_1, statement({ predicate: link(P.effortParent) })], [ST_2, statement()]);
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G45 ${REQ} a statement about a TWIN with the same label (named by UID) does not admit this node`, async () => {
+    const TWIN = "bbbb0000-0000-4000-8000-0000000000e4";
+    const v = reifiedVault(statement({ subject: link(TWIN) })).put(
+      `${SHARED}/shared-private-efforts/${TWIN}.md`,
+      effort(TWIN, '"Проект в общем ассетспейсе"', [C.project]),
+    );
+    expectRefused(await v.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G46 ${REQ} a direction and a statement both OUTSIDE any assetspace do not admit (no assetspace to share)`, async () => {
+    const v = reifiedVault(statement({ object: link(RFC_A) }), `inbox/${ST_1}.md`);
+    expectRefused(await v.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G47 ${REQ} a BROKEN reference never borrows its alias — predicate, class and subject`, async () => {
+    const MISSING = "deadbeef-0000-4000-8000-000000000001";
+    const byPredicate = reifiedVault(statement({ predicate: `"[[${MISSING}|exo__Asset_relates]]"` }));
+    expectRefused(await byPredicate.judge(underPilot()), /оборвалась/);
+    const byClass = reifiedVault(statement({}, { exo__Instance_class: [`"[[${MISSING}|exo__Statement]]"`] }));
+    expectRefused(await byClass.judge(underPilot()), /оборвалась/);
+    const bySubject = reifiedVault(statement({ subject: `"[[${MISSING}|${PRJ_S}]]"` }));
+    expectRefused(await bySubject.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G48 ${REQ} exo__Asset_deprecatedBy as text or true retires a statement; false does not`, async () => {
+    expectRefused(await reifiedVault(statement({}, { exo__Asset_deprecatedBy: "true" })).judge(underPilot()), /оборвалась/);
+    expectRefused(await reifiedVault(statement({}, { exo__Asset_deprecatedBy: '"см. новое"' })).judge(underPilot()), /оборвалась/);
+    expect((await reifiedVault(statement({}, { exo__Asset_deprecatedBy: "false" })).judge(underPilot())).allowed).toBe(true);
+    expect((await reifiedVault(statement({}, { exo__Asset_deprecatedBy: '"false"' })).judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G49 ${REQ} a dual type [subclass, exo__Statement] counts — it is declared a plain statement`, async () => {
+    const v = reifiedVault(statement({}, { exo__Instance_class: [link(STMT_SUB), link(STMT)] }));
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  // review round 2: one failing clause skips only ITS statement — for every clause, not only the first three
+  it(`G50 ${REQ} a statement whose RFC is not allowed, listed FIRST, does not hide one with an Approved RFC`, async () => {
+    const v = withStatements([ST_1, statement({ object: link(RFC_SP) })], [ST_2, statement()]);
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G51 ${REQ} a statement outside the RFC's assetspace, listed FIRST, does not hide one next to the RFC`, async () => {
+    const v = reifiedVault(null)
+      .put(`${SHARED}/shared-private-efforts/${ST_1}.md`, statement())
+      .put(`${EXODEV}/inbox/${ST_2}.md`, { ...statement(), exo__Asset_uid: ST_2 });
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G52 ${REQ} a SUBCLASS-typed statement listed FIRST does not hide a plain one`, async () => {
+    const v = withStatements([ST_1, statement({}, { exo__Instance_class: [link(STMT_SUB)] })], [ST_2, statement()]);
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G53 ${REQ} a statement with no object listed FIRST does not hide a complete one`, async () => {
+    const v = withStatements([ST_1, statement({}, { exo__Statement_object: [] })], [ST_2, statement()]);
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G54 ${REQ} the FIRST object of a statement decides`, async () => {
+    const v = reifiedVault(statement({}, { exo__Statement_object: [link(RFC_S), link(RFC_SP)] }));
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+    const reversed = reifiedVault(statement({}, { exo__Statement_object: [link(RFC_SP), link(RFC_S)] }));
+    expectRefused(await reversed.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G55 ${REQ} the direction property is named by the rule's UID — another asset with the same label does not shadow it`, async () => {
+    const TWIN_PROPERTY = "dddd0000-0000-4000-8000-0000000000e6";
+    // the twin is met FIRST by a lookup by label (re-put the real property after it)
+    const v = reifiedVault()
+      .remove(`exo/${P.relates}.md`)
+      .put(`exo/${TWIN_PROPERTY}.md`, propertyAsset(TWIN_PROPERTY, "exo__Asset_relates"))
+      .put(`exo/${P.relates}.md`, propertyAsset(P.relates, "exo__Asset_relates"));
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  // review round 3 (LOW): the remaining clause, a node without a UID, a rule naming the property by label
+  it(`G56 ${REQ} a statement with no predicate listed FIRST does not hide a complete one`, async () => {
+    const v = withStatements([ST_1, statement({}, { exo__Statement_predicate: [] })], [ST_2, statement()]);
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G57 ${REQ} a node with no exo__Asset_uid has no reified link — neither by its label nor by its file name`, async () => {
+    const noUid = (subject: string): FixtureVault =>
+      reifiedVault(statement({ subject })).put(`${SHARED}/shared-private-efforts/${PRJ_S}.md`, {
+        exo__Asset_label: '"Проект в общем ассетспейсе"',
+        exo__Instance_class: [link(C.project)],
+      });
+    expectRefused(await noUid('"[[Проект в общем ассетспейсе]]"').judge(underPilot()), /оборвалась/);
+    expectRefused(await noUid(link(PRJ_S)).judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G58 ${REQ} a rule naming the direction property by its LABEL still matches a predicate written as the property UID`, async () => {
+    const v = reifiedVault().put(
+      `exodev/${RULE}.md`,
+      ruleAsset({ exocmd__CreationGate_directionProperty: '"[[exo__Asset_relates]]"' }),
+    );
+    expect((await v.judge(underPilot())).allowed).toBe(true);
   });
 });

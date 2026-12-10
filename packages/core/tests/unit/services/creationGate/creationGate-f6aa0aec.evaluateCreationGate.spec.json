@@ -1,0 +1,48 @@
+{
+  "_doc": "Revert-verify mutants for the REIFIED direction link of the creation gate (RFC f6aa0aec, req f5b79260-f87c-4e73-8a34-19da341c7ec9 delta of 10.12.2026, carrier eba6ccd2). Each mutant removes one clause of the semantics and must red exactly the axes that pin it. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (both absolute).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/creationGate/evaluateCreationGate.ts",
+  "harness": "cd \"$(dirname {subject})/../../../\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/creationGate/evaluateCreationGate.test.ts --verbose 2>&1",
+  "mutants": {
+    "E1_no_reified_branch": {
+      "from": "    return hasReifiedDirection(node, {",
+      "to": "    return false && hasReifiedDirection(node, {",
+      "expect": [
+        "G30",
+        "G33",
+        "G34b",
+        "G37",
+        "G38",
+        "G39",
+        "G39b",
+        "G39c",
+        "G40",
+        "G42",
+        "G43",
+        "G44",
+        "G48",
+        "G49",
+        "G50",
+        "G51",
+        "G52",
+        "G53",
+        "G54",
+        "G55",
+        "G56",
+        "G58"
+      ],
+      "_note": "Every axis that admits through a statement goes red (G30, G33's control half, G34b, G37–G40). Review round 1 (G42–G49): G42–G44, G48's `false` case and G49 pass only through a statement — without the branch they are refused. Review round 2 (G39c, G50–G55): these admit only through a statement. Round 3: G56 and G58 admit only through a statement whose predicate is the property UID."
+    },
+    "E2_a_direct_link_hides_the_reified_one": {
+      "from": "    return hasReifiedDirection(node, {",
+      "to": "    if (refsOf(node[directionKey]).length > 0) return false;\n    return hasReifiedDirection(node, {",
+      "expect": ["G40"]
+    }
+  }
+}

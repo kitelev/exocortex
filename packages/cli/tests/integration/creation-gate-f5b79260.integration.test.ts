@@ -33,6 +33,9 @@ const { PlanningFsAdapter } = await import("../../src/adapters/PlanningFsAdapter
 const { createFsPolicySource, isCreationGateClassObject } = await import(
   "../../src/services/CreationGateCli.js"
 );
+const { createFsStatementsAbout, isStatementClassObject, statementsAboutFromPaths } = await import(
+  "../../src/services/CreationGateStatements.js"
+);
 const { NodeFsAdapter } = await import("../../src/adapters/NodeFsAdapter.js");
 const { CreationGateSession, CREATION_GATE_CLASS_UID, CREATION_GATE_CLASS_LABEL } = await import(
   "@kitelev/exocortex-core"
@@ -1192,5 +1195,170 @@ describe("creation gate at the CLI write points (req f5b79260)", () => {
       rules: 1,
       verdicts: 2,
     });
+  });
+
+  // ── RFC f6aa0aec: a reified direction link ─────────────────────────────
+  // The project lives in a shared assetspace (mounted in more vaults than the
+  // RFC's), so it carries no direct link; an exo__Statement lies next to the RFC.
+  const STMT = "7920028c-8613-4756-9761-95846155ce9c";
+  const RFC_S = "aaaa0000-0000-4000-8000-0000000000e1";
+  const PRJ_S = "bbbb0000-0000-4000-8000-0000000000e1";
+  const ST_1 = "5757aaaa-0000-4000-8000-000000000001";
+  const EXODEV_INBOX = "assetspaces/kitelev/exoas-exodev/exodev/inbox";
+  const SHARED_EFFORTS = "assetspaces/kitelev/exoas-shared-private/shared-private-efforts";
+  const stmtAt = (dir: string): string => `${dir}/${ST_1}.md`;
+
+  function reifiedVault(statementDir: string | null = EXODEV_INBOX, subject: string = link(PRJ_S)): string {
+    const v = vault();
+    writeAsset(v, `assetspaces/kitelev/exoas-exo/exo/${STMT}.md`, {
+      exo__Asset_uid: STMT,
+      exo__Asset_label: "exo__Statement",
+      exo__Instance_class: [link(META.klass)],
+    });
+    writeAsset(v, `${EXODEV_INBOX}/${RFC_S}.md`, {
+      exo__Asset_uid: RFC_S,
+      exo__Asset_label: '"RFC пилота"',
+      exodev__RFC_status: link(APPROVED),
+    });
+    writeAsset(v, `${SHARED_EFFORTS}/${PRJ_S}.md`, {
+      exo__Asset_uid: PRJ_S,
+      exo__Asset_label: '"Проект в общем ассетспейсе"',
+      aliases: ['"Пилот"'],
+      exo__Instance_class: [link(C.project)],
+      ems__Effort_status: link(BACKLOG),
+    });
+    if (statementDir) {
+      writeAsset(v, stmtAt(statementDir), {
+        exo__Asset_uid: ST_1,
+        exo__Asset_label: '"Statement: project relates RFC"',
+        exo__Instance_class: [link(STMT)],
+        exo__Statement_subject: subject,
+        exo__Statement_predicate: link(PROP.relates),
+        exo__Statement_object: link(RFC_S),
+      });
+    }
+    return v;
+  }
+
+  const underPilot = (label: string): string[] => [
+    "--class",
+    "ems__Task",
+    "--label",
+    label,
+    "--property",
+    `ems__Effort_parent=[[${PRJ_S}]]`,
+  ];
+
+  it(`S19 ${REQ} create under a shared-assetspace project admitted by a statement next to its RFC; without the statement — exit 4`, async () => {
+    const v = reifiedVault();
+    const run = await runCreate(v, underPilot("Задача пилота"));
+    expectNaturalExit(run.exit);
+    const created = JSON.parse(run.stdout.trim()) as { path: string };
+    expect(fs.existsSync(path.join(v, created.path))).toBe(true);
+    fs.rmSync(path.join(v, stmtAt(EXODEV_INBOX)));
+    const refused = await runCreate(v, [...underPilot("Ещё задача пилота"), "--dry-run"]);
+    expectRefusedByGate(refused);
+    expect(refused.exit).toContain(4);
+  });
+
+  it(`S19b ${REQ} with a valid triple cache the statement is found THROUGH the cache — no other ABox file is read`, async () => {
+    const v = reifiedVault();
+    for (let i = 0; i < 6; i++) {
+      writeAsset(v, `abox/noise-${i}.md`, {
+        exo__Asset_uid: `cccc0000-0000-4000-8000-0000000001${i}0`,
+        exo__Asset_label: `"Шум ${i}"`,
+        exo__Instance_class: [link(C.task)],
+        ems__Effort_parent: link(PRJ_OK),
+      });
+    }
+    await new CacheManager(v).buildCache();
+    const reads: string[] = [];
+    const original = PlanningFsAdapter.prototype.readFile;
+    jest.spyOn(PlanningFsAdapter.prototype, "readFile").mockImplementation(function (
+      this: InstanceType<typeof PlanningFsAdapter>,
+      filePath: string,
+    ) {
+      reads.push(filePath);
+      return original.call(this, filePath);
+    });
+    const about = createFsStatementsAbout(new PlanningFsAdapter(v), async () =>
+      new CacheManager(v).instanceClassPaths(isStatementClassObject),
+    );
+    const found = await about([PRJ_S]);
+    expect(found.map((s) => s.path)).toEqual([stmtAt(EXODEV_INBOX)]);
+    expect(reads.filter((f) => f.startsWith("abox/"))).toEqual([]);
+    // …and the command, on the cached path, still admits.
+    expectNaturalExit((await runCreate(v, [...underPilot("Задача через кэш"), "--dry-run"])).exit);
+  });
+
+  it(`S20 ${REQ} apply create_instance under the shared project: written with the statement, refused (exit 4) without`, async () => {
+    const v = reifiedVault();
+    const target = `${SHARED_EFFORTS}/${PRJ_S}.md`;
+    const before = listMd(v);
+    const allowed = await runApply(v, CMD.createTask, target, { label: "Задача из apply" });
+    expectNaturalExit(allowed.exit);
+    expect(listMd(v).length).toBe(before.length + 1);
+    fs.rmSync(path.join(v, stmtAt(EXODEV_INBOX)));
+    const after = listMd(v);
+    const refused = await runApply(v, CMD.createTask, target, { label: "Задача из apply 2" });
+    expectRefusedByGate(refused);
+    expect(refused.exit).toContain(4);
+    expect(listMd(v)).toEqual(after);
+  });
+
+  it(`S21 ${REQ} create-batch admits a task under the shared project by the statement`, async () => {
+    const v = reifiedVault();
+    const run = await runBatch(v, [
+      { class: "ems__Task", label: "Пакетная задача пилота", properties: { ems__Effort_parent: `[[${PRJ_S}]]` } },
+    ]);
+    expect(run.exit).toEqual([0]);
+  });
+
+  it(`S22 ${REQ} a statement written into the shared assetspace (not next to the RFC) does not admit`, async () => {
+    const v = reifiedVault(SHARED_EFFORTS);
+    const run = await runCreate(v, [...underPilot("Задача пилота"), "--dry-run"]);
+    expectRefusedByGate(run);
+    expect(run.exit).toContain(4);
+  });
+
+  it(`S23 ${REQ} the statement class is recognised in every IRI form the converter emits — and not by a subclass name`, () => {
+    expect(isStatementClassObject("https://exocortex.my/ontology/exo#Statement")).toBe(true);
+    expect(isStatementClassObject(`obsidian://vault/${STMT}.md`)).toBe(true);
+    expect(isStatementClassObject(`obsidian://vault/assetspaces/kitelev/exoas-exo/exo/${STMT.toUpperCase()}.md`)).toBe(true);
+    expect(isStatementClassObject("https://exocortex.my/ontology/exo#TestStatement")).toBe(false);
+    expect(isStatementClassObject("https://exocortex.my/ontology/exo#StatementSet")).toBe(false);
+  });
+
+  it(`S24 ${REQ} create: the subject is the project's UID in any case — a label or an alias never admits (as in the plugin)`, async () => {
+    for (const subject of [link(PRJ_S.toUpperCase()), `"[[${PRJ_S}|Пилот]]"`]) {
+      const v = reifiedVault(EXODEV_INBOX, subject);
+      expectNaturalExit((await runCreate(v, [...underPilot("Задача пилота"), "--dry-run"])).exit);
+    }
+    for (const subject of ['"[[Проект в общем ассетспейсе]]"', '"[[Пилот]]"', '"[[пилот]]"']) {
+      const v = reifiedVault(EXODEV_INBOX, subject);
+      expectRefusedByGate(await runCreate(v, [...underPilot("Задача пилота"), "--dry-run"]));
+    }
+  });
+
+  it(`S25 ${REQ} a statement the cache holds no triples for (unknownPaths) is still a candidate`, async () => {
+    const v = reifiedVault();
+    const about = createFsStatementsAbout(new PlanningFsAdapter(v), async () => ({
+      paths: [],
+      unknownPaths: [stmtAt(EXODEV_INBOX)],
+    }));
+    expect((await about([PRJ_S])).map((s) => s.path)).toEqual([stmtAt(EXODEV_INBOX)]);
+  });
+
+  it(`S26 ${REQ} a failed candidate load is not kept — the next lookup loads again`, async () => {
+    const v = reifiedVault();
+    let calls = 0;
+    const about = statementsAboutFromPaths(new PlanningFsAdapter(v), async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("EIO: listing");
+      return [stmtAt(EXODEV_INBOX)];
+    });
+    await expect(about([PRJ_S])).rejects.toThrow(/EIO/);
+    expect((await about([PRJ_S])).map((s) => s.path)).toEqual([stmtAt(EXODEV_INBOX)]);
+    expect(calls).toBe(2);
   });
 });
