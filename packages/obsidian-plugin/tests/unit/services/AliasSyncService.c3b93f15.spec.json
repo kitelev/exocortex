@@ -1,5 +1,5 @@
 {
-  "_doc": "ems__Bug c3b93f15 — AliasSyncService must not rewrite aliases when the new exo__Asset_label is already among them (02.11 vault-my: [old, new] -> [new, new] after an ExoSync pull while Obsidian had the old label cached). Axes S1-S7 in AliasSyncService.test.ts judge the real service through syncAliases with the processFrontMatter callback captured. M1 = revert of the fix; M2-M4 = plausible wrong fixes.",
+  "_doc": "ems__Bug c3b93f15 — AliasSyncService must not rewrite aliases when the new exo__Asset_label is already among them (02.11 vault-my: [old, new] -> [new, new] after an ExoSync pull while Obsidian had the old label cached). Axes S1-S11 in AliasSyncService.test.ts judge the real service through syncAliases with the processFrontMatter callback captured. M1 = revert of the fix; M2-M9 = plausible wrong fixes (M5-M9 added after review round 1).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -18,10 +18,10 @@
       "expect": ["S1", "S2", "S3", "S7"]
     },
     "M2_guard_keys_on_old_label": {
-      "_note": "Wrong key: checking the OLD label makes every rename a no-op, so the ordinary replacement disappears — S4/S5/S6 red.",
+      "_note": "Wrong key: checking the OLD label makes every rename a no-op, so the ordinary replacement disappears — S4/S5/S6 red; S8/S9/S10 red too, because those lists also hold the old label and expect it to be replaced (the guard blocks that before the exact-match question is ever asked).",
       "from": "    if (currentAliases.includes(newLabel)) {",
       "to": "    if (currentAliases.includes(oldLabel)) {",
-      "expect": ["S4", "S5", "S6"]
+      "expect": ["S4", "S5", "S6", "S8", "S9", "S10"]
     },
     "M3_guard_case_insensitive": {
       "_note": "Case-insensitive presence check diverges from the case-sensitive old-label match; a differently-cased alias would block the sync — S6 red.",
@@ -34,6 +34,36 @@
       "from": "    if (currentAliases.includes(newLabel)) {\n      return currentAliases;\n    }\n",
       "to": "    if (currentAliases.includes(newLabel)) {\n      const idx = currentAliases.indexOf(oldLabel);\n      if (idx !== -1) { const u = [...currentAliases]; u[idx] = newLabel; return [...new Set(u)]; }\n      return currentAliases;\n    }\n",
       "expect": ["S1", "S2", "S3"]
+    },
+    "M5_guard_substring": {
+      "_note": "Loose match (review round 1): a longer alias that merely contains the new label blocks the sync — S8 red; a space-padded alias contains it too — S9 red.",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.some((a) => a.includes(newLabel))) {",
+      "expect": ["S8", "S9"]
+    },
+    "M6_guard_trims": {
+      "_note": "Trimming aliases before comparing (review round 1): a space-padded alias counts as the new label and blocks the sync — S9 red.",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.some((a) => a.trim() === newLabel)) {",
+      "expect": ["S9"]
+    },
+    "M7_guard_prefix": {
+      "_note": "Prefix match (review round 1): an alias that starts with the new label blocks the sync — S8 red; the space-padded alias does not start with it — S9 green.",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.some((a) => a.startsWith(newLabel))) {",
+      "expect": ["S8"]
+    },
+    "M8_guard_nfkc": {
+      "_note": "Unicode-normalised match (review round 1): a fullwidth-comma variant of the new label counts as present and blocks the sync — S10 red.",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.some((a) => a.normalize(\"NFKC\") === newLabel.normalize(\"NFKC\"))) {",
+      "expect": ["S10"]
+    },
+    "M9_guard_returns_deduped": {
+      "_note": "Returning a deduplicated list when the new label is present (review round 1): pre-existing duplicates make it differ from the current list, so the file is rewritten — S11 red.",
+      "from": "    if (currentAliases.includes(newLabel)) {\n      return currentAliases;\n    }\n",
+      "to": "    if (currentAliases.includes(newLabel)) {\n      return [...new Set(currentAliases)];\n    }\n",
+      "expect": ["S11"]
     }
   }
 }

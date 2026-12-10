@@ -324,7 +324,7 @@ describe("AliasSyncService", () => {
     // ems__Bug c3b93f15 (2026-11-02, vault-my): the bot renamed an asset and
     // kept the old name as an alias; ExoSync pull wrote that version while
     // Obsidian had the previous label cached, and the label-change handler
-    // turned `[old, new]` into `[new, new]`. Axis ids S1-S6 are the
+    // turned `[old, new]` into `[new, new]`. Axis ids S1-S11 are the
     // mutant-driver keys (AliasSyncService.c3b93f15.spec.json).
     describe("ems__Bug c3b93f15: new label already among aliases", () => {
       const OLD = "Черновик — старое имя";
@@ -378,12 +378,6 @@ describe("AliasSyncService", () => {
         expect(written).toEqual(["Alpha", NEW]);
       });
 
-      it("S7 never writes a duplicate alias", async () => {
-        const written = await runSync([OLD, NEW], OLD, NEW);
-        const list = Array.isArray(written) ? written : [written];
-        expect(new Set(list).size).toBe(list.length);
-      });
-
       it("S6 presence check is case-sensitive, like the old-label match", async () => {
         const written = await runSync(
           ["new label", "Old Label"],
@@ -391,6 +385,37 @@ describe("AliasSyncService", () => {
           "New Label",
         );
         expect(written).toEqual(["new label", "New Label"]);
+      });
+
+      it("S7 never writes a duplicate alias", async () => {
+        const written = await runSync([OLD, NEW], OLD, NEW);
+        const list = Array.isArray(written) ? written : [written];
+        expect(new Set(list).size).toBe(list.length);
+      });
+
+      it("S8 presence check is an exact match, not a substring", async () => {
+        const longer = `${NEW} (черновик)`;
+        const written = await runSync(["Alpha", OLD, longer], OLD, NEW);
+        expect(written).toEqual(["Alpha", NEW, longer]);
+      });
+
+      it("S9 presence check does not trim aliases", async () => {
+        const padded = ` ${NEW}`;
+        const written = await runSync([OLD, padded], OLD, NEW);
+        expect(written).toEqual([NEW, padded]);
+      });
+
+      it("S10 presence check does not normalise Unicode (NFKC)", async () => {
+        // U+FF0C FULLWIDTH COMMA folds to "," under NFKC.
+        const fullwidth = NEW.replace(",", "\uFF0C");
+        const written = await runSync([OLD, fullwidth], OLD, NEW);
+        expect(written).toEqual([NEW, fullwidth]);
+      });
+
+      it("S11 leaves duplicates that were already there untouched", async () => {
+        const written = await runSync([NEW, NEW], OLD, NEW);
+        expect(written).toBe("<not written>");
+        expect(mockApp.fileManager.processFrontMatter).not.toHaveBeenCalled();
       });
     });
 
