@@ -23,19 +23,19 @@
       "expect": ["A2"]
     },
     "CA3_namespace_folder_not_preferred": {
-      "from": "  if (inNamespace.length === 1) return inNamespace[0];",
+      "from": "  if (inNamespace.length === 1) return { kind: \"anchor\", ontology: inNamespace[0] };",
       "to": "",
       "expect": ["A3", "R1", "R3"],
       "_note": "R1/R3 redden too: with the preference line gone the last branch demands inNamespace.length === 0, so the pack's single ontology in <namespace>/ falls through to the SELF-anchor fallback — the command writes at the pack root."
     },
     "CA4_admits_ignored": {
-      "from": "      c.admitsAssetSpace &&\n",
-      "to": "",
-      "expect": ["A6"]
+      "from": "  const eligible = inside.filter((c) => c.admitsAssetSpace);",
+      "to": "  const eligible = inside;",
+      "expect": ["A6", "R2"]
     },
     "CA5_outside_pack_admitted": {
-      "from": "      (c.folder === root || c.folder.startsWith(`${root}/`)),",
-      "to": "      true,",
+      "from": "    (c) => c.folder === root || c.folder.startsWith(`${root}/`),",
+      "to": "    (c) => true,",
       "expect": ["A7"]
     },
     "CA6_sibling_prefix_admitted": {
@@ -44,8 +44,8 @@
       "expect": ["A7"]
     },
     "CA7_lone_outside_namespace_with_ns_present": {
-      "from": "  return inNamespace.length === 0 && eligible.length === 1 ? eligible[0] : null;",
-      "to": "  return null;",
+      "from": "  if (inNamespace.length === 0 && eligible.length === 1) {",
+      "to": "  if (false as boolean) {",
       "expect": ["A4", "A6", "A7"]
     },
     "CA8_any_class_is_ontology": {
@@ -59,24 +59,61 @@
       "expect": ["A9"]
     },
     "CA10_admits_always_ok": {
-      "from": "      admits.length === 0 || admits.includes(ASSET_SPACE_CLASS_UID),",
-      "to": "      true,",
-      "expect": ["A8"]
-    },
-    "CA11_admits_list_with_asset_space_refused": {
-      "from": "      admits.length === 0 || admits.includes(ASSET_SPACE_CLASS_UID),",
-      "to": "      admits.length === 0,",
-      "expect": ["A8"]
+      "from": "    admitsAssetSpace: admitsAssetSpace(fm[\"exo__Ontology_admits\"]),",
+      "to": "    admitsAssetSpace: true,",
+      "expect": ["A8", "A10", "R2"]
     },
     "CA12_folder_is_file_path": {
       "from": "    folder: slash < 0 ? \"\" : filePath.slice(0, slash),",
       "to": "    folder: filePath,",
-      "expect": ["A8", "R1", "R3"]
+      "expect": ["A8", "A11", "R1", "R3"],
+      "_note": "A11 reddens too: it compares the whole candidate, folder included."
     },
     "CA13_uid_case_kept": {
       "from": "  const uid = rawUid.trim().toLowerCase();",
       "to": "  const uid = rawUid.trim();",
       "expect": ["A8"]
+    },
+    "CA7b_excluded_cause_dropped": {
+      "from": "  if (eligible.length === 0) return { kind: \"excluded\" };",
+      "to": "",
+      "expect": ["A6", "R2"]
+    },
+    "CA7c_none_cause_dropped": {
+      "from": "  if (inside.length === 0) return { kind: \"none\" };",
+      "to": "",
+      "expect": ["A5", "A7", "R2"]
+    },
+    "CA11_admits_label_form_ignored": {
+      "from": "    if (/\\bexo__AssetSpace\\b/.test(v)) return true;",
+      "to": "",
+      "expect": ["A10"]
+    },
+    "CA11b_nested_admits_not_walked": {
+      "from": "  if (Array.isArray(value)) return value.flatMap((v) => strings(v));",
+      "to": "  if (Array.isArray(value)) return value.filter((v): v is string => typeof v === \"string\");",
+      "expect": ["A10"]
+    },
+    "CA11c_blank_admits_not_empty": {
+      "from": "  const items = strings(value).filter((v) => v.trim().length > 0);",
+      "to": "  const items = strings(value);",
+      "expect": ["A10"]
+    },
+    "CA11d_admits_uid_case_kept": {
+      "from": "      (u) => u.toLowerCase() === ASSET_SPACE_CLASS_UID,",
+      "to": "      (u) => u === ASSET_SPACE_CLASS_UID,",
+      "expect": ["A10"]
+    },
+    "CA14_wikilink_case_sensitive": {
+      "from": "(?:\\|[^\\]]*)?\\]\\]/gi;",
+      "to": "(?:\\|[^\\]]*)?\\]\\]/g;",
+      "expect": ["A11"]
+    },
+    "CA11e_admits_uid_path_dropped": {
+      "from": "    return (v.match(ANY_UUID) ?? []).some(",
+      "to": "    return ([] as string[]).some(",
+      "expect": ["A8", "A10"]
     }
-  }
+  },
+  "_note": "Defensive or equivalent terms without a mutant (review of #4727, probed): the trailing-slash strip of mountPath (callers pass folders without one), the blank-uid guard in readPackOntologyCandidate (a blank uid can never be in isDefinedBy), and the namespace !== null check in the command (the builder refuses an underivable namespace anyway)."
 }

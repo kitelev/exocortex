@@ -4,7 +4,6 @@ import type { App } from "obsidian";
 import {
   RegisterForSyncCommand,
   RegisterForSyncRefusal,
-  SELF_ANCHOR_NOTICE,
   collectPackOntologies,
   registrablePacks,
   type RegisterForSyncDeps,
@@ -273,27 +272,39 @@ describe("Register for sync anchors the descriptor to the pack ontology (ems__Bu
     expect(h.written[0].mountPath).toBe(ONTO_FOLDER);
     const fm = parseFrontmatter(h.written[0].content);
     expect(fm["exo__Asset_isDefinedBy"]).toBe(`[[${ONTO}]]`);
-    expect(h.notices.join("\n")).not.toContain(SELF_ANCHOR_NOTICE);
+    expect(h.notices.join("\n")).not.toMatch(/anchored to itself/);
     expect(h.notices.join("\n")).toMatch(/pull AND push/);
   });
 
-  it("R2 @req:f3465725-b02d-4d20-b05a-69881a783552 no eligible ontology ⇒ SELF-anchor at the pack root, registered, warned about the schema check", async () => {
-    for (const list of [
-      async () => [],
-      async () => {
+  it("R2 @req:f3465725-b02d-4d20-b05a-69881a783552 no eligible ontology ⇒ SELF-anchor at the pack root, registered, and the notice names the cause", async () => {
+    const excludedFm = { ...ontologyFm(ONTO), exo__Ontology_admits: ["[[1c2d3e4f-5061-4728-9930-4b5c6d7e8f90]]"] };
+    const cases: Array<[string, RegisterForSyncDeps["listPackOntologies"], string]> = [
+      ["unreadable (throws)", async () => {
         throw new Error("metadata cache unavailable");
-      },
-      undefined,
-    ]) {
-      const h = makeCmd({ packs: [MOUNT] });
-      h.deps.listPackOntologies = list as RegisterForSyncDeps["listPackOntologies"];
+      }, "The pack's ontologies could not be read, so the descriptor is anchored to itself at the pack root, and schema validation will flag it."],
+      ["unreadable (no listing)", undefined, "The pack's ontologies could not be read, so the descriptor is anchored to itself at the pack root, and schema validation will flag it."],
+      ["none", async () => [], "The pack has no ontology of its own, so the descriptor is anchored to itself at the pack root, and schema validation will flag it until the pack has one."],
+      ["excluded", async (m) => collectPackOntologies(makeApp({
+        adapter: new InMemoryAdapter(),
+        mdFiles: [{ path: `${m}/foo/${ONTO}.md` }],
+        frontmatters: new Map([[`${m}/foo/${ONTO}.md`, excludedFm]]),
+      }), m), "Every ontology in the pack excludes exo__AssetSpace through exo__Ontology_admits, so the descriptor is anchored to itself at the pack root, and schema validation will flag it."],
+      ["ambiguous", async (m) => [
+        { uid: ONTO, folder: `${m}/a`, admitsAssetSpace: true },
+        { uid: "1c2d3e4f-5061-4728-9930-4b5c6d7e8f90", folder: `${m}/b`, admitsAssetSpace: true },
+      ], `The pack has 2 ontologies the descriptor could be anchored to and no single one in ${MOUNT}/foo, so the descriptor is anchored to itself at the pack root, and schema validation will flag it.`],
+    ];
+    for (const [label, list, sentence] of cases) {
+      const h = makeCmd({ packs: [MOUNT], ownership: true });
+      h.deps.listPackOntologies = list;
       await new RegisterForSyncCommand(h.deps).invoke();
-      expect(h.written).toHaveLength(1);
-      expect(h.written[0].mountPath).toBe(MOUNT);
+      expect([label, h.written.length, h.written[0]?.mountPath]).toEqual([label, 1, MOUNT]);
       const fm = parseFrontmatter(h.written[0].content);
-      expect(fm["exo__Asset_isDefinedBy"]).toBe(`[[${UID}]]`);
-      expect(h.notices.join("\n")).toContain(SELF_ANCHOR_NOTICE);
-      expect(h.notices.join("\n")).toMatch(/^Registered kitelev\/exoas-foo for sync\./);
+      expect([label, fm["exo__Asset_isDefinedBy"]]).toEqual([label, `[[${UID}]]`]);
+      expect([label, h.notices]).toEqual([
+        label,
+        [`Registered kitelev/exoas-foo for sync. ${sentence} Your edits in it will now pull AND push.`],
+      ]);
     }
   });
 

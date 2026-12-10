@@ -130,6 +130,7 @@ describe("registerForSync — anchor ontology (ems__Bug fef098dc)", () => {
   const DESC = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
   const ONTO = "0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f";
   const OTHER = "1c2d3e4f-5061-4728-9930-4b5c6d7e8f90";
+  const THIRD = "2d3e4f50-6172-4839-8a41-5c6d7e8f9001";
   const MOUNT = "assetspaces/kitelev/exoas-pmbok";
   const ONTOLOGY_CLASS = "[[829b9b3b-6fc3-4276-be6a-27d3398c012e]]";
   const ASSET_SPACE = "[[73bd00e4-ccc0-4f3f-b20d-c4388c4588fb]]";
@@ -159,50 +160,52 @@ describe("registerForSync — anchor ontology (ems__Bug fef098dc)", () => {
     expect(d.frontmatter["exo__Asset_isDefinedBy"]).toBe(`[[${DESC}]]`);
   });
 
+  const anchorOf = (c: PackOntologyCandidate) => ({ kind: "anchor", ontology: c });
+
   it("A3 picks the single ontology in <mount>/<namespace>, even when another sits elsewhere", () => {
     const picked = selectPackAnchorOntology(
       [cand(OTHER, `${MOUNT}/extra`), cand(ONTO, `${MOUNT}/pmbok`)],
       MOUNT,
       "pmbok",
     );
-    expect(picked).toEqual(cand(ONTO, `${MOUNT}/pmbok`));
+    expect(picked).toEqual(anchorOf(cand(ONTO, `${MOUNT}/pmbok`)));
   });
 
   it("A4 with none in <mount>/<namespace>, picks the pack's only ontology", () => {
     expect(
       selectPackAnchorOntology([cand(OTHER, `${MOUNT}/extra`)], MOUNT, "pmbok"),
-    ).toEqual(cand(OTHER, `${MOUNT}/extra`));
+    ).toEqual(anchorOf(cand(OTHER, `${MOUNT}/extra`)));
   });
 
-  it("A5 none, two in <mount>/<namespace>, or two elsewhere ⇒ null (fallback)", () => {
-    expect(selectPackAnchorOntology([], MOUNT, "pmbok")).toBeNull();
+  it("A5 names the fallback cause: none · two in <mount>/<namespace> · two elsewhere", () => {
+    expect(selectPackAnchorOntology([], MOUNT, "pmbok")).toEqual({ kind: "none" });
     expect(
       selectPackAnchorOntology(
         [cand(ONTO, `${MOUNT}/pmbok`), cand(OTHER, `${MOUNT}/pmbok`)],
         MOUNT,
         "pmbok",
       ),
-    ).toBeNull();
+    ).toEqual({ kind: "ambiguous", eligible: 2 });
     expect(
       selectPackAnchorOntology(
-        [cand(ONTO, `${MOUNT}/a`), cand(OTHER, `${MOUNT}/b`)],
+        [cand(ONTO, `${MOUNT}/a`), cand(OTHER, `${MOUNT}/b`), cand(THIRD, `${MOUNT}/c`)],
         MOUNT,
         "pmbok",
       ),
-    ).toBeNull();
+    ).toEqual({ kind: "ambiguous", eligible: 3 });
   });
 
-  it("A6 skips an ontology whose admits list excludes exo__AssetSpace", () => {
+  it("A6 skips an ontology whose admits list excludes exo__AssetSpace; all excluded ⇒ excluded", () => {
     expect(
       selectPackAnchorOntology(
         [cand(ONTO, `${MOUNT}/pmbok`, false), cand(OTHER, `${MOUNT}/extra`)],
         MOUNT,
         "pmbok",
       ),
-    ).toEqual(cand(OTHER, `${MOUNT}/extra`));
+    ).toEqual(anchorOf(cand(OTHER, `${MOUNT}/extra`)));
     expect(
       selectPackAnchorOntology([cand(ONTO, `${MOUNT}/pmbok`, false)], MOUNT, "pmbok"),
-    ).toBeNull();
+    ).toEqual({ kind: "excluded" });
   });
 
   it("A7 ignores ontologies outside the pack, including a sibling repo with the same prefix", () => {
@@ -213,17 +216,17 @@ describe("registerForSync — anchor ontology (ems__Bug fef098dc)", () => {
         MOUNT,
         "pmbok",
       ),
-    ).toBeNull();
+    ).toEqual({ kind: "none" });
     expect(
       selectPackAnchorOntology(
         [cand(OTHER, "assetspaces/kitelev/exoas-other/pmbok")],
         MOUNT,
         "pmbok",
       ),
-    ).toBeNull();
+    ).toEqual({ kind: "none" });
     // An ontology at the pack root itself is inside the pack.
     expect(selectPackAnchorOntology([cand(ONTO, MOUNT)], MOUNT, "pmbok")).toEqual(
-      cand(ONTO, MOUNT),
+      anchorOf(cand(ONTO, MOUNT)),
     );
   });
 
@@ -256,6 +259,45 @@ describe("registerForSync — anchor ontology (ems__Bug fef098dc)", () => {
           exo__Instance_class: [ONTOLOGY_CLASS],
           exo__Asset_isDefinedBy: `[[${ONTO}]]`,
           exo__Ontology_admits: [`[[${OTHER}]]`, ASSET_SPACE],
+        },
+        `${MOUNT}/pmbok/${ONTO}.md`,
+      ),
+    ).toEqual(cand(ONTO, `${MOUNT}/pmbok`, true));
+  });
+
+  it("A10 reads admits fail-closed: forms without the AssetSpace class exclude it, forms naming it admit it", () => {
+    const admitsOf = (admits: unknown) =>
+      readPackOntologyCandidate(
+        {
+          exo__Asset_uid: ONTO,
+          exo__Instance_class: [ONTOLOGY_CLASS],
+          exo__Asset_isDefinedBy: `[[${ONTO}]]`,
+          exo__Ontology_admits: admits,
+        },
+        `${MOUNT}/pmbok/${ONTO}.md`,
+      )!.admitsAssetSpace;
+    // Restrictive forms the wikilink regex alone would miss.
+    expect(admitsOf([[OTHER]])).toBe(false); // unquoted YAML [[uid]]
+    expect(admitsOf(["[[ems__Task]]"])).toBe(false); // label wikilink
+    expect(admitsOf(OTHER)).toBe(false); // bare uid
+    expect(admitsOf([OTHER, THIRD])).toBe(false); // list of bare uids
+    // Forms that name exo__AssetSpace admit it.
+    expect(admitsOf([["73bd00e4-ccc0-4f3f-b20d-c4388c4588fb"]])).toBe(true);
+    expect(admitsOf(["[[exo__AssetSpace]]"])).toBe(true);
+    expect(admitsOf("73BD00E4-CCC0-4F3F-B20D-C4388C4588FB")).toBe(true);
+    // Empty forms admit everything.
+    expect(admitsOf([])).toBe(true);
+    expect(admitsOf("")).toBe(true);
+    expect(admitsOf(null)).toBe(true);
+  });
+
+  it("A11 matches the ontology class and the self-anchor case-insensitively inside wikilinks", () => {
+    expect(
+      readPackOntologyCandidate(
+        {
+          exo__Asset_uid: ONTO,
+          exo__Instance_class: ["[[829B9B3B-6FC3-4276-BE6A-27D3398C012E]]"],
+          exo__Asset_isDefinedBy: `[[${ONTO.toUpperCase()}]]`,
         },
         `${MOUNT}/pmbok/${ONTO}.md`,
       ),

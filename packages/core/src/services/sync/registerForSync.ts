@@ -156,15 +156,51 @@ export interface PackOntologyCandidate {
   /** Vault-relative folder holding the ontology file (no trailing slash). */
   folder: string;
   /**
-   * False when the ontology declares a NON-EMPTY `exo__Ontology_admits` that
-   * does not list `exo__AssetSpace` — a descriptor anchored there would break
-   * the ontology-membership audit, so it is not an eligible anchor.
+   * False when the ontology declares a NON-EMPTY `exo__Ontology_admits` in
+   * which `exo__AssetSpace` cannot be found — a descriptor anchored there
+   * would break the ontology-membership audit, so it is not an eligible
+   * anchor. Fail-closed: an admits value in a form not read here (label
+   * wikilink, unquoted YAML) counts as excluding unless the AssetSpace class
+   * UID (or the label `exo__AssetSpace`) appears in it.
    */
   admitsAssetSpace: boolean;
 }
 
+/** Why a pack's descriptor is (or is not) anchored to one of its ontologies. */
+export type PackAnchorChoice =
+  | { kind: "anchor"; ontology: PackOntologyCandidate }
+  /** No self-anchored ontology inside the pack. */
+  | { kind: "none" }
+  /** Ontologies exist, but every one excludes exo__AssetSpace via its admits. */
+  | { kind: "excluded" }
+  /** Several eligible ontologies and no single one in `<mount>/<namespace>`. */
+  | { kind: "ambiguous"; eligible: number };
+
 const WIKILINK_UID =
   /\[\[([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\|[^\]]*)?\]\]/gi;
+
+const ANY_UUID =
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+/** Every string inside a frontmatter value, walking nested arrays (unquoted YAML `[[x]]`). */
+function strings(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap((v) => strings(v));
+  return [];
+}
+
+/** Does an `exo__Ontology_admits` value let exo__AssetSpace in? Absent/empty ⇒ yes. */
+function admitsAssetSpace(value: unknown): boolean {
+  const items = strings(value).filter((v) => v.trim().length > 0);
+  if (items.length === 0) return true;
+  return items.some((v) => {
+    if (/\bexo__AssetSpace\b/.test(v)) return true;
+    ANY_UUID.lastIndex = 0;
+    return (v.match(ANY_UUID) ?? []).some(
+      (u) => u.toLowerCase() === ASSET_SPACE_CLASS_UID,
+    );
+  });
+}
 
 function wikilinkUids(value: unknown): string[] {
   const items: unknown[] = Array.isArray(value) ? value : [value];
@@ -196,36 +232,39 @@ export function readPackOntologyCandidate(
     return null;
   }
   if (!wikilinkUids(fm["exo__Asset_isDefinedBy"]).includes(uid)) return null;
-  const admits = wikilinkUids(fm["exo__Ontology_admits"]);
   const slash = filePath.lastIndexOf("/");
   return {
     uid,
     folder: slash < 0 ? "" : filePath.slice(0, slash),
-    admitsAssetSpace:
-      admits.length === 0 || admits.includes(ASSET_SPACE_CLASS_UID),
+    admitsAssetSpace: admitsAssetSpace(fm["exo__Ontology_admits"]),
   };
 }
 
 /**
  * Pick the ontology a pack's descriptor is anchored to: among the eligible
  * candidates inside `mountPath`, the single one in `<mountPath>/<namespace>`;
- * when that folder holds none, the pack's single eligible ontology. Several in
- * `<mountPath>/<namespace>`, several elsewhere with none there, or none at all
- * ⇒ `null` — the caller falls back to the SELF-anchor at the pack root.
+ * when that folder holds none, the pack's single eligible ontology. Otherwise
+ * the reason the caller falls back to the SELF-anchor at the pack root: no
+ * ontology in the pack, every one excludes exo__AssetSpace, or the choice is
+ * ambiguous (several in `<namespace>/`, or several elsewhere and none there).
  */
 export function selectPackAnchorOntology(
   candidates: readonly PackOntologyCandidate[],
   mountPath: string,
   namespace: string,
-): PackOntologyCandidate | null {
+): PackAnchorChoice {
   const root = mountPath.replace(/\/+$/, "");
-  const eligible = candidates.filter(
-    (c) =>
-      c.admitsAssetSpace &&
-      (c.folder === root || c.folder.startsWith(`${root}/`)),
+  const inside = candidates.filter(
+    (c) => c.folder === root || c.folder.startsWith(`${root}/`),
   );
+  if (inside.length === 0) return { kind: "none" };
+  const eligible = inside.filter((c) => c.admitsAssetSpace);
+  if (eligible.length === 0) return { kind: "excluded" };
   const inNamespace = eligible.filter((c) => c.folder === `${root}/${namespace}`);
-  if (inNamespace.length === 1) return inNamespace[0];
-  // Several in <namespace>/ also land here: they make `eligible` ≥ 2 ⇒ null.
-  return inNamespace.length === 0 && eligible.length === 1 ? eligible[0] : null;
+  if (inNamespace.length === 1) return { kind: "anchor", ontology: inNamespace[0] };
+  // Several in <namespace>/ also land here: they make `eligible` ≥ 2.
+  if (inNamespace.length === 0 && eligible.length === 1) {
+    return { kind: "anchor", ontology: eligible[0] };
+  }
+  return { kind: "ambiguous", eligible: eligible.length };
 }

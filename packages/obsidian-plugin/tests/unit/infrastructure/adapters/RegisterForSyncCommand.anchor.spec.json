@@ -23,19 +23,30 @@
       "expect": ["R1"]
     },
     "RA3_no_fallback_warning": {
-      "from": "        : `Registered ${name} for sync. ${SELF_ANCHOR_NOTICE}`;",
+      "from": "        : `Registered ${name} for sync. ${selfAnchorNotice(cause, mountPath, namespace ?? \"\")}`;",
       "to": "        : `Registered ${name} for sync.`;",
       "expect": ["R2"]
     },
     "RA4_list_failure_not_caught": {
-      "from": "        anchor = null; // best-effort: an unreadable pack falls back, not fails",
+      "from": "        // best-effort: an unreadable pack falls back, not fails\n        cause = { kind: \"unreadable\" };",
       "to": "        throw new Error(\"unreadable pack\");",
       "expect": ["R2"]
     },
     "RA5_ontologies_never_listed": {
       "from": "    if (this.d.listPackOntologies !== undefined && namespace !== null) {",
       "to": "    if (false as boolean) {",
-      "expect": ["R1", "R3"]
+      "expect": ["R1", "R2", "R3"],
+      "_note": "R2 reddens too: without the listing every fallback cause collapses to «could not be read», so the none/excluded/ambiguous notices change."
+    },
+    "RA6_cause_not_recorded": {
+      "from": "        else cause = choice;",
+      "to": "",
+      "expect": ["R2"]
+    },
+    "RA7_ambiguous_count_not_named": {
+      "from": "      return `The pack has ${cause.eligible} ontologies",
+      "to": "      return `The pack has several ontologies",
+      "expect": ["R2"]
     }
   },
   "_note": "collectPackOntologies' own prefix filter has no mutant: selectPackAnchorOntology re-filters by folder (axis A7 in core), so dropping it changes no outcome."

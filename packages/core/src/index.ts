@@ -1096,6 +1096,7 @@ export {
   ONTOLOGY_CLASS_UID,
   type AssetSpaceDescriptor,
   type AssetSpaceDescriptorInput,
+  type PackAnchorChoice,
   type PackOntologyCandidate,
 } from "./services/sync/registerForSync";
 export {
