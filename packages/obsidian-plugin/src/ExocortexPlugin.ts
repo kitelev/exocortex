@@ -232,6 +232,11 @@ import { QuarantineResolverModal } from "./infrastructure/adapters/QuarantineRes
 import { registerQuarantineResolverCommand } from "./infrastructure/adapters/registerQuarantineResolverCommand";
 import { DedupUidsCommands } from "./infrastructure/adapters/DedupUidsCommands";
 import { registerDedupUidsCommand } from "./infrastructure/adapters/registerDedupUidsCommand";
+import {
+  SyncNetworkDiagnosticsCommand,
+  registerSyncNetworkDiagnosticsCommand,
+} from "./infrastructure/adapters/SyncNetworkDiagnosticsCommand";
+import { SyncNetworkDiagnosticsModal } from "./presentation/modals/SyncNetworkDiagnosticsModal";
 import { DedupUidsModal } from "./presentation/modals/DedupUidsModal";
 import type { DedupUidFile } from "@kitelev/exocortex-core";
 import {
@@ -3941,6 +3946,28 @@ export default class ExocortexPlugin extends Plugin {
     // «Exocortex: Deduplicate uids» (#3676) — registered on BOTH platforms
     // (Desktop↔Mobile Command Parity; the fix runs over vault.adapter).
     registerDedupUidsCommand(this, dedupUidsCommands);
+    // «Exocortex: Diagnose sync network (fetch)» — req 8b57d8f5 (ems__Bug
+    // a9b9e465). Read-only fetch probes against the bound host with the sync's
+    // own token, so the fetch transport can be checked on a phone BEFORE the
+    // sync transport leaves requestUrl. Both platforms (Desktop↔Mobile parity).
+    registerSyncNetworkDiagnosticsCommand(
+      this,
+      new SyncNetworkDiagnosticsCommand({
+        collectSpecs: () => collectSyncRepoSpecs(this.app),
+        readSecret: (key) => new LocalSecretsStore({ app: this.app }).getSecret(key),
+        fetch: (url, init) => window.fetch(url, init),
+        isMobile: Platform.isMobile,
+        notify: (message) => this.notifier.info(message),
+        log: (message) => {
+          // An explicit user action: the report goes to the console, the
+          // activity stream AND the plugin file log (the only write it makes).
+          this.logger.info(message);
+          this.activityLog.record({ category: "exosync", level: "info", message });
+          this.fileLogChannel.append("info", "ExoSync", message);
+        },
+        showReport: (lines) => new SyncNetworkDiagnosticsModal(this.app, lines).open(),
+      }),
+    );
 
     // RFC f402002b M1.5 — «Validate vault» + «Scaffold validation settings»,
     // registered on BOTH desktop AND mobile (Desktop↔Mobile Command Parity).
