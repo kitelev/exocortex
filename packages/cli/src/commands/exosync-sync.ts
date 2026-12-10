@@ -377,12 +377,25 @@ export async function writeViaUniqueTemp(
  */
 export const STALE_STORE_TEMP_MAX_AGE_MS = 10 * 60 * 1000;
 
+/**
+ * A store temp older than this is swept even when its pid names a live
+ * process: pids get reused (another long-lived process, a container whose
+ * CLI is pid 1 on every run), and without a ceiling such a leftover — tens
+ * of MB for a watermark store — would stay forever. A real writer that slept
+ * for a day mid-write then loses one run (rename ENOENT → rc 1), not data
+ * (review round 2 of PR #4722).
+ */
+export const LIVE_WRITER_TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
 /** `<store>.<pid>-<uuid>.local.tmp` — the pid of the writer that owns it. */
 const STORE_TEMP_PID = /^(\d+)-[0-9a-f-]{36}\.local\.tmp$/;
 
-/** True when a process with this pid exists (EPERM: it exists, not ours). */
+/**
+ * True when a process with this pid exists (EPERM: it exists, not ours).
+ * pid 0 is the caller's process group, never a writer.
+ */
 function processAlive(pid: number): boolean {
-  if (pid === process.pid) return true;
+  if (pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -392,14 +405,19 @@ function processAlive(pid: number): boolean {
 }
 
 /**
- * Remove orphaned temps of one store file — `<file>.<anything>.local.tmp`
- * older than {@link STALE_STORE_TEMP_MAX_AGE_MS} whose writer is gone. With
- * a fixed temp name a killed writer left at most one, overwritten by the
- * next write; with a temp per write they would pile up (a watermark store is
- * tens of MB), so the store IO sweeps them before each write. A temp whose
- * pid is a live process is kept whatever its age: a machine that slept in
- * the middle of a write wakes up with an "old" temp that is still being
- * written (review of PR #4722). Best effort, never throws.
+ * Remove orphaned temps of one store file — `<file>.<anything>.local.tmp`.
+ * With a fixed temp name a killed writer left at most one, overwritten by
+ * the next write; with a temp per write they would pile up (a watermark
+ * store is tens of MB), so the store IO sweeps them before each write.
+ *
+ * A temp is removed when it is older than {@link STALE_STORE_TEMP_MAX_AGE_MS}
+ * and its writer is gone. The writer is known only for this CLI's temps
+ * (`<pid>-<uuid>` in the name): one whose pid is a live process is kept until
+ * {@link LIVE_WRITER_TEMP_MAX_AGE_MS} — a machine that slept in the middle of
+ * a write wakes up with an "old" temp that is still being written (review of
+ * PR #4722). A temp without a pid — the plugin's fixed `<file>.local.tmp`, or
+ * one left by an older CLI — is judged by its age alone. Best effort, never
+ * throws.
  */
 export async function removeStaleTempFiles(
   filePath: string,
@@ -414,14 +432,15 @@ export async function removeStaleTempFiles(
     return;
   }
   const cutoff = now - STALE_STORE_TEMP_MAX_AGE_MS;
+  const liveCutoff = now - LIVE_WRITER_TEMP_MAX_AGE_MS;
   for (const name of names) {
     if (!name.startsWith(prefix) || !name.endsWith(".local.tmp")) continue;
     const owner = STORE_TEMP_PID.exec(name.slice(prefix.length));
-    if (owner !== null && processAlive(Number(owner[1]))) continue;
+    const writerAlive = owner !== null && processAlive(Number(owner[1]));
     const full = path.join(dir, name);
     try {
       const stat = await fsp.stat(full);
-      if (stat.mtimeMs < cutoff) {
+      if (stat.mtimeMs < (writerAlive ? liveCutoff : cutoff)) {
         await fsp.rm(full, { force: true });
       }
     } catch {

@@ -31,6 +31,7 @@ import {
   vaultFileTempPath,
   writeViaUniqueTemp,
   STALE_STORE_TEMP_MAX_AGE_MS,
+  LIVE_WRITER_TEMP_MAX_AGE_MS,
   type ExosyncSyncOptions,
 } from "../../../src/commands/exosync-sync";
 import { isSyncablePath, isFileSpaceSyncablePath, type SyncRepoSpec } from "@kitelev/exocortex-core";
@@ -227,16 +228,37 @@ describe("nodeWatermarkFileIO", () => {
     const live = `${file}.${process.pid}-0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9.local.tmp`;
     // A writer that is gone: a child that already exited.
     const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
+    expect(deadPid).toBeGreaterThan(0); // 0 = spawn failed, not "an exited writer"
     const dead = `${file}.${deadPid}-1c2d3e4f-5061-4728-93a4-b5c6d7e8f9a0.local.tmp`;
     // pid 1 exists and is not ours (EPERM for a non-root caller): alive.
     const foreignLive = `${file}.1-2d3e4f50-6172-4839-a4b5-c6d7e8f9a0b1.local.tmp`;
-    for (const f of [live, dead, foreignLive]) {
+    // pid 0 is the process group (kill(0, 0) succeeds), never a writer.
+    const groupPid = `${file}.0-3e4f5061-7283-49a4-b5c6-d7e8f9a0b1c2.local.tmp`;
+    for (const f of [live, dead, foreignLive, groupPid]) {
       writeFileSync(f, "x");
       utimesSync(f, old, old);
     }
     await nodeWatermarkFileIO(file).writeAtomic("{}");
     expect(readdirSync(dir).sort()).toEqual(
       ["exosync-watermarks.local.json", path.basename(live), path.basename(foreignLive)].sort(),
+    );
+  });
+
+  it("T4c a live writer's temp is kept up to the ceiling and swept past it (0920c2a5, review r2)", async () => {
+    const file = path.join(dir, "exosync-watermarks.local.json");
+    // pids get reused: a "live" pid must not keep a leftover forever.
+    const hour = 60 * 60 * 1000;
+    const under = `${file}.${process.pid}-4f506172-8394-4ab5-86d7-e8f9a0b1c2d3.local.tmp`;
+    const over = `${file}.${process.pid}-50617283-94a5-4bc6-97e8-f9a0b1c2d3e4.local.tmp`;
+    writeFileSync(under, "x");
+    writeFileSync(over, "x");
+    const underAt = new Date(Date.now() - LIVE_WRITER_TEMP_MAX_AGE_MS + hour);
+    const overAt = new Date(Date.now() - LIVE_WRITER_TEMP_MAX_AGE_MS - hour);
+    utimesSync(under, underAt, underAt);
+    utimesSync(over, overAt, overAt);
+    await nodeWatermarkFileIO(file).writeAtomic("{}");
+    expect(readdirSync(dir).sort()).toEqual(
+      ["exosync-watermarks.local.json", path.basename(under)].sort(),
     );
   });
 
@@ -430,24 +452,42 @@ describe("runExosyncSync — wiring", () => {
       };
       // Bootstrap each repo alone: local == remote → watermark + manifest.
       for (const r of repos) expect((await run("sync", r)).code).toBe(0);
-      // Each repo gets local changes that only a push delivers.
+      // Several rounds: whether two runs' store writes overlap depends on
+      // timing, so one round catches the shared-temp collision only most of
+      // the time (measured under the mutant driver: 1 of 3 runs). In every
+      // round each repo gets local changes that only a push delivers.
+      const rounds = 5;
+      const perRound: string[] = [];
+      for (let round = 0; round < rounds; round++) {
+        for (const r of repos) {
+          for (let i = 0; i < 2; i++) {
+            writeFileSync(
+              path.join(vault, "assetspaces", OWNER, r, `assets/${r}-new-${round}-${i}.md`),
+              mdAsset(`${r}-n${round}-${i}`, "local add"),
+            );
+          }
+        }
+        const [a, b] = await Promise.all(repos.map((r) => run("push", r)));
+        perRound.push(
+          [a, b]
+            .map((x) => `rc ${x.code} ${x.lines.find((l) => l.startsWith("Summary:")) ?? "no Summary"}`)
+            .join(" | "),
+        );
+      }
+      expect(perRound).toEqual(
+        Array.from({ length: rounds }, () =>
+          [0, 1]
+            .map(() => "rc 0 Summary: 1 repo(s) — pulled 0, pushed 2, merged 0, quarantined 0")
+            .join(" | "),
+        ),
+      );
       for (const r of repos) {
-        for (let i = 0; i < 8; i++) {
-          writeFileSync(
-            path.join(vault, "assetspaces", OWNER, r, `assets/${r}-new-${i}.md`),
-            mdAsset(`${r}-n${i}`, "local add"),
-          );
+        for (let round = 0; round < rounds; round++) {
+          for (let i = 0; i < 2; i++) {
+            expect(gh[r].headFiles().has(`assets/${r}-new-${round}-${i}.md`)).toBe(true);
+          }
         }
       }
-      const [a, b] = await Promise.all(repos.map((r) => run("push", r)));
-      expect([a.code, b.code]).toEqual([0, 0]);
-      for (const r of repos) {
-        for (let i = 0; i < 8; i++) {
-          expect(gh[r].headFiles().has(`assets/${r}-new-${i}.md`)).toBe(true);
-        }
-      }
-      expect(a.lines.find((l) => l.startsWith("Summary:"))).toMatch(/pushed 8/);
-      expect(b.lines.find((l) => l.startsWith("Summary:"))).toMatch(/pushed 8/);
     } finally {
       rmSync(vault, { recursive: true, force: true });
     }
