@@ -1,0 +1,39 @@
+{
+  "_doc": "ems__Bug c3b93f15 — AliasSyncService must not rewrite aliases when the new exo__Asset_label is already among them (02.11 vault-my: [old, new] -> [new, new] after an ExoSync pull while Obsidian had the old label cached). Axes S1-S7 in AliasSyncService.test.ts judge the real service through syncAliases with the processFrontMatter callback captured. M1 = revert of the fix; M2-M4 = plausible wrong fixes.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/application/services/AliasSyncService.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/AliasSyncService.test.ts --verbose 2>&1",
+  "red_re": "● .*› (S\\d+) ",
+  "mutants": {
+    "M1_guard_removed": {
+      "_note": "Revert of the fix: without the presence check the old label is replaced even though the new one is already there, giving [new, new] — S1/S2/S3 red (the write happens) and S7 red (the written list carries a duplicate).",
+      "from": "    if (currentAliases.includes(newLabel)) {\n      return currentAliases;\n    }\n",
+      "to": "",
+      "expect": ["S1", "S2", "S3", "S7"]
+    },
+    "M2_guard_keys_on_old_label": {
+      "_note": "Wrong key: checking the OLD label makes every rename a no-op, so the ordinary replacement disappears — S4/S5/S6 red.",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.includes(oldLabel)) {",
+      "expect": ["S4", "S5", "S6"]
+    },
+    "M3_guard_case_insensitive": {
+      "_note": "Case-insensitive presence check diverges from the case-sensitive old-label match; a differently-cased alias would block the sync — S6 red.",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.some((a) => a.toLowerCase() === newLabel.toLowerCase())) {",
+      "expect": ["S6"]
+    },
+    "M4_dedupe_instead_of_guard": {
+      "_note": "Plausible wrong fix: dedupe after replacing. No duplicate any more (S7 stays green), but the kept old alias is still lost and the file is still rewritten — S1/S2/S3 red.",
+      "from": "    if (currentAliases.includes(newLabel)) {\n      return currentAliases;\n    }\n",
+      "to": "    if (currentAliases.includes(newLabel)) {\n      const idx = currentAliases.indexOf(oldLabel);\n      if (idx !== -1) { const u = [...currentAliases]; u[idx] = newLabel; return [...new Set(u)]; }\n      return currentAliases;\n    }\n",
+      "expect": ["S1", "S2", "S3"]
+    }
+  }
+}

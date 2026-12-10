@@ -321,6 +321,79 @@ describe("AliasSyncService", () => {
       });
     });
 
+    // ems__Bug c3b93f15 (2026-11-02, vault-my): the bot renamed an asset and
+    // kept the old name as an alias; ExoSync pull wrote that version while
+    // Obsidian had the previous label cached, and the label-change handler
+    // turned `[old, new]` into `[new, new]`. Axis ids S1-S6 are the
+    // mutant-driver keys (AliasSyncService.c3b93f15.spec.json).
+    describe("ems__Bug c3b93f15: new label already among aliases", () => {
+      const OLD = "Homo Deus — новый ролик";
+      const NEW = "Машина, которая не должна существовать";
+
+      const runSync = async (
+        aliases: unknown,
+        oldLabel: string,
+        newLabel: string,
+      ): Promise<unknown> => {
+        mockApp.metadataCache.getFileCache.mockReturnValue({
+          frontmatter: { exo__Asset_label: newLabel, aliases },
+        });
+        let written: unknown = "<not written>";
+        mockApp.fileManager.processFrontMatter.mockImplementation(
+          async (_file: TFile, fn: (frontmatter: any) => void) => {
+            const frontmatter: any = { exo__Asset_label: newLabel, aliases };
+            fn(frontmatter);
+            written = frontmatter.aliases;
+          },
+        );
+        await service.syncAliases(mockFile, oldLabel, newLabel);
+        return written;
+      };
+
+      it("S1 keeps [old, new] untouched — the 02.11 incident shape", async () => {
+        const written = await runSync([OLD, NEW], OLD, NEW);
+        expect(written).toBe("<not written>");
+        expect(mockApp.fileManager.processFrontMatter).not.toHaveBeenCalled();
+      });
+
+      it("S2 keeps [new, old] untouched — order does not matter", async () => {
+        const written = await runSync([NEW, OLD], OLD, NEW);
+        expect(written).toBe("<not written>");
+        expect(mockApp.fileManager.processFrontMatter).not.toHaveBeenCalled();
+      });
+
+      it("S3 keeps a third alias and the old one when new is already present", async () => {
+        const written = await runSync(["Alpha", OLD, NEW], OLD, NEW);
+        expect(written).toBe("<not written>");
+        expect(mockApp.fileManager.processFrontMatter).not.toHaveBeenCalled();
+      });
+
+      it("S4 still replaces the old label when the new one is absent", async () => {
+        const written = await runSync([OLD], OLD, NEW);
+        expect(written).toBe(NEW);
+      });
+
+      it("S5 still replaces inside a longer list when the new one is absent", async () => {
+        const written = await runSync(["Alpha", OLD], OLD, NEW);
+        expect(written).toEqual(["Alpha", NEW]);
+      });
+
+      it("S7 never writes a duplicate alias", async () => {
+        const written = await runSync([OLD, NEW], OLD, NEW);
+        const list = Array.isArray(written) ? written : [written];
+        expect(new Set(list).size).toBe(list.length);
+      });
+
+      it("S6 presence check is case-sensitive, like the old-label match", async () => {
+        const written = await runSync(
+          ["new label", "Old Label"],
+          "Old Label",
+          "New Label",
+        );
+        expect(written).toEqual(["new label", "New Label"]);
+      });
+    });
+
     describe("Format Preservation", () => {
       it("should convert single-element array to string", async () => {
         const oldLabel = "Old Label";
