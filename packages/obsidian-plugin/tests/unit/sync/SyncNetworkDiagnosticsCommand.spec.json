@@ -1,0 +1,61 @@
+{
+  "_doc": "Revert-verify for req 8b57d8f5 (ems__Bug a9b9e465) — subject = SyncNetworkDiagnosticsCommand.ts (the bound host and its own secret; registration).",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/SyncNetworkDiagnosticsCommand.ts",
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/sync/SyncNetworkDiagnosticsCommand.test.ts 2>&1",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+\\w*) ",
+  "mutants": {
+    "K1_secret_always_github": {
+      "from": "      const token = await this.deps.readSecret(secretKeyFor(target.sourcePlatform));\n",
+      "to": "      const token = await this.deps.readSecret(\"pat\");\n",
+      "expect": ["C4"]
+    },
+    "K2_github_spec_ignored": {
+      "from": "      spec === undefined\n",
+      "to": "      spec !== null\n",
+      "expect": ["C1"]
+    },
+    "K3_branch_encoded_whole": {
+      "from": "            .split(\"/\")\n            .map(encodeURIComponent)\n            .join(\"/\")}`;\n",
+      "to": "            .replace(/\\//g, \"%2F\")}`;\n",
+      "expect": ["C1"]
+    },
+    "K4_gitlab_read_path": {
+      "from": "  return { apiBase, sourcePlatform: \"gitlab\", host: binding.host, readPath: \"/version\" };\n",
+      "to": "  return { apiBase, sourcePlatform: \"gitlab\", host: binding.host, readPath: \"/user\" };\n",
+      "expect": ["C3"]
+    },
+    "K5_refusal_propagates": {
+      "from": "        target = diagnosticsTargetFor(await this.deps.collectSpecs());\n      } catch (err) {\n",
+      "to": "        target = diagnosticsTargetFor(await this.deps.collectSpecs());\n      } catch (err) {\n        throw err;\n",
+      "expect": ["C6"]
+    },
+    "K6_no_reentry_guard": {
+      "from": "    if (this.running) {\n",
+      "to": "    if (this.running && false) {\n",
+      "expect": ["C8"]
+    },
+    "K7_no_log": {
+      "from": "      for (const line of lines) this.deps.log(`[ExoSync diagnostics] ${line}`);\n",
+      "to": "",
+      "expect": ["C5"]
+    },
+    "K8_no_report": {
+      "from": "      this.deps.showReport(lines);\n",
+      "to": "",
+      "expect": ["C5", "C8"]
+    },
+    "K9_command_id": {
+      "from": "export const SYNC_NETWORK_DIAGNOSTICS_COMMAND_ID = \"exosync-diagnose-network\";\n",
+      "to": "export const SYNC_NETWORK_DIAGNOSTICS_COMMAND_ID = \"exosync-diagnose\";\n",
+      "expect": ["C7"]
+    }
+  }
+}

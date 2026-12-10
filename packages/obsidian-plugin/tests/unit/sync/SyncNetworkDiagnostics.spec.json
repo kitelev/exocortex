@@ -1,0 +1,123 @@
+{
+  "_doc": "Revert-verify for req 8b57d8f5 (ems__Bug a9b9e465) — subject = SyncNetworkDiagnostics.ts (read-only fetch probes, redirect manual, token masked).",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/SyncNetworkDiagnostics.ts",
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/sync/SyncNetworkDiagnostics.test.ts 2>&1",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+\\w*) ",
+  "mutants": {
+    "N1_api_redirect_follow": {
+      "from": "    opts.fetch(url, { ...init, redirect: \"manual\", cache: \"no-store\" });\n",
+      "to": "    opts.fetch(url, { ...init, redirect: \"follow\", cache: \"no-store\" });\n",
+      "expect": ["D9", "D15"]
+    },
+    "N2_api_cache_default": {
+      "from": "    opts.fetch(url, { ...init, redirect: \"manual\", cache: \"no-store\" });\n",
+      "to": "    opts.fetch(url, { ...init, redirect: \"manual\" });\n",
+      "expect": ["D9"]
+    },
+    "N3_probe_follows": {
+      "from": "      headers: { Accept: \"application/vnd.github+json\" },\n      redirect: \"manual\",\n",
+      "to": "      headers: { Accept: \"application/vnd.github+json\" },\n      redirect: \"follow\",\n",
+      "expect": ["D1", "D2", "D6", "D8", "D9", "D11", "D15"],
+      "_note": "D15 also reddens: its assertion «server B got no request» covers the whole run, and the followed archive probe lands on B."
+    },
+    "N4_probe_carries_token": {
+      "from": "      headers: { Accept: \"application/vnd.github+json\" },\n",
+      "to": "      headers: { Accept: \"application/vnd.github+json\", ...(token !== null ? { Authorization: `Bearer ${token}` } : {}) },\n",
+      "expect": ["D2"]
+    },
+    "N5_token_never_sent": {
+      "from": "    if (token !== null) headers.Authorization = `Bearer ${token}`;\n",
+      "to": "    if (token === \"\\u0000\") headers.Authorization = `Bearer ${token}`;\n",
+      "expect": ["D1"]
+    },
+    "N6_step_detail_unmasked": {
+      "from": "      steps.push({ id, title, ...r, detail: redact(truncate(r.detail, DETAIL_LIMIT)), ms: now() - start });\n",
+      "to": "      steps.push({ id, title, ...r, detail: truncate(r.detail, DETAIL_LIMIT), ms: now() - start });\n",
+      "expect": ["D4"]
+    },
+    "N7_error_detail_unmasked": {
+      "from": "        detail: redact(truncate(errMsg(err), DETAIL_LIMIT)),\n",
+      "to": "        detail: truncate(errMsg(err), DETAIL_LIMIT),\n",
+      "expect": ["D12"]
+    },
+    "N8_no_opaqueredirect": {
+      "from": "  return resp.type === \"opaqueredirect\" || (resp.status >= 300 && resp.status < 400);\n",
+      "to": "  return resp.status >= 300 && resp.status < 400;\n",
+      "expect": ["D10"]
+    },
+    "N9_no_raw_3xx": {
+      "from": "  return resp.type === \"opaqueredirect\" || (resp.status >= 300 && resp.status < 400);\n",
+      "to": "  return resp.type === \"opaqueredirect\";\n",
+      "expect": ["D1", "D2", "D6", "D8", "D10", "D11", "D15"]
+    },
+    "N10_upper_bound_inclusive": {
+      "from": "  return resp.type === \"opaqueredirect\" || (resp.status >= 300 && resp.status < 400);\n",
+      "to": "  return resp.type === \"opaqueredirect\" || (resp.status >= 300 && resp.status <= 400);\n",
+      "expect": ["D10"]
+    },
+    "N11_lower_bound_low": {
+      "from": "  return resp.type === \"opaqueredirect\" || (resp.status >= 300 && resp.status < 400);\n",
+      "to": "  return resp.type === \"opaqueredirect\" || (resp.status >= 299 && resp.status < 400);\n",
+      "expect": ["D10"]
+    },
+    "N12_conditional_never_skipped": {
+      "from": "  if (seen.etag === null) {\n",
+      "to": "  if (seen.etag === \"\\u0000\") {\n",
+      "expect": ["D6", "D7"]
+    },
+    "N13_conditional_any_ok": {
+      "from": "        outcome: resp.status === 304 ? \"ok\" : \"fail\",\n",
+      "to": "        outcome: resp.status < 400 ? \"ok\" : \"fail\",\n",
+      "expect": ["D13"]
+    },
+    "N14_head_always_ok": {
+      "from": "    const resp = await apiFetch(readUrl, { method: \"HEAD\", headers: apiHeaders() });\n    return {\n      outcome: resp.ok ? \"ok\" : \"fail\",\n",
+      "to": "    const resp = await apiFetch(readUrl, { method: \"HEAD\", headers: apiHeaders() });\n    return {\n      outcome: \"ok\",\n",
+      "expect": ["D4"]
+    },
+    "N15_post_bytes_unchecked": {
+      "from": "      outcome: resp.ok && bytes.byteLength > 0 ? \"ok\" : \"fail\",\n",
+      "to": "      outcome: resp.ok ? \"ok\" : \"fail\",\n",
+      "expect": ["D14"]
+    },
+    "N16_get_redirect_unnamed": {
+      "from": "    if (isUnfollowedRedirect(resp)) {\n",
+      "to": "    if (resp.status === -1) {\n",
+      "expect": ["D15"]
+    },
+    "N17_get_always_ok": {
+      "from": "    return {\n      outcome: resp.ok ? \"ok\" : \"fail\",\n      status: resp.status,\n      responseType: resp.type,\n      detail: resp.ok\n",
+      "to": "    return {\n      outcome: \"ok\",\n      status: resp.status,\n      responseType: resp.type,\n      detail: resp.ok\n",
+      "expect": ["D4"],
+      "_note": "Not D15: an API redirect returns through the earlier isUnfollowedRedirect branch (held by N16), never reaching this outcome."
+    },
+    "N18_no_deadline": {
+      "from": "      const r = await promiseWithDeadline(\n        run(),\n        timeoutMs,\n        () => new Error(`no answer within ${timeoutMs} ms`),\n      );\n",
+      "to": "      const r = await run();\n",
+      "expect": ["D8"]
+    },
+    "N19_platform_swapped": {
+      "from": "    platform: opts.isMobile ? \"mobile\" : \"desktop\",\n",
+      "to": "    platform: opts.isMobile ? \"desktop\" : \"mobile\",\n",
+      "expect": ["D11"]
+    },
+    "N20_authenticated_always": {
+      "from": "    authenticated: token !== null,\n",
+      "to": "    authenticated: true,\n",
+      "expect": ["D5"]
+    },
+    "N21_empty_token_is_token": {
+      "from": "  const token = typeof opts.token === \"string\" && opts.token.length > 0 ? opts.token : null;\n",
+      "to": "  const token = typeof opts.token === \"string\" ? opts.token : null;\n",
+      "expect": ["D5"]
+    }
+  }
+}
