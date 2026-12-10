@@ -32,8 +32,8 @@
     "N4_probe_carries_token": {
       "from": "        headers: { Accept: \"application/vnd.github+json\" },\n",
       "to": "        headers: { Accept: \"application/vnd.github+json\", ...(storedToken !== null ? { Authorization: `Bearer ${storedToken}` } : {}) },\n",
-      "expect": ["D2", "D16"],
-      "_note": "D16 asserts no request carries Authorization when the redirect step fails — the probe itself would."
+      "expect": ["D2", "D16", "D25"],
+      "_note": "D16 and D25 assert no request carries Authorization when the probe fails — the probe itself would."
     },
     "N5_token_never_sent": {
       "from": "    if (token !== null) headers.Authorization = `Bearer ${token}`;\n",
@@ -118,8 +118,8 @@
     "N20_authenticated_always": {
       "from": "    authenticated: token !== null,\n",
       "to": "    authenticated: true,\n",
-      "expect": ["D5", "D16"],
-      "_note": "D16 expects authenticated=false when the token is withheld."
+      "expect": ["D5", "D16", "D26"],
+      "_note": "D16 expects authenticated=false when withheld; D26 reads the first report line, chosen by authenticated first."
     },
     "N21_empty_token_is_token": {
       "from": "  const storedToken = typeof opts.token === \"string\" && opts.token.length > 0 ? opts.token : null;\n",
@@ -139,8 +139,8 @@
     "N24_token_despite_redirect_fail": {
       "from": "  const token = redirect.outcome === \"ok\" ? storedToken : null;\n",
       "to": "  const token = storedToken;\n",
-      "expect": ["D16", "D24"],
-      "_note": "D24 reaches the withheld-token path through a refused probe."
+      "expect": ["D16", "D24", "D25"],
+      "_note": "D24 (refused probe) and D25 (403 probe) reach the withheld-token path."
     },
     "N25_default_deadline": {
       "from": "export const DIAGNOSTIC_STEP_TIMEOUT_MS = 20_000;\n",
@@ -158,9 +158,10 @@
       "expect": ["D21"]
     },
     "N28_body_not_cancelled": {
-      "from": "      if (!unfollowed) void resp.body?.cancel().catch(() => undefined);\n",
+      "from": "      void resp.body?.cancel().catch(() => undefined);\n",
       "to": "",
-      "expect": ["D22"]
+      "expect": ["D22", "D22b"],
+      "_note": "D22 (followed) and D22b (answered without a redirect) both count cancel()."
     },
     "N29_gitlab_rate_ignored": {
       "from": "resp.headers.get(\"x-ratelimit-remaining\") !== null || resp.headers.get(\"ratelimit-remaining\") !== null",
@@ -175,13 +176,58 @@
     "N31_withheld_flag_false": {
       "from": "  const tokenWithheld = storedToken !== null && token === null;\n",
       "to": "  const tokenWithheld = false;\n",
-      "expect": ["D16", "D24"],
-      "_note": "D16 and D24 both assert tokenWithheld."
+      "expect": ["D16", "D24", "D25"],
+      "_note": "D16, D24, D25 assert tokenWithheld."
     },
     "N32_api_accept_github_on_gitlab": {
       "from": "    opts.sourcePlatform === \"github\" ? \"application/vnd.github+json\" : \"application/json\";\n",
       "to": "    \"application/vnd.github+json\";\n",
       "expect": ["D21"]
+    },
+    "N33_r1_default_prefix_cors": {
+      "from": "    errorPrefix = \"\",\n",
+      "to": "    errorPrefix = \"error — the redirect may have been followed and refused by CORS: \",\n",
+      "expect": ["D6"],
+      "_note": "D6 asserts the GET error text exactly."
+    },
+    "N34_r2_cancel_uncaught": {
+      "from": "      void resp.body?.cancel().catch(() => undefined);\n",
+      "to": "      void resp.body?.cancel();\n",
+      "expect": ["D22"]
+    },
+    "N35_r3_cancel_only_200": {
+      "from": "      void resp.body?.cancel().catch(() => undefined);\n",
+      "to": "      if (resp.status === 200) void resp.body?.cancel().catch(() => undefined);\n",
+      "expect": ["D22b"]
+    },
+    "N36_r4_github_rate_ignored": {
+      "from": "resp.headers.get(\"x-ratelimit-remaining\") !== null || resp.headers.get(\"ratelimit-remaining\") !== null",
+      "to": "resp.headers.get(\"ratelimit-remaining\") !== null",
+      "expect": ["D1"]
+    },
+    "N37_r5_token_unless_200": {
+      "from": "  const token = redirect.outcome === \"ok\" ? storedToken : null;\n",
+      "to": "  const token = redirect.status !== null && redirect.status !== 200 ? storedToken : null;\n",
+      "expect": ["D25"],
+      "_note": "Review round 2 (R5): a 403 probe must not release the token — D25."
+    },
+    "N38_r6_withheld_without_token": {
+      "from": "  const tokenWithheld = storedToken !== null && token === null;\n",
+      "to": "  const tokenWithheld = token === null;\n",
+      "expect": ["D5", "D26"],
+      "_note": "D5 and D26 expect «without token» when nothing is stored."
+    },
+    "N39_followed_always": {
+      "from": "        resp.redirected === true || (typeof resp.url === \"string\" && resp.url !== \"\" && resp.url !== opts.redirectProbeUrl);\n",
+      "to": "        true;\n",
+      "expect": ["D22b", "D25"],
+      "_note": "D22b and D25: answers without a redirect are «not measured», not «followed»."
+    },
+    "N40_followed_never": {
+      "from": "        resp.redirected === true || (typeof resp.url === \"string\" && resp.url !== \"\" && resp.url !== opts.redirectProbeUrl);\n",
+      "to": "        false;\n",
+      "expect": ["D3", "D22"],
+      "_note": "D3 (real followed redirect) and D22 (redirected flag) expect «the redirect was followed»."
     }
   }
 }

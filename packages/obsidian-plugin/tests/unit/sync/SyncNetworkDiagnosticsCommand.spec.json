@@ -53,8 +53,8 @@
     "K8_no_report": {
       "from": "        this.deps.showReport(lines);\n",
       "to": "",
-      "expect": ["C5", "C8", "C10", "C14"],
-      "_note": "C5, C8, C10, C14 count shown reports or read the fallback notice."
+      "expect": ["C5", "C8", "C10", "C14", "C15"],
+      "_note": "C5, C8, C10, C14, C15 count shown reports or read the fallback notice."
     },
     "K9_command_id": {
       "from": "export const SYNC_NETWORK_DIAGNOSTICS_COMMAND_ID = \"exosync-diagnose-network\";\n",
@@ -82,9 +82,19 @@
       "expect": ["C13"]
     },
     "K14_report_error_throws": {
-      "from": "      } catch {\n        // The log lines above already carry the report.\n",
-      "to": "      } catch (e) {\n        throw e;\n        // The log lines above already carry the report.\n",
+      "from": "      } catch {\n        // The log lines above carry the report.\n",
+      "to": "      } catch (e) {\n        throw e;\n        // The log lines above carry the report.\n",
       "expect": ["C14"]
+    },
+    "K15_r7_secret_notice_unmasked": {
+      "from": "        this.deps.notify(`Sync network diagnostics: the stored token could not be read — ${redactTokens(message)}`);\n",
+      "to": "        this.deps.notify(`Sync network diagnostics: the stored token could not be read — ${message}`);\n",
+      "expect": ["C13"]
+    },
+    "K16_log_failure_aborts": {
+      "from": "      try {\n        for (const line of lines) this.deps.log(`[ExoSync diagnostics] ${line}`);\n      } catch {\n        // The modal below still carries the report.\n      }\n",
+      "to": "      for (const line of lines) this.deps.log(`[ExoSync diagnostics] ${line}`);\n",
+      "expect": ["C15"]
     }
   }
 }

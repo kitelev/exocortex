@@ -111,11 +111,15 @@ export class SyncNetworkDiagnosticsCommand {
         ...(this.deps.stepTimeoutMs !== undefined ? { stepTimeoutMs: this.deps.stepTimeoutMs } : {}),
       });
       const lines = formatSyncNetworkDiagnostics(report);
-      for (const line of lines) this.deps.log(`[ExoSync diagnostics] ${line}`);
+      try {
+        for (const line of lines) this.deps.log(`[ExoSync diagnostics] ${line}`);
+      } catch {
+        // The modal below still carries the report.
+      }
       try {
         this.deps.showReport(lines);
       } catch {
-        // The log lines above already carry the report.
+        // The log lines above carry the report.
         this.deps.notify("Sync network diagnostics: the report could not be shown — see the plugin log");
       }
       return report;

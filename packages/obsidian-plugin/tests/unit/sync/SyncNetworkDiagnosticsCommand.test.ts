@@ -217,10 +217,12 @@ describe(`Diagnose sync network (fetch) — command ${R}`, () => {
   });
 
   it(`C13 ${R} — an unreadable secret: a notice, no request, no throw`, async () => {
-    const d = deps({ readSecret: () => Promise.reject(new Error("store unreadable")) });
+    const leaked = `ghp_${"Y".repeat(36)}`;
+    const d = deps({ readSecret: () => Promise.reject(new Error(`store unreadable near ${leaked}`)) });
     await expect(new SyncNetworkDiagnosticsCommand(d.deps).invoke()).resolves.toBeNull();
     expect(d.calls).toEqual([]);
     expect(d.notices.join("\n")).toContain("the stored token could not be read");
+    expect(d.notices.join("\n")).not.toContain(leaked);
   });
 
   it(`C14 ${R} — a report that cannot be shown still returns, with a notice and the log lines`, async () => {
@@ -233,5 +235,16 @@ describe(`Diagnose sync network (fetch) — command ${R}`, () => {
     expect(report).not.toBeNull();
     expect(d.logs.length).toBeGreaterThan(0);
     expect(d.notices.join("\n")).toContain("the report could not be shown");
+  });
+
+  it(`C15 ${R} — a log sink that throws does not stop the report`, async () => {
+    const d = deps({
+      log: () => {
+        throw new Error("log file unavailable");
+      },
+    });
+    const report = await new SyncNetworkDiagnosticsCommand(d.deps).invoke();
+    expect(report).not.toBeNull();
+    expect(d.reports).toHaveLength(1);
   });
 });

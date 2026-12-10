@@ -168,16 +168,23 @@ export async function runSyncNetworkDiagnostics(
         cache: "no-store",
         credentials: "omit",
       });
-      const unfollowed = isUnfollowedRedirect(resp);
-      // A followed redirect would download the whole archive — drop the body.
-      if (!unfollowed) void resp.body?.cancel().catch(() => undefined);
+      if (isUnfollowedRedirect(resp)) {
+        return { outcome: "ok", status: resp.status, responseType: resp.type, detail: "redirect returned unfollowed" };
+      }
+      // Not the expected 3xx: whatever came back, its body is not needed (a
+      // followed redirect would download the whole archive).
+      void resp.body?.cancel().catch(() => undefined);
+      // Followed only when fetch says so; any other answer (rate limit, 5xx)
+      // measured nothing about redirects — the token stays withheld either way.
+      const followed =
+        resp.redirected === true || (typeof resp.url === "string" && resp.url !== "" && resp.url !== opts.redirectProbeUrl);
       return {
-        outcome: unfollowed ? "ok" : "fail",
+        outcome: "fail",
         status: resp.status,
         responseType: resp.type,
-        detail: unfollowed
-          ? "redirect returned unfollowed"
-          : `the redirect was followed (HTTP ${resp.status}, type ${resp.type}${resp.url ? `, ${resp.url}` : ""})`,
+        detail: followed
+          ? `the redirect was followed (HTTP ${resp.status}, type ${resp.type}${resp.url ? `, ${resp.url}` : ""})`
+          : `not measured — the probe answered HTTP ${resp.status} without a redirect`,
       };
     },
     "error — the redirect may have been followed and refused by CORS: ",

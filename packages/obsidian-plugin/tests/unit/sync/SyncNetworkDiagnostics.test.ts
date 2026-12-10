@@ -49,6 +49,7 @@ const knobs = {
   getBody: '{"object":{"sha":"x"}}',
   markdownBody: "<p>Exocortex network diagnostics</p>",
   gitlabRate: false as boolean,
+  tarball403: false as boolean,
 };
 
 function listen(server: http.Server): Promise<number> {
@@ -70,6 +71,11 @@ beforeAll(async () => {
     });
     req.resume();
     req.on("end", () => {
+      if (req.url === "/tarball" && knobs.tarball403) {
+        res.writeHead(403, { "Content-Type": "application/json" });
+        res.end('{"message":"API rate limit exceeded"}');
+        return;
+      }
       if (req.url === "/tarball") {
         res.writeHead(302, { Location: `http://localhost:${bPort}/landed` });
         res.end();
@@ -130,6 +136,7 @@ beforeEach(() => {
   knobs.honour304 = true;
   knobs.markdownBody = "<p>Exocortex network diagnostics</p>";
   knobs.gitlabRate = false;
+  knobs.tarball403 = false;
   knobs.getStatus = 200;
   knobs.getBody = '{"object":{"sha":"x"}}';
 });
@@ -172,6 +179,7 @@ describe(`Sync network diagnostics (fetch) ${R}`, () => {
     ]);
     expect(apiCalls.every((s) => s.auth)).toBe(true);
     expect(apiCalls[1]?.ifNoneMatch).toBe('"e1"');
+    expect(report.steps.find((s) => s.id === "get")?.detail).toContain("rate limit readable");
     expect(report.steps.find((s) => s.id === "conditional-get")?.status).toBe(304);
   });
 
@@ -246,7 +254,7 @@ describe(`Sync network diagnostics (fetch) ${R}`, () => {
       ["head", "ok"],
       ["post", "ok"],
     ]);
-    expect(report.steps[1]?.detail).toContain("Load failed");
+    expect(report.steps[1]?.detail).toBe("TypeError: Load failed");
   });
 
   it(`D7 ${R} — without an ETag the conditional GET is skipped and not sent`, async () => {
@@ -381,14 +389,34 @@ describe(`Sync network diagnostics (fetch) ${R}`, () => {
     expect(gh[0]?.accept).toBe("application/vnd.github+json");
   });
 
-  it(`D22 ${R} — a followed redirect's body is cancelled, not downloaded`, async () => {
-    const cancel = jest.fn(() => Promise.resolve());
+  it(`D22 ${R} — a followed redirect's body is cancelled (a rejected cancel is caught), not downloaded`, async () => {
+    const caught = jest.fn();
+    const cancel = jest.fn(() => ({ catch: caught }));
     const followed: FetchLike = (url, init) =>
       url.endsWith("/tarball")
-        ? Promise.resolve({ type: "cors", status: 200, url: "http://x/landed", body: { cancel } } as unknown as Response)
+        ? Promise.resolve({
+            type: "cors",
+            status: 200,
+            redirected: true,
+            url: "http://x/landed",
+            body: { cancel },
+          } as unknown as Response)
         : fetch(url, init);
     const report = await runSyncNetworkDiagnostics(opts({ fetch: followed }));
     expect(report.steps[0]?.outcome).toBe("fail");
+    expect(report.steps[0]?.detail).toContain("the redirect was followed");
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(caught).toHaveBeenCalledTimes(1);
+  });
+
+  it(`D22b ${R} — a probe answer without a redirect is "not measured", and its body is cancelled too`, async () => {
+    const cancel = jest.fn(() => Promise.resolve());
+    const answered: FetchLike = (url, init) =>
+      url.endsWith("/tarball")
+        ? Promise.resolve({ type: "cors", status: 404, redirected: false, url, body: { cancel } } as unknown as Response)
+        : fetch(url, init);
+    const report = await runSyncNetworkDiagnostics(opts({ fetch: answered }));
+    expect(report.steps[0]?.detail).toBe("not measured — the probe answered HTTP 404 without a redirect");
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 
@@ -408,5 +436,22 @@ describe(`Sync network diagnostics (fetch) ${R}`, () => {
       "error — the redirect may have been followed and refused by CORS: TypeError: Load failed",
     );
     expect(report.tokenWithheld).toBe(true);
+  });
+
+  it(`D25 ${R} — the probe refused (403, rate limit): "not measured", the token is withheld, no Authorization anywhere`, async () => {
+    knobs.tarball403 = true;
+    const report = await runSyncNetworkDiagnostics(opts());
+    expect(report.steps[0]?.outcome).toBe("fail");
+    expect(report.steps[0]?.detail).toBe("not measured — the probe answered HTTP 403 without a redirect");
+    expect(report.tokenWithheld).toBe(true);
+    expect(seen.filter((s) => s.srv === "A").length).toBe(5);
+    expect(seen.every((s) => !s.auth)).toBe(true);
+  });
+
+  it(`D26 ${R} — no stored token and a failed probe: "without token", not "withheld"`, async () => {
+    knobs.tarball403 = true;
+    const report = await runSyncNetworkDiagnostics(opts({ token: null }));
+    expect(report.tokenWithheld).toBe(false);
+    expect(formatSyncNetworkDiagnostics(report)[0]).toContain("without token (anonymous)");
   });
 });
