@@ -71,6 +71,12 @@ export interface CreationGatePolicy {
   readonly chainKey: string | null;
   readonly anchorClass: readonly ParsedRef[];
   readonly directionKey: string | null;
+  /**
+   * The rule's direction property reference as written (normally the property
+   * asset's UID) — with `directionKey` it names the property without a lookup
+   * by label (RFC f6aa0aec: a second asset with the same label cannot shadow it).
+   */
+  readonly directionRef: string | null;
   readonly statusKey: string | null;
   readonly allowedStatus: readonly ParsedRef[];
 }
@@ -167,6 +173,7 @@ export async function parseCreationGatePolicy(
     chainKey: await propertyKeyOf(fields.chainProperty ?? [], deps),
     anchorClass: refsOf(fields.anchorClass),
     directionKey: await propertyKeyOf(fields.directionProperty ?? [], deps),
+    directionRef: refsOf(fields.directionProperty)[0]?.target ?? null,
     statusKey: await propertyKeyOf(fields.statusProperty ?? [], deps),
     allowedStatus: refsOf(fields.allowedStatus),
   };

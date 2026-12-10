@@ -13,8 +13,8 @@
     "M13_alias_not_stripped_from_a_reference": {
       "from": "  if (pipe >= 0) {",
       "to": "  if (pipe >= 0 && pipe < 0) {",
-      "expect": ["G14", "G37"],
-      "_note": "RFC f6aa0aec: G37 writes the predicate as [[uid|alias]]; with the alias kept in the target it names nothing."
+      "expect": ["G14", "G37", "G38"],
+      "_note": "RFC f6aa0aec: G37 writes the predicate as [[uid|alias]]; with the alias kept in the target it names nothing. Round 2: G38 writes the subject as `[[uid|Пилот]]`; with the alias kept in the target it is not the node's UID and the statement is refused."
     }
   }
 }

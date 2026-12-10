@@ -38,6 +38,8 @@ export interface ReifiedDirectionContext {
   readonly deps: CreationGateDeps;
   /** Frontmatter key of the rule's direction property (its asset's label). */
   readonly directionKey: string;
+  /** The rule's direction property reference as written (normally its UID). */
+  readonly directionRef?: string | null;
   /** Identity keys (lower-cased UID / label) of the asset a reference names. */
   readonly keysOf: (ref: ParsedRef) => Promise<Set<string>>;
   /** Does this direction asset carry a status the rule allows? */
@@ -69,19 +71,21 @@ function isDeprecated(frontmatter: Record<string, unknown>): boolean {
   });
 }
 
-/** The names a statement's subject may use for `node`: UID, label, aliases (lower-cased). */
-function namesOf(node: Record<string, unknown>): string[] {
-  const names = new Set<string>();
-  for (const value of [
-    node.exo__Asset_uid,
-    node.exo__Asset_label,
-    ...valuesOf(node.aliases),
-  ]) {
-    const text = textOf(value);
-    if (text) names.add(text.toLowerCase());
+/**
+ * The identity keys of the rule's direction property: its UID as the rule
+ * writes it plus its label (the frontmatter key) — no lookup by label, so a
+ * second asset carrying the same label cannot shadow the property. A rule that
+ * names the property by label falls back to the reasoner.
+ */
+async function directionKeysOf(ctx: ReifiedDirectionContext): Promise<Set<string>> {
+  const ref = ctx.directionRef?.trim();
+  if (ref && UUID_SHAPE.test(ref)) {
+    return new Set([ref.toLowerCase(), ctx.directionKey.toLowerCase()]);
   }
-  return [...names];
+  return ctx.keysOf({ target: ctx.directionKey, alias: null });
 }
+
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Is `node` linked to an allowed direction by a reified statement? (RFC
@@ -90,8 +94,10 @@ function namesOf(node: Record<string, unknown>): string[] {
  *
  * - it is typed `exo__Statement` itself (not a subclass) and carries no
  *   `exo__Asset_deprecatedBy`;
- * - its subject is written as one of the node's names — UID, label or alias,
- *   any case — so every surface judges alike, whatever its own label lookup;
+ * - its subject is written as the node's UID (any case) — never a label or an
+ *   alias: a name shared with another asset would otherwise let a statement
+ *   about that asset admit this node, and surfaces resolve shared names
+ *   differently (review of PR #4731, round 2);
  * - its predicate is the rule's direction property — written as the UID or
  *   the label of the property ASSET (its identity), not matched by the
  *   spelling of the rule's frontmatter key;
@@ -117,20 +123,19 @@ export async function hasReifiedDirection(
 ): Promise<boolean> {
   const { deps } = ctx;
   if (!deps.statementsAbout || !deps.pathByRef) return false;
-  const names = namesOf(node);
-  if (names.length === 0) return false;
-  const nameSet = new Set(names);
+  const uid = textOf(node.exo__Asset_uid)?.trim().toLowerCase();
+  if (!uid) return false;
   let directionKeys: Set<string> | undefined;
-  for (const statement of await deps.statementsAbout(names)) {
+  for (const statement of await deps.statementsAbout([uid])) {
     const fm = statement.frontmatter;
     if (isDeprecated(fm)) continue;
     const subject = refsOf(fm[STATEMENT_SUBJECT_KEY])[0];
-    if (!subject || !nameSet.has(subject.target.toLowerCase())) continue;
+    if (!subject || subject.target.trim().toLowerCase() !== uid) continue;
     if (!isPlainStatement(fm)) continue;
     const predicate = refsOf(fm[STATEMENT_PREDICATE_KEY])[0];
     if (!predicate) continue;
-    // the property asset's identity keys (UID, label) — resolved once, and only when needed
-    directionKeys ??= await ctx.keysOf({ target: ctx.directionKey, alias: null });
+    // the property asset's identity keys (UID, label) — once, and only when needed
+    directionKeys ??= await directionKeysOf(ctx);
     if (!directionKeys.has(predicate.target.toLowerCase())) continue;
     const object = refsOf(fm[STATEMENT_OBJECT_KEY])[0];
     if (!object) continue;

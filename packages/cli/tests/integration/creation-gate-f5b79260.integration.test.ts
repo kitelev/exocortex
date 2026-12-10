@@ -1329,10 +1329,14 @@ describe("creation gate at the CLI write points (req f5b79260)", () => {
     expect(isStatementClassObject("https://exocortex.my/ontology/exo#StatementSet")).toBe(false);
   });
 
-  it(`S24 ${REQ} create: a statement naming the project by its label in ANOTHER case, or by its alias, admits (as in the plugin)`, async () => {
-    for (const subject of ['"[[проект в общем ассетспейсе]]"', '"[[Пилот]]"', '"[[пилот]]"']) {
+  it(`S24 ${REQ} create: the subject is the project's UID in any case — a label or an alias never admits (as in the plugin)`, async () => {
+    for (const subject of [link(PRJ_S.toUpperCase()), `"[[${PRJ_S}|Пилот]]"`]) {
       const v = reifiedVault(EXODEV_INBOX, subject);
       expectNaturalExit((await runCreate(v, [...underPilot("Задача пилота"), "--dry-run"])).exit);
+    }
+    for (const subject of ['"[[Проект в общем ассетспейсе]]"', '"[[Пилот]]"', '"[[пилот]]"']) {
+      const v = reifiedVault(EXODEV_INBOX, subject);
+      expectRefusedByGate(await runCreate(v, [...underPilot("Задача пилота"), "--dry-run"]));
     }
   });
 

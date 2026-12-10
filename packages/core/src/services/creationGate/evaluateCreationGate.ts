@@ -237,6 +237,7 @@ async function evaluateOne(
     return hasReifiedDirection(node, {
       deps,
       directionKey,
+      directionRef: policy.directionRef,
       keysOf: (ref) => reasoner.keysOf(ref),
       statusAllowed,
     });

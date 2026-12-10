@@ -27,9 +27,10 @@
         "S1d",
         "S1m",
         "S22",
+        "S24",
         "S6"
       ],
-      "_note": "a7181947: S13/S13b/S13c too (their non-vacuity check refuses a parentless task with exit 4 on the same vault — judge() does not refuse) and S17b (a refusal reported as allowed:false needs the refusal). RFC f6aa0aec: S19's refusal half (statement removed) and S22 (statement outside the RFC's assetspace) are refusals of create."
+      "_note": "a7181947: S13/S13b/S13c too (their non-vacuity check refuses a parentless task with exit 4 on the same vault — judge() does not refuse) and S17b (a refusal reported as allowed:false needs the refusal). RFC f6aa0aec: S19's refusal half (statement removed) and S22 (statement outside the RFC's assetspace) are refusals of create. Round 2: S24 now expects label/alias subjects REFUSED by `create` — without the gate they are created."
     },
     "M31_the_main_class_is_lost_when_a_property_adds_classes": {
       "from": "        const gateCandidate = creationService.buildAsset(config);",

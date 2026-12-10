@@ -13,7 +13,8 @@
     "J1_the_journal_statements_are_ignored": {
       "from": "      for (const [path, frontmatter] of this.journalFiles) {",
       "to": "      for (const [path, frontmatter] of new Map<string, Record<string, unknown>>()) {",
-      "expect": ["G39", "G39b"]
+      "expect": ["G39", "G39b", "G39c"],
+      "_note": "G39c's statement exists only in the journal."
     },
     "J2_the_journal_paths_are_ignored": {
       "from": "      const hit = this.journalPaths.get(ref.trim().toLowerCase());",
@@ -34,9 +35,15 @@
         "G43",
         "G44",
         "G48",
-        "G49"
+        "G49",
+        "G50",
+        "G51",
+        "G52",
+        "G53",
+        "G54",
+        "G55"
       ],
-      "_note": "Every admitting axis whose statement lives on disk; G39/G39b take theirs from the journal. Review round 1 (G42–G49): G42–G44, G48's `false` case and G49 pass only through a statement supplied by the surface — ignored, they are refused."
+      "_note": "Every admitting axis whose statement lives on disk; G39/G39b take theirs from the journal. Review round 1 (G42–G49): G42–G44, G48's `false` case and G49 pass only through a statement supplied by the surface — ignored, they are refused. Review round 2 (G39c, G50–G55): these admit only through a statement supplied by the surface."
     },
     "J4_the_surface_paths_are_ignored": {
       "from": "      return options.pathByRef ? options.pathByRef(ref) : null;",
@@ -48,14 +55,21 @@
         "G37",
         "G38",
         "G39",
+        "G39c",
         "G40",
         "G42",
         "G43",
         "G44",
         "G48",
-        "G49"
+        "G49",
+        "G50",
+        "G51",
+        "G52",
+        "G53",
+        "G54",
+        "G55"
       ],
-      "_note": "Every admitting axis whose RFC lives on disk (G39 included: its statement is journalled, its RFC is not); G39b journals both. Review round 1 (G42–G49): G42–G44, G48's `false` case and G49 pass only through a statement whose object path comes from the surface — without it the assetspace is \"\" and they are refused."
+      "_note": "Every admitting axis whose RFC lives on disk (G39 included: its statement is journalled, its RFC is not); G39b journals both. Review round 1 (G42–G49): G42–G44, G48's `false` case and G49 pass only through a statement whose object path comes from the surface — without it the assetspace is \"\" and they are refused. Review round 2 (G39c, G50–G55): these admit only through a statement whose object path comes from the surface (G39c: the RFC is on the surface)."
     },
     "J5_the_judgement_gets_no_statement_lookup": {
       "from": "        statementsAbout: this.statementsAbout,\n",
@@ -68,14 +82,27 @@
         "G38",
         "G39",
         "G39b",
+        "G39c",
         "G40",
         "G42",
         "G43",
         "G44",
         "G48",
-        "G49"
+        "G49",
+        "G50",
+        "G51",
+        "G52",
+        "G53",
+        "G54",
+        "G55"
       ],
-      "_note": "No admitting reified axis can pass. Review round 1 (G42–G49): G42–G44, G48's `false` case and G49 pass only through a statement — with no lookup they are refused."
+      "_note": "No admitting reified axis can pass. Review round 1 (G42–G49): G42–G44, G48's `false` case and G49 pass only through a statement — with no lookup they are refused. Review round 2 (G39c, G50–G55): these admit only through a statement."
+    },
+    "J6_the_journal_subject_is_case_sensitive": {
+      "from": "        if (subject && wanted.has(subject.target.toLowerCase())) {",
+      "to": "        if (subject && wanted.has(subject.target)) {",
+      "expect": ["G39c"],
+      "_note": "Review round 2 (LOW, V10)."
     }
   }
 }

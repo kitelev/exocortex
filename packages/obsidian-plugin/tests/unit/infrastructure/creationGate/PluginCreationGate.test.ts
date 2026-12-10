@@ -603,12 +603,18 @@ describe("creation gate in the plugin — a reified direction link (RFC f6aa0aec
     ).rejects.toThrow(/CREATION_GATE_REFUSED/);
   });
 
-  it(`U14 ${REQ} a statement naming the project by its label or alias is found (the lookup asks by every name)`, async () => {
-    for (const subject of ['"[[Проект в общем ассетспейсе]]"', '"[[Пилот]]"']) {
-      for (const cold of [false, true]) {
+  it(`U14 ${REQ} the subject is the project's UID in any case — a statement naming it by label or alias is not found`, async () => {
+    for (const cold of [false, true]) {
+      for (const subject of [link(PRJ_S.toUpperCase()), `"[[${PRJ_S}|Пилот]]"`]) {
         const v = makeVault({ cold, extra: reifiedFiles(EXODEV_INBOX, statementFm({ exo__Statement_subject: subject })) });
         await createPluginCreationGate(v.app).engineWriter(v.writer).createFile(`inbox/${NEW_TASK}.md`, underPilot());
         expect(v.files.has(`inbox/${NEW_TASK}.md`)).toBe(true);
+      }
+      for (const subject of ['"[[Проект в общем ассетспейсе]]"', '"[[Пилот]]"']) {
+        const v = makeVault({ cold, extra: reifiedFiles(EXODEV_INBOX, statementFm({ exo__Statement_subject: subject })) });
+        await expect(
+          createPluginCreationGate(v.app).engineWriter(v.writer).createFile(`inbox/${NEW_TASK}.md`, underPilot()),
+        ).rejects.toThrow(/CREATION_GATE_REFUSED/);
       }
     }
   });

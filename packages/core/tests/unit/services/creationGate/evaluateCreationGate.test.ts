@@ -684,16 +684,21 @@ describe("creation gate — a reified direction link (RFC f6aa0aec)", () => {
     expect((await byAlias.judge(underPilot())).allowed).toBe(true);
   });
 
-  it(`G38 ${REQ} the subject may name the node by its label or alias`, async () => {
-    const byAlias = reifiedVault(statement({ subject: '"[[Пилот]]"' }));
-    expect((await byAlias.judge(underPilot())).allowed).toBe(true);
-    const byLabel = reifiedVault(statement({ subject: '"[[Проект в общем ассетспейсе]]"' }));
-    expect((await byLabel.judge(underPilot())).allowed).toBe(true);
-    // any case — every surface judges alike, whatever its own label lookup
-    const byOtherCase = reifiedVault(statement({ subject: '"[[проект в общем АССЕТСПЕЙСЕ]]"' }));
-    expect((await byOtherCase.judge(underPilot())).allowed).toBe(true);
+  it(`G38 ${REQ} the subject is the node's UID (any case) — a label, an alias or a name another asset shares never admit`, async () => {
     const byUpperUid = reifiedVault(statement({ subject: link(PRJ_S.toUpperCase()), predicate: link(P.relates.toUpperCase()) }));
     expect((await byUpperUid.judge(underPilot())).allowed).toBe(true);
+    const byUidWithAlias = reifiedVault(statement({ subject: `"[[${PRJ_S}|Пилот]]"` }));
+    expect((await byUidWithAlias.judge(underPilot())).allowed).toBe(true);
+    for (const subject of ['"[[Пилот]]"', '"[[Проект в общем ассетспейсе]]"', '"[[проект в общем АССЕТСПЕЙСЕ]]"']) {
+      expectRefused(await reifiedVault(statement({ subject })).judge(underPilot()), /оборвалась/);
+    }
+    // review round 2 (Q1): another project LABELLED with this project's alias — a statement about it admits neither
+    const PILOT_C = "bbbb0000-0000-4000-8000-0000000000e5";
+    const shared = reifiedVault(statement({ subject: '"[[Пилот]]"' })).put(
+      `${SHARED}/shared-private-efforts/${PILOT_C}.md`,
+      effort(PILOT_C, '"Пилот"', [C.project]),
+    );
+    expectRefused(await shared.judge(underPilot()), /оборвалась/);
   });
 
   it(`G39 ${REQ} a statement written earlier in the same execution counts (execution journal)`, async () => {
@@ -702,6 +707,12 @@ describe("creation gate — a reified direction link (RFC f6aa0aec)", () => {
     session.remember(`${EXODEV}/inbox/${ST_1}.md`, md(statement()));
     expect((await session.judge(`inbox/${NEW}.md`, md(underPilot()))).allowed).toBe(true);
     expectRefused(await v.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G39c ${REQ} a journal statement naming the node's UID in upper case counts`, async () => {
+    const session = reifiedVault(null).session();
+    session.remember(`${EXODEV}/inbox/${ST_1}.md`, md(statement({ subject: link(PRJ_S.toUpperCase()) })));
+    expect((await session.judge(`inbox/${NEW}.md`, md(underPilot()))).allowed).toBe(true);
   });
 
   it(`G39b ${REQ} a direction AND its statement both written earlier in the same execution count`, async () => {
@@ -787,10 +798,51 @@ describe("creation gate — a reified direction link (RFC f6aa0aec)", () => {
     expectRefused(await reifiedVault(statement({}, { exo__Asset_deprecatedBy: "true" })).judge(underPilot()), /оборвалась/);
     expectRefused(await reifiedVault(statement({}, { exo__Asset_deprecatedBy: '"см. новое"' })).judge(underPilot()), /оборвалась/);
     expect((await reifiedVault(statement({}, { exo__Asset_deprecatedBy: "false" })).judge(underPilot())).allowed).toBe(true);
+    expect((await reifiedVault(statement({}, { exo__Asset_deprecatedBy: '"false"' })).judge(underPilot())).allowed).toBe(true);
   });
 
   it(`G49 ${REQ} a dual type [subclass, exo__Statement] counts — it is declared a plain statement`, async () => {
     const v = reifiedVault(statement({}, { exo__Instance_class: [link(STMT_SUB), link(STMT)] }));
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  // review round 2: one failing clause skips only ITS statement — for every clause, not only the first three
+  it(`G50 ${REQ} a statement whose RFC is not allowed, listed FIRST, does not hide one with an Approved RFC`, async () => {
+    const v = withStatements([ST_1, statement({ object: link(RFC_SP) })], [ST_2, statement()]);
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G51 ${REQ} a statement outside the RFC's assetspace, listed FIRST, does not hide one next to the RFC`, async () => {
+    const v = reifiedVault(null)
+      .put(`${SHARED}/shared-private-efforts/${ST_1}.md`, statement())
+      .put(`${EXODEV}/inbox/${ST_2}.md`, { ...statement(), exo__Asset_uid: ST_2 });
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G52 ${REQ} a SUBCLASS-typed statement listed FIRST does not hide a plain one`, async () => {
+    const v = withStatements([ST_1, statement({}, { exo__Instance_class: [link(STMT_SUB)] })], [ST_2, statement()]);
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G53 ${REQ} a statement with no object listed FIRST does not hide a complete one`, async () => {
+    const v = withStatements([ST_1, statement({}, { exo__Statement_object: [] })], [ST_2, statement()]);
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G54 ${REQ} the FIRST object of a statement decides`, async () => {
+    const v = reifiedVault(statement({}, { exo__Statement_object: [link(RFC_S), link(RFC_SP)] }));
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+    const reversed = reifiedVault(statement({}, { exo__Statement_object: [link(RFC_SP), link(RFC_S)] }));
+    expectRefused(await reversed.judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G55 ${REQ} the direction property is named by the rule's UID — another asset with the same label does not shadow it`, async () => {
+    const TWIN_PROPERTY = "dddd0000-0000-4000-8000-0000000000e6";
+    // the twin is met FIRST by a lookup by label (re-put the real property after it)
+    const v = reifiedVault()
+      .remove(`exo/${P.relates}.md`)
+      .put(`exo/${TWIN_PROPERTY}.md`, propertyAsset(TWIN_PROPERTY, "exo__Asset_relates"))
+      .put(`exo/${P.relates}.md`, propertyAsset(P.relates, "exo__Asset_relates"));
     expect((await v.judge(underPilot())).allowed).toBe(true);
   });
 });
