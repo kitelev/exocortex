@@ -19,9 +19,12 @@
  * K5 — two secret paths in the same cycle: both keep their records.
  * K6 — the secret records fail to persist: the cleared pin closes as before
  *      (no stale conflict record left behind on an unpinned path).
- * K7 — the R5 record holds no remote/base: when the path is pinned again by a
- *      run that writes nothing to the cache (`pull`), the resolver reads the
- *      live remote instead, and take-remote writes it (never deletes the file).
+ * K7a-c — the R5 record holds no remote/base: when the path is pinned again by
+ *      a run that writes nothing to the cache (`pull`), the resolver reads the
+ *      live remote instead — classifyPins (a), loadConflict (b), take-remote
+ *      writes it and never deletes the file (c).
+ * K8 — control for the resolver filter: a GENUINE conflict record whose reason
+ *      merely mentions "secret" is still read from the cache (offline).
  */
 
 import { describe, expect, it } from "@jest/globals";
@@ -68,7 +71,7 @@ function memIO(): WatermarkFileIO {
  */
 async function pinnedConflict(
   paths: string[] = [FILE_A],
-  opts: { failSecretFlush?: boolean } = {},
+  opts: { failSecretFlush?: boolean; conflictReason?: string } = {},
 ) {
   const base: Record<string, string> = {};
   paths.forEach((p, i) => (base[p] = mdAsset(`u${i + 1}`)));
@@ -101,7 +104,10 @@ async function pinnedConflict(
     sha1: sha1Hex,
     mergeLayer: {
       resolve: async (input) =>
-        verdicts.get(input.path) ?? { action: "quarantine", reason: "overlap" },
+        verdicts.get(input.path) ?? {
+          action: "quarantine",
+          reason: opts.conflictReason ?? "overlap",
+        },
     },
     quarantine,
     outbox,
@@ -125,7 +131,7 @@ async function pinnedConflict(
   const pins = () => watermarks.records.get(gh.spec().repoKey)?.pinnedPaths ?? [];
   for (const p of paths) expect(pins()).toContain(p);
   const record = (p: string) => cache.get(gh.spec().repoKey, p);
-  return { gh, local, cache, resolved, verdicts, engine, resolver, pins, record };
+  return { gh, local, watermarks, cache, outbox, resolved, verdicts, engine, resolver, pins, record };
 }
 
 const withToken = (uid: string) => mdAsset(uid, `merged, token: ${PAT}`);
@@ -225,7 +231,8 @@ describe("SyncEngine — R5 record of a pinned path that merges cleanly (ems__Bu
     expect(await s.record(FILE_A)).toBeNull();
   });
 
-  it(`K7 ${REQ} a later pin reads the live remote, not the R5 record: take-remote writes it`, async () => {
+  /** K7 setup: R5 record kept, token removed + pushed, then pinned again by `pull`. */
+  async function repinnedAfterR5() {
     const s = await pinnedConflict();
     s.verdicts.set(FILE_A, { action: "use-merged", content: withToken("u1") });
     expect((await s.engine.sync(s.gh.spec())).status).toBe("synced");
@@ -233,7 +240,6 @@ describe("SyncEngine — R5 record of a pinned path that merges cleanly (ems__Bu
     s.local.files.set(FILE_A, mdAsset("u1", "merged, token removed"));
     expect((await s.engine.sync(s.gh.spec())).status).toBe("synced");
     expect((await s.record(FILE_A))?.reason).toMatch(/^secret-scan \(R5\)/);
-
     // A new divergence synced with `pull`: the path is pinned again and
     // nothing is written to the cache.
     const remote2 = mdAsset("u1", "remote edit 2");
@@ -241,13 +247,45 @@ describe("SyncEngine — R5 record of a pinned path that merges cleanly (ems__Bu
     s.local.files.set(FILE_A, mdAsset("u1", "local edit 2"));
     await s.engine.sync(s.gh.spec(), "pull");
     expect(s.pins()).toContain(FILE_A);
+    return { ...s, remote2 };
+  }
 
+  it(`K7a ${REQ} a later pin: classifyPins reports the live remote, not the R5 record`, async () => {
+    const s = await repinnedAfterR5();
     const listed = (await s.resolver.classifyPins([s.gh.spec()])).conflicts;
     expect(listed.find((c) => c.path === FILE_A)?.hasRemote).toBe(true);
+  });
+
+  it(`K7b ${REQ} a later pin: loadConflict shows the live remote, not the R5 record`, async () => {
+    const s = await repinnedAfterR5();
     const detail = await s.resolver.loadConflict(s.gh.spec(), FILE_A);
-    expect(detail.remote).toBe(remote2);
+    expect(detail.remote).toBe(s.remote2);
+  });
+
+  it(`K7c ${REQ} a later pin: take-remote writes the live remote, never deletes the file`, async () => {
+    const s = await repinnedAfterR5();
     const res = await s.resolver.resolve(s.gh.spec(), FILE_A, { take: "remote" });
     expect(res.resolvedTo).toBe("remote");
-    expect(s.local.files.get(FILE_A)).toBe(remote2);
+    expect(s.local.files.get(FILE_A)).toBe(s.remote2);
+  });
+
+  it(`K8 ${REQ} control: a genuine conflict record whose reason mentions "secret" is read from the cache offline`, async () => {
+    const s = await pinnedConflict([FILE_A], {
+      conflictReason: 'section "secrets": overlapping paragraph edits',
+    });
+    expect((await s.record(FILE_A))?.reason).toContain("secrets");
+    // Offline: every remote call fails, so only the cache can answer.
+    const offline = new QuarantineResolver({
+      transport: async () => {
+        throw new Error("offline (test)");
+      },
+      watermarkStore: s.watermarks,
+      localFilesFor: () => s.local,
+      sha1: sha1Hex,
+      conflictCache: s.cache,
+      outbox: s.outbox,
+    });
+    const detail = await offline.loadConflict(s.gh.spec(), FILE_A);
+    expect(detail.remote).toBe(mdAsset("u1", "remote edit"));
   });
 });
