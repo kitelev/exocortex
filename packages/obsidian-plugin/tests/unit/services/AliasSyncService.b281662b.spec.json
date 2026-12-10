@@ -1,0 +1,39 @@
+{
+  "_doc": "ems__Bug b281662b — on an exo__Asset_label change AliasSyncService wrote the string-filtered alias list back, silently dropping every non-string alias (number, date, boolean, null). Axes N1-N9 in AliasSyncService.test.ts judge the real service through syncAliases with the processFrontMatter callback captured. M1 = revert of the fix; M2-M4 = plausible wrong fixes. The c3b93f15 axes S1-S16 live in the sibling spec and share the harness.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/application/services/AliasSyncService.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/AliasSyncService.test.ts --verbose 2>&1",
+  "red_re": "● .*› (N\\d+) ",
+  "mutants": {
+    "M1_write_filtered_list": {
+      "_note": "Revert of the fix: the filtered string list is written, so every non-string alias disappears — N1-N5 and N8 red (each expects a non-string slot in the written list).",
+      "from": "      this.mergeIntoRaw(rawAliases, updatedAliases),\n",
+      "to": "      updatedAliases,\n",
+      "expect": ["N1", "N2", "N3", "N4", "N5", "N8"]
+    },
+    "M2_non_strings_stringified": {
+      "_note": "Plausible wrong fix: non-strings are kept but coerced to strings (\"same value, different type\") — every axis that checks a non-string slot's type or identity is red.",
+      "from": "      typeof alias === \"string\" ? updatedStrings[next++] : alias,",
+      "to": "      typeof alias === \"string\" ? updatedStrings[next++] : String(alias),",
+      "expect": ["N1", "N2", "N3", "N4", "N5", "N8"]
+    },
+    "M3_positional_overlay": {
+      "_note": "Plausible wrong fix: the updated strings are laid over the list by position, ignoring which slots are strings — a non-string before the renamed alias shifts it (N3, N5), and a mixed list is scrambled (N4).",
+      "from": "      typeof alias === \"string\" ? updatedStrings[next++] : alias,",
+      "to": "      updatedStrings[next++] ?? alias,",
+      "expect": ["N3", "N4", "N5"]
+    },
+    "M4_labels_compared_as_text": {
+      "_note": "Plausible wrong fix: every alias is turned into text before the label logic, so the number 5 counts as the new label \"5\" (N8: nothing written) and as the old label \"5\" (N9: written). The string list then no longer lines up with the string slots: a slot holding the old label receives the text of a non-string that precedes it — [true, OLD] is written as [true, \"true\"] (N3), [5, OLD, 7, OLD] as [5, \"5\", 7, NEW] (N5), and the mixed list is scrambled (N4). Measured by the driver, 2026-12-10.",
+      "from": "      return aliases.filter((a): a is string => typeof a === \"string\");",
+      "to": "      return aliases.map((a) => String(a));",
+      "expect": ["N3", "N4", "N5", "N8", "N9"]
+    }
+  }
+}

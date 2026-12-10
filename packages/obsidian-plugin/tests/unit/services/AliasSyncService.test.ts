@@ -258,7 +258,9 @@ describe("AliasSyncService", () => {
         expect(mockApp.fileManager.processFrontMatter).not.toHaveBeenCalled();
       });
 
-      it("should handle mixed type aliases (filter non-strings)", async () => {
+      // ems__Bug b281662b: non-strings are no longer filtered out of the
+      // written list — they keep their slot and type (was: dropped).
+      it("should handle mixed type aliases (non-strings kept in place)", async () => {
         const oldLabel = "Old Label";
         const newLabel = "New Label";
 
@@ -279,6 +281,8 @@ describe("AliasSyncService", () => {
             expect(frontmatter.aliases).toEqual([
               "First",
               newLabel,
+              123,
+              null,
               "Last",
             ]);
           }
@@ -444,6 +448,95 @@ describe("AliasSyncService", () => {
 
       it("S13 [old, new, new] is left untouched", async () => {
         const written = await runSync([OLD, NEW, NEW], OLD, NEW);
+        expect(written).toBe("<not written>");
+        expect(mockApp.fileManager.processFrontMatter).not.toHaveBeenCalled();
+      });
+    });
+
+    // ems__Bug b281662b (2026-12-10): on a label change the service wrote
+    // the string-filtered list back, silently dropping every non-string
+    // alias (number, date, boolean, null). Axis ids N1-N9 are the
+    // mutant-driver keys (AliasSyncService.b281662b.spec.json).
+    describe("ems__Bug b281662b: non-string aliases survive a label change", () => {
+      const OLD = "Старое имя";
+      const NEW = "Новое имя";
+
+      const runSync = async (
+        aliases: unknown,
+        oldLabel: string,
+        newLabel: string,
+      ): Promise<unknown> => {
+        mockApp.metadataCache.getFileCache.mockReturnValue({
+          frontmatter: { exo__Asset_label: newLabel, aliases },
+        });
+        let written: unknown = "<not written>";
+        mockApp.fileManager.processFrontMatter.mockImplementation(
+          async (_file: TFile, fn: (frontmatter: any) => void) => {
+            const frontmatter: any = { exo__Asset_label: newLabel, aliases };
+            fn(frontmatter);
+            written = frontmatter.aliases;
+          },
+        );
+        await service.syncAliases(mockFile, oldLabel, newLabel);
+        return written;
+      };
+
+      it("N1 keeps a number alias, as a number — the review probe [A, 5]", async () => {
+        const written = await runSync([OLD, 5], OLD, NEW);
+        expect(written).toEqual([NEW, 5]);
+        expect(typeof (written as unknown[])[1]).toBe("number");
+      });
+
+      it("N2 keeps a date alias, the same Date object", async () => {
+        const date = new Date("2026-12-10T00:00:00Z");
+        const written = (await runSync([OLD, date], OLD, NEW)) as unknown[];
+        expect(written).toHaveLength(2);
+        expect(written[0]).toBe(NEW);
+        expect(written[1]).toBe(date);
+      });
+
+      it("N3 keeps a boolean alias before the renamed one", async () => {
+        const written = await runSync([true, OLD], OLD, NEW);
+        expect(written).toEqual([true, NEW]);
+        expect(typeof (written as unknown[])[0]).toBe("boolean");
+      });
+
+      it("N4 keeps every non-string slot of a mixed list in place", async () => {
+        const date = new Date("2020-01-01T00:00:00Z");
+        const written = (await runSync(
+          ["Alpha", 5, OLD, false, date, null, "Omega"],
+          OLD,
+          NEW,
+        )) as unknown[];
+        expect(written).toEqual(["Alpha", 5, NEW, false, date, null, "Omega"]);
+        expect(written[4]).toBe(date);
+      });
+
+      it("N5 replaces only the first old label; later strings keep their slots", async () => {
+        const written = await runSync([5, OLD, 7, OLD], OLD, NEW);
+        expect(written).toEqual([5, NEW, 7, OLD]);
+      });
+
+      it("N6 new label already present: nothing is written (c3b93f15 guard)", async () => {
+        const written = await runSync([OLD, 5, NEW], OLD, NEW);
+        expect(written).toBe("<not written>");
+        expect(mockApp.fileManager.processFrontMatter).not.toHaveBeenCalled();
+      });
+
+      it("N7 only non-strings, no old label: nothing is written", async () => {
+        const written = await runSync([5, true, null], OLD, NEW);
+        expect(written).toBe("<not written>");
+        expect(mockApp.fileManager.processFrontMatter).not.toHaveBeenCalled();
+      });
+
+      it("N8 the number 5 does not count as the new label \"5\"", async () => {
+        const written = await runSync([OLD, 5], OLD, "5");
+        expect(written).toEqual(["5", 5]);
+        expect(typeof (written as unknown[])[1]).toBe("number");
+      });
+
+      it("N9 the number 5 does not count as the old label \"5\"", async () => {
+        const written = await runSync([5, "Alpha"], "5", NEW);
         expect(written).toBe("<not written>");
         expect(mockApp.fileManager.processFrontMatter).not.toHaveBeenCalled();
       });

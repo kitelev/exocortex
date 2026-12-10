@@ -30,6 +30,12 @@ export class AliasSyncService {
       return;
     }
 
+    // ems__Bug b281662b: the label logic works on the string aliases only,
+    // but the file is written from the ORIGINAL list with the string slots
+    // replaced in place — non-string aliases (number, date, boolean, null)
+    // stay where they were, with their own type. Writing the filtered list
+    // dropped them silently (processFrontMatter, `updatedAt` untouched).
+    const rawAliases = this.rawAliasList(frontmatter.aliases);
     const currentAliases = this.parseAliases(frontmatter.aliases);
 
     const updatedAliases = this.calculateUpdatedAliases(
@@ -44,7 +50,27 @@ export class AliasSyncService {
       return;
     }
 
-    await this.updateAliasesInFile(file, updatedAliases);
+    await this.updateAliasesInFile(
+      file,
+      this.mergeIntoRaw(rawAliases, updatedAliases),
+    );
+  }
+
+  private rawAliasList(aliases: unknown): unknown[] {
+    if (Array.isArray(aliases)) {
+      return aliases;
+    }
+    if (typeof aliases === "string") {
+      return [aliases];
+    }
+    return [];
+  }
+
+  private mergeIntoRaw(raw: unknown[], updatedStrings: string[]): unknown[] {
+    let next = 0;
+    return raw.map((alias) =>
+      typeof alias === "string" ? updatedStrings[next++] : alias,
+    );
   }
 
   private parseAliases(aliases: unknown): string[] {
@@ -91,7 +117,7 @@ export class AliasSyncService {
 
   private async updateAliasesInFile(
     file: TFile,
-    newAliases: string[],
+    newAliases: unknown[],
   ): Promise<void> {
     await this.errorHandler.executeWithRetry(
       async () => {
