@@ -11,11 +11,15 @@ import {
   type CreationGateVerdict,
   type FrontmatterByRef,
   type InMemoryTripleStore,
+  type LocatedFrontmatter,
+  type PathByRef,
+  type StatementsAbout,
 } from "@kitelev/exocortex-core";
 import type { NodeFsAdapter } from "../adapters/NodeFsAdapter.js";
 import { PlanningFsAdapter } from "../adapters/PlanningFsAdapter.js";
 import { CreationGateRefusedCliError } from "../utils/errors/index.js";
 import { StderrLogger } from "../infrastructure/StderrLogger.js";
+import { createFsStatementsAbout } from "./CreationGateStatements.js";
 
 /**
  * req f5b79260 (ticket 316dd2be) — the CLI's side of the creation gate: where
@@ -39,6 +43,30 @@ import { StderrLogger } from "../infrastructure/StderrLogger.js";
  * in the same session is found through the session's journal, not here.
  */
 export function createFsFrontmatterByRef(fs: NodeFsAdapter): FrontmatterByRef {
+  const locate = createFsAssetLocator(fs);
+  return async (ref: string) => (await locate(ref))?.frontmatter ?? null;
+}
+
+/**
+ * RFC f6aa0aec — the frontmatter lookup and the reference → path lookup over
+ * ONE locator (one UID listing per session), so the path the reified-link
+ * check compares assetspaces by is the file the frontmatter came from.
+ */
+export function createFsAssetLookups(fs: NodeFsAdapter): {
+  frontmatterByRef: FrontmatterByRef;
+  pathByRef: PathByRef;
+} {
+  const locate = createFsAssetLocator(fs);
+  return {
+    frontmatterByRef: async (ref: string) => (await locate(ref))?.frontmatter ?? null,
+    pathByRef: async (ref: string) => (await locate(ref))?.path ?? null,
+  };
+}
+
+/** The shared resolution: a reference → the file it names, with its frontmatter read fresh. */
+function createFsAssetLocator(
+  fs: NodeFsAdapter,
+): (ref: string) => Promise<LocatedFrontmatter | null> {
   let uidNamed: Promise<Map<string, string>> | undefined;
   const uidNamedFiles = (): Promise<Map<string, string>> => {
     uidNamed ??= (async () => {
@@ -71,9 +99,9 @@ export function createFsFrontmatterByRef(fs: NodeFsAdapter): FrontmatterByRef {
     });
     return listing;
   };
-  const readFrontmatter = async (path: string): Promise<Record<string, unknown> | null> => {
+  const readFrontmatter = async (path: string): Promise<LocatedFrontmatter | null> => {
     try {
-      return (await fs.getFileMetadata(path)) as Record<string, unknown>;
+      return { path, frontmatter: (await fs.getFileMetadata(path)) as Record<string, unknown> };
     } catch {
       return null;
     }
@@ -314,12 +342,21 @@ class TimedCreationGateSession extends CreationGateSession {
   }
 }
 
-/** A gate session over the command's own adapter. */
+/**
+ * A gate session over the command's own adapter. `statementsAbout` (RFC
+ * f6aa0aec) finds the reified direction links; by default the vault walk,
+ * consulted only when an anchor has no direct allowed direction.
+ */
 export function createCliCreationGateSession(
   fs: NodeFsAdapter,
   source: CreationGatePolicySource = createFsPolicySource(fs),
+  statementsAbout: StatementsAbout = createFsStatementsAbout(fs),
 ): CreationGateSession {
-  return new TimedCreationGateSession({ source, frontmatterByRef: createFsFrontmatterByRef(fs) });
+  return new TimedCreationGateSession({
+    source,
+    ...createFsAssetLookups(fs),
+    statementsAbout,
+  });
 }
 
 /** A core refusal as the CLI's typed error (exit code 4); anything else unchanged. */

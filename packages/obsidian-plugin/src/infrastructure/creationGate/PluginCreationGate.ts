@@ -3,13 +3,18 @@ import {
   CREATION_GATE_CLASS_LABEL,
   CREATION_GATE_CLASS_UID,
   CreationGateSession,
+  STATEMENT_SUBJECT_KEY,
   isUuid,
   namesCreationGateClass,
   parseCandidateFrontmatter,
+  refsOf,
   withCreationGate,
   type CreationGatePolicySource,
   type CreationGateWriterSession,
   type FrontmatterByRef,
+  type LocatedFrontmatter,
+  type PathByRef,
+  type StatementsAbout,
 } from "@kitelev/exocortex-core";
 
 /**
@@ -27,6 +32,12 @@ function namesRuleClass(text: string): boolean {
     lower.includes(CREATION_GATE_CLASS_UID.toLowerCase()) ||
     lower.includes(CREATION_GATE_CLASS_LABEL.toLowerCase())
   );
+}
+
+/** The lower-cased target of a statement's subject slot, or `null` (RFC f6aa0aec). */
+function statementSubjectOf(frontmatter: Record<string, unknown> | null | undefined): string | null {
+  const subject = refsOf(frontmatter?.[STATEMENT_SUBJECT_KEY])[0];
+  return subject ? subject.target.toLowerCase() : null;
 }
 
 /**
@@ -119,6 +130,7 @@ class DiskIndex<T> {
 export class PluginVaultView {
   private readonly coldRules: DiskIndex<boolean>;
   private readonly coldNames: DiskIndex<Record<string, unknown> | null>;
+  private readonly coldStatements: DiskIndex<string | null>;
 
   constructor(private readonly app: App) {
     this.coldRules = new DiskIndex(app, (text) => {
@@ -142,6 +154,16 @@ export class PluginVaultView {
         return null;
       }
     });
+    // RFC f6aa0aec — only a statement's subject target; the statement itself
+    // is read fresh when a judgement needs it
+    this.coldStatements = new DiskIndex(app, (text) => {
+      if (!text.includes(STATEMENT_SUBJECT_KEY)) return null;
+      try {
+        return statementSubjectOf(parseCandidateFrontmatter(text));
+      } catch {
+        return null;
+      }
+    });
   }
 
   isWarm(): boolean {
@@ -155,6 +177,7 @@ export class PluginVaultView {
   private dropCold(): void {
     this.coldRules.clear();
     this.coldNames.clear();
+    this.coldStatements.clear();
   }
 
   async rules(): Promise<TFile[]> {
@@ -205,6 +228,33 @@ export class PluginVaultView {
     return byName;
   }
 
+  /**
+   * RFC f6aa0aec — the files that may be a statement about one of `names`
+   * (lower-cased): by subject target. Warm: from `metadataCache`; cold: from a
+   * {@link DiskIndex} of subject targets. Asked only when an anchor has no
+   * direct allowed direction.
+   */
+  async statementFiles(names: readonly string[]): Promise<TFile[]> {
+    const wanted = new Set(names.map((name) => name.trim().toLowerCase()));
+    const matches = (subject: string | null): boolean => subject !== null && wanted.has(subject);
+    if (this.isWarm()) {
+      this.dropCold();
+      const files = this.app.vault.getMarkdownFiles();
+      return files.filter((file) =>
+        matches(
+          statementSubjectOf(
+            this.app.metadataCache.getFileCache(file)?.frontmatter as
+              | Record<string, unknown>
+              | undefined,
+          ),
+        ),
+      );
+    }
+    return (await this.coldStatements.values())
+      .filter((entry) => matches(entry.value))
+      .map((entry) => entry.file);
+  }
+
   async fresh(file: TFile): Promise<Record<string, unknown> | null> {
     try {
       return parseCandidateFrontmatter(await this.app.vault.read(file));
@@ -220,7 +270,7 @@ export function createPluginCreationGateSession(
   view: PluginVaultView = new PluginVaultView(app),
 ): CreationGateSession {
   let names: Promise<Map<string, TFile>> | undefined;
-  const frontmatterByRef: FrontmatterByRef = async (ref) => {
+  const fileByRef = async (ref: string): Promise<TFile | null> => {
     const wanted = ref.trim();
     if (wanted.length === 0) return null;
     names ??= view.names();
@@ -229,7 +279,21 @@ export function createPluginCreationGateSession(
       const dest = app.metadataCache.getFirstLinkpathDest(wanted, "");
       file = dest ?? null;
     }
+    return file;
+  };
+  const frontmatterByRef: FrontmatterByRef = async (ref) => {
+    const file = await fileByRef(ref);
     return file ? view.fresh(file) : null;
+  };
+  // RFC f6aa0aec — the same resolution, for the assetspace check
+  const pathByRef: PathByRef = async (ref) => (await fileByRef(ref))?.path ?? null;
+  const statementsAbout: StatementsAbout = async (subjectNames) => {
+    const found: LocatedFrontmatter[] = [];
+    for (const file of await view.statementFiles(subjectNames)) {
+      const frontmatter = await view.fresh(file);
+      if (frontmatter) found.push({ path: file.path, frontmatter });
+    }
+    return found;
   };
   const source: CreationGatePolicySource = {
     async candidates() {
@@ -241,7 +305,7 @@ export function createPluginCreationGateSession(
       return out;
     },
   };
-  return new CreationGateSession({ source, frontmatterByRef });
+  return new CreationGateSession({ source, frontmatterByRef, pathByRef, statementsAbout });
 }
 
 /**

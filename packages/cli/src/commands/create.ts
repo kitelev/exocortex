@@ -55,6 +55,10 @@ import {
   isCreationGateClassObject,
   toCliCreationGateError,
 } from "../services/CreationGateCli.js";
+import {
+  createFsStatementsAbout,
+  isStatementClassObject,
+} from "../services/CreationGateStatements.js";
 
 /**
  * Fallback folder for new assets whose `exo__Asset_isDefinedBy` cannot be
@@ -1581,6 +1585,11 @@ export function createCommand(): Command {
             createFsPolicySource(ctx.fsAdapter, async () =>
               (await ctx.cacheManager()).instanceClassPaths(
                 isCreationGateClassObject,
+              ),
+            ),
+            createFsStatementsAbout(ctx.fsAdapter, async () =>
+              (await ctx.cacheManager()).instanceClassPaths(
+                isStatementClassObject,
               ),
             ),
           ).assertAllowed(

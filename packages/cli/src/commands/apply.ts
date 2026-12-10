@@ -63,6 +63,9 @@ import {
   createCliCreationGateSession,
   createTripleStorePolicySource,
 } from "../services/CreationGateCli.js";
+import {
+  createTripleStoreStatementsAbout,
+} from "../services/CreationGateStatements.js";
 import { FsQueryBodyResolver } from "../services/FsQueryBodyResolver.js";
 import { registerOrderSpecFromVault } from "../services/registerOrderSpec.js";
 import { StderrLogger } from "../infrastructure/StderrLogger";
@@ -607,6 +610,7 @@ async function executeOnTarget(
   const creationGate = createCliCreationGateSession(
     nodeFsAdapter,
     createTripleStorePolicySource(tripleStore, nodeFsAdapter),
+    createTripleStoreStatementsAbout(tripleStore, nodeFsAdapter),
   );
   const gatedVaultAdapter = withCreationGate(vaultAdapter, creationGate);
   const gatedFsAdapter = withCreationGate(nodeFsAdapter, creationGate);
