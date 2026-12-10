@@ -19,6 +19,15 @@
 
 import { GITLAB_TOKEN_SOURCE } from "./tokenRedaction";
 
+/**
+ * Prefix of the `reason` of a quarantine record the sync loop writes for a
+ * file it skipped from the push because it carries a secret (R5). Such a
+ * record holds ONLY the redacted local copy — no base, no remote — so it is
+ * not a conflict record: the quarantine resolver must not read it as the
+ * offline source of a conflict's remote/base (ems__Bug 4b159e4d).
+ */
+export const SECRET_SCAN_REASON_PREFIX = "secret-scan (R5):";
+
 export interface SecretFinding {
   path: string;
   /** Pattern family that matched — safe to log/surface. */

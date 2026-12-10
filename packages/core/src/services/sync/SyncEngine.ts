@@ -96,7 +96,11 @@ import {
   type OutboxStorePort,
 } from "./LocalOutboxStore";
 import { refNotFoundHintOf } from "./CredentialStore";
-import { redactSecrets, scanForSecrets } from "./secretScan";
+import {
+  SECRET_SCAN_REASON_PREFIX,
+  redactSecrets,
+  scanForSecrets,
+} from "./secretScan";
 import { PULL_ONLY_LIST_PATH } from "./spaceSpecCore";
 import {
   withRateLimitBackoff,
@@ -1711,9 +1715,12 @@ export class SyncEngine {
       // resolved-remote-wins withhold below. The security floor already holds
       // (the secret file was dropped from the push); a failed flush only loses
       // the redacted-copy record (warned), the file stays untouched on disk.
-      if (loop.secretQuarantineEntries.length > 0) {
-        await this.flushQuarantine(loop.secretQuarantineEntries, warnings);
-      }
+      // `true` for an empty set. Read by resolveClearedPins below: a record
+      // that did not persist must not hold back the closing of a cleared pin.
+      const secretFlushed = await this.flushQuarantine(
+        loop.secretQuarantineEntries,
+        warnings,
+      );
 
       // Reviewer CRITICAL (AC2): the remote-wins apply DESTROYS the local
       // version, whose only surviving copy is the quarantine entry — when
@@ -1877,12 +1884,22 @@ export class SyncEngine {
       // remote-wins copies) are skipped — their pin cleared because the
       // conflict settled NOW, and auto-resolving would tombstone the
       // record before the user ever saw it (advisor round-2 must-fix).
+      // The same holds for the R5 secret-scan records flushed above (ems__Bug
+      // 4b159e4d): a pinned conflict that merges cleanly into content carrying
+      // a secret clears its pin in this very cycle, and closing the path here
+      // would drop the redacted copy the warning just announced. Only when
+      // the record persisted: after a failed flush the pin closes as before.
       await this.resolveClearedPins(
         spec,
         persistedWatermark,
         pinnedPaths,
         warnings,
-        new Set(merge.resolvedQuarantineEntries.map((e) => e.path)),
+        new Set(
+          [
+            ...merge.resolvedQuarantineEntries,
+            ...(secretFlushed ? loop.secretQuarantineEntries : []),
+          ].map((e) => e.path),
+        ),
       );
 
       return result("synced", {
@@ -3115,7 +3132,7 @@ export class SyncEngine {
               repoKey: spec.repoKey,
               path,
               ...(uid !== undefined ? { uid } : {}),
-              reason: `secret-scan (R5): detected ${kinds.join(
+              reason: `${SECRET_SCAN_REASON_PREFIX} detected ${kinds.join(
                 ", ",
               )} — skipped from the push (the secret is NEVER shipped); a redacted copy is quarantined. REVOKE the credential, then re-sync once it is removed.`,
               ...(redacted !== undefined ? { localContent: redacted } : {}),
