@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for ems__Bug 58bd6e7e (text of the missing-sink FileSpace refusal), subject = SyncEngine.ts. Axis B1 in packages/core/tests/unit/services/sync/SyncEngine.filespace.test.ts. Run: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/SyncEngine.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/unit/services/sync/SyncEngine.filespace.test.ts 2>&1",
+  "red_re": "› (B\\d+\\w*) ",
+  "mutants": {
+    "MB1_refusal_names_retired_quarantine_repo": {
+      "_note": "Restores the pre-fix wording that tells the user to configure a quarantine repo setting that no longer exists.",
+      "from": "the caller must wire the device-local conflict cache (exosync-conflicts.local.json) as the engine's quarantine port before syncing FileSpaces",
+      "to": "configure the quarantine repo before syncing FileSpaces",
+      "expect": ["B1"]
+    }
+  }
+}
