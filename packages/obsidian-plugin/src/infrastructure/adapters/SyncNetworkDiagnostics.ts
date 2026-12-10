@@ -1,4 +1,4 @@
-import { promiseWithDeadline, redactTokens } from "@kitelev/exocortex-core";
+import { GITHUB_HOST, platformApiBase, promiseWithDeadline, redactTokens } from "@kitelev/exocortex-core";
 
 /**
  * «Diagnose sync network (fetch)» — req 8b57d8f5 (ems__Bug a9b9e465).
@@ -77,9 +77,12 @@ export interface NetworkDiagnosticsOptions {
 
 export const DIAGNOSTIC_STEP_TIMEOUT_MS = 20_000;
 
-/** Public archive used by the redirect step: api.github.com answers it 302 to codeload.github.com. */
-export const DEFAULT_REDIRECT_PROBE_URL =
-  "https://api.github.com/repos/kitelev/exocortex/tarball/HEAD";
+/**
+ * Public archive used by the redirect step: the GitHub API answers it 302 to
+ * the archive host, another origin. GitHub regardless of the binding — gitlab.com
+ * has no stable public cross-origin 302 (req 8b57d8f5, known limits).
+ */
+export const DEFAULT_REDIRECT_PROBE_URL = `${platformApiBase("github", GITHUB_HOST)}/repos/kitelev/exocortex/tarball/HEAD`;
 
 const DETAIL_LIMIT = 300;
 

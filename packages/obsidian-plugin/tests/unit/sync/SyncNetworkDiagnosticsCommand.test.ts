@@ -7,6 +7,7 @@
 
 import { SpaceSetRefusalError, type SyncRepoSpec } from "@kitelev/exocortex-core";
 
+import { DEFAULT_REDIRECT_PROBE_URL } from "../../../src/infrastructure/adapters/SyncNetworkDiagnostics";
 import {
   SYNC_NETWORK_DIAGNOSTICS_COMMAND_ID,
   SYNC_NETWORK_DIAGNOSTICS_COMMAND_NAME,
@@ -177,5 +178,16 @@ describe(`Diagnose sync network (fetch) — command ${R}`, () => {
     expect(second).toBeNull();
     expect(d.notices).toContain("Sync network diagnostics are already running");
     expect(d.reports).toHaveLength(1);
+  });
+
+  it(`C9 ${R} — the redirect probe is the public archive on the GitHub API, requested without credentials`, async () => {
+    expect(DEFAULT_REDIRECT_PROBE_URL).toBe("https://api.github.com/repos/kitelev/exocortex/tarball/HEAD");
+    const d = deps();
+    await new SyncNetworkDiagnosticsCommand(d.deps).invoke();
+    const probe = d.calls.filter((c) => c.url === DEFAULT_REDIRECT_PROBE_URL);
+    expect(probe).toHaveLength(1);
+    expect((probe[0]?.init.headers as Record<string, string>).Authorization).toBeUndefined();
+    expect(probe[0]?.init.credentials).toBe("omit");
+    expect(probe[0]?.init.redirect).toBe("manual");
   });
 });
