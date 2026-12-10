@@ -253,7 +253,10 @@ import {
   collectSyncRepoSpecs,
   coreSchemaYamlCodec,
 } from "./infrastructure/adapters/SyncDepsFactory";
-import { RegisterForSyncCommand } from "./infrastructure/adapters/RegisterForSyncCommand";
+import {
+  RegisterForSyncCommand,
+  collectPackOntologies,
+} from "./infrastructure/adapters/RegisterForSyncCommand";
 import { createPluginCreationGate } from "./infrastructure/creationGate/PluginCreationGate";
 import {
   CommandExecutionFlow,
@@ -4650,6 +4653,9 @@ export default class ExocortexPlugin extends Plugin {
           return null;
         }
       },
+      // ems__Bug fef098dc — anchor the descriptor to the pack's own ontology.
+      listPackOntologies: async (mountPath) =>
+        collectPackOntologies(this.app, mountPath),
       newUid: () => crypto.randomUUID(),
       now: () => new Date().toISOString(),
       codec: coreSchemaYamlCodec,

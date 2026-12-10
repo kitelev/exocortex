@@ -1,0 +1,53 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "› ([A-Z]+\\d+\\w*) ",
+  "_doc": "ems__Bug fef098dc / req f3465725 (amended 2026-12-10) — «Register for sync» anchors the descriptor to the pack's own ontology and writes it into that ontology's folder; with no single eligible ontology it falls back to the SELF-anchor at the pack root and says so.",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/RegisterForSyncCommand.ts",
+  "harness": "cd \"$(dirname {subject})/../../../../../\" && node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/infrastructure/adapters/RegisterForSyncCommand.test.ts packages/obsidian-plugin/tests/unit/sync/ExoSyncGitLab.integration.test.ts 2>&1",
+  "mutants": {
+    "RA1_write_at_pack_root": {
+      "from": "    const folder = anchor !== null ? anchor.folder : mountPath;",
+      "to": "    const folder = mountPath;",
+      "expect": ["R1", "R3"]
+    },
+    "RA2_anchor_not_passed": {
+      "from": "      ...(anchor !== null ? { anchorOntologyUid: anchor.uid } : {}),\n",
+      "to": "",
+      "expect": ["R1"]
+    },
+    "RA3_no_fallback_warning": {
+      "from": "        : `Registered ${name} for sync. ${selfAnchorNotice(cause, mountPath, namespace ?? \"\")}`;",
+      "to": "        : `Registered ${name} for sync.`;",
+      "expect": ["R2"]
+    },
+    "RA4_list_failure_not_caught": {
+      "from": "        // best-effort: an unreadable pack falls back, not fails\n        cause = { kind: \"unreadable\" };",
+      "to": "        throw new Error(\"unreadable pack\");",
+      "expect": ["R2"]
+    },
+    "RA5_ontologies_never_listed": {
+      "from": "    if (this.d.listPackOntologies !== undefined && namespace !== null) {",
+      "to": "    if (false as boolean) {",
+      "expect": ["R1", "R2", "R3"],
+      "_note": "R2 reddens too: without the listing every fallback cause collapses to «could not be read», so the none/excluded/ambiguous notices change."
+    },
+    "RA6_cause_not_recorded": {
+      "from": "        else cause = choice;",
+      "to": "",
+      "expect": ["R2"]
+    },
+    "RA7_ambiguous_count_not_named": {
+      "from": "      return `The pack has ${cause.eligible} ontologies",
+      "to": "      return `The pack has several ontologies",
+      "expect": ["R2"]
+    }
+  },
+  "_note": "collectPackOntologies' own prefix filter has no mutant: selectPackAnchorOntology re-filters by folder (axis A7 in core), so dropping it changes no outcome."
+}

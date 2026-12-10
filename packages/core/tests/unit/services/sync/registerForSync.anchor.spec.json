@@ -1,0 +1,135 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "› ([A-Z]+\\d+\\w*) ",
+  "_doc": "ems__Bug fef098dc / req f3465725 (amended 2026-12-10) — the descriptor builder anchors isDefinedBy to the chosen pack ontology; readPackOntologyCandidate / selectPackAnchorOntology pick that ontology.",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/registerForSync.ts",
+  "harness": "cd \"$(dirname {subject})/../../../../../\" && node node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/unit/services/sync/registerForSync.test.ts 2>&1; node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/infrastructure/adapters/RegisterForSyncCommand.test.ts 2>&1",
+  "mutants": {
+    "CA1_builder_ignores_anchor": {
+      "from": "    exo__Asset_isDefinedBy: `[[${anchor.length > 0 ? anchor : uid}]]`,",
+      "to": "    exo__Asset_isDefinedBy: `[[${uid}]]`,",
+      "expect": ["A1", "R1"]
+    },
+    "CA2_blank_anchor_not_trimmed": {
+      "from": "      ? input.anchorOntologyUid.trim()",
+      "to": "      ? input.anchorOntologyUid",
+      "expect": ["A2"]
+    },
+    "CA3_namespace_folder_not_preferred": {
+      "from": "  if (inNamespace.length === 1) return { kind: \"anchor\", ontology: inNamespace[0] };",
+      "to": "",
+      "expect": ["A3", "R1", "R3"],
+      "_note": "R1/R3 redden too: with the preference line gone the last branch demands inNamespace.length === 0, so the pack's single ontology in <namespace>/ falls through to the SELF-anchor fallback — the command writes at the pack root."
+    },
+    "CA4_admits_ignored": {
+      "from": "  const eligible = inside.filter((c) => c.admitsAssetSpace);",
+      "to": "  const eligible = inside;",
+      "expect": ["A6", "R2"]
+    },
+    "CA5_outside_pack_admitted": {
+      "from": "    (c) => c.folder === root || c.folder.startsWith(`${root}/`),",
+      "to": "    (c) => true,",
+      "expect": ["A7"]
+    },
+    "CA6_sibling_prefix_admitted": {
+      "from": "c.folder.startsWith(`${root}/`)",
+      "to": "c.folder.startsWith(root)",
+      "expect": ["A7"]
+    },
+    "CA7_lone_outside_namespace_with_ns_present": {
+      "from": "  if (inNamespace.length === 0 && eligible.length === 1) {",
+      "to": "  if (false as boolean) {",
+      "expect": ["A4", "A6", "A7"]
+    },
+    "CA8_any_class_is_ontology": {
+      "from": "  if (!wikilinkUids(fm[\"exo__Instance_class\"]).includes(ONTOLOGY_CLASS_UID)) {",
+      "to": "  if (false as boolean) {",
+      "expect": ["A9"]
+    },
+    "CA9_any_anchor_accepted": {
+      "from": "  if (!wikilinkUids(fm[\"exo__Asset_isDefinedBy\"]).includes(uid)) return null;",
+      "to": "",
+      "expect": ["A9"]
+    },
+    "CA10_admits_always_ok": {
+      "from": "    admitsAssetSpace: admitsAssetSpace(fm[\"exo__Ontology_admits\"]),",
+      "to": "    admitsAssetSpace: true,",
+      "expect": ["A8", "A10", "R2"]
+    },
+    "CA12_folder_is_file_path": {
+      "from": "    folder: slash < 0 ? \"\" : filePath.slice(0, slash),",
+      "to": "    folder: filePath,",
+      "expect": ["A8", "A11", "R1", "R3"],
+      "_note": "A11 reddens too: it compares the whole candidate, folder included."
+    },
+    "CA13_uid_case_kept": {
+      "from": "  const uid = rawUid.trim().toLowerCase();",
+      "to": "  const uid = rawUid.trim();",
+      "expect": ["A8"]
+    },
+    "CA7b_excluded_cause_dropped": {
+      "from": "  if (eligible.length === 0) return { kind: \"excluded\" };",
+      "to": "",
+      "expect": ["A6", "R2"]
+    },
+    "CA7c_none_cause_dropped": {
+      "from": "  if (inside.length === 0) return { kind: \"none\" };",
+      "to": "",
+      "expect": ["A5", "A7", "R2"]
+    },
+    "CA11_admits_label_form_ignored": {
+      "from": "    if (/\\bexo__AssetSpace\\b/.test(v)) return true;",
+      "to": "",
+      "expect": ["A10"]
+    },
+    "CA11b_nested_admits_not_walked": {
+      "from": "  if (Array.isArray(value)) return value.flatMap((v) => strings(v));",
+      "to": "  if (Array.isArray(value)) return value.filter((v): v is string => typeof v === \"string\");",
+      "expect": ["A10"]
+    },
+    "CA11c_blank_admits_not_empty": {
+      "from": "    .filter((v) => v.trim().length > 0);",
+      "to": ";",
+      "expect": ["A10"]
+    },
+    "CA11d_admits_uid_case_kept": {
+      "from": "      (u) => u.toLowerCase() === ASSET_SPACE_CLASS_UID,",
+      "to": "      (u) => u === ASSET_SPACE_CLASS_UID,",
+      "expect": ["A10"]
+    },
+    "CA14_wikilink_case_sensitive": {
+      "from": "(?:\\|[^\\]]*)?\\]\\]/gi;",
+      "to": "(?:\\|[^\\]]*)?\\]\\]/g;",
+      "expect": ["A11"]
+    },
+    "CA11e_admits_uid_path_dropped": {
+      "from": "    return (v.match(ANY_UUID) ?? []).some(",
+      "to": "    return ([] as string[]).some(",
+      "expect": ["A8", "A10"]
+    },
+    "CA11f_alias_text_counts": {
+      "from": "    .map(linkTargets)\n",
+      "to": "",
+      "expect": ["A10"]
+    },
+    "CA11g_label_boundary_dropped": {
+      "from": "    if (/\\bexo__AssetSpace\\b/.test(v)) return true;",
+      "to": "    if (/exo__AssetSpace/.test(v)) return true;",
+      "expect": ["A10"]
+    },
+    "CA11h_label_exact_only": {
+      "from": "    if (/\\bexo__AssetSpace\\b/.test(v)) return true;",
+      "to": "    if (v === \"[[exo__AssetSpace]]\") return true;",
+      "expect": ["A10"],
+      "_note": "Shares its anchor with CA11g on purpose: one widens the label test, the other narrows it; both must redden A10."
+    }
+  },
+  "_note": "Defensive or equivalent terms without a mutant (review of #4727, probed): the trailing-slash strip of mountPath (callers pass folders without one), the blank-uid guard in readPackOntologyCandidate (a blank uid can never be in isDefinedBy), and the namespace !== null check in the command (the builder refuses an underivable namespace anyway). Also `ANY_UUID.lastIndex = 0` (String.prototype.match with /g resets it)."
+}
