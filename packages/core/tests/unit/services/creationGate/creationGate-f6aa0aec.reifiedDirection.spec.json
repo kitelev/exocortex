@@ -1,0 +1,70 @@
+{
+  "_doc": "Revert-verify mutants for the REIFIED direction link of the creation gate (RFC f6aa0aec, req f5b79260-f87c-4e73-8a34-19da341c7ec9 delta of 10.12.2026, carrier eba6ccd2). Each mutant removes one clause of the semantics and must red exactly the axes that pin it. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (both absolute).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/creationGate/reifiedDirection.ts",
+  "harness": "cd \"$(dirname {subject})/../../../\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/creationGate/evaluateCreationGate.test.ts --verbose 2>&1",
+  "mutants": {
+    "R1_the_subject_is_not_checked": {
+      "from": "    if (!subject || !(await ctx.keysOf(subject)).has(identity)) continue;",
+      "to": "    if (!subject) continue;",
+      "expect": ["G33"]
+    },
+    "R2_the_predicate_is_not_checked": {
+      "from": "    if (!predicate || !intersects(await ctx.keysOf(predicate), predicateKeys)) continue;",
+      "to": "    if (!predicate) continue;",
+      "expect": ["G31"]
+    },
+    "R3_the_predicate_is_compared_by_spelling": {
+      "from": "    if (!predicate || !intersects(await ctx.keysOf(predicate), predicateKeys)) continue;",
+      "to": "    if (!predicate || predicate.target.toLowerCase() !== ctx.directionKey.toLowerCase()) continue;",
+      "expect": ["G30", "G33", "G34b", "G37", "G38", "G39", "G39b", "G40"],
+      "_note": "The fixture writes the predicate by UID (all admitting axes) and by alias (G37's second case); only G37's label case survives the spelling comparison."
+    },
+    "R4_the_direction_status_is_not_checked": {
+      "from": "    if (direction && (await ctx.statusAllowed(direction))) return true;",
+      "to": "    if (direction) return true;",
+      "expect": ["G32"]
+    },
+    "R5_the_assetspace_is_not_checked": {
+      "from": "    if (objectPath === null || assetSpaceOf(objectPath) !== assetSpaceOf(statement.path)) continue;",
+      "to": "    if (objectPath === null) continue;",
+      "expect": ["G34"]
+    },
+    "R6_the_folder_is_compared_instead_of_the_assetspace": {
+      "from": "    if (objectPath === null || assetSpaceOf(objectPath) !== assetSpaceOf(statement.path)) continue;",
+      "to": "    if (objectPath === null || objectPath.replace(/\\/[^/]*$/, \"\") !== statement.path.replace(/\\/[^/]*$/, \"\")) continue;",
+      "expect": ["G34b"]
+    },
+    "R7_a_deprecated_statement_counts": {
+      "from": "    if (refsOf(fm.exo__Asset_deprecatedBy).length > 0) continue;",
+      "to": "    if (refsOf(fm.exo__Asset_deprecatedBy).length < 0) continue;",
+      "expect": ["G35"]
+    },
+    "R8_any_class_counts_as_a_statement": {
+      "from": "    if (keys.has(STATEMENT_CLASS_UID) || keys.has(STATEMENT_CLASS_LABEL.toLowerCase())) {",
+      "to": "    if (keys.size > 0) {",
+      "expect": ["G36"]
+    },
+    "R9_the_assetspace_is_the_owner_folder": {
+      "from": "  return parts.slice(0, 3).join(\"/\").toLowerCase();",
+      "to": "  return parts.slice(0, 2).join(\"/\").toLowerCase();",
+      "expect": ["G34", "G41"]
+    },
+    "R10_the_assetspace_is_case_sensitive": {
+      "from": "  if (parts.length < 4 || parts[0].toLowerCase() !== MOUNT_ROOT) return \"\";",
+      "to": "  if (parts.length < 4 || parts[0] !== MOUNT_ROOT) return \"\";",
+      "expect": ["G41"]
+    },
+    "R11_a_file_under_the_owner_folder_is_an_assetspace": {
+      "from": "  if (parts.length < 4 || parts[0].toLowerCase() !== MOUNT_ROOT) return \"\";",
+      "to": "  if (parts.length < 3 || parts[0].toLowerCase() !== MOUNT_ROOT) return \"\";",
+      "expect": ["G41"]
+    }
+  }
+}

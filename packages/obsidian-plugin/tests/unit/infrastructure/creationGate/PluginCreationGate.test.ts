@@ -561,6 +561,7 @@ function reifiedFiles(statementDir: string | null = EXODEV_INBOX, statement: Fm 
     [`${SHARED_EFFORTS}/${PRJ_S}.md`]: {
       exo__Asset_uid: PRJ_S,
       exo__Asset_label: '"Проект в общем ассетспейсе"',
+      aliases: ['"Пилот"'],
       exo__Instance_class: [link(C.project)],
     },
   };
@@ -600,5 +601,15 @@ describe("creation gate in the plugin — a reified direction link (RFC f6aa0aec
     await expect(
       createPluginCreationGate(v.app).engineWriter(v.writer).createFile(`inbox/${NEW_TASK}.md`, underPilot()),
     ).rejects.toThrow(/CREATION_GATE_REFUSED/);
+  });
+
+  it(`U14 ${REQ} a statement naming the project by its label or alias is found (the lookup asks by every name)`, async () => {
+    for (const subject of ['"[[Проект в общем ассетспейсе]]"', '"[[Пилот]]"']) {
+      for (const cold of [false, true]) {
+        const v = makeVault({ cold, extra: reifiedFiles(EXODEV_INBOX, statementFm({ exo__Statement_subject: subject })) });
+        await createPluginCreationGate(v.app).engineWriter(v.writer).createFile(`inbox/${NEW_TASK}.md`, underPilot());
+        expect(v.files.has(`inbox/${NEW_TASK}.md`)).toBe(true);
+      }
+    }
   });
 });

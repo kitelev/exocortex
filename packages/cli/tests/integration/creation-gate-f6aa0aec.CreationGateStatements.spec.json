@@ -1,0 +1,53 @@
+{
+  "_doc": "Revert-verify mutants for the REIFIED direction link of the creation gate (RFC f6aa0aec, req f5b79260-f87c-4e73-8a34-19da341c7ec9 delta of 10.12.2026, carrier eba6ccd2). Each mutant removes one clause of the semantics and must red exactly the axes that pin it. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (both absolute).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/CreationGateStatements.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/creation-gate-f5b79260.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "C1_the_symbolic_class_form_is_not_recognised": {
+      "from": "  return value.toLowerCase().includes(STATEMENT_CLASS_UID) || value.endsWith(symbolicTail);",
+      "to": "  return value.toLowerCase().includes(STATEMENT_CLASS_UID);",
+      "expect": ["S19b", "S23"]
+    },
+    "C2_the_uid_class_form_is_not_recognised": {
+      "from": "  return value.toLowerCase().includes(STATEMENT_CLASS_UID) || value.endsWith(symbolicTail);",
+      "to": "  return value.endsWith(symbolicTail);",
+      "expect": ["S23"]
+    },
+    "C3_a_subclass_name_is_taken_for_the_class": {
+      "from": "  return value.toLowerCase().includes(STATEMENT_CLASS_UID) || value.endsWith(symbolicTail);",
+      "to": "  return value.toLowerCase().includes(STATEMENT_CLASS_UID) || value.endsWith(symbolicTail.slice(1));",
+      "expect": ["S23"]
+    },
+    "C4_no_candidate_is_ever_returned": {
+      "from": "      if (subject && wanted.has(subject.target.toLowerCase())) out.push({ path, frontmatter });",
+      "to": "      if (subject && wanted.has(subject.target.toLowerCase()) && wanted.size < 0) out.push({ path, frontmatter });",
+      "expect": ["S19", "S19b", "S20", "S21"]
+    },
+    "C5_the_walk_prefilter_is_inverted": {
+      "from": "      if (STATEMENT_MENTION.test(text)) out.push(path);",
+      "to": "      if (!STATEMENT_MENTION.test(text)) out.push(path);",
+      "expect": ["S19", "S19b", "S21"],
+      "_note": "The pre-filter runs on the narrowed candidates too (S19b) and on create-batch's walk (S21)."
+    },
+    "C6_apply_finds_no_statement_in_the_store": {
+      "from": "      if (path) paths.add(path);",
+      "to": "      if (path && paths.size < 0) paths.add(path);",
+      "expect": ["S20"]
+    },
+    "C7_the_cache_narrowing_is_ignored": {
+      "from": "        if (answer && answer.unknownPaths.length <= PlanningFsAdapter.MAX_UNKNOWN_PATHS) {",
+      "to": "        if (answer && answer.unknownPaths.length < 0) {",
+      "expect": ["S19b"]
+    }
+  }
+}

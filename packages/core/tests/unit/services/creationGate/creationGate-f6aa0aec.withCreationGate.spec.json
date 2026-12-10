@@ -1,0 +1,42 @@
+{
+  "_doc": "Revert-verify mutants for the REIFIED direction link of the creation gate (RFC f6aa0aec, req f5b79260-f87c-4e73-8a34-19da341c7ec9 delta of 10.12.2026, carrier eba6ccd2). Each mutant removes one clause of the semantics and must red exactly the axes that pin it. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (both absolute).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/creationGate/withCreationGate.ts",
+  "harness": "cd \"$(dirname {subject})/../../../\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/creationGate/evaluateCreationGate.test.ts --verbose 2>&1",
+  "mutants": {
+    "J1_the_journal_statements_are_ignored": {
+      "from": "      for (const [path, frontmatter] of this.journalFiles) {",
+      "to": "      for (const [path, frontmatter] of new Map<string, Record<string, unknown>>()) {",
+      "expect": ["G39", "G39b"]
+    },
+    "J2_the_journal_paths_are_ignored": {
+      "from": "      const hit = this.journalPaths.get(ref.trim().toLowerCase());",
+      "to": "      const hit: string | undefined = undefined;",
+      "expect": ["G39b"]
+    },
+    "J3_the_surface_statements_are_ignored": {
+      "from": "      if (options.statementsAbout) {",
+      "to": "      if (options.statementsAbout && names.length < 0) {",
+      "expect": ["G30", "G33", "G34b", "G37", "G38", "G40"],
+      "_note": "Every admitting axis whose statement lives on disk; G39/G39b take theirs from the journal."
+    },
+    "J4_the_surface_paths_are_ignored": {
+      "from": "      return options.pathByRef ? options.pathByRef(ref) : null;",
+      "to": "      return null;",
+      "expect": ["G30", "G33", "G34b", "G37", "G38", "G39", "G40"],
+      "_note": "Every admitting axis whose RFC lives on disk (G39 included: its statement is journalled, its RFC is not); G39b journals both."
+    },
+    "J5_the_judgement_gets_no_statement_lookup": {
+      "from": "        statementsAbout: this.statementsAbout,\n",
+      "to": "",
+      "expect": ["G30", "G33", "G34b", "G37", "G38", "G39", "G39b", "G40"],
+      "_note": "No admitting reified axis can pass."
+    }
+  }
+}

@@ -21,8 +21,8 @@
     "M38_the_symbolic_class_form_is_not_recognised": {
       "from": "  return value.toLowerCase().includes(CREATION_GATE_CLASS_UID) || value.endsWith(symbolicTail);",
       "to": "  return value.toLowerCase().includes(CREATION_GATE_CLASS_UID) || value.endsWith(symbolicTail + \"-\");",
-      "expect": ["S10", "S12", "S16e", "S7", "S8", "S8b", "S9"],
-      "_note": "a7181947: S16e too — on the cache-narrowed path the rule is typed in the symbolic form, so the narrowed candidate list loses it (warm `candidates` 0)."
+      "expect": ["S10", "S12", "S16e", "S20", "S7", "S8", "S8b", "S9"],
+      "_note": "a7181947: S16e too — on the cache-narrowed path the rule is typed in the symbolic form, so the narrowed candidate list loses it (warm `candidates` 0). RFC f6aa0aec: apply finds the rule through the triple store; unrecognised, S20's refusal half passes."
     },
     "M47_the_cache_narrowing_is_ignored": {
       "from": "          if (narrowed && narrowed.unknownPaths.length <= MAX_UNKNOWN_PATHS) {",

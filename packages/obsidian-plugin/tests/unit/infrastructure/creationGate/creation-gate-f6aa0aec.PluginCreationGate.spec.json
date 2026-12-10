@@ -1,0 +1,48 @@
+{
+  "_doc": "Revert-verify mutants for the REIFIED direction link of the creation gate (RFC f6aa0aec, req f5b79260-f87c-4e73-8a34-19da341c7ec9 delta of 10.12.2026, carrier eba6ccd2). Each mutant removes one clause of the semantics and must red exactly the axes that pin it. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this file> after setting `tree` and `subject` to YOUR checkout (both absolute).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/creationGate/PluginCreationGate.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/infrastructure/creationGate/PluginCreationGate.test.ts --verbose 2>&1",
+  "mutants": {
+    "P1_warm_statements_are_not_found": {
+      "from": "      return files.filter((file) =>\n        matches(",
+      "to": "      return files.filter((file) =>\n        !matches(",
+      "expect": ["U10", "U14"]
+    },
+    "P2_cold_statements_are_not_found": {
+      "from": "      .filter((entry) => matches(entry.value))",
+      "to": "      .filter((entry) => !matches(entry.value))",
+      "expect": ["U11", "U14"]
+    },
+    "P3_the_statement_comes_from_metadataCache_not_disk": {
+      "from": "      const frontmatter = await view.fresh(file);",
+      "to": "      const frontmatter = (app.metadataCache.getFileCache(file)?.frontmatter ?? null) as Record<string, unknown> | null;",
+      "expect": ["U11", "U12", "U14"],
+      "_note": "On a cold start metadataCache holds nothing, so U11 and U14's cold cases get no statement frontmatter either."
+    },
+    "P4_the_path_lookup_answers_nothing": {
+      "from": "  const pathByRef: PathByRef = async (ref) => (await fileByRef(ref))?.path ?? null;",
+      "to": "  const pathByRef: PathByRef = async () => null;",
+      "expect": ["U10", "U11", "U14"]
+    },
+    "P5_the_cold_prefilter_is_inverted": {
+      "from": "      if (!text.includes(STATEMENT_SUBJECT_KEY)) return null;",
+      "to": "      if (text.includes(STATEMENT_SUBJECT_KEY)) return null;",
+      "expect": ["U11", "U14"]
+    },
+    "P6_the_session_gets_no_statement_lookup": {
+      "from": "  return new CreationGateSession({ source, frontmatterByRef, pathByRef, statementsAbout });",
+      "to": "  return new CreationGateSession({ source, frontmatterByRef, pathByRef });",
+      "expect": ["U10", "U11", "U14"]
+    }
+  }
+}

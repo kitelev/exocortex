@@ -699,6 +699,19 @@ describe("creation gate — a reified direction link (RFC f6aa0aec)", () => {
     expectRefused(await v.judge(underPilot()), /оборвалась/);
   });
 
+  it(`G39b ${REQ} a direction AND its statement both written earlier in the same execution count`, async () => {
+    const RFC_J = "aaaa0000-0000-4000-8000-0000000000e9";
+    const v = reifiedVault(null);
+    const session = v.session();
+    session.remember(`${EXODEV}/inbox/${RFC_J}.md`, md({
+      exo__Asset_uid: RFC_J,
+      exo__Asset_label: '"RFC этого исполнения"',
+      exodev__RFC_status: link(ST.approved),
+    }));
+    session.remember(`${EXODEV}/inbox/${ST_1}.md`, md(statement({ object: link(RFC_J) })));
+    expect((await session.judge(`inbox/${NEW}.md`, md(underPilot()))).allowed).toBe(true);
+  });
+
   it(`G40 ${REQ} a direct link to a non-RFC does not hide a reified link to an Approved RFC ("or")`, async () => {
     const v = reifiedVault().put(
       `${SHARED}/shared-private-efforts/${PRJ_S}.md`,
