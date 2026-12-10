@@ -733,8 +733,13 @@ export class ParityValidator {
             presence: "remote-only",
             cls: "deferred-local-delete",
             remoteSha,
+            // A pull-only repo never pushes: the delete is not propagated,
+            // the next pull mirrors the remote and restores the file
+            // (ems__Bug a1666e2b). Class and verdict stay the same.
             detail:
-              "locally deleted; the delete propagates on the next sync (#3476) — escalates if it survives a converged round",
+              spec.pullOnly === true
+                ? "locally deleted, but the repo is pull-only: the delete is never pushed and the next pull restores the file"
+                : "locally deleted; the delete propagates on the next sync (#3476) — escalates if it survives a converged round",
           };
         } else {
           d = {
