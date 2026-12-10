@@ -845,4 +845,28 @@ describe("creation gate — a reified direction link (RFC f6aa0aec)", () => {
       .put(`exo/${P.relates}.md`, propertyAsset(P.relates, "exo__Asset_relates"));
     expect((await v.judge(underPilot())).allowed).toBe(true);
   });
+
+  // review round 3 (LOW): the remaining clause, a node without a UID, a rule naming the property by label
+  it(`G56 ${REQ} a statement with no predicate listed FIRST does not hide a complete one`, async () => {
+    const v = withStatements([ST_1, statement({}, { exo__Statement_predicate: [] })], [ST_2, statement()]);
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
+
+  it(`G57 ${REQ} a node with no exo__Asset_uid has no reified link — neither by its label nor by its file name`, async () => {
+    const noUid = (subject: string): FixtureVault =>
+      reifiedVault(statement({ subject })).put(`${SHARED}/shared-private-efforts/${PRJ_S}.md`, {
+        exo__Asset_label: '"Проект в общем ассетспейсе"',
+        exo__Instance_class: [link(C.project)],
+      });
+    expectRefused(await noUid('"[[Проект в общем ассетспейсе]]"').judge(underPilot()), /оборвалась/);
+    expectRefused(await noUid(link(PRJ_S)).judge(underPilot()), /оборвалась/);
+  });
+
+  it(`G58 ${REQ} a rule naming the direction property by its LABEL still matches a predicate written as the property UID`, async () => {
+    const v = reifiedVault().put(
+      `exodev/${RULE}.md`,
+      ruleAsset({ exocmd__CreationGate_directionProperty: '"[[exo__Asset_relates]]"' }),
+    );
+    expect((await v.judge(underPilot())).allowed).toBe(true);
+  });
 });

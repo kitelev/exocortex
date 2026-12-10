@@ -33,9 +33,11 @@
         "G52",
         "G53",
         "G54",
-        "G55"
+        "G55",
+        "G56",
+        "G58"
       ],
-      "_note": "Every axis that admits through a statement goes red (G30, G33's control half, G34b, G37–G40). Review round 1 (G42–G49): G42–G44, G48's `false` case and G49 pass only through a statement — without the branch they are refused. Review round 2 (G39c, G50–G55): these admit only through a statement."
+      "_note": "Every axis that admits through a statement goes red (G30, G33's control half, G34b, G37–G40). Review round 1 (G42–G49): G42–G44, G48's `false` case and G49 pass only through a statement — without the branch they are refused. Review round 2 (G39c, G50–G55): these admit only through a statement. Round 3: G56 and G58 admit only through a statement whose predicate is the property UID."
     },
     "E2_a_direct_link_hides_the_reified_one": {
       "from": "    return hasReifiedDirection(node, {",

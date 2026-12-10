@@ -60,9 +60,11 @@
         "G52",
         "G53",
         "G54",
-        "G55"
+        "G55",
+        "G56",
+        "G58"
       ],
-      "_note": "Every admitting axis writes the predicate as the property UID; compared with the rule's key spelling only, all of them are refused (G30 is the one that names this clause). Round 2: the new admitting axes write the predicate as the property UID too."
+      "_note": "Every admitting axis writes the predicate as the property UID; compared with the rule's key spelling only, all of them are refused (G30 is the one that names this clause). Round 2: the new admitting axes write the predicate as the property UID too. Round 3: G56 and G58 admit only through a statement whose predicate is the property UID."
     },
     "R4_the_direction_status_is_not_checked": {
       "from": "    if (direction && (await ctx.statusAllowed(direction))) return true;",
@@ -171,9 +173,10 @@
         "G52",
         "G53",
         "G54",
-        "G55"
+        "G55",
+        "G56"
       ],
-      "_note": "Every predicate written as the property UID is refused; driver fills the full set. Every admitting axis writes the predicate as the property UID; without the UID key all are refused."
+      "_note": "Every predicate written as the property UID is refused; driver fills the full set. Every admitting axis writes the predicate as the property UID; without the UID key all are refused. Round 3: G56 too. G58 is not red: its rule names the property by label, the reasoner branch supplies the UID."
     },
     "R18_a_not_allowed_direction_ends_the_search": {
       "from": "    if (direction && (await ctx.statusAllowed(direction))) return true;\n  }",
@@ -210,6 +213,24 @@
       "to": "      return ![\"\", \"null\", \"~\"].includes(value.trim().replace(/^[\"']|[\"']$/g, \"\").trim().toLowerCase());",
       "expect": ["G48"],
       "_note": "Review round 2 (LOW, V6): a quoted \"false\" does not retire."
+    },
+    "R23_a_missing_predicate_ends_the_search": {
+      "from": "    if (!predicate) continue;",
+      "to": "    if (!predicate) return false;",
+      "expect": ["G56"],
+      "_note": "Review round 3 (LOW, K9): the last clause without an order axis."
+    },
+    "R24_a_node_without_uid_falls_back_to_its_label": {
+      "from": "  const uid = textOf(node.exo__Asset_uid)?.trim().toLowerCase();",
+      "to": "  const uid = (textOf(node.exo__Asset_uid) ?? textOf(node.exo__Asset_label))?.trim().toLowerCase();",
+      "expect": ["G57"],
+      "_note": "Review round 3 (LOW, K5): no UID ⇒ no reified link."
+    },
+    "R25_a_label_form_rule_skips_the_reasoner": {
+      "from": "  if (ref && UUID_SHAPE.test(ref)) {",
+      "to": "  if (ref) {",
+      "expect": ["G58"],
+      "_note": "Review round 3 (LOW, K1): a rule naming the property by label must still resolve its UID."
     }
   }
 }

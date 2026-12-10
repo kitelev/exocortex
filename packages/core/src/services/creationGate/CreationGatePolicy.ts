@@ -22,9 +22,10 @@ export type FrontmatterByRef = (
 
 /**
  * RFC f6aa0aec — the REVERSE lookup a reified direction link needs: the vault
- * files that may be a statement about one of `names` (the anchor's UID, label
- * and aliases, lower-cased). A superset is fine — the evaluator checks every
- * slot of every candidate itself; a missed statement is a refusal.
+ * files that may be a statement about one of `names` (today: the anchor's
+ * `exo__Asset_uid`, lower-cased — a statement names its subject by UID only).
+ * A superset is fine — the evaluator checks every slot of every candidate
+ * itself; a missed statement is a refusal.
  */
 export type StatementsAbout = (
   names: readonly string[],
