@@ -115,16 +115,17 @@ quarantined`; per-repo detail goes to the developer console
    version); choosing writes the kept version to disk **and** the remote.
    Alternatively, resolve by making the two sides **converge** by hand (edit the
    local file and/or the remote so they agree) — once they match, the pin clears
-   and the entry auto-tombstones as `resolved`. Optionally set a
-   **Quarantine repo URL** (Settings → Exocortex → ExoSync) to keep conflict
-   copies cross-device. **FileSpaces refuse to sync without a quarantine repo**,
-   because their remote-wins policy would otherwise destroy the only local copy.
+   and the entry auto-tombstones as `resolved`. There is no
+   quarantine repository to set up: conflict entries live in a device-local
+   file, `.obsidian/plugins/exocortex/exosync-conflicts.local.json`. FileSpace
+   conflicts are settled by remote-wins and are not offered in the resolver.
 4. **First sync is safe** — on a freshly-mounted AssetSpace the first sync just
    bootstraps the baseline; nothing is overwritten unless the local tree already
    diverged from the remote.
-5. **Local deletes/renames are not pushed** — the write primitive cannot express
-   deletions, so they appear as `deferredDeletes` warnings and re-surface every
-   sync. Remote deletes _are_ applied locally.
+5. **A delete was not pushed** — deletes and renames are normally pushed. A
+   path is listed under `deferredDeletes` and re-surfaces on the next run when
+   the run only pulls, when the change it belongs to conflicted, when the push
+   did not complete, or when it would remove every remaining file of a repo.
 
 For the full sync model (3-way merge, FileSpaces, CLI usage), see
 [ExoSync](exosync.md).

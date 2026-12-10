@@ -115,7 +115,8 @@ or converge the two sides by hand).
 
 Like an AssetSpace, but for opaque binary blobs (`exo__FileSpace`): its contents
 are never parsed into the graph. Conflicts are deterministic remote-wins, so
-file-mode sync requires a quarantine repo to preserve the losing local copy.
+the losing local copy is kept in the device-local conflict cache
+(`exosync-conflicts.local.json`); no quarantine repository is needed.
 → [exosync.md § FileSpaces (attachments)](../how-to/exosync.md#filespaces-attachments)
 
 ### BRAT

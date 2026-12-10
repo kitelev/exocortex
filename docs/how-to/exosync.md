@@ -303,10 +303,13 @@ quarantine repository to configure, in the plugin or the CLI. Design points:
 
 ## Limitations and troubleshooting
 
-- **Local deletes and renames are not pushed.** The write primitive cannot
-  express deletions, so local deletions/renames are reported as
-  `deferredDeletes` warnings and re-surface on every sync. Remote deletes
-  _are_ applied locally.
+- **Deletes and renames are pushed.** A local delete leaves the remote in the
+  next `push` / `sync`; a rename adds the new path and removes the old one in
+  the same commit. A path is reported as `deferredDeletes` and re-surfaces on
+  the next run when the run only pulls, when the change it belongs to
+  conflicted, when the push did not complete, or when it would remove every
+  remaining file of a repo (GitHub cannot create an empty tree). Remote deletes
+  are applied locally.
 - **`auth-required`** — HTTP 401, or 403 without rate-limit markers: the
   PAT is expired, revoked or under-scoped; never treated as success. A
   fine-grained PAT that _can_ see the repo but lacks the **Contents**
