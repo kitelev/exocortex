@@ -9,6 +9,7 @@ import {
   type CreationGatePolicy,
 } from "./CreationGatePolicy";
 import { refsOf, textOf, type ParsedRef } from "./refs";
+import { hasReifiedDirection } from "./reifiedDirection";
 
 /** The asset about to be written: its path and its assembled bytes. */
 export interface CreationGateCandidate {
@@ -215,19 +216,30 @@ async function evaluateOne(
   const directionKey = policy.directionKey as string;
   const statusKey = policy.statusKey as string;
 
+  const statusAllowed = async (direction: Record<string, unknown>): Promise<boolean> => {
+    for (const statusRef of refsOf(direction[statusKey])) {
+      for (const key of await reasoner.keysOf(statusRef)) {
+        if (allowedKeys.has(key)) return true;
+      }
+    }
+    return false;
+  };
+  // RFC f6aa0aec: a direct link on the node OR a reified one next to the
+  // direction — "or" keeps today's semantics (one allowed direction is enough).
   const hasAllowedDirection = async (
     node: Record<string, unknown>,
   ): Promise<boolean> => {
     for (const directionRef of refsOf(node[directionKey])) {
       const direction = await deps.frontmatterByRef(directionRef.target);
       if (!direction) continue;
-      for (const statusRef of refsOf(direction[statusKey])) {
-        for (const key of await reasoner.keysOf(statusRef)) {
-          if (allowedKeys.has(key)) return true;
-        }
-      }
+      if (await statusAllowed(direction)) return true;
     }
-    return false;
+    return hasReifiedDirection(node, {
+      deps,
+      directionKey,
+      keysOf: (ref) => reasoner.keysOf(ref),
+      statusAllowed,
+    });
   };
   const isAnchor = async (node: Record<string, unknown>): Promise<boolean> => {
     for (const ref of refsOf(node.exo__Instance_class)) {

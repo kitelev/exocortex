@@ -9,6 +9,7 @@ import {
   valuesOf,
   type ParsedRef,
 } from "./refs";
+import type { LocatedFrontmatter } from "./reifiedDirection";
 
 /**
  * Resolve a bare reference target (a UID, a label, an alias or a file
@@ -19,8 +20,27 @@ export type FrontmatterByRef = (
   ref: string,
 ) => Promise<Record<string, unknown> | null>;
 
+/**
+ * RFC f6aa0aec — the REVERSE lookup a reified direction link needs: the vault
+ * files that may be a statement about one of `names` (the anchor's UID, label
+ * and aliases, lower-cased). A superset is fine — the evaluator checks every
+ * slot of every candidate itself; a missed statement is a refusal.
+ */
+export type StatementsAbout = (
+  names: readonly string[],
+) => Promise<readonly LocatedFrontmatter[]>;
+
+/** A reference → the vault-relative path of the asset it names; `null` when unresolved. */
+export type PathByRef = (ref: string) => Promise<string | null>;
+
 export interface CreationGateDeps {
   readonly frontmatterByRef: FrontmatterByRef;
+  /**
+   * Optional: without it (or without {@link pathByRef}) only a direct
+   * direction link on the anchor counts — never a reified one (fail-closed).
+   */
+  readonly statementsAbout?: StatementsAbout;
+  readonly pathByRef?: PathByRef;
 }
 
 /** The compiled `exemptEvidence` field. */

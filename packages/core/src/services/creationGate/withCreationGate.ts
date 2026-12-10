@@ -1,6 +1,11 @@
 import { frontmatterBlockBody } from "../../utilities/frontmatterBlock";
 import { parseYamlFrontmatterTolerant } from "../../utilities/parseYamlFrontmatter";
-import type { FrontmatterByRef, CreationGatePolicy } from "./CreationGatePolicy";
+import type {
+  FrontmatterByRef,
+  CreationGatePolicy,
+  PathByRef,
+  StatementsAbout,
+} from "./CreationGatePolicy";
 import { CreationGateRefusedError } from "./CreationGateRefusedError";
 import {
   evaluateCreationGate,
@@ -10,7 +15,8 @@ import {
   loadCreationGatePolicies,
   type CreationGatePolicySource,
 } from "./loadCreationGatePolicies";
-import { textOf, valuesOf } from "./refs";
+import { refsOf, textOf, valuesOf } from "./refs";
+import { STATEMENT_SUBJECT_KEY, type LocatedFrontmatter } from "./reifiedDirection";
 
 /** Parse a file's text into its frontmatter (`{}` when there is none). */
 export function parseCandidateFrontmatter(content: string): Record<string, unknown> {
@@ -24,6 +30,14 @@ export interface CreationGateSessionOptions {
   readonly source: CreationGatePolicySource;
   /** The surface's vault lookup; the session puts its journal in front of it. */
   readonly frontmatterByRef: FrontmatterByRef;
+  /**
+   * RFC f6aa0aec — the surface's reverse lookup of reified statements and its
+   * reference → path resolution. Optional: a surface without them judges
+   * direct direction links only (the journal still answers for files this
+   * execution created).
+   */
+  readonly statementsAbout?: StatementsAbout;
+  readonly pathByRef?: PathByRef;
 }
 
 /**
@@ -36,14 +50,44 @@ export interface CreationGateSessionOptions {
 export class CreationGateSession {
   private policiesLoad?: Promise<CreationGatePolicy[]>;
   private readonly journal = new Map<string, Record<string, unknown>>();
+  /** The journal by name → the path the file was written at. */
+  private readonly journalPaths = new Map<string, string>();
+  /** The journal by path (one entry per written file). */
+  private readonly journalFiles = new Map<string, Record<string, unknown>>();
   /** The surface lookup with the journal in front of it. */
   readonly frontmatterByRef: FrontmatterByRef;
+  /** The surface's statement lookup, plus the statements this execution wrote. */
+  readonly statementsAbout: StatementsAbout;
+  /** The surface's path resolution with the journal in front of it. */
+  readonly pathByRef: PathByRef;
 
   constructor(private readonly options: CreationGateSessionOptions) {
     this.frontmatterByRef = async (ref: string) => {
       const hit = this.journal.get(ref.trim().toLowerCase());
       if (hit) return hit;
       return options.frontmatterByRef(ref);
+    };
+    this.pathByRef = async (ref: string) => {
+      const hit = this.journalPaths.get(ref.trim().toLowerCase());
+      if (hit) return hit;
+      return options.pathByRef ? options.pathByRef(ref) : null;
+    };
+    this.statementsAbout = async (names: readonly string[]) => {
+      const wanted = new Set(names.map((name) => name.trim().toLowerCase()));
+      const out: LocatedFrontmatter[] = [];
+      // a file this execution wrote is judged as written, not as the surface last saw it
+      for (const [path, frontmatter] of this.journalFiles) {
+        const subject = refsOf(frontmatter[STATEMENT_SUBJECT_KEY])[0];
+        if (subject && wanted.has(subject.target.toLowerCase())) {
+          out.push({ path, frontmatter });
+        }
+      }
+      if (options.statementsAbout) {
+        for (const statement of await options.statementsAbout(names)) {
+          if (!this.journalFiles.has(statement.path)) out.push(statement);
+        }
+      }
+      return out;
     };
   }
 
@@ -62,7 +106,11 @@ export class CreationGateSession {
     return evaluateCreationGate(
       { path, content, frontmatter: parseCandidateFrontmatter(content) },
       policies,
-      { frontmatterByRef: this.frontmatterByRef },
+      {
+        frontmatterByRef: this.frontmatterByRef,
+        statementsAbout: this.statementsAbout,
+        pathByRef: this.pathByRef,
+      },
     );
   }
 
@@ -92,8 +140,12 @@ export class CreationGateSession {
     add(basename);
     add(basename.replace(/\.md$/i, ""));
     for (const key of keys) {
-      if (key.length > 0) this.journal.set(key, frontmatter);
+      if (key.length > 0) {
+        this.journal.set(key, frontmatter);
+        this.journalPaths.set(key, path);
+      }
     }
+    this.journalFiles.set(path, frontmatter);
   }
 }
 
