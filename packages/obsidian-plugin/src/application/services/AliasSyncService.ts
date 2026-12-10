@@ -66,6 +66,18 @@ export class AliasSyncService {
       return currentAliases;
     }
 
+    // ems__Bug c3b93f15: the new label is already an alias ⇒ the aliases are
+    // already in sync with the label, there is nothing to rewrite. Typical
+    // source: an external writer (bot `set-label`, CLI, ExoSync pull of an
+    // edit made on another device) renamed the asset and KEPT the previous
+    // name as an alias next to the new one. Replacing the old label here
+    // turned `[old, new]` into `[new, new]` — a duplicate plus the loss of the
+    // deliberately kept alias, written without touching `updatedAt`, so a
+    // later push would have carried the loss to the remote.
+    if (currentAliases.includes(newLabel)) {
+      return currentAliases;
+    }
+
     const indexOfOldLabel = currentAliases.indexOf(oldLabel);
 
     if (indexOfOldLabel === -1) {

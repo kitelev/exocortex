@@ -1,0 +1,104 @@
+{
+  "_doc": "ems__Bug c3b93f15 — AliasSyncService must not rewrite aliases when the new exo__Asset_label is already among them (02.11 vault-my: [old, new] -> [new, new] after an ExoSync pull while Obsidian had the old label cached). Axes S1-S16 in AliasSyncService.test.ts judge the real service through syncAliases with the processFrontMatter callback captured. M1 = revert of the fix; M2-M11 = plausible wrong fixes (M5-M9 after review round 1, M10-M11 after round 2). The exact-match presence check is pinned by a sample of near-miss forms (S8-S10, S12, S14-S16), not exhaustively.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/application/services/AliasSyncService.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/services/AliasSyncService.test.ts --verbose 2>&1",
+  "red_re": "● .*› (S\\d+) ",
+  "mutants": {
+    "M1_guard_removed": {
+      "_note": "Revert of the fix: without the presence check the old label is replaced even though the new one is already there, giving [new, new] — S1/S2/S3 red (the write happens) and S7 red (the written list carries a duplicate). S13 red too: [old, new, new] becomes [new, new, new] and is written.",
+      "from": "    if (currentAliases.includes(newLabel)) {\n      return currentAliases;\n    }\n",
+      "to": "",
+      "expect": ["S1", "S2", "S3", "S7", "S13"]
+    },
+    "M2_guard_keys_on_old_label": {
+      "_note": "Wrong key: checking the OLD label makes every rename a no-op, so the ordinary replacement disappears — S4/S5/S6 red; S8-S10 and S12/S14/S15/S16 red too, because those lists also hold the old label and expect it to be replaced (the guard blocks that before the exact-match question is ever asked).",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.includes(oldLabel)) {",
+      "expect": [
+        "S4",
+        "S5",
+        "S6",
+        "S8",
+        "S9",
+        "S10",
+        "S12",
+        "S14",
+        "S15",
+        "S16"
+      ]
+    },
+    "M3_guard_case_insensitive": {
+      "_note": "Case-insensitive presence check diverges from the case-sensitive old-label match; a differently-cased alias would block the sync — S6 red.",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.some((a) => a.toLowerCase() === newLabel.toLowerCase())) {",
+      "expect": ["S6"]
+    },
+    "M4_dedupe_instead_of_guard": {
+      "_note": "Plausible wrong fix: dedupe after replacing. No duplicate any more (S7 stays green), but the kept old alias is still lost and the file is still rewritten — S1/S2/S3 red. S13 red too: [old, new, new] is rewritten to a single new label.",
+      "from": "    if (currentAliases.includes(newLabel)) {\n      return currentAliases;\n    }\n",
+      "to": "    if (currentAliases.includes(newLabel)) {\n      const idx = currentAliases.indexOf(oldLabel);\n      if (idx !== -1) { const u = [...currentAliases]; u[idx] = newLabel; return [...new Set(u)]; }\n      return currentAliases;\n    }\n",
+      "expect": ["S1", "S2", "S3", "S13"]
+    },
+    "M5_guard_substring": {
+      "_note": "Loose match (review round 1): a longer alias that merely contains the new label blocks the sync — S8 red; a space-padded alias contains it too — S9 red. The trailing-space (S12) and quoted (S16) aliases contain the new label as well.",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.some((a) => a.includes(newLabel))) {",
+      "expect": ["S8", "S9", "S12", "S16"]
+    },
+    "M6_guard_trims": {
+      "_note": "Trimming aliases before comparing (review round 1): a space-padded alias counts as the new label and blocks the sync — S9 red. A trailing space is trimmed too — S12 red.",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.some((a) => a.trim() === newLabel)) {",
+      "expect": ["S9", "S12"]
+    },
+    "M7_guard_prefix": {
+      "_note": "Prefix match (review round 1): an alias that starts with the new label blocks the sync — S8 red; the space-padded alias does not start with it — S9 green. The trailing-space alias also starts with the new label — S12 red.",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.some((a) => a.startsWith(newLabel))) {",
+      "expect": ["S8", "S12"]
+    },
+    "M8_guard_nfkc": {
+      "_note": "Unicode-normalised match (review round 1): a fullwidth-comma variant of the new label counts as present and blocks the sync — S10 red. NFKC also composes the NFD form — S14 red.",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.some((a) => a.normalize(\"NFKC\") === newLabel.normalize(\"NFKC\"))) {",
+      "expect": ["S10", "S14"]
+    },
+    "M9_guard_returns_deduped": {
+      "_note": "Returning a deduplicated list when the new label is present (review round 1): pre-existing duplicates make it differ from the current list, so the file is rewritten — S11 red. [old, new, new] deduplicates to [old, new] and is written — S13 red.",
+      "from": "    if (currentAliases.includes(newLabel)) {\n      return currentAliases;\n    }\n",
+      "to": "    if (currentAliases.includes(newLabel)) {\n      return [...new Set(currentAliases)];\n    }\n",
+      "expect": ["S11", "S13"]
+    },
+    "M10_guard_trim_end": {
+      "_note": "Trailing-whitespace-insensitive match (review round 2): an alias with a trailing space counts as present — S12 red (S9's leading space is not trimmed by trimEnd).",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.some((a) => a.trimEnd() === newLabel)) {",
+      "expect": ["S12"]
+    },
+    "M11_guard_nfc": {
+      "_note": "NFC-normalised match (review round 2): the NFD form of the new label counts as present — S14 red; NFC does not fold the fullwidth comma, so S10 stays green.",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.some((a) => a.normalize(\"NFC\") === newLabel.normalize(\"NFC\"))) {",
+      "expect": ["S14"]
+    },
+    "M13_guard_collapses_spaces": {
+      "_note": "Whitespace-collapsing match (review round 2): a double inner space counts as the new label — S15 red; a single trailing space is not collapsed away, so S12 stays green.",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.some((a) => a.replace(/\\s+/g, \" \") === newLabel)) {",
+      "expect": ["S15"]
+    },
+    "M14_guard_strips_quotes": {
+      "_note": "Quote-stripping match (review round 2): a quoted alias counts as the new label — S16 red.",
+      "from": "    if (currentAliases.includes(newLabel)) {",
+      "to": "    if (currentAliases.some((a) => a.replace(/^\"|\"$/g, \"\") === newLabel)) {",
+      "expect": ["S16"]
+    }
+  }
+}
