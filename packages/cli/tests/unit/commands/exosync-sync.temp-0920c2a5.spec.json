@@ -1,0 +1,86 @@
+{
+  "_doc": "Revert-verify for ems__Bug 0920c2a5 (PR #4722), subject = the CLI's temp-file writes in exosync-sync.ts: per-write temp names for store files and vault files, cleanup of an own temp on failure, the store sweep of orphaned temps (age, writer liveness, 24 h ceiling). Axes T1-T8 in exosync-sync.test.ts (T7 = the incident: two concurrent `push --repo` runs on one vault). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/exosync-sync.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/unit/commands/exosync-sync.test.ts -t 'T[0-9]+[bc]? ' 2>&1",
+  "red_re": "› (T\\d+[bc]?) ",
+  "mutants": {
+    "M1_store_temp_fixed_name": {
+      "from": "  return `${target}.${process.pid}-${randomUUID()}.local.tmp`;\n",
+      "to": "  return `${target}.local.tmp`;\n",
+      "expect": ["T1", "T2", "T5", "T7"],
+      "_note": "The pre-fix store temp: every writer of one store file shares `<file>.local.tmp`. T7 is the incident (two `push --repo` runs on one vault, one ends rc 1 `pushed 0`); T1 two writers of one store; T2 a foreign in-flight temp is clobbered; T5 two calls return the same name."
+    },
+    "M1v_vault_temp_fixed_name": {
+      "from": "    `.exosync-${process.pid}-${randomUUID()}.local.tmp`,\n",
+      "to": "    `${path.basename(target)}.local.tmp`,\n",
+      "expect": ["T5", "T6", "T8"],
+      "_note": "The pre-fix vault-file temp `<name>.local.tmp`: two writers of one vault file collide (T6), the name grows with the target's (T5), and a 255-character name overflows (T8)."
+    },
+    "M6_vault_temp_suffixed_name": {
+      "from": "    await writeViaUniqueTemp(target, write, vaultFileTempPath(target));\n",
+      "to": "    await writeViaUniqueTemp(target, write);\n",
+      "expect": ["T8"],
+      "_note": "Review r1 MEDIUM: the vault port falls back to `<name>.<pid>-<uuid>.local.tmp` (~53 extra characters) — a 240-character name fails ENAMETOOLONG. Mutated at the call site, so T5 (which calls vaultFileTempPath directly) stays green."
+    },
+    "M2_no_cleanup_on_failure": {
+      "from": "    await fsp.rm(tmp, { force: true }).catch(() => undefined);\n    throw error;\n",
+      "to": "    throw error;\n",
+      "expect": ["T3", "T3b"],
+      "_note": "A failed rename (T3) or write (T3b) leaves its temp behind."
+    },
+    "M2b_cleanup_only_when_rename_fails": {
+      "from": "  try {\n    await write(tmp);\n    await fsp.rename(tmp, target);\n",
+      "to": "  await write(tmp);\n  try {\n    await fsp.rename(tmp, target);\n",
+      "expect": ["T3b"],
+      "_note": "Review r1 LOW: cleanup guards the rename only; a partial temp of a failed write stays."
+    },
+    "M3_no_sweep": {
+      "from": "      await removeStaleTempFiles(filePath);\n",
+      "to": "",
+      "expect": ["T4", "T4b", "T4c"],
+      "_note": "Store IO never sweeps: orphans of killed writers pile up (T4: old pid-less temps; T4b: an exited writer's temp; T4c: a temp past the live-writer ceiling)."
+    },
+    "M4_sweep_ignores_age": {
+      "from": "      if (stat.mtimeMs < (writerAlive ? liveCutoff : cutoff)) {\n",
+      "to": "      if (stat.mtimeMs < (writerAlive ? liveCutoff : Infinity)) {\n",
+      "expect": ["T2", "T4"],
+      "_note": "A temp without a live writer is swept whatever its age: a fresh in-flight temp of the plugin / an older CLI (T2) and a fresh temp of this store (T4) are deleted under a running writer."
+    },
+    "M5_sweep_ignores_store_prefix": {
+      "from": "    if (!name.startsWith(prefix) || !name.endsWith(\".local.tmp\")) continue;\n",
+      "to": "    if (!name.endsWith(\".local.tmp\")) continue;\n",
+      "expect": ["T4"],
+      "_note": "The sweep of one store deletes another store's temps."
+    },
+    "M7_sweep_ignores_writer_liveness": {
+      "from": "    const writerAlive = owner !== null && processAlive(Number(owner[1]));\n",
+      "to": "    const writerAlive = false;\n",
+      "expect": ["T4b", "T4c"],
+      "_note": "Review r1 LOW: a live writer's temp older than 10 min (a machine that slept mid-write) is swept (T4b: own pid and pid 1; T4c: the one under the 24 h ceiling)."
+    },
+    "M9_eperm_read_as_gone": {
+      "from": "    return (error as NodeJS.ErrnoException).code === \"EPERM\";\n",
+      "to": "    return false;\n",
+      "expect": ["T4b"],
+      "_note": "EPERM (the process exists, not ours — pid 1 for a non-root caller) read as 'gone'. T4b's pid-1 temp is swept. CI runs test-coverage-cli as a non-root user on ubuntu-latest (no container), so kill(1, 0) gives EPERM there too (review r2)."
+    },
+    "M10_no_live_writer_ceiling": {
+      "from": "      if (stat.mtimeMs < (writerAlive ? liveCutoff : cutoff)) {\n",
+      "to": "      if (stat.mtimeMs < (writerAlive ? -Infinity : cutoff)) {\n",
+      "expect": ["T4c"],
+      "_note": "Review r2 LOW-1: a 'live' pid keeps a leftover forever (pid reuse, a container whose CLI is pid 1 each run)."
+    },
+    "M11_pid_zero_counts_as_alive": {
+      "from": "  if (pid <= 0) return false;\n",
+      "to": "",
+      "expect": ["T4b"],
+      "_note": "pid 0 is the caller's process group: kill(0, 0) succeeds, so a `<store>.0-<uuid>.local.tmp` would never be swept."
+    }
+  }
+}

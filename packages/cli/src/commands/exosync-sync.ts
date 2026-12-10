@@ -33,7 +33,7 @@
 
 import { Command } from "commander";
 import { promises as fsp, existsSync } from "node:fs";
-import { webcrypto } from "node:crypto";
+import { randomUUID, webcrypto } from "node:crypto";
 import { execFile as execFileCb } from "node:child_process";
 import { promisify } from "node:util";
 import * as path from "node:path";
@@ -246,16 +246,15 @@ export function nodeLocalFilesPort(root: string): LocalFilesPort {
       }
     }
   };
-  /** Atomic write: temp (`.local.tmp` — refused by isSyncablePath) → rename. */
+  /** Atomic write: a temp of this write only (`.local.` infix — refused
+   * by isSyncablePath) → rename. See {@link vaultFileTempPath}. */
   const writeAtomic = async (
     target: string,
     write: (tmp: string) => Promise<void>,
   ): Promise<void> => {
     const parent = path.dirname(target);
     await fsp.mkdir(parent, { recursive: true });
-    const tmp = `${target}.local.tmp`;
-    await write(tmp);
-    await fsp.rename(tmp, target);
+    await writeViaUniqueTemp(target, write, vaultFileTempPath(target));
   };
   return {
     async list(): Promise<string[]> {
@@ -306,11 +305,148 @@ export function nodeWatermarkFileIO(filePath: string): WatermarkFileIO {
     },
     async writeAtomic(content: string): Promise<void> {
       await fsp.mkdir(path.dirname(filePath), { recursive: true });
-      const tmp = `${filePath}.local.tmp`;
-      await fsp.writeFile(tmp, content, "utf-8");
-      await fsp.rename(tmp, filePath);
+      await removeStaleTempFiles(filePath);
+      await writeViaUniqueTemp(filePath, (tmp) =>
+        fsp.writeFile(tmp, content, "utf-8"),
+      );
     },
   };
+}
+
+/**
+ * A temp of THIS write: no other writer — another exosync process on the
+ * same vault, or a second store instance in this one — can share it.
+ *
+ * Bug 0920c2a5: every writer used one fixed `<target>.local.tmp`. Two
+ * processes saving the same device-local store (a session's
+ * `push --repo A` next to another's `push --repo B`, or the quiescent
+ * deliverer) wrote into ONE temp: the first rename moved a file the other
+ * process was still writing into place, and the second rename failed
+ * ENOENT. The engine reports that as `error` before its push — on
+ * 2026-12-04 a `push --repo kitelev/exoas-req` with 8 local changes ended
+ * `pushed 0` (rc 1) while a `push --repo kitelev/exoas-exo-reqs` ran
+ * alongside; the same command a minute later pushed all 8.
+ *
+ * `.local.tmp` stays the ending: `isSyncablePath` refuses the `.local.`
+ * infix, so a leftover never enters the sync cycle.
+ */
+export function uniqueTempPath(target: string): string {
+  return `${target}.${process.pid}-${randomUUID()}.local.tmp`;
+}
+
+/**
+ * The temp of a VAULT file write: next to the target, its name independent of
+ * the target's name. {@link uniqueTempPath} appends ~53 characters to the
+ * name, and a file name is limited to 255 — a vault file named 203-245
+ * characters, which the old `<name>.local.tmp` could still write, would fail
+ * ENAMETOOLONG on every pull (review of PR #4722). Store files keep
+ * {@link uniqueTempPath}: their names are short constants, and the orphan
+ * sweep finds their temps by the store-name prefix.
+ */
+export function vaultFileTempPath(target: string): string {
+  return path.join(
+    path.dirname(target),
+    `.exosync-${process.pid}-${randomUUID()}.local.tmp`,
+  );
+}
+
+/**
+ * Write through a temp of this write → rename. A failed write or rename
+ * removes its own temp (best effort): each write has a new temp name, so a
+ * leftover is no longer overwritten by the next write.
+ */
+export async function writeViaUniqueTemp(
+  target: string,
+  write: (tmp: string) => Promise<void>,
+  tmp: string = uniqueTempPath(target),
+): Promise<void> {
+  try {
+    await write(tmp);
+    await fsp.rename(tmp, target);
+  } catch (error) {
+    await fsp.rm(tmp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * A store temp older than this is an orphan: its writer was killed between
+ * the write and the rename. A store write takes well under a second, so a
+ * younger temp may still be a live concurrent writer's (same cut-off as
+ * `CacheManager`'s `STALE_TMP_MAX_AGE_MS`).
+ */
+export const STALE_STORE_TEMP_MAX_AGE_MS = 10 * 60 * 1000;
+
+/**
+ * A store temp older than this is swept even when its pid names a live
+ * process: pids get reused (another long-lived process, a container whose
+ * CLI is pid 1 on every run), and without a ceiling such a leftover — tens
+ * of MB for a watermark store — would stay forever. A real writer that slept
+ * for a day mid-write then loses one run (rename ENOENT → rc 1), not data
+ * (review round 2 of PR #4722).
+ */
+export const LIVE_WRITER_TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** `<store>.<pid>-<uuid>.local.tmp` — the pid of the writer that owns it. */
+const STORE_TEMP_PID = /^(\d+)-[0-9a-f-]{36}\.local\.tmp$/;
+
+/**
+ * True when a process with this pid exists (EPERM: it exists, not ours).
+ * pid 0 is the caller's process group, never a writer.
+ */
+function processAlive(pid: number): boolean {
+  if (pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Remove orphaned temps of one store file — `<file>.<anything>.local.tmp`.
+ * With a fixed temp name a killed writer left at most one, overwritten by
+ * the next write; with a temp per write they would pile up (a watermark
+ * store is tens of MB), so the store IO sweeps them before each write.
+ *
+ * A temp is removed when it is older than {@link STALE_STORE_TEMP_MAX_AGE_MS}
+ * and its writer is gone. The writer is known only for this CLI's temps
+ * (`<pid>-<uuid>` in the name): one whose pid is a live process is kept until
+ * {@link LIVE_WRITER_TEMP_MAX_AGE_MS} — a machine that slept in the middle of
+ * a write wakes up with an "old" temp that is still being written (review of
+ * PR #4722). A temp without a pid — the plugin's fixed `<file>.local.tmp`, or
+ * one left by an older CLI — is judged by its age alone. Best effort, never
+ * throws.
+ */
+export async function removeStaleTempFiles(
+  filePath: string,
+  now: number = Date.now(),
+): Promise<void> {
+  const dir = path.dirname(filePath);
+  const prefix = `${path.basename(filePath)}.`;
+  let names: string[];
+  try {
+    names = await fsp.readdir(dir);
+  } catch {
+    return;
+  }
+  const cutoff = now - STALE_STORE_TEMP_MAX_AGE_MS;
+  const liveCutoff = now - LIVE_WRITER_TEMP_MAX_AGE_MS;
+  for (const name of names) {
+    if (!name.startsWith(prefix) || !name.endsWith(".local.tmp")) continue;
+    const owner = STORE_TEMP_PID.exec(name.slice(prefix.length));
+    const writerAlive = owner !== null && processAlive(Number(owner[1]));
+    const full = path.join(dir, name);
+    try {
+      const stat = await fsp.stat(full);
+      if (stat.mtimeMs < (writerAlive ? liveCutoff : cutoff)) {
+        await fsp.rm(full, { force: true });
+      }
+    } catch {
+      // renamed or removed by its writer between readdir and stat — fine
+    }
+  }
 }
 
 /**

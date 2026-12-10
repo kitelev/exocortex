@@ -16,8 +16,8 @@
  *     file on disk THROUGH the real writable port, proving port → engine →
  *     disk composition + direction plumbing + exit codes.
  */
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, utimesSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { FakeGitHubRepo, mdAsset } from "../../../../core/tests/unit/services/sync/fakeGitHub";
@@ -27,9 +27,14 @@ import {
   nodeMaterializationCheck,
   nodeLocalBaseShaProvider,
   runExosyncSync,
+  uniqueTempPath,
+  vaultFileTempPath,
+  writeViaUniqueTemp,
+  STALE_STORE_TEMP_MAX_AGE_MS,
+  LIVE_WRITER_TEMP_MAX_AGE_MS,
   type ExosyncSyncOptions,
 } from "../../../src/commands/exosync-sync";
-import type { SyncRepoSpec } from "@kitelev/exocortex-core";
+import { isSyncablePath, isFileSpaceSyncablePath, type SyncRepoSpec } from "@kitelev/exocortex-core";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import {
@@ -61,8 +66,8 @@ describe("nodeLocalFilesPort (writable)", () => {
     await port.write("nested/deep/x.md", "hello");
     expect(readFileSync(path.join(root, "nested/deep/x.md"), "utf-8")).toBe("hello");
     expect(await port.read("nested/deep/x.md")).toBe("hello");
-    // No temp leftover.
-    expect(existsSync(path.join(root, "nested/deep/x.md.local.tmp"))).toBe(false);
+    // No temp leftover — of any name (each write has its own temp, 0920c2a5).
+    expect(readdirSync(path.join(root, "nested/deep")).sort()).toEqual(["x.md"]);
   });
 
   it("lists repo-relative forward-slash paths and skips .git", async () => {
@@ -81,6 +86,35 @@ describe("nodeLocalFilesPort (writable)", () => {
     await port.write("real.md", "x");
     await port.delete("real.md");
     expect(existsSync(path.join(root, "real.md"))).toBe(false);
+  });
+
+  it("T6 two writers of one vault file both succeed and leave one complete file (0920c2a5)", async () => {
+    const a = nodeLocalFilesPort(root);
+    const b = nodeLocalFilesPort(root);
+    const textA = "A".repeat(1 << 20);
+    const bytesB = new Uint8Array(1 << 20).fill(66);
+    const rejected: string[] = [];
+    for (let round = 0; round < 5; round++) {
+      const settled = await Promise.allSettled([a.write("n/x.md", textA), b.writeBinary!("n/x.md", bytesB)]);
+      for (const r of settled) {
+        if (r.status === "rejected") rejected.push(String((r.reason as Error).message));
+      }
+      const onDisk = readFileSync(path.join(root, "n/x.md"), "utf-8");
+      expect(onDisk === textA || onDisk === "B".repeat(1 << 20)).toBe(true);
+    }
+    expect(rejected).toEqual([]);
+    expect(readdirSync(path.join(root, "n"))).toEqual(["x.md"]);
+  });
+
+  it("T8 a vault file with a long name (240 and the 255-character limit) is written (0920c2a5, review of PR #4722)", async () => {
+    const port = nodeLocalFilesPort(root);
+    for (const len of [240, 255]) {
+      const name = `${"n".repeat(len - 3)}.md`;
+      expect(name.length).toBe(len);
+      await port.write(`long/${name}`, `len ${len}`);
+      expect(readFileSync(path.join(root, "long", name), "utf-8")).toBe(`len ${len}`);
+    }
+    expect(readdirSync(path.join(root, "long")).length).toBe(2);
   });
 
   it("round-trips binary content through writeBinary/readBinary", async () => {
@@ -108,7 +142,143 @@ describe("nodeWatermarkFileIO", () => {
     const io = nodeWatermarkFileIO(file);
     await io.writeAtomic('{"version":1}');
     expect(await io.read()).toBe('{"version":1}');
-    expect(existsSync(`${file}.local.tmp`)).toBe(false);
+    // No temp leftover — of any name (each write has its own temp, 0920c2a5).
+    expect(readdirSync(path.dirname(file))).toEqual(["wm.json"]);
+  });
+
+  // ── Bug 0920c2a5 — two writers of ONE store file ─────────────────────────
+  // Two exosync processes on one vault save the same device-local stores.
+  // With one fixed `<file>.local.tmp` they wrote into each other's temp: one
+  // rename moved the other's half-written file into place, the other rename
+  // failed ENOENT and that repo's sync ended `error` before its push.
+
+  it("T1 two writers of one store file both succeed and leave one complete file (0920c2a5)", async () => {
+    const file = path.join(dir, "plugins", "exocortex", "exosync-watermarks.local.json");
+    const a = nodeWatermarkFileIO(file);
+    const b = nodeWatermarkFileIO(file);
+    const payloadA = JSON.stringify({ version: 1, by: "A", pad: "a".repeat(1 << 20) });
+    const payloadB = JSON.stringify({ version: 1, by: "B", pad: "b".repeat(1 << 20) });
+    const rejected: string[] = [];
+    for (let round = 0; round < 5; round++) {
+      const settled = await Promise.allSettled([a.writeAtomic(payloadA), b.writeAtomic(payloadB)]);
+      for (const r of settled) {
+        if (r.status === "rejected") rejected.push(String((r.reason as Error).message));
+      }
+      const onDisk = await a.read();
+      expect(onDisk === payloadA || onDisk === payloadB).toBe(true);
+    }
+    expect(rejected).toEqual([]);
+    expect(readdirSync(path.dirname(file))).toEqual(["exosync-watermarks.local.json"]);
+  });
+
+  it("T2 a write never touches another writer's in-flight temp (0920c2a5)", async () => {
+    const file = path.join(dir, "exosync-localmanifest.local.json");
+    // The plugin's (and the pre-fix CLI's) temp name, mid-write: fresh mtime.
+    const foreign = `${file}.local.tmp`;
+    writeFileSync(foreign, '{"half":');
+    await nodeWatermarkFileIO(file).writeAtomic('{"version":1}');
+    expect(readFileSync(file, "utf-8")).toBe('{"version":1}');
+    expect(readFileSync(foreign, "utf-8")).toBe('{"half":');
+  });
+
+  it("T3 a failed rename removes its own temp and rejects (0920c2a5)", async () => {
+    const file = path.join(dir, "store.local.json");
+    // A non-empty directory at the target path: rename onto it fails.
+    mkdirSync(path.join(file, "occupied"), { recursive: true });
+    await expect(nodeWatermarkFileIO(file).writeAtomic("{}")).rejects.toThrow();
+    expect(readdirSync(dir)).toEqual(["store.local.json"]);
+  });
+
+  it("T3b a failed WRITE removes its partial temp and rejects (0920c2a5)", async () => {
+    const target = path.join(dir, "store.local.json");
+    await expect(
+      writeViaUniqueTemp(target, async (tmp) => {
+        writeFileSync(tmp, "partial");
+        throw new Error("ENOSPC: no space left on device");
+      }),
+    ).rejects.toThrow(/ENOSPC/);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("T4 orphaned temps of the store older than the cut-off are swept; fresh and foreign ones stay (0920c2a5)", async () => {
+    const file = path.join(dir, "exosync-watermarks.local.json");
+    const old = new Date(Date.now() - STALE_STORE_TEMP_MAX_AGE_MS - 60_000);
+    const orphan = `${file}.111-dead.local.tmp`;
+    const legacyOrphan = `${file}.local.tmp`;
+    const fresh = `${file}.222-live.local.tmp`;
+    const otherStore = path.join(dir, "exosync-outbox.local.json.333-dead.local.tmp");
+    const notTemp = `${file}.bak`;
+    for (const f of [orphan, legacyOrphan, fresh, otherStore, notTemp]) writeFileSync(f, "x");
+    for (const f of [orphan, legacyOrphan, otherStore, notTemp]) utimesSync(f, old, old);
+    await nodeWatermarkFileIO(file).writeAtomic("{}");
+    expect(readdirSync(dir).sort()).toEqual(
+      [
+        "exosync-outbox.local.json.333-dead.local.tmp",
+        "exosync-watermarks.local.json",
+        "exosync-watermarks.local.json.222-live.local.tmp",
+        "exosync-watermarks.local.json.bak",
+      ].sort(),
+    );
+  });
+
+  it("T4b an old store temp whose writer is alive stays; an old one of a dead writer is swept (0920c2a5)", async () => {
+    const file = path.join(dir, "exosync-watermarks.local.json");
+    const old = new Date(Date.now() - STALE_STORE_TEMP_MAX_AGE_MS - 60_000);
+    // A machine that slept mid-write: the live writer's temp looks old.
+    const live = `${file}.${process.pid}-0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9.local.tmp`;
+    // A writer that is gone: a child that already exited.
+    const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
+    expect(deadPid).toBeGreaterThan(0); // 0 = spawn failed, not "an exited writer"
+    const dead = `${file}.${deadPid}-1c2d3e4f-5061-4728-93a4-b5c6d7e8f9a0.local.tmp`;
+    // pid 1 exists and is not ours (EPERM for a non-root caller): alive.
+    const foreignLive = `${file}.1-2d3e4f50-6172-4839-a4b5-c6d7e8f9a0b1.local.tmp`;
+    // pid 0 is the process group (kill(0, 0) succeeds), never a writer.
+    const groupPid = `${file}.0-3e4f5061-7283-49a4-b5c6-d7e8f9a0b1c2.local.tmp`;
+    for (const f of [live, dead, foreignLive, groupPid]) {
+      writeFileSync(f, "x");
+      utimesSync(f, old, old);
+    }
+    await nodeWatermarkFileIO(file).writeAtomic("{}");
+    expect(readdirSync(dir).sort()).toEqual(
+      ["exosync-watermarks.local.json", path.basename(live), path.basename(foreignLive)].sort(),
+    );
+  });
+
+  it("T4c a live writer's temp is kept up to the ceiling and swept past it (0920c2a5, review r2)", async () => {
+    const file = path.join(dir, "exosync-watermarks.local.json");
+    // pids get reused: a "live" pid must not keep a leftover forever.
+    const hour = 60 * 60 * 1000;
+    const under = `${file}.${process.pid}-4f506172-8394-4ab5-86d7-e8f9a0b1c2d3.local.tmp`;
+    const over = `${file}.${process.pid}-50617283-94a5-4bc6-97e8-f9a0b1c2d3e4.local.tmp`;
+    writeFileSync(under, "x");
+    writeFileSync(over, "x");
+    const underAt = new Date(Date.now() - LIVE_WRITER_TEMP_MAX_AGE_MS + hour);
+    const overAt = new Date(Date.now() - LIVE_WRITER_TEMP_MAX_AGE_MS - hour);
+    utimesSync(under, underAt, underAt);
+    utimesSync(over, overAt, overAt);
+    await nodeWatermarkFileIO(file).writeAtomic("{}");
+    expect(readdirSync(dir).sort()).toEqual(
+      ["exosync-watermarks.local.json", path.basename(under)].sort(),
+    );
+  });
+
+  it("T5 the temp name keeps the `.local.` infix, so isSyncablePath refuses a leftover (0920c2a5)", () => {
+    const a = uniqueTempPath("assets/x.md");
+    const b = uniqueTempPath("assets/x.md");
+    expect(a).not.toBe(b);
+    expect(a.startsWith("assets/x.md.")).toBe(true);
+    expect(a.endsWith(".local.tmp")).toBe(true);
+    expect(isSyncablePath(a)).toBe(false);
+    expect(isFileSpaceSyncablePath(a)).toBe(false);
+    // Vault-file temps: next to the target, the same name length whatever
+    // the target's name (review of PR #4722 — ENAMETOOLONG).
+    const short = vaultFileTempPath("assets/x.md");
+    const long = vaultFileTempPath(`assets/${"n".repeat(250)}.md`);
+    expect(path.dirname(short)).toBe("assets");
+    expect(path.basename(short).length).toBe(path.basename(long).length);
+    expect(short).not.toBe(vaultFileTempPath("assets/x.md"));
+    expect(isSyncablePath(short)).toBe(false);
+    expect(isFileSpaceSyncablePath(short)).toBe(false);
   });
 });
 
@@ -242,6 +412,84 @@ describe("runExosyncSync — wiring", () => {
       expect(await run("pull")).not.toMatch(/pinned/);
     } finally {
       fx.cleanup();
+    }
+  });
+
+  // Bug 0920c2a5 — the incident's shape: ONE vault, TWO repos, a
+  // `push --repo A` and a `push --repo B` running at the same time (two
+  // sessions, or a session and the quiescent deliverer). Both save the same
+  // device-local stores; with a shared temp name one of them ended `error`
+  // (rc 1) before its push — `pushed 0` with its changes still local.
+  it("T7 two concurrent `push --repo` runs on one vault both push their changes (0920c2a5)", async () => {
+    const repos = ["repo-a", "repo-b"] as const;
+    const vault = mkTmp("exosync-two-pushes-");
+    const gh: Record<string, FakeGitHubRepo> = {};
+    // A store larger than a few KB widens the write window like the real
+    // 16-18 MB stores do; the files themselves are ordinary assets.
+    const pad = "p".repeat(1 << 18);
+    try {
+      for (const r of repos) {
+        writeFileSync(
+          path.join(vault, `decl-${r}.md`),
+          `---\nexo__Asset_uid: decl-${r}\nexo__Instance_class:\n  - "[[${ASSET_SPACE_CLASS_UID}]]"\nexo__AssetSpace_source: https://github.com/${OWNER}/${r}\n---\n\nDeclaration\n`,
+        );
+        const initial: Record<string, string> = {};
+        for (let i = 0; i < 20; i++) initial[`assets/${r}-${i}.md`] = mdAsset(`${r}-u${i}`, pad);
+        gh[r] = new FakeGitHubRepo(initial);
+        for (const [rel, content] of Object.entries(initial)) {
+          const full = path.join(vault, "assetspaces", OWNER, r, rel);
+          mkdirSync(path.dirname(full), { recursive: true });
+          writeFileSync(full, content);
+        }
+      }
+      const run = (direction: "sync" | "push", r: string) => {
+        const lines: string[] = [];
+        return runExosyncSync(
+          direction,
+          { vault, token: FAKE_PAT, repo: [`${OWNER}/${r}`] },
+          { transportFactory: () => gh[r].transport(), out: (l: string) => lines.push(l), err: () => {}, env: {} },
+        ).then((code) => ({ code, lines }));
+      };
+      // Bootstrap each repo alone: local == remote → watermark + manifest.
+      for (const r of repos) expect((await run("sync", r)).code).toBe(0);
+      // Several rounds: whether two runs' store writes overlap depends on
+      // timing, so one round catches the shared-temp collision only most of
+      // the time (measured under the mutant driver: 1 of 3 runs). In every
+      // round each repo gets local changes that only a push delivers.
+      const rounds = 5;
+      const perRound: string[] = [];
+      for (let round = 0; round < rounds; round++) {
+        for (const r of repos) {
+          for (let i = 0; i < 2; i++) {
+            writeFileSync(
+              path.join(vault, "assetspaces", OWNER, r, `assets/${r}-new-${round}-${i}.md`),
+              mdAsset(`${r}-n${round}-${i}`, "local add"),
+            );
+          }
+        }
+        const [a, b] = await Promise.all(repos.map((r) => run("push", r)));
+        perRound.push(
+          [a, b]
+            .map((x) => `rc ${x.code} ${x.lines.find((l) => l.startsWith("Summary:")) ?? "no Summary"}`)
+            .join(" | "),
+        );
+      }
+      expect(perRound).toEqual(
+        Array.from({ length: rounds }, () =>
+          [0, 1]
+            .map(() => "rc 0 Summary: 1 repo(s) — pulled 0, pushed 2, merged 0, quarantined 0")
+            .join(" | "),
+        ),
+      );
+      for (const r of repos) {
+        for (let round = 0; round < rounds; round++) {
+          for (let i = 0; i < 2; i++) {
+            expect(gh[r].headFiles().has(`assets/${r}-new-${round}-${i}.md`)).toBe(true);
+          }
+        }
+      }
+    } finally {
+      rmSync(vault, { recursive: true, force: true });
     }
   });
 
