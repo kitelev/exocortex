@@ -324,7 +324,7 @@ describe("AliasSyncService", () => {
     // ems__Bug c3b93f15 (2026-11-02, vault-my): the bot renamed an asset and
     // kept the old name as an alias; ExoSync pull wrote that version while
     // Obsidian had the previous label cached, and the label-change handler
-    // turned `[old, new]` into `[new, new]`. Axis ids S1-S11 are the
+    // turned `[old, new]` into `[new, new]`. Axis ids S1-S16 are the
     // mutant-driver keys (AliasSyncService.c3b93f15.spec.json).
     describe("ems__Bug c3b93f15: new label already among aliases", () => {
       const OLD = "Черновик — старое имя";
@@ -414,6 +414,36 @@ describe("AliasSyncService", () => {
 
       it("S11 leaves duplicates that were already there untouched", async () => {
         const written = await runSync([NEW, NEW], OLD, NEW);
+        expect(written).toBe("<not written>");
+        expect(mockApp.fileManager.processFrontMatter).not.toHaveBeenCalled();
+      });
+
+      // Exact match is pinned by a SAMPLE of near-miss forms (S8-S10,
+      // S12, S14-S16), not exhaustively: none of them counts as the new label.
+      const nearMiss = async (variant: string): Promise<void> => {
+        expect(variant).not.toBe(NEW);
+        const written = await runSync([OLD, variant], OLD, NEW);
+        expect(written).toEqual([NEW, variant]);
+      };
+
+      it("S12 a trailing-space alias does not count as the new label", async () => {
+        await nearMiss(`${NEW} `);
+      });
+
+      it("S14 the NFD form does not count as the new label", async () => {
+        await nearMiss(NEW.normalize("NFD"));
+      });
+
+      it("S15 a double-inner-space alias does not count as the new label", async () => {
+        await nearMiss(NEW.replace(" ", "  "));
+      });
+
+      it("S16 a quoted alias does not count as the new label", async () => {
+        await nearMiss(`"${NEW}"`);
+      });
+
+      it("S13 [old, new, new] is left untouched", async () => {
+        const written = await runSync([OLD, NEW, NEW], OLD, NEW);
         expect(written).toBe("<not written>");
         expect(mockApp.fileManager.processFrontMatter).not.toHaveBeenCalled();
       });
