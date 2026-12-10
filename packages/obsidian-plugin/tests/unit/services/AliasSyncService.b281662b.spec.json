@@ -1,5 +1,5 @@
 {
-  "_doc": "ems__Bug b281662b — on an exo__Asset_label change AliasSyncService wrote the string-filtered alias list back, silently dropping every non-string alias (number, date, boolean, null). Axes N1-N9 in AliasSyncService.test.ts judge the real service through syncAliases with the processFrontMatter callback captured. M1 = revert of the fix; M2-M4 = plausible wrong fixes. The c3b93f15 axes S1-S16 live in the sibling spec and share the harness.",
+  "_doc": "ems__Bug b281662b — on an exo__Asset_label change AliasSyncService wrote the string-filtered alias list back, silently dropping every non-string alias (number, date, boolean, null). Axes N1-N10 in AliasSyncService.test.ts judge the real service through syncAliases with the processFrontMatter callback captured. M1 = revert of the fix; M2-M4 = plausible wrong fixes; M5-M6 after review round 1. The c3b93f15 axes S1-S16 live in the sibling spec and share the harness.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -34,6 +34,18 @@
       "from": "      return aliases.filter((a): a is string => typeof a === \"string\");",
       "to": "      return aliases.map((a) => String(a));",
       "expect": ["N3", "N4", "N5", "N8", "N9"]
+    },
+    "M5_raw_list_drops_scalar": {
+      "_note": "The new raw-list reader loses its scalar-string branch: a lone `aliases: Old` gives an empty raw list, the merged write is empty and the alias key is DELETED — N10 red (review round 1, LOW).",
+      "from": "      return aliases;\n    }\n    if (typeof aliases === \"string\") {\n      return [aliases];\n    }\n",
+      "to": "      return aliases;\n    }\n",
+      "expect": ["N10"]
+    },
+    "M6_no_change_check_removed": {
+      "_note": "The \"nothing changed\" early return is disabled, so the file is written even when the label logic changed nothing — the not-written axes N6, N7, N9 red (review round 1, LOW).",
+      "from": "      JSON.stringify(currentAliases) === JSON.stringify(updatedAliases)",
+      "to": "      false && JSON.stringify(currentAliases) === JSON.stringify(updatedAliases)",
+      "expect": ["N6", "N7", "N9"]
     }
   }
 }

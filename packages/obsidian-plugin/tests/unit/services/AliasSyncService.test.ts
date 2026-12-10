@@ -455,7 +455,7 @@ describe("AliasSyncService", () => {
 
     // ems__Bug b281662b (2026-12-10): on a label change the service wrote
     // the string-filtered list back, silently dropping every non-string
-    // alias (number, date, boolean, null). Axis ids N1-N9 are the
+    // alias (number, date, boolean, null). Axis ids N1-N10 are the
     // mutant-driver keys (AliasSyncService.b281662b.spec.json).
     describe("ems__Bug b281662b: non-string aliases survive a label change", () => {
       const OLD = "Старое имя";
@@ -533,6 +533,11 @@ describe("AliasSyncService", () => {
         const written = await runSync([OLD, 5], OLD, "5");
         expect(written).toEqual(["5", 5]);
         expect(typeof (written as unknown[])[1]).toBe("number");
+      });
+
+      it("N10 a lone scalar alias is still renamed to a scalar", async () => {
+        const written = await runSync(OLD, OLD, NEW);
+        expect(written).toBe(NEW);
       });
 
       it("N9 the number 5 does not count as the old label \"5\"", async () => {
