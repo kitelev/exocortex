@@ -65,6 +65,9 @@
     },
     "jest-runtime": {
       "glob": "^14.0.6"
+    },
+    "test-exclude": {
+      "glob": "^14.0.6"
     }
   },
   "devDependencies": {
