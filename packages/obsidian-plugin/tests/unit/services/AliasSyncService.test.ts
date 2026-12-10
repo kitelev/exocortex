@@ -327,8 +327,8 @@ describe("AliasSyncService", () => {
     // turned `[old, new]` into `[new, new]`. Axis ids S1-S6 are the
     // mutant-driver keys (AliasSyncService.c3b93f15.spec.json).
     describe("ems__Bug c3b93f15: new label already among aliases", () => {
-      const OLD = "Homo Deus — новый ролик";
-      const NEW = "Машина, которая не должна существовать";
+      const OLD = "Черновик — старое имя";
+      const NEW = "Новое имя, с запятой";
 
       const runSync = async (
         aliases: unknown,
