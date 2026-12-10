@@ -1,11 +1,16 @@
 import * as yaml from "js-yaml";
 import { classifySpaceDeclaration, type YamlCodec } from "@kitelev/exocortex-core";
+import type { App } from "obsidian";
 import {
   RegisterForSyncCommand,
   RegisterForSyncRefusal,
+  SELF_ANCHOR_NOTICE,
+  collectPackOntologies,
   registrablePacks,
   type RegisterForSyncDeps,
 } from "../../../../src/infrastructure/adapters/RegisterForSyncCommand";
+import { collectSyncRepoSpecs } from "../../../../src/infrastructure/adapters/SyncDepsFactory";
+import { InMemoryAdapter, makeApp } from "../../sync/syncTestHelpers";
 import { GITHUB_DEFAULT_BINDING } from "../../../../src/infrastructure/adapters/SyncHostBinding";
 
 const UID = "11111111-2222-4333-8444-555555555555";
@@ -237,5 +242,89 @@ describe("RegisterForSyncCommand (#3707)", () => {
     await h.cmd.invoke();
     expect(h.written).toHaveLength(0);
     expect(h.notices.join("\n")).toMatch(/already has a descriptor/);
+  });
+});
+
+// ems__Bug fef098dc — the descriptor is anchored to the pack's own ontology and
+// written into that ontology's folder; without one, the SELF-anchor fallback.
+describe("Register for sync anchors the descriptor to the pack ontology (ems__Bug fef098dc)", () => {
+  const ONTO = "0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f";
+  const MOUNT = "assetspaces/kitelev/exoas-foo";
+  const ONTO_FOLDER = `${MOUNT}/foo`;
+  const ontologyFm = (uid: string): Record<string, unknown> => ({
+    exo__Asset_uid: uid,
+    exo__Asset_isDefinedBy: `[[${uid}]]`,
+    exo__Instance_class: ["[[829b9b3b-6fc3-4276-be6a-27d3398c012e]]"],
+    exo__Asset_label: "$foo",
+  });
+
+  it("R1 @req:f3465725-b02d-4d20-b05a-69881a783552 one eligible ontology ⇒ anchored to it, written into its folder, no fallback warning", async () => {
+    const h = makeCmd({ packs: [MOUNT], ownership: true });
+    const app = makeApp({
+      adapter: new InMemoryAdapter(),
+      mdFiles: [{ path: `${ONTO_FOLDER}/${ONTO}.md` }, { path: "elsewhere/x.md" }],
+      frontmatters: new Map([[`${ONTO_FOLDER}/${ONTO}.md`, ontologyFm(ONTO)]]),
+    });
+    h.deps.listPackOntologies = async (mountPath) =>
+      collectPackOntologies(app, mountPath);
+    await new RegisterForSyncCommand(h.deps).invoke();
+
+    expect(h.written).toHaveLength(1);
+    expect(h.written[0].mountPath).toBe(ONTO_FOLDER);
+    const fm = parseFrontmatter(h.written[0].content);
+    expect(fm["exo__Asset_isDefinedBy"]).toBe(`[[${ONTO}]]`);
+    expect(h.notices.join("\n")).not.toContain(SELF_ANCHOR_NOTICE);
+    expect(h.notices.join("\n")).toMatch(/pull AND push/);
+  });
+
+  it("R2 @req:f3465725-b02d-4d20-b05a-69881a783552 no eligible ontology ⇒ SELF-anchor at the pack root, registered, warned about the schema check", async () => {
+    for (const list of [
+      async () => [],
+      async () => {
+        throw new Error("metadata cache unavailable");
+      },
+      undefined,
+    ]) {
+      const h = makeCmd({ packs: [MOUNT] });
+      h.deps.listPackOntologies = list as RegisterForSyncDeps["listPackOntologies"];
+      await new RegisterForSyncCommand(h.deps).invoke();
+      expect(h.written).toHaveLength(1);
+      expect(h.written[0].mountPath).toBe(MOUNT);
+      const fm = parseFrontmatter(h.written[0].content);
+      expect(fm["exo__Asset_isDefinedBy"]).toBe(`[[${UID}]]`);
+      expect(h.notices.join("\n")).toContain(SELF_ANCHOR_NOTICE);
+      expect(h.notices.join("\n")).toMatch(/^Registered kitelev\/exoas-foo for sync\./);
+    }
+  });
+
+  it("R3 @req:f3465725-b02d-4d20-b05a-69881a783552 a descriptor in the ontology subfolder enters the REAL sync set and leaves mountedNotDeclared", async () => {
+    const adapter = new InMemoryAdapter();
+    adapter.mkdirAll(ONTO_FOLDER);
+    const mdFiles: Array<{ path: string }> = [{ path: `${ONTO_FOLDER}/${ONTO}.md` }];
+    const frontmatters = new Map<string, Record<string, unknown>>([
+      [`${ONTO_FOLDER}/${ONTO}.md`, ontologyFm(ONTO)],
+    ]);
+    const app = makeApp({ adapter, mdFiles, frontmatters });
+
+    const before = await collectSyncRepoSpecs(app as unknown as App);
+    expect(before.mountedNotDeclared).toEqual([MOUNT]);
+
+    const h = makeCmd();
+    h.deps.collectMountedPacks = () => collectSyncRepoSpecs(app as unknown as App);
+    h.deps.listPackOntologies = async (mountPath) =>
+      collectPackOntologies(app, mountPath);
+    h.deps.writeDescriptor = async (folder, fileName, content) => {
+      const path = `${folder}/${fileName}`;
+      await adapter.write(path, content); // real adapter: fails if folder is absent
+      mdFiles.push({ path });
+      frontmatters.set(path, parseFrontmatter(content));
+    };
+    await new RegisterForSyncCommand(h.deps).invoke();
+
+    expect(mdFiles.map((f) => f.path)).toContain(`${ONTO_FOLDER}/${UID}.md`);
+    const after = await collectSyncRepoSpecs(app as unknown as App);
+    expect(after.mountedNotDeclared).toEqual([]);
+    expect(after.specs.map((s) => s.localPath)).toEqual([MOUNT]);
+    expect(after.specs.map((s) => s.repoKey)).toEqual(["kitelev/exoas-foo#main"]);
   });
 });

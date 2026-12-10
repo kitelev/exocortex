@@ -2,6 +2,9 @@ import {
   buildAssetSpaceDescriptor,
   deriveAssetSpaceNamespace,
   classifySpaceDeclaration,
+  readPackOntologyCandidate,
+  selectPackAnchorOntology,
+  type PackOntologyCandidate,
 } from "../../../../src/index";
 
 describe("registerForSync — buildAssetSpaceDescriptor (#3707)", () => {
@@ -119,5 +122,173 @@ describe("registerForSync — deriveAssetSpaceNamespace", () => {
   });
   it("returns null for a non-GitHub URL", () => {
     expect(deriveAssetSpaceNamespace("https://example.com/x/y")).toBeNull();
+  });
+});
+
+// ems__Bug fef098dc — the descriptor is anchored to the pack's own ontology.
+describe("registerForSync — anchor ontology (ems__Bug fef098dc)", () => {
+  const DESC = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+  const ONTO = "0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f";
+  const OTHER = "1c2d3e4f-5061-4728-9930-4b5c6d7e8f90";
+  const MOUNT = "assetspaces/kitelev/exoas-pmbok";
+  const ONTOLOGY_CLASS = "[[829b9b3b-6fc3-4276-be6a-27d3398c012e]]";
+  const ASSET_SPACE = "[[73bd00e4-ccc0-4f3f-b20d-c4388c4588fb]]";
+  const cand = (
+    uid: string,
+    folder: string,
+    admitsAssetSpace = true,
+  ): PackOntologyCandidate => ({ uid, folder, admitsAssetSpace });
+
+  it("A1 @req:f3465725-b02d-4d20-b05a-69881a783552 anchors isDefinedBy to the given ontology, not to itself", () => {
+    const d = buildAssetSpaceDescriptor({
+      uid: DESC,
+      sourceUrl: `https://github.com/kitelev/exoas-pmbok`,
+      createdAt: "2026-12-10T07:00:00+05:00",
+      anchorOntologyUid: ONTO,
+    })!;
+    expect(d.frontmatter["exo__Asset_isDefinedBy"]).toBe(`[[${ONTO}]]`);
+  });
+
+  it("A2 a blank anchor falls back to the SELF-anchor", () => {
+    const d = buildAssetSpaceDescriptor({
+      uid: DESC,
+      sourceUrl: "https://github.com/kitelev/exoas-pmbok",
+      createdAt: "2026-12-10T07:00:00+05:00",
+      anchorOntologyUid: "   ",
+    })!;
+    expect(d.frontmatter["exo__Asset_isDefinedBy"]).toBe(`[[${DESC}]]`);
+  });
+
+  it("A3 picks the single ontology in <mount>/<namespace>, even when another sits elsewhere", () => {
+    const picked = selectPackAnchorOntology(
+      [cand(OTHER, `${MOUNT}/extra`), cand(ONTO, `${MOUNT}/pmbok`)],
+      MOUNT,
+      "pmbok",
+    );
+    expect(picked).toEqual(cand(ONTO, `${MOUNT}/pmbok`));
+  });
+
+  it("A4 with none in <mount>/<namespace>, picks the pack's only ontology", () => {
+    expect(
+      selectPackAnchorOntology([cand(OTHER, `${MOUNT}/extra`)], MOUNT, "pmbok"),
+    ).toEqual(cand(OTHER, `${MOUNT}/extra`));
+  });
+
+  it("A5 none, two in <mount>/<namespace>, or two elsewhere ⇒ null (fallback)", () => {
+    expect(selectPackAnchorOntology([], MOUNT, "pmbok")).toBeNull();
+    expect(
+      selectPackAnchorOntology(
+        [cand(ONTO, `${MOUNT}/pmbok`), cand(OTHER, `${MOUNT}/pmbok`)],
+        MOUNT,
+        "pmbok",
+      ),
+    ).toBeNull();
+    expect(
+      selectPackAnchorOntology(
+        [cand(ONTO, `${MOUNT}/a`), cand(OTHER, `${MOUNT}/b`)],
+        MOUNT,
+        "pmbok",
+      ),
+    ).toBeNull();
+  });
+
+  it("A6 skips an ontology whose admits list excludes exo__AssetSpace", () => {
+    expect(
+      selectPackAnchorOntology(
+        [cand(ONTO, `${MOUNT}/pmbok`, false), cand(OTHER, `${MOUNT}/extra`)],
+        MOUNT,
+        "pmbok",
+      ),
+    ).toEqual(cand(OTHER, `${MOUNT}/extra`));
+    expect(
+      selectPackAnchorOntology([cand(ONTO, `${MOUNT}/pmbok`, false)], MOUNT, "pmbok"),
+    ).toBeNull();
+  });
+
+  it("A7 ignores ontologies outside the pack, including a sibling repo with the same prefix", () => {
+    // One candidate each: a lone eligible ontology outside the pack must not win.
+    expect(
+      selectPackAnchorOntology(
+        [cand(ONTO, "assetspaces/kitelev/exoas-pmbok-extra/pmbok")],
+        MOUNT,
+        "pmbok",
+      ),
+    ).toBeNull();
+    expect(
+      selectPackAnchorOntology(
+        [cand(OTHER, "assetspaces/kitelev/exoas-other/pmbok")],
+        MOUNT,
+        "pmbok",
+      ),
+    ).toBeNull();
+    // An ontology at the pack root itself is inside the pack.
+    expect(selectPackAnchorOntology([cand(ONTO, MOUNT)], MOUNT, "pmbok")).toEqual(
+      cand(ONTO, MOUNT),
+    );
+  });
+
+  it("A8 reads a self-anchored exo__Ontology as a candidate, with its folder and admits verdict", () => {
+    expect(
+      readPackOntologyCandidate(
+        {
+          exo__Asset_uid: ONTO.toUpperCase(),
+          exo__Instance_class: [`[[829b9b3b-6fc3-4276-be6a-27d3398c012e|exo__Ontology]]`],
+          exo__Asset_isDefinedBy: `[[${ONTO}]]`,
+        },
+        `${MOUNT}/pmbok/${ONTO}.md`,
+      ),
+    ).toEqual(cand(ONTO, `${MOUNT}/pmbok`, true));
+    expect(
+      readPackOntologyCandidate(
+        {
+          exo__Asset_uid: ONTO,
+          exo__Instance_class: ONTOLOGY_CLASS,
+          exo__Asset_isDefinedBy: `[[${ONTO}]]`,
+          exo__Ontology_admits: [`[[${OTHER}|ems__Task]]`],
+        },
+        `${MOUNT}/pmbok/${ONTO}.md`,
+      ),
+    ).toEqual(cand(ONTO, `${MOUNT}/pmbok`, false));
+    expect(
+      readPackOntologyCandidate(
+        {
+          exo__Asset_uid: ONTO,
+          exo__Instance_class: [ONTOLOGY_CLASS],
+          exo__Asset_isDefinedBy: `[[${ONTO}]]`,
+          exo__Ontology_admits: [`[[${OTHER}]]`, ASSET_SPACE],
+        },
+        `${MOUNT}/pmbok/${ONTO}.md`,
+      ),
+    ).toEqual(cand(ONTO, `${MOUNT}/pmbok`, true));
+  });
+
+  it("A9 rejects a non-ontology, an ontology anchored elsewhere, and a file without uid", () => {
+    expect(
+      readPackOntologyCandidate(
+        {
+          exo__Asset_uid: ONTO,
+          exo__Instance_class: [ASSET_SPACE],
+          exo__Asset_isDefinedBy: `[[${ONTO}]]`,
+        },
+        `${MOUNT}/pmbok/${ONTO}.md`,
+      ),
+    ).toBeNull();
+    expect(
+      readPackOntologyCandidate(
+        {
+          exo__Asset_uid: ONTO,
+          exo__Instance_class: [ONTOLOGY_CLASS],
+          exo__Asset_isDefinedBy: `[[${OTHER}]]`,
+        },
+        `${MOUNT}/pmbok/${ONTO}.md`,
+      ),
+    ).toBeNull();
+    expect(
+      readPackOntologyCandidate(
+        { exo__Instance_class: [ONTOLOGY_CLASS], exo__Asset_isDefinedBy: `[[${ONTO}]]` },
+        `${MOUNT}/pmbok/${ONTO}.md`,
+      ),
+    ).toBeNull();
+    expect(readPackOntologyCandidate(undefined, "x.md")).toBeNull();
   });
 });

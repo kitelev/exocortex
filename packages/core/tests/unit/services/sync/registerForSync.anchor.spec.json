@@ -1,0 +1,82 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "› ([A-Z]+\\d+\\w*) ",
+  "_doc": "ems__Bug fef098dc / req f3465725 (amended 2026-12-10) — the descriptor builder anchors isDefinedBy to the chosen pack ontology; readPackOntologyCandidate / selectPackAnchorOntology pick that ontology.",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/registerForSync.ts",
+  "harness": "cd \"$(dirname {subject})/../../../../../\" && node node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/unit/services/sync/registerForSync.test.ts 2>&1; node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/infrastructure/adapters/RegisterForSyncCommand.test.ts 2>&1",
+  "mutants": {
+    "CA1_builder_ignores_anchor": {
+      "from": "    exo__Asset_isDefinedBy: `[[${anchor.length > 0 ? anchor : uid}]]`,",
+      "to": "    exo__Asset_isDefinedBy: `[[${uid}]]`,",
+      "expect": ["A1", "R1"]
+    },
+    "CA2_blank_anchor_not_trimmed": {
+      "from": "      ? input.anchorOntologyUid.trim()",
+      "to": "      ? input.anchorOntologyUid",
+      "expect": ["A2"]
+    },
+    "CA3_namespace_folder_not_preferred": {
+      "from": "  if (inNamespace.length === 1) return inNamespace[0];",
+      "to": "",
+      "expect": ["A3", "R1", "R3"],
+      "_note": "R1/R3 redden too: with the preference line gone the last branch demands inNamespace.length === 0, so the pack's single ontology in <namespace>/ falls through to the SELF-anchor fallback — the command writes at the pack root."
+    },
+    "CA4_admits_ignored": {
+      "from": "      c.admitsAssetSpace &&\n",
+      "to": "",
+      "expect": ["A6"]
+    },
+    "CA5_outside_pack_admitted": {
+      "from": "      (c.folder === root || c.folder.startsWith(`${root}/`)),",
+      "to": "      true,",
+      "expect": ["A7"]
+    },
+    "CA6_sibling_prefix_admitted": {
+      "from": "c.folder.startsWith(`${root}/`)",
+      "to": "c.folder.startsWith(root)",
+      "expect": ["A7"]
+    },
+    "CA7_lone_outside_namespace_with_ns_present": {
+      "from": "  return inNamespace.length === 0 && eligible.length === 1 ? eligible[0] : null;",
+      "to": "  return null;",
+      "expect": ["A4", "A6", "A7"]
+    },
+    "CA8_any_class_is_ontology": {
+      "from": "  if (!wikilinkUids(fm[\"exo__Instance_class\"]).includes(ONTOLOGY_CLASS_UID)) {",
+      "to": "  if (false as boolean) {",
+      "expect": ["A9"]
+    },
+    "CA9_any_anchor_accepted": {
+      "from": "  if (!wikilinkUids(fm[\"exo__Asset_isDefinedBy\"]).includes(uid)) return null;",
+      "to": "",
+      "expect": ["A9"]
+    },
+    "CA10_admits_always_ok": {
+      "from": "      admits.length === 0 || admits.includes(ASSET_SPACE_CLASS_UID),",
+      "to": "      true,",
+      "expect": ["A8"]
+    },
+    "CA11_admits_list_with_asset_space_refused": {
+      "from": "      admits.length === 0 || admits.includes(ASSET_SPACE_CLASS_UID),",
+      "to": "      admits.length === 0,",
+      "expect": ["A8"]
+    },
+    "CA12_folder_is_file_path": {
+      "from": "    folder: slash < 0 ? \"\" : filePath.slice(0, slash),",
+      "to": "    folder: filePath,",
+      "expect": ["A8", "R1", "R3"]
+    },
+    "CA13_uid_case_kept": {
+      "from": "  const uid = rawUid.trim().toLowerCase();",
+      "to": "  const uid = rawUid.trim();",
+      "expect": ["A8"]
+    }
+  }
+}

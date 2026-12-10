@@ -8,8 +8,12 @@
  * ({@link collectSyncRepoSpecs}) never enumerates it into the materialised sync
  * set — the user's edits in it silently do not sync (surfaced only as a
  * `mountedNotDeclared` notice, FINDING-3). This command closes that gap: it
- * writes a UID-named `exo__AssetSpace` descriptor INTO the pack folder
- * ({@link buildAssetSpaceDescriptor}) so discovery starts tracking it.
+ * writes a UID-named `exo__AssetSpace` descriptor INTO the pack
+ * ({@link buildAssetSpaceDescriptor}) so discovery starts tracking it. The
+ * descriptor is anchored to the pack's own ontology and written into that
+ * ontology's folder ({@link selectPackAnchorOntology}); a pack without a single
+ * eligible ontology gets the SELF-anchor at the pack root, and the notice says
+ * the schema check will flag it (ems__Bug fef098dc, req f3465725).
  *
  * Pure logic — does NOT import Obsidian's Modal / Plugin / vault runtime.
  * Everything platform-specific (pack enumeration, the descriptor write, the
@@ -25,7 +29,11 @@
 import {
   GITHUB_HOST,
   buildAssetSpaceDescriptor,
+  deriveAssetSpaceNamespace,
   deriveUrl,
+  readPackOntologyCandidate,
+  selectPackAnchorOntology,
+  type PackOntologyCandidate,
   type YamlCodec,
 } from "@kitelev/exocortex-core";
 
@@ -55,6 +63,39 @@ export function registrablePacks(collection: {
   return collection.mountedNotDeclared;
 }
 
+/** The slice of Obsidian's `App` {@link collectPackOntologies} reads. */
+export interface PackOntologySource<F extends { path: string }> {
+  vault: { getMarkdownFiles: () => F[] };
+  metadataCache: {
+    getFileCache: (file: F) => { frontmatter?: Record<string, unknown> } | null;
+  };
+}
+
+/**
+ * The ontologies inside a mounted pack (`<mountPath>/**`), read from the
+ * metadata cache — the candidate anchors for the pack's descriptor.
+ */
+export function collectPackOntologies<F extends { path: string }>(
+  app: PackOntologySource<F>,
+  mountPath: string,
+): PackOntologyCandidate[] {
+  const prefix = `${mountPath.replace(/\/+$/, "")}/`;
+  const out: PackOntologyCandidate[] = [];
+  for (const file of app.vault.getMarkdownFiles()) {
+    if (!file.path.startsWith(prefix)) continue;
+    const candidate = readPackOntologyCandidate(
+      app.metadataCache.getFileCache(file)?.frontmatter,
+      file.path,
+    );
+    if (candidate !== null) out.push(candidate);
+  }
+  return out;
+}
+
+/** Appended to the notice when the descriptor falls back to the SELF-anchor. */
+export const SELF_ANCHOR_NOTICE =
+  "The pack has no single ontology to anchor the descriptor to, so the descriptor is anchored to itself at the pack root — schema validation will flag it until the pack has an ontology.";
+
 /** Resolved ownership of a pack — drives the honest pull-only-vs-push notice. */
 export type PackOwnership = "owned" | "read-only" | "unknown";
 
@@ -81,6 +122,12 @@ export interface RegisterForSyncDeps {
    * unknown (no token / probe failed). Best-effort — never throws into the flow.
    */
   probeOwnership?: (sourceUrl: string) => Promise<boolean | null>;
+  /**
+   * The ontologies inside the pack (`collectPackOntologies`) — the candidate
+   * anchors for its descriptor. Omitted / throwing ⇒ no candidates ⇒ the
+   * SELF-anchor fallback at the pack root.
+   */
+  listPackOntologies?: (mountPath: string) => Promise<PackOntologyCandidate[]>;
   /** True when the pack already has an `exo__AssetSpace` descriptor (double-register guard). */
   hasDescriptor?: (mountPath: string) => Promise<boolean>;
   /** Fresh UUID for the descriptor asset (platform RNG). */
@@ -89,9 +136,13 @@ export interface RegisterForSyncDeps {
   now: () => string;
   /** YAML codec used to serialise the descriptor frontmatter (same one the engine uses). */
   codec: YamlCodec;
-  /** Write `<mountPath>/<fileName>` with `content` (production: `vault.adapter.write`). */
+  /**
+   * Write `<folder>/<fileName>` with `content` (production:
+   * `vault.adapter.write`). `folder` is the anchor ontology's folder inside the
+   * pack, or the pack root on the SELF-anchor fallback.
+   */
   writeDescriptor: (
-    mountPath: string,
+    folder: string,
     fileName: string,
     content: string,
   ) => Promise<void>;
@@ -174,12 +225,29 @@ export class RegisterForSyncCommand {
       return;
     }
 
+    // Anchor: the pack's own ontology (ems__Bug fef098dc). No single eligible
+    // ontology ⇒ SELF-anchor at the pack root, named in the notice below.
+    let anchor: PackOntologyCandidate | null = null;
+    const namespace = deriveAssetSpaceNamespace(sourceUrl);
+    if (this.d.listPackOntologies !== undefined && namespace !== null) {
+      try {
+        anchor = selectPackAnchorOntology(
+          await this.d.listPackOntologies(mountPath),
+          mountPath,
+          namespace,
+        );
+      } catch {
+        anchor = null; // best-effort: an unreadable pack falls back, not fails
+      }
+    }
+
     // Build the descriptor (pure). null ⇒ source is not a plain GitHub URL.
     const uid = this.d.newUid();
     const descriptor = buildAssetSpaceDescriptor({
       uid,
       sourceUrl,
       createdAt: this.d.now(),
+      ...(anchor !== null ? { anchorOntologyUid: anchor.uid } : {}),
     });
     if (descriptor === null) {
       this.d.notify(
@@ -200,13 +268,15 @@ export class RegisterForSyncCommand {
       }
     }
 
-    // Write the descriptor INTO the pack folder (vault.adapter — cross-platform).
+    // Write the descriptor into the anchor ontology's folder (co-location), or
+    // the pack root on the SELF-anchor fallback (vault.adapter — cross-platform).
+    const folder = anchor !== null ? anchor.folder : mountPath;
     const content = `---\n${this.d.codec.stringify(descriptor.frontmatter)}---\n\n${descriptor.body}\n`;
     try {
-      await this.d.writeDescriptor(mountPath, descriptor.fileName, content);
+      await this.d.writeDescriptor(folder, descriptor.fileName, content);
     } catch (e) {
       this.d.notify(
-        `Register for sync: could not write the descriptor into ${mountPath} (folder not writable?) — ${msg(e)}`,
+        `Register for sync: could not write the descriptor into ${folder} (folder not writable?) — ${msg(e)}`,
       );
       return;
     }
@@ -217,7 +287,10 @@ export class RegisterForSyncCommand {
 
     const label = descriptor.frontmatter["exo__Asset_label"];
     const name = typeof label === "string" ? label : mountPath;
-    const base = `Registered ${name} for sync.`;
+    const base =
+      anchor !== null
+        ? `Registered ${name} for sync.`
+        : `Registered ${name} for sync. ${SELF_ANCHOR_NOTICE}`;
     switch (ownership) {
       case "owned":
         this.d.notify(`${base} Your edits in it will now pull AND push.`);

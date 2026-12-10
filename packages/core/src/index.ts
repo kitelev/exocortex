@@ -1091,8 +1091,12 @@ export {
 export {
   buildAssetSpaceDescriptor,
   deriveAssetSpaceNamespace,
+  readPackOntologyCandidate,
+  selectPackAnchorOntology,
+  ONTOLOGY_CLASS_UID,
   type AssetSpaceDescriptor,
   type AssetSpaceDescriptorInput,
+  type PackOntologyCandidate,
 } from "./services/sync/registerForSync";
 export {
   ParityValidator,
