@@ -17,7 +17,7 @@
  *     disk composition + direction plumbing + exit codes.
  */
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, utimesSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { FakeGitHubRepo, mdAsset } from "../../../../core/tests/unit/services/sync/fakeGitHub";
@@ -28,6 +28,8 @@ import {
   nodeLocalBaseShaProvider,
   runExosyncSync,
   uniqueTempPath,
+  vaultFileTempPath,
+  writeViaUniqueTemp,
   STALE_STORE_TEMP_MAX_AGE_MS,
   type ExosyncSyncOptions,
 } from "../../../src/commands/exosync-sync";
@@ -103,6 +105,17 @@ describe("nodeLocalFilesPort (writable)", () => {
     expect(readdirSync(path.join(root, "n"))).toEqual(["x.md"]);
   });
 
+  it("T8 a vault file with a long name (240 and the 255-character limit) is written (0920c2a5, review of PR #4722)", async () => {
+    const port = nodeLocalFilesPort(root);
+    for (const len of [240, 255]) {
+      const name = `${"n".repeat(len - 3)}.md`;
+      expect(name.length).toBe(len);
+      await port.write(`long/${name}`, `len ${len}`);
+      expect(readFileSync(path.join(root, "long", name), "utf-8")).toBe(`len ${len}`);
+    }
+    expect(readdirSync(path.join(root, "long")).length).toBe(2);
+  });
+
   it("round-trips binary content through writeBinary/readBinary", async () => {
     const port = nodeLocalFilesPort(root);
     const bytes = new Uint8Array([0, 1, 2, 255, 254]);
@@ -175,6 +188,17 @@ describe("nodeWatermarkFileIO", () => {
     expect(readdirSync(dir)).toEqual(["store.local.json"]);
   });
 
+  it("T3b a failed WRITE removes its partial temp and rejects (0920c2a5)", async () => {
+    const target = path.join(dir, "store.local.json");
+    await expect(
+      writeViaUniqueTemp(target, async (tmp) => {
+        writeFileSync(tmp, "partial");
+        throw new Error("ENOSPC: no space left on device");
+      }),
+    ).rejects.toThrow(/ENOSPC/);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
   it("T4 orphaned temps of the store older than the cut-off are swept; fresh and foreign ones stay (0920c2a5)", async () => {
     const file = path.join(dir, "exosync-watermarks.local.json");
     const old = new Date(Date.now() - STALE_STORE_TEMP_MAX_AGE_MS - 60_000);
@@ -196,6 +220,26 @@ describe("nodeWatermarkFileIO", () => {
     );
   });
 
+  it("T4b an old store temp whose writer is alive stays; an old one of a dead writer is swept (0920c2a5)", async () => {
+    const file = path.join(dir, "exosync-watermarks.local.json");
+    const old = new Date(Date.now() - STALE_STORE_TEMP_MAX_AGE_MS - 60_000);
+    // A machine that slept mid-write: the live writer's temp looks old.
+    const live = `${file}.${process.pid}-0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9.local.tmp`;
+    // A writer that is gone: a child that already exited.
+    const deadPid = spawnSync(process.execPath, ["-e", ""]).pid;
+    const dead = `${file}.${deadPid}-1c2d3e4f-5061-4728-93a4-b5c6d7e8f9a0.local.tmp`;
+    // pid 1 exists and is not ours (EPERM for a non-root caller): alive.
+    const foreignLive = `${file}.1-2d3e4f50-6172-4839-a4b5-c6d7e8f9a0b1.local.tmp`;
+    for (const f of [live, dead, foreignLive]) {
+      writeFileSync(f, "x");
+      utimesSync(f, old, old);
+    }
+    await nodeWatermarkFileIO(file).writeAtomic("{}");
+    expect(readdirSync(dir).sort()).toEqual(
+      ["exosync-watermarks.local.json", path.basename(live), path.basename(foreignLive)].sort(),
+    );
+  });
+
   it("T5 the temp name keeps the `.local.` infix, so isSyncablePath refuses a leftover (0920c2a5)", () => {
     const a = uniqueTempPath("assets/x.md");
     const b = uniqueTempPath("assets/x.md");
@@ -204,6 +248,15 @@ describe("nodeWatermarkFileIO", () => {
     expect(a.endsWith(".local.tmp")).toBe(true);
     expect(isSyncablePath(a)).toBe(false);
     expect(isFileSpaceSyncablePath(a)).toBe(false);
+    // Vault-file temps: next to the target, the same name length whatever
+    // the target's name (review of PR #4722 — ENAMETOOLONG).
+    const short = vaultFileTempPath("assets/x.md");
+    const long = vaultFileTempPath(`assets/${"n".repeat(250)}.md`);
+    expect(path.dirname(short)).toBe("assets");
+    expect(path.basename(short).length).toBe(path.basename(long).length);
+    expect(short).not.toBe(vaultFileTempPath("assets/x.md"));
+    expect(isSyncablePath(short)).toBe(false);
+    expect(isFileSpaceSyncablePath(short)).toBe(false);
   });
 });
 

@@ -246,15 +246,15 @@ export function nodeLocalFilesPort(root: string): LocalFilesPort {
       }
     }
   };
-  /** Atomic write: a temp of this write only (`.local.tmp` ending — refused
-   * by isSyncablePath) → rename. See {@link uniqueTempPath}. */
+  /** Atomic write: a temp of this write only (`.local.` infix — refused
+   * by isSyncablePath) → rename. See {@link vaultFileTempPath}. */
   const writeAtomic = async (
     target: string,
     write: (tmp: string) => Promise<void>,
   ): Promise<void> => {
     const parent = path.dirname(target);
     await fsp.mkdir(parent, { recursive: true });
-    await writeViaUniqueTemp(target, write);
+    await writeViaUniqueTemp(target, write, vaultFileTempPath(target));
   };
   return {
     async list(): Promise<string[]> {
@@ -335,15 +335,31 @@ export function uniqueTempPath(target: string): string {
 }
 
 /**
- * Write through {@link uniqueTempPath} → rename. A failed write or rename
+ * The temp of a VAULT file write: next to the target, its name independent of
+ * the target's name. {@link uniqueTempPath} appends ~53 characters to the
+ * name, and a file name is limited to 255 — a vault file named 203-245
+ * characters, which the old `<name>.local.tmp` could still write, would fail
+ * ENAMETOOLONG on every pull (review of PR #4722). Store files keep
+ * {@link uniqueTempPath}: their names are short constants, and the orphan
+ * sweep finds their temps by the store-name prefix.
+ */
+export function vaultFileTempPath(target: string): string {
+  return path.join(
+    path.dirname(target),
+    `.exosync-${process.pid}-${randomUUID()}.local.tmp`,
+  );
+}
+
+/**
+ * Write through a temp of this write → rename. A failed write or rename
  * removes its own temp (best effort): each write has a new temp name, so a
  * leftover is no longer overwritten by the next write.
  */
 export async function writeViaUniqueTemp(
   target: string,
   write: (tmp: string) => Promise<void>,
+  tmp: string = uniqueTempPath(target),
 ): Promise<void> {
-  const tmp = uniqueTempPath(target);
   try {
     await write(tmp);
     await fsp.rename(tmp, target);
@@ -361,12 +377,29 @@ export async function writeViaUniqueTemp(
  */
 export const STALE_STORE_TEMP_MAX_AGE_MS = 10 * 60 * 1000;
 
+/** `<store>.<pid>-<uuid>.local.tmp` — the pid of the writer that owns it. */
+const STORE_TEMP_PID = /^(\d+)-[0-9a-f-]{36}\.local\.tmp$/;
+
+/** True when a process with this pid exists (EPERM: it exists, not ours). */
+function processAlive(pid: number): boolean {
+  if (pid === process.pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 /**
  * Remove orphaned temps of one store file — `<file>.<anything>.local.tmp`
- * older than {@link STALE_STORE_TEMP_MAX_AGE_MS}. With a fixed temp name a
- * killed writer left at most one, overwritten by the next write; with a
- * temp per write they would pile up (a watermark store is tens of MB), so
- * the store IO sweeps them before each write. Best effort, never throws.
+ * older than {@link STALE_STORE_TEMP_MAX_AGE_MS} whose writer is gone. With
+ * a fixed temp name a killed writer left at most one, overwritten by the
+ * next write; with a temp per write they would pile up (a watermark store is
+ * tens of MB), so the store IO sweeps them before each write. A temp whose
+ * pid is a live process is kept whatever its age: a machine that slept in
+ * the middle of a write wakes up with an "old" temp that is still being
+ * written (review of PR #4722). Best effort, never throws.
  */
 export async function removeStaleTempFiles(
   filePath: string,
@@ -383,6 +416,8 @@ export async function removeStaleTempFiles(
   const cutoff = now - STALE_STORE_TEMP_MAX_AGE_MS;
   for (const name of names) {
     if (!name.startsWith(prefix) || !name.endsWith(".local.tmp")) continue;
+    const owner = STORE_TEMP_PID.exec(name.slice(prefix.length));
+    if (owner !== null && processAlive(Number(owner[1]))) continue;
     const full = path.join(dir, name);
     try {
       const stat = await fsp.stat(full);
