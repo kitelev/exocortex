@@ -281,7 +281,14 @@ describe("registerForSync — anchor ontology (ems__Bug fef098dc)", () => {
     expect(admitsOf(["[[ems__Task]]"])).toBe(false); // label wikilink
     expect(admitsOf(OTHER)).toBe(false); // bare uid
     expect(admitsOf([OTHER, THIRD])).toBe(false); // list of bare uids
+    // The link target decides, not the alias text; a longer class name is not exo__AssetSpace.
+    expect(admitsOf([`[[${OTHER}|exo__AssetSpace]]`])).toBe(false);
+    expect(admitsOf([`[[${OTHER}|73bd00e4-ccc0-4f3f-b20d-c4388c4588fb]]`])).toBe(false);
+    expect(admitsOf(["[[exo__AssetSpaceKind]]"])).toBe(false);
     // Forms that name exo__AssetSpace admit it.
+    expect(admitsOf(["[[ exo__AssetSpace ]]"])).toBe(true);
+    expect(admitsOf(["[[exo__AssetSpace|asset spaces]]"])).toBe(true);
+    expect(admitsOf(["[[73bd00e4-ccc0-4f3f-b20d-c4388c4588fb|exo__AssetSpace]]"])).toBe(true);
     expect(admitsOf([["73bd00e4-ccc0-4f3f-b20d-c4388c4588fb"]])).toBe(true);
     expect(admitsOf(["[[exo__AssetSpace]]"])).toBe(true);
     expect(admitsOf("73BD00E4-CCC0-4F3F-B20D-C4388C4588FB")).toBe(true);

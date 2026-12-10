@@ -189,9 +189,16 @@ function strings(value: unknown): string[] {
   return [];
 }
 
+/** Drop the `|alias` part of every wikilink: the link target decides, not its display text. */
+function linkTargets(v: string): string {
+  return v.replace(/\[\[([^\]|]*)\|[^\]]*\]\]/g, "[[$1]]");
+}
+
 /** Does an `exo__Ontology_admits` value let exo__AssetSpace in? Absent/empty ⇒ yes. */
 function admitsAssetSpace(value: unknown): boolean {
-  const items = strings(value).filter((v) => v.trim().length > 0);
+  const items = strings(value)
+    .map(linkTargets)
+    .filter((v) => v.trim().length > 0);
   if (items.length === 0) return true;
   return items.some((v) => {
     if (/\bexo__AssetSpace\b/.test(v)) return true;

@@ -115,7 +115,7 @@ export function selfAnchorNotice(
     case "none":
       return `The pack has no ontology of its own, ${SELF_ANCHORED} until the pack has one.`;
     case "excluded":
-      return `Every ontology in the pack excludes exo__AssetSpace through exo__Ontology_admits, ${SELF_ANCHORED}.`;
+      return `Every ontology in the pack declares an exo__Ontology_admits list without exo__AssetSpace, ${SELF_ANCHORED}.`;
     case "ambiguous":
       return `The pack has ${cause.eligible} ontologies the descriptor could be anchored to and no single one in ${mountPath}/${namespace}, ${SELF_ANCHORED}.`;
     case "unreadable":

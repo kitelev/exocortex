@@ -95,8 +95,8 @@
       "expect": ["A10"]
     },
     "CA11c_blank_admits_not_empty": {
-      "from": "  const items = strings(value).filter((v) => v.trim().length > 0);",
-      "to": "  const items = strings(value);",
+      "from": "    .filter((v) => v.trim().length > 0);",
+      "to": ";",
       "expect": ["A10"]
     },
     "CA11d_admits_uid_case_kept": {
@@ -113,7 +113,23 @@
       "from": "    return (v.match(ANY_UUID) ?? []).some(",
       "to": "    return ([] as string[]).some(",
       "expect": ["A8", "A10"]
+    },
+    "CA11f_alias_text_counts": {
+      "from": "    .map(linkTargets)\n",
+      "to": "",
+      "expect": ["A10"]
+    },
+    "CA11g_label_boundary_dropped": {
+      "from": "    if (/\\bexo__AssetSpace\\b/.test(v)) return true;",
+      "to": "    if (/exo__AssetSpace/.test(v)) return true;",
+      "expect": ["A10"]
+    },
+    "CA11h_label_exact_only": {
+      "from": "    if (/\\bexo__AssetSpace\\b/.test(v)) return true;",
+      "to": "    if (v === \"[[exo__AssetSpace]]\") return true;",
+      "expect": ["A10"],
+      "_note": "Shares its anchor with CA11g on purpose: one widens the label test, the other narrows it; both must redden A10."
     }
   },
-  "_note": "Defensive or equivalent terms without a mutant (review of #4727, probed): the trailing-slash strip of mountPath (callers pass folders without one), the blank-uid guard in readPackOntologyCandidate (a blank uid can never be in isDefinedBy), and the namespace !== null check in the command (the builder refuses an underivable namespace anyway)."
+  "_note": "Defensive or equivalent terms without a mutant (review of #4727, probed): the trailing-slash strip of mountPath (callers pass folders without one), the blank-uid guard in readPackOntologyCandidate (a blank uid can never be in isDefinedBy), and the namespace !== null check in the command (the builder refuses an underivable namespace anyway). Also `ANY_UUID.lastIndex = 0` (String.prototype.match with /g resets it)."
 }

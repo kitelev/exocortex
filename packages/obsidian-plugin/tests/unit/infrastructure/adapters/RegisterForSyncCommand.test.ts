@@ -288,7 +288,7 @@ describe("Register for sync anchors the descriptor to the pack ontology (ems__Bu
         adapter: new InMemoryAdapter(),
         mdFiles: [{ path: `${m}/foo/${ONTO}.md` }],
         frontmatters: new Map([[`${m}/foo/${ONTO}.md`, excludedFm]]),
-      }), m), "Every ontology in the pack excludes exo__AssetSpace through exo__Ontology_admits, so the descriptor is anchored to itself at the pack root, and schema validation will flag it."],
+      }), m), "Every ontology in the pack declares an exo__Ontology_admits list without exo__AssetSpace, so the descriptor is anchored to itself at the pack root, and schema validation will flag it."],
       ["ambiguous", async (m) => [
         { uid: ONTO, folder: `${m}/a`, admitsAssetSpace: true },
         { uid: "1c2d3e4f-5061-4728-9930-4b5c6d7e8f90", folder: `${m}/b`, admitsAssetSpace: true },
