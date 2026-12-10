@@ -1,6 +1,6 @@
 /**
  * ems__Bug 4b159e4d — the main sync loop's R5 secret-scan record survives the
- * cycle that wrote it.
+ * cycle that wrote it, and never stands in for a conflict record.
  *
  * A conflict is quarantined and its path pinned. On the next sync the merge
  * layer settles it cleanly, but the merged content carries a token: the R5
@@ -14,13 +14,24 @@
  * K2 — control: a clean merge WITHOUT a token still closes the cleared pin.
  * K3 — exit: once the user removes the token, the next sync pushes the file;
  *      the path is not held back (no pin, no conflict).
+ * K4 — one secret path and one clean path in the same cycle: only the secret
+ *      one keeps its record, the clean one is closed.
+ * K5 — two secret paths in the same cycle: both keep their records.
+ * K6 — the secret records fail to persist: the cleared pin closes as before
+ *      (no stale conflict record left behind on an unpinned path).
+ * K7 — the R5 record holds no remote/base: when the path is pinned again by a
+ *      run that writes nothing to the cache (`pull`), the resolver reads the
+ *      live remote instead, and take-remote writes it (never deletes the file).
  */
 
 import { describe, expect, it } from "@jest/globals";
 import {
   LocalConflictCacheStore,
+  LocalOutboxStore,
+  QuarantineResolver,
   SyncEngine,
   type MergeDecision,
+  type QuarantineEntry,
   type QuarantinePort,
   type WatermarkFileIO,
 } from "../../../../src";
@@ -35,6 +46,7 @@ import {
 
 const REQ = "@req:90220a12-6e9a-43d6-b391-ee53edbc63b2";
 const FILE_A = "assets/a.md";
+const FILE_B = "assets/b.md";
 /** Built at run time — no credential-shaped literal sits in the source. */
 const PAT = `ghp_${"a1B2".repeat(10)}`;
 
@@ -50,46 +62,78 @@ function memIO(): WatermarkFileIO {
   };
 }
 
-/** Real engine + production cache store; the first two syncs pin a conflict. */
-async function pinnedConflict() {
-  const gh = new FakeGitHubRepo({ [FILE_A]: mdAsset("u1") });
-  const local = new FakeLocalFiles({ [FILE_A]: mdAsset("u1") });
+/**
+ * Real engine + production cache store; the first two syncs pin a conflict on
+ * every path in `paths`. `failSecretFlush`: the sink refuses the R5 records.
+ */
+async function pinnedConflict(
+  paths: string[] = [FILE_A],
+  opts: { failSecretFlush?: boolean } = {},
+) {
+  const base: Record<string, string> = {};
+  paths.forEach((p, i) => (base[p] = mdAsset(`u${i + 1}`)));
+  const gh = new FakeGitHubRepo({ ...base });
+  const local = new FakeLocalFiles({ ...base });
   const watermarks = new FakeWatermarkStore();
   const cache = new LocalConflictCacheStore({ io: memIO() });
+  const outbox = new LocalOutboxStore({ io: memIO() });
   const resolved: string[] = [];
   // Spy around the production store: every call reaches the real cache.
   const quarantine: QuarantinePort = {
     quarantine: (e) => cache.quarantine(e),
-    quarantineAll: (es) => cache.quarantineAll(es),
+    quarantineAll: async (es: QuarantineEntry[]) => {
+      if (opts.failSecretFlush && es.some((e) => e.reason.startsWith("secret-scan"))) {
+        throw new Error("quarantine store unreachable");
+      }
+      await cache.quarantineAll(es);
+    },
     markResolved: async (repoKey, path) => {
       resolved.push(path);
       await cache.markResolved(repoKey, path);
     },
   };
-  const box: { verdict: MergeDecision } = {
-    verdict: { action: "quarantine", reason: "overlap" },
-  };
+  const verdicts = new Map<string, MergeDecision>();
   const engine = new SyncEngine({
     transport: gh.transport(),
     watermarkStore: watermarks,
     materializationCheck: alwaysMaterialized(),
     localFilesFor: () => local,
     sha1: sha1Hex,
-    mergeLayer: { resolve: async () => box.verdict },
+    mergeLayer: {
+      resolve: async (input) =>
+        verdicts.get(input.path) ?? { action: "quarantine", reason: "overlap" },
+    },
     quarantine,
+    outbox,
+  });
+  const resolver = new QuarantineResolver({
+    transport: gh.transport(),
+    watermarkStore: watermarks,
+    localFilesFor: () => local,
+    sha1: sha1Hex,
+    conflictCache: cache,
+    outbox,
   });
   expect((await engine.sync(gh.spec())).status).toBe("synced");
-  gh.commitDirect("main", { [FILE_A]: mdAsset("u1", "remote edit") }, "B");
-  local.files.set(FILE_A, mdAsset("u1", "local edit"));
-  expect((await engine.sync(gh.spec())).quarantinedCount).toBe(1);
-  expect(watermarks.records.get(gh.spec().repoKey)?.pinnedPaths).toContain(FILE_A);
-  return { gh, local, watermarks, cache, resolved, box, engine };
+  const remote: Record<string, string> = {};
+  paths.forEach((p, i) => {
+    remote[p] = mdAsset(`u${i + 1}`, "remote edit");
+    local.files.set(p, mdAsset(`u${i + 1}`, "local edit"));
+  });
+  gh.commitDirect("main", remote, "B");
+  expect((await engine.sync(gh.spec())).quarantinedCount).toBe(paths.length);
+  const pins = () => watermarks.records.get(gh.spec().repoKey)?.pinnedPaths ?? [];
+  for (const p of paths) expect(pins()).toContain(p);
+  const record = (p: string) => cache.get(gh.spec().repoKey, p);
+  return { gh, local, cache, resolved, verdicts, engine, resolver, pins, record };
 }
+
+const withToken = (uid: string) => mdAsset(uid, `merged, token: ${PAT}`);
 
 describe("SyncEngine — R5 record of a pinned path that merges cleanly (ems__Bug 4b159e4d)", () => {
   it(`K1 ${REQ} a clean merge carrying a token keeps its redacted quarantine record`, async () => {
     const s = await pinnedConflict();
-    s.box.verdict = { action: "use-merged", content: mdAsset("u1", `merged, token: ${PAT}`) };
+    s.verdicts.set(FILE_A, { action: "use-merged", content: withToken("u1") });
 
     const r = await s.engine.sync(s.gh.spec());
 
@@ -102,8 +146,8 @@ describe("SyncEngine — R5 record of a pinned path that merges cleanly (ems__Bu
     ).toBe(true);
     // … and the record is there after the cycle: not closed by the cleared pin.
     expect(s.resolved).not.toContain(FILE_A);
-    const record = await s.cache.get(s.gh.spec().repoKey, FILE_A);
-    expect(record?.reason).toMatch(/^secret-scan \(R5\)/);
+    const record = await s.record(FILE_A);
+    expect(record?.reason).toMatch(/^secret-scan \(R5\): detected/);
     expect(record?.localContent).toContain("[REDACTED:github-token]");
     expect(record?.localContent).not.toContain(PAT);
   });
@@ -111,19 +155,19 @@ describe("SyncEngine — R5 record of a pinned path that merges cleanly (ems__Bu
   it(`K2 ${REQ} control: a clean merge without a token still closes the cleared pin`, async () => {
     const s = await pinnedConflict();
     const clean = mdAsset("u1", "merged, nothing secret");
-    s.box.verdict = { action: "use-merged", content: clean };
+    s.verdicts.set(FILE_A, { action: "use-merged", content: clean });
 
     const r = await s.engine.sync(s.gh.spec());
 
     expect(r.status).toBe("synced");
     expect(s.gh.headFiles().get(FILE_A)).toBe(clean);
     expect(s.resolved).toEqual([FILE_A]);
-    expect(await s.cache.get(s.gh.spec().repoKey, FILE_A)).toBeNull();
+    expect(await s.record(FILE_A)).toBeNull();
   });
 
   it(`K3 ${REQ} exit: once the token is removed, the next sync pushes the file`, async () => {
     const s = await pinnedConflict();
-    s.box.verdict = { action: "use-merged", content: mdAsset("u1", `merged, token: ${PAT}`) };
+    s.verdicts.set(FILE_A, { action: "use-merged", content: withToken("u1") });
     expect((await s.engine.sync(s.gh.spec())).status).toBe("synced");
 
     // The user removes the token from the file on disk.
@@ -135,6 +179,75 @@ describe("SyncEngine — R5 record of a pinned path that merges cleanly (ems__Bu
     expect(s.gh.headFiles().get(FILE_A)).toBe(cleaned);
     expect(r.warnings.some((w) => w.includes("secret-scan"))).toBe(false);
     expect(r.quarantinedCount ?? 0).toBe(0);
-    expect(s.watermarks.records.get(s.gh.spec().repoKey)?.pinnedPaths ?? []).not.toContain(FILE_A);
+    expect(s.pins()).not.toContain(FILE_A);
+  });
+
+  it(`K4 ${REQ} a secret path and a clean path in one cycle: only the secret one keeps its record`, async () => {
+    const s = await pinnedConflict([FILE_A, FILE_B]);
+    s.verdicts.set(FILE_A, { action: "use-merged", content: withToken("u1") });
+    const clean = mdAsset("u2", "merged, nothing secret");
+    s.verdicts.set(FILE_B, { action: "use-merged", content: clean });
+
+    const r = await s.engine.sync(s.gh.spec());
+
+    expect(r.status).toBe("synced");
+    expect(s.gh.headFiles().get(FILE_B)).toBe(clean);
+    expect(s.resolved).toEqual([FILE_B]);
+    expect((await s.record(FILE_A))?.reason).toMatch(/^secret-scan \(R5\)/);
+    expect(await s.record(FILE_B)).toBeNull();
+  });
+
+  it(`K5 ${REQ} two secret paths in one cycle: both keep their records`, async () => {
+    const s = await pinnedConflict([FILE_A, FILE_B]);
+    s.verdicts.set(FILE_A, { action: "use-merged", content: withToken("u1") });
+    s.verdicts.set(FILE_B, { action: "use-merged", content: withToken("u2") });
+
+    const r = await s.engine.sync(s.gh.spec());
+
+    expect(r.status).toBe("synced");
+    for (const c of s.gh.headFiles().values()) expect(c).not.toContain(PAT);
+    expect(s.resolved).toEqual([]);
+    expect((await s.record(FILE_A))?.reason).toMatch(/^secret-scan \(R5\)/);
+    expect((await s.record(FILE_B))?.reason).toMatch(/^secret-scan \(R5\)/);
+  });
+
+  it(`K6 ${REQ} the R5 records fail to persist: the cleared pin closes as before`, async () => {
+    const s = await pinnedConflict([FILE_A], { failSecretFlush: true });
+    s.verdicts.set(FILE_A, { action: "use-merged", content: withToken("u1") });
+
+    const r = await s.engine.sync(s.gh.spec());
+
+    expect(r.status).toBe("synced");
+    expect(r.warnings.some((w) => w.includes("quarantine sink failed"))).toBe(true);
+    for (const c of s.gh.headFiles().values()) expect(c).not.toContain(PAT);
+    // No stale «overlap» conflict record is left on the unpinned path.
+    expect(s.resolved).toEqual([FILE_A]);
+    expect(await s.record(FILE_A)).toBeNull();
+  });
+
+  it(`K7 ${REQ} a later pin reads the live remote, not the R5 record: take-remote writes it`, async () => {
+    const s = await pinnedConflict();
+    s.verdicts.set(FILE_A, { action: "use-merged", content: withToken("u1") });
+    expect((await s.engine.sync(s.gh.spec())).status).toBe("synced");
+    // Token removed, file pushed; the R5 record stays in the cache.
+    s.local.files.set(FILE_A, mdAsset("u1", "merged, token removed"));
+    expect((await s.engine.sync(s.gh.spec())).status).toBe("synced");
+    expect((await s.record(FILE_A))?.reason).toMatch(/^secret-scan \(R5\)/);
+
+    // A new divergence synced with `pull`: the path is pinned again and
+    // nothing is written to the cache.
+    const remote2 = mdAsset("u1", "remote edit 2");
+    s.gh.commitDirect("main", { [FILE_A]: remote2 }, "C");
+    s.local.files.set(FILE_A, mdAsset("u1", "local edit 2"));
+    await s.engine.sync(s.gh.spec(), "pull");
+    expect(s.pins()).toContain(FILE_A);
+
+    const listed = (await s.resolver.classifyPins([s.gh.spec()])).conflicts;
+    expect(listed.find((c) => c.path === FILE_A)?.hasRemote).toBe(true);
+    const detail = await s.resolver.loadConflict(s.gh.spec(), FILE_A);
+    expect(detail.remote).toBe(remote2);
+    const res = await s.resolver.resolve(s.gh.spec(), FILE_A, { take: "remote" });
+    expect(res.resolvedTo).toBe("remote");
+    expect(s.local.files.get(FILE_A)).toBe(remote2);
   });
 });

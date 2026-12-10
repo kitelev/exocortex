@@ -63,6 +63,7 @@ import { GitHubRemoteRepository } from "./remote/GitHubRemoteRepository";
 import { gitBlobSha } from "./gitBlobSha";
 import { foreignWatermarkHost, labelWatermark } from "./watermarkHost";
 import { extractAssetUid } from "./ChangeDetector";
+import { SECRET_SCAN_REASON_PREFIX } from "./secretScan";
 import type {
   ConflictCacheReadPort,
   ConflictCacheRecord,
@@ -416,10 +417,29 @@ export class QuarantineResolver {
     const cache = this.deps.conflictCache;
     if (cache === undefined) return out;
     for (const path of pinned) {
-      const rec = await cache.get(spec.repoKey, path);
+      const rec = await this.conflictRecordOf(spec, path);
       if (rec !== null) out.set(path, rec);
     }
     return out;
+  }
+
+  /**
+   * The cached CONFLICT record of a path, or null. A record the sync loop wrote
+   * for a file it skipped from the push because it carries a secret (R5) holds
+   * only the redacted local copy: its missing remote/base would read as «the
+   * remote deleted the file», and a take-remote would delete the local file.
+   * Such a record is ignored here — the path reads as uncached and the remote
+   * comes from the live head (ems__Bug 4b159e4d).
+   */
+  private async conflictRecordOf(
+    spec: SyncRepoSpec,
+    path: string,
+  ): Promise<ConflictCacheRecord | null> {
+    const rec = (await this.deps.conflictCache?.get(spec.repoKey, path)) ?? null;
+    if (rec === null || rec.reason.startsWith(SECRET_SCAN_REASON_PREFIX)) {
+      return null;
+    }
+    return rec;
   }
 
   /**
@@ -469,7 +489,7 @@ export class QuarantineResolver {
     // Offline-first: the cache holds the remote + base versions captured at
     // quarantine time, so a cached conflict diffs with ZERO network. The
     // on-disk LOCAL version is always read fresh above.
-    const cached = (await this.deps.conflictCache?.get(spec.repoKey, path)) ?? null;
+    const cached = await this.conflictRecordOf(spec, path);
     let remote: string | undefined;
     let base: string | undefined;
     if (cached !== null) {
@@ -644,7 +664,7 @@ export class QuarantineResolver {
     spec: SyncRepoSpec,
     path: string,
   ): Promise<{ remote: string | undefined; remoteSha: string }> {
-    const cached = (await this.deps.conflictCache?.get(spec.repoKey, path)) ?? null;
+    const cached = await this.conflictRecordOf(spec, path);
     if (cached !== null) {
       const remote = cached.remoteContent;
       const remoteSha =
