@@ -51,10 +51,10 @@
       "expect": ["P18"]
     },
     "MA7_host_not_pinned": {
-      "_note": "The first mount of an unpinned device does not pin the host (the next sync refuses the set).",
+      "_note": "The first mount of an unpinned device does not pin the host (the next sync refuses the set). P14 also goes red, by mechanism: the check «a pin naming another host appeared during the mount» lives inside pinHost, and this mutant skips the whole call, so the mount that P14 expects to fail succeeds.",
       "from": "    if (plan.pinAfter) await this.pinHost(plan.host);",
       "to": "    if (plan.pinAfter && plan.host === \"\u0000\") await this.pinHost(plan.host);",
-      "expect": ["P1", "P2", "P3"]
+      "expect": ["P1", "P2", "P3", "P14"]
     },
     "MA8_no_backoff": {
       "_note": "Orchestrator's condition: without the backoff a 429 fails the mount instead of being waited out.",

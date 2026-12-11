@@ -21,10 +21,10 @@
       "expect": ["P1", "P2"]
     },
     "MC2_no_parent_chain": {
-      "_note": "The group folder is not created before the write (a non-recursive mkdir refuses).",
+      "_note": "The group folder is not created before the write (a non-recursive mkdir refuses). Expect measured by the driver (11.12.2026): every axis that mounts through mountRevision into a fresh group folder.",
       "from": "    await this.ensureParentDir(safePath);\n    const fileCount = await this.fsPort().materialize(safePath, revision.files);",
       "to": "    const fileCount = await this.fsPort().materialize(safePath, revision.files);",
-      "expect": null
+      "expect": ["P1", "P2", "P3", "P10", "P11", "P14"]
     },
     "MC3_dot_segments_allowed": {
       "_note": "A `..`, `.` or empty segment passes mountRevision's own check.",

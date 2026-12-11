@@ -15,23 +15,10 @@
   "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/sync/GitLabMount.integration.test.ts --verbose 2>&1",
   "mutants": {
     "MB1_add_ignores_gitlab": {
-      "_note": "«Add a knowledge pack» ignores the GitLab choice and takes the GitHub path.",
+      "_note": "«Add a knowledge pack» ignores the GitLab choice and takes the GitHub path. P12 and P15 stay green under this mutant by mechanism, not by a blind axis: the GitLab address then takes the GitHub path, which refuses it as well — validateUrl / the host check end the command as a failed `add` with cause `bad-url`, before any request and before the GitLab token is read, so «failed, nothing written, no token in the notice» (P12) and «bad-url before any request» (P15) hold on both paths. The GitLab branch is held by P1, P2, P4-P7, P10, P14, P16, P18.",
       "from": "    if (res.platform === \"gitlab\") {",
       "to": "    if (res.platform === (\"never\" as string)) {",
-      "expect": [
-        "P1",
-        "P2",
-        "P4",
-        "P5",
-        "P6",
-        "P7",
-        "P10",
-        "P12",
-        "P14",
-        "P15",
-        "P16",
-        "P18"
-      ]
+      "expect": ["P1", "P2", "P4", "P5", "P6", "P7", "P10", "P14", "P16", "P18"]
     },
     "MB2_bootstrap_ignores_gitlab": {
       "_note": "«Set up the engine» ignores the GitLab choice.",
