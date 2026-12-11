@@ -574,14 +574,16 @@ Print the inline command button-set the plugin would render for an asset — bin
 npx @kitelev/exocortex-cli resolve-inline-buttons <target> [--json] [--show-hidden] [--use-cache] --vault ~/vault
 ```
 
-| Option           | Default | Description                                                                             |
-| ---------------- | ------- | --------------------------------------------------------------------------------------- |
-| `--vault <path>` | cwd     | Path to Obsidian vault                                                                  |
-| `--json`         | off     | Structured `{target, classes, prototype, visible[], hidden[]}` instead of text          |
-| `--show-hidden`  | off     | Also list commands that bind but are hidden by their precondition                       |
-| `--use-cache`    | off     | Load the triple store from the persistent cache (read-only; nothing is written) (#4264) |
+| Option           | Default | Description                                                                                                    |
+| ---------------- | ------- | -------------------------------------------------------------------------------------------------------------- |
+| `--vault <path>` | cwd     | Path to Obsidian vault                                                                                         |
+| `--json`         | off     | Structured `{target, classes, prototype, visible[], hidden[]}` instead of text                                 |
+| `--show-hidden`  | off     | Also list commands that bind but are hidden by their precondition                                              |
+| `--use-cache`    | off     | Load the triple store from the persistent cache (notes are not changed; the cache file may be rebuilt) (#4264) |
 
 With `--use-cache` one stderr line names the load mode (`⚡ triple cache: hit` / delta / rebuild); the stdout document is the same as without the flag, except that a cache built by `index` also carries the inferred layer (see `apply --use-cache`).
+
+A missing target, a folder and a target outside the vault exit non-zero; with `--json` stdout then holds the error as JSON and no button set. The command changes no note (a cold `--use-cache` run may rebuild the cache file).
 
 ### resolve
 

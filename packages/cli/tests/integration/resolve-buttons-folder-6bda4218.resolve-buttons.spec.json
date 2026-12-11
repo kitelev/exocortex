@@ -1,0 +1,38 @@
+{
+  "_doc": "Revert-verify mutants for bug 6bda4218 (addendum to req e11cfb66-dfdb-44d5-b3c9-0ee042d58652 axis A3), SUBJECT packages/cli/src/commands/resolve-buttons.ts: a folder target is refused as a missing target. Harness: the folder-refusal suite. The `node === null` disjunct is defensive (existsSync already passed, so null needs a delete race between the two calls) and has no mutant. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/resolve-buttons.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "● .*› @req:\\S+ ([a-z][a-z-]*): ",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/resolve-buttons-folder-6bda4218.integration.test.ts 2>&1",
+  "mutants": {
+    "M1_folder_check_dropped": {
+      "_note": "The folder refusal is removed: a folder target resolves to an empty button set again (the bug).",
+      "from": "  if (node === null || !(\"basename\" in node)) {\n    throw new Error(`Target file not found: ${targetRelative} (not a file)`);",
+      "to": "  if (node === null) {\n    throw new Error(`Target file not found: ${targetRelative} (not a file)`);",
+      "expect": [
+        "refusal-target-folder--json",
+        "refusal-target-folder--text",
+        "refusal-target-vault-root--json",
+        "refusal-target-vault-root--text"
+      ]
+    },
+    "M2_folder_refused_with_another_text": {
+      "_note": "The folder is refused, but not as a missing target: the message (and so the JSON error code and exit code) drift from the missing-target contract.",
+      "from": "    throw new Error(`Target file not found: ${targetRelative} (not a file)`);",
+      "to": "    throw new Error(`Target is a folder: ${targetRelative}`);",
+      "expect": [
+        "refusal-target-folder--json",
+        "refusal-target-folder--text",
+        "refusal-target-vault-root--json",
+        "refusal-target-vault-root--text"
+      ]
+    }
+  }
+}

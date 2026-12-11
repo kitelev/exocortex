@@ -105,7 +105,7 @@ export type ResolveButtonsResult = CommandButtonSet;
  * → NoteToRDFConverter → CommandResolver → PreconditionEvaluator, no mocks).
  *
  * @throws {VaultNotFoundError} when `vaultPath` does not exist.
- * @throws {Error} when the target is missing or resolves outside the vault.
+ * @throws {Error} when the target is missing, is a folder, or resolves outside the vault.
  */
 export async function resolveButtons(
   vaultPath: string,
@@ -141,6 +141,13 @@ export async function resolveButtons(
   // #4264: through the shared loader — the default is the same full
   // `convertVault()` as before; `useCache` takes the per-file cache path.
   const vaultAdapter = new FileSystemVaultAdapter(resolvedVault);
+  // Bug 6bda4218 — a folder is not an asset: refused as a missing target (same
+  // refusal as `card`, req 5a88440e item 12), not an empty button set. Checked
+  // before the graph load, so a refusal costs no vault read.
+  const node = vaultAdapter.getAbstractFileByPath(vaultRelative);
+  if (node === null || !("basename" in node)) {
+    throw new Error(`Target file not found: ${targetRelative} (not a file)`);
+  }
   const useCache = load.useCache ?? false;
   const loaded = await loadVaultTriples(resolvedVault, {
     useCache,
