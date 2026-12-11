@@ -1,0 +1,546 @@
+import { Command } from "commander";
+import { existsSync } from "fs";
+import { resolve, relative, isAbsolute, sep as pathSep } from "path";
+import * as yaml from "js-yaml";
+import {
+  InMemoryTripleStore,
+  FolderRepairService,
+  CommandResolver,
+  NullLogger,
+  PropertyDefinitionIndex,
+  computePropertyDisplayLabels,
+  resolveCommandButtonSet,
+  groupCommandButtons,
+  matchFrontmatterBlock,
+  vaultPathToIRI,
+  liveClock,
+  type CommandButton,
+  type IClock,
+  type IFile,
+} from "@kitelev/exocortex-core";
+import { ErrorHandler, type OutputFormat } from "../utils/ErrorHandler.js";
+import { VaultNotFoundError } from "../utils/errors/index.js";
+import { ExitCodes } from "../utils/ExitCodes.js";
+import { FileSystemVaultAdapter } from "../adapters/FileSystemVaultAdapter.js";
+import { FsVaultMetadataAdapter } from "../adapters/FsVaultMetadataAdapter.js";
+import { createIsInWrongFolderHostFunction } from "../precondition/createIsInWrongFolderHostFunction.js";
+import { createHasEmptyPropertiesHostFunction } from "../precondition/createHasEmptyPropertiesHostFunction.js";
+import { StderrLogger } from "../infrastructure/StderrLogger";
+import {
+  loadVaultTriples,
+  cacheLoadNotice,
+  skippedFilesNotice,
+  targetSkippedNotice,
+} from "../cache/loadVaultTriples.js";
+import { createDisplayNameComputer } from "./resolve-display-name.js";
+import { isDestructive } from "./apply.js";
+
+/**
+ * `card <target>` — req 5a88440e-012d-4b71-826a-95953b6f0aa0 (RFC 40ada8af, slice 1, AC4).
+ *
+ * An asset's card as ONE document: the asset (uid, path, displayName, classes), every
+ * frontmatter property (display label, service flag, values by kind), the start of the body,
+ * and the command buttons grouped by category with the flags a client needs to run them
+ * (`destructive`, `confirmMessage`, `needsInput`).
+ *
+ * Assembled from what already exists, so no part of it is a second implementation:
+ *  - the button set is core's `resolveCommandButtonSet` (the one `resolve-buttons` prints),
+ *    grouped by core's `groupCommandButtons` (req e11cfb66);
+ *  - property labels are core's `computePropertyDisplayLabels` over a
+ *    `PropertyDefinitionIndex` of the vault (req ee3720e1);
+ *  - every displayName (the asset's and each link target's) is `resolve-display-name`'s
+ *    computation (`createDisplayNameComputer`, req f17f7c57);
+ *  - `destructive` is `apply`'s own `isDestructive` — the predicate that makes `apply`
+ *    refuse without `--yes`.
+ *
+ * ⛔ ONE graph load per call (requirement item 10): the vault graph is loaded by the shared
+ * `loadVaultTriples` exactly once and every block reads that store. The frontmatter walk the
+ * display-name spec scan and the property-definition index need runs inside ONE
+ * `withFrontmatterSnapshot` scope, so each file's frontmatter is read once per call.
+ *
+ * Read-only: nothing in the vault is written.
+ */
+
+/**
+ * The keys whose `service` flag is `true` (requirement item 5). A list in code — a named
+ * debt until a "service" flag exists in the graph (RFC 40ada8af v2).
+ */
+export const SERVICE_PROPERTY_KEYS: readonly string[] = Object.freeze([
+  "exo__Asset_uid",
+  "exo__Instance_class",
+  "exo__Asset_isDefinedBy",
+  "exo__Asset_createdAt",
+  "exo__Asset_updatedAt",
+  "exo__Asset_createdBy",
+  "aliases",
+]);
+
+/** Default of `--body-chars`. */
+export const DEFAULT_BODY_CHARS = 500;
+
+const UUID_ARG_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * An ISO 8601 date or date-time as written in the file: `YYYY-MM-DD`, optionally `T`, hours
+ * and minutes, seconds with a fraction, a zone (requirement item 5, `kind: "date"`).
+ */
+const ISO_DATE_TEXT_RE =
+  /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?$/;
+
+/** The whole value is one wikilink, with or without a display alias. */
+const WIKILINK_RE = /^\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/;
+
+export interface CardValue {
+  kind: "text" | "date" | "link";
+  text: string;
+  uid: string | null;
+  path: string | null;
+}
+
+export interface CardProperty {
+  key: string;
+  label: string;
+  service: boolean;
+  values: CardValue[];
+}
+
+export interface CardButton {
+  id: string;
+  label: string;
+  cliName: string | null;
+  destructive: boolean;
+  confirmMessage: string | null;
+  needsInput: boolean;
+}
+
+export interface CardHiddenButton extends CardButton {
+  category: string | null;
+  reason: "precondition-false";
+}
+
+export interface AssetCard {
+  asset: {
+    uid: string | null;
+    path: string;
+    displayName: string;
+    classes: string[];
+  };
+  properties: CardProperty[];
+  body: { text: string; truncated: boolean; length: number };
+  buttons: {
+    groups: Array<{ category: string; title: string; buttons: CardButton[] }>;
+    hidden: CardHiddenButton[];
+  };
+}
+
+export interface BuildCardOptions {
+  /** `--body-chars` (default {@link DEFAULT_BODY_CHARS}). */
+  bodyChars?: number;
+  /** `--show-hidden`: fill `buttons.hidden`. */
+  showHidden?: boolean;
+  /** `--use-cache`: load the graph from the persistent cache (read-only). */
+  useCache?: boolean;
+  /** Receives the stderr notices (cache mode, skipped files, skipped target). */
+  log?: (line: string) => void;
+  clock?: IClock;
+}
+
+/**
+ * Parse `--body-chars`: an integer ≥ 0, written as decimal digits; anything else is a refusal
+ * (requirement item 6).
+ */
+export function parseBodyChars(raw: string | number | undefined): number {
+  if (raw === undefined) return DEFAULT_BODY_CHARS;
+  const text = String(raw).trim();
+  if (!/^\d+$/.test(text)) {
+    throw new Error(
+      `Invalid --body-chars: ${String(raw)} (expected an integer ≥ 0)`,
+    );
+  }
+  const n = Number(text);
+  if (!Number.isSafeInteger(n)) {
+    throw new Error(
+      `Invalid --body-chars: ${String(raw)} (expected an integer ≥ 0)`,
+    );
+  }
+  return n;
+}
+
+/**
+ * The start of a note body: everything after the closing frontmatter line, without leading
+ * empty lines, cut to at most `n` Unicode code points — never inside a surrogate pair.
+ */
+export function cardBody(
+  content: string,
+  n: number,
+): { text: string; truncated: boolean; length: number } {
+  const block = matchFrontmatterBlock(content);
+  const after = block ? content.slice(block.blockEnd) : content;
+  const body = after.replace(/^(?:[ \t]*(?:\r\n|\n|\r))+/, "");
+  const codePoints = Array.from(body);
+  const length = codePoints.length;
+  const text = codePoints.slice(0, n).join("");
+  return { text, truncated: length > n, length };
+}
+
+/** Parse a frontmatter block with `schema`, duplicate keys last-wins (as the shared reader). */
+function loadBlock(blockBody: string, schema: yaml.Schema): unknown {
+  try {
+    return yaml.load(blockBody, { schema });
+  } catch {
+    try {
+      return yaml.load(blockBody, { json: true, schema });
+    } catch {
+      return null;
+    }
+  }
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v) && !(v instanceof Date);
+}
+
+/** Text of a scalar as written in the file (the failsafe parse), else a fallback. */
+function scalarText(typed: unknown, written: unknown): string {
+  if (typeof written === "string") return written;
+  if (typed instanceof Date) return typed.toISOString();
+  return typed === null || typed === undefined ? "" : String(typed);
+}
+
+interface ValueContext {
+  resolveLink: (linkpath: string) => { path: string; uid: string | null; displayName: string } | null;
+}
+
+function cardValue(typed: unknown, written: unknown, ctx: ValueContext): CardValue {
+  if (Array.isArray(typed) || isPlainObject(typed)) {
+    return { kind: "text", text: JSON.stringify(typed), uid: null, path: null };
+  }
+  const text = scalarText(typed, written);
+  const link = WIKILINK_RE.exec(text.trim());
+  if (link) {
+    const inner = link[1].trim();
+    const alias = link[2];
+    const target = ctx.resolveLink(inner);
+    if (target) {
+      return { kind: "link", text: target.displayName, uid: target.uid, path: target.path };
+    }
+    return {
+      kind: "link",
+      text: alias !== undefined && alias.trim() !== "" ? alias : inner,
+      uid: null,
+      path: null,
+    };
+  }
+  if (ISO_DATE_TEXT_RE.test(text)) {
+    return { kind: "date", text, uid: null, path: null };
+  }
+  return { kind: "text", text, uid: null, path: null };
+}
+
+/** The `values` of one property (requirement item 5). */
+function cardValues(typed: unknown, written: unknown, ctx: ValueContext): CardValue[] {
+  if (typed === null || typed === undefined || typed === "") return [];
+  if (Array.isArray(typed)) {
+    const writtenList = Array.isArray(written) ? written : [];
+    return typed.map((item, i) => cardValue(item, writtenList[i], ctx));
+  }
+  return [cardValue(typed, written, ctx)];
+}
+
+/**
+ * Resolve `<target>` (a vault-relative path, or a 36-character uid) to a vault-relative path.
+ * A uid names the ONE file whose `exo__Asset_uid` equals it.
+ */
+function resolveTarget(
+  resolvedVault: string,
+  vaultAdapter: FileSystemVaultAdapter,
+  targetArg: string,
+): string {
+  if (UUID_ARG_RE.test(targetArg)) {
+    // Case-insensitive on both sides, as `resolve` compares a declared uid.
+    const wanted = targetArg.toLowerCase();
+    const hits: string[] = [];
+    for (const file of vaultAdapter.getAllFiles()) {
+      const fm = vaultAdapter.getFrontmatter(file) as Record<string, unknown> | null;
+      const uid = fm?.["exo__Asset_uid"];
+      if (typeof uid === "string" && uid.trim().toLowerCase() === wanted) hits.push(file.path);
+    }
+    if (hits.length === 0) {
+      throw new Error(`No asset with exo__Asset_uid ${targetArg} in the vault`);
+    }
+    if (hits.length > 1) {
+      throw new Error(
+        `exo__Asset_uid ${targetArg} is declared by ${hits.length} files: ${[...hits].sort().join(", ")}`,
+      );
+    }
+    return hits[0];
+  }
+
+  const targetPath = resolve(resolvedVault, targetArg);
+  if (!existsSync(targetPath)) {
+    throw new Error(`Target file not found: ${targetArg}`);
+  }
+  const vaultRelative = relative(resolvedVault, targetPath);
+  if (
+    vaultRelative === ".." ||
+    vaultRelative.startsWith(`..${pathSep}`) ||
+    isAbsolute(vaultRelative)
+  ) {
+    throw new Error(
+      `Target is outside the vault: ${targetArg} (vault: ${resolvedVault})`,
+    );
+  }
+  // A folder is not an asset: refused as a missing target (requirement item 12), not an empty card.
+  const node = vaultAdapter.getAbstractFileByPath(vaultRelative);
+  if (node === null || !("basename" in node)) {
+    throw new Error(`Target file not found: ${targetArg} (not a file)`);
+  }
+  return vaultRelative;
+}
+
+/**
+ * Build the card of one asset — the core of the `card` command, exported for
+ * production-shape testing (real vault, real loader, real core computations).
+ */
+export async function buildCard(
+  vaultPath: string,
+  targetArg: string,
+  options: BuildCardOptions = {},
+): Promise<AssetCard> {
+  const bodyChars = options.bodyChars ?? DEFAULT_BODY_CHARS;
+  if (!Number.isSafeInteger(bodyChars) || bodyChars < 0) {
+    throw new Error(`Invalid --body-chars: ${bodyChars} (expected an integer ≥ 0)`);
+  }
+  const resolvedVault = resolve(vaultPath);
+  if (!existsSync(resolvedVault)) {
+    throw new VaultNotFoundError(resolvedVault);
+  }
+  const vaultAdapter = new FileSystemVaultAdapter(resolvedVault);
+
+  return vaultAdapter.withFrontmatterSnapshot(async () => {
+    const vaultRelative = resolveTarget(resolvedVault, vaultAdapter, targetArg);
+
+    // ── the ONE graph load (requirement items 10, 11) ──
+    const useCache = options.useCache ?? false;
+    const loaded = await loadVaultTriples(resolvedVault, { useCache, vaultAdapter });
+    if (useCache) options.log?.(cacheLoadNotice(loaded));
+    const skippedNotice = skippedFilesNotice(loaded);
+    if (skippedNotice !== null) options.log?.(skippedNotice);
+    const targetNotice = targetSkippedNotice(loaded, vaultRelative);
+    if (targetNotice !== null) options.log?.(targetNotice);
+    const tripleStore = new InMemoryTripleStore();
+    await tripleStore.addAll(loaded.triples);
+
+    // ── buttons (requirement items 7-9) ──
+    const set = await resolveCommandButtonSet({
+      tripleStore,
+      vault: vaultAdapter,
+      targetPath: vaultRelative,
+      hostFunctions: {
+        isInWrongFolder: createIsInWrongFolderHostFunction(
+          vaultAdapter,
+          new FolderRepairService(vaultAdapter),
+        ),
+        hasObsoleteProperties: createHasEmptyPropertiesHostFunction(vaultAdapter),
+      },
+      clock: options.clock ?? liveClock(),
+      logger: StderrLogger,
+    });
+    // The command definitions core resolved the set from: the same resolver call over the
+    // same store and the same inputs (`set.classes`, `set.prototype`), read for the flags the
+    // button set does not carry.
+    // NullLogger: core's call above already printed the resolver's diagnostics once.
+    const resolved = await new CommandResolver(tripleStore, NullLogger).resolveForAssetMulti(
+      vaultPathToIRI(vaultRelative),
+      set.classes,
+      set.prototype ?? undefined,
+    );
+    const definitionById = new Map(resolved.map((rc) => [rc.command.id, rc.command]));
+    const toCardButton = async (b: CommandButton): Promise<CardButton> => {
+      const def = definitionById.get(b.id);
+      const inputSchema = (def?.grounding as { inputSchema?: unknown } | undefined)?.inputSchema;
+      return {
+        id: b.id,
+        label: b.label,
+        cliName: b.cliName,
+        destructive: await isDestructive(tripleStore, b.id),
+        confirmMessage: def?.confirmMessage ?? null,
+        needsInput: Array.isArray(inputSchema) && inputSchema.length > 0,
+      };
+    };
+    const groups = [];
+    for (const g of groupCommandButtons(set.visible)) {
+      const buttons: CardButton[] = [];
+      for (const b of g.buttons) buttons.push(await toCardButton(b));
+      groups.push({ category: g.category, title: g.title, buttons });
+    }
+    const hidden: CardHiddenButton[] = [];
+    if (options.showHidden) {
+      for (const b of set.hidden) {
+        hidden.push({
+          ...(await toCardButton(b)),
+          category: b.category,
+          reason: "precondition-false",
+        });
+      }
+    }
+
+    // ── names (requirement items 4, 5) ──
+    const displayNameOf = createDisplayNameComputer(vaultAdapter);
+    const definitions = PropertyDefinitionIndex.fromFrontmatters(
+      new FsVaultMetadataAdapter(vaultAdapter).listFrontmatter(),
+    );
+    // Link resolution: the one the graph is built with (the converter's
+    // `getFirstLinkpathDest(target, sourcePath)`).
+    const resolveLink = (linkpath: string): { path: string; uid: string | null; displayName: string } | null => {
+      const file = vaultAdapter.getFirstLinkpathDest(linkpath, vaultRelative);
+      if (!file) return null;
+      const named = displayNameOf(file.path);
+      return { path: file.path, uid: named.uid, displayName: named.displayName };
+    };
+
+    // ── the target's own frontmatter, typed and as written ──
+    const node = vaultAdapter.getAbstractFileByPath(vaultRelative);
+    const file = node !== null && "basename" in node ? (node as IFile) : null;
+    const typedFm = ((file ? vaultAdapter.getFrontmatter(file) : null) ?? {}) as Record<
+      string,
+      unknown
+    >;
+    // Through the adapter (no existsSync-then-readFileSync pair here — js/file-system-race).
+    const content = file ? await vaultAdapter.read(file) : "";
+    const block = matchFrontmatterBlock(content);
+    const writtenLoaded = block ? loadBlock(block.body, yaml.FAILSAFE_SCHEMA) : null;
+    const writtenFm = isPlainObject(writtenLoaded) ? writtenLoaded : {};
+
+    const keys = Object.keys(typedFm);
+    const labels = computePropertyDisplayLabels(keys, definitions);
+    const ctx: ValueContext = { resolveLink };
+    const properties: CardProperty[] = keys.map((key) => ({
+      key,
+      label: labels.get(key) ?? key,
+      service: SERVICE_PROPERTY_KEYS.includes(key),
+      values: cardValues(typedFm[key], writtenFm[key], ctx),
+    }));
+
+    // classes: the class label when the reference resolves, else the reference text as written.
+    const classTyped = typedFm["exo__Instance_class"];
+    const classWritten = writtenFm["exo__Instance_class"];
+    const classItems: Array<[unknown, unknown]> = Array.isArray(classTyped)
+      ? classTyped.map((v, i) => [v, Array.isArray(classWritten) ? classWritten[i] : undefined])
+      : classTyped === null || classTyped === undefined || classTyped === ""
+        ? []
+        : [[classTyped, classWritten]];
+    const classes = classItems.map(([typed, written]) => {
+      const text = scalarText(typed, written);
+      const link = WIKILINK_RE.exec(text.trim());
+      const linkpath = link ? link[1].trim() : text.trim();
+      const classFile = linkpath ? vaultAdapter.getFirstLinkpathDest(linkpath, vaultRelative) : null;
+      const classFm = classFile
+        ? (vaultAdapter.getFrontmatter(classFile) as Record<string, unknown> | null)
+        : null;
+      const label = classFm?.["exo__Asset_label"];
+      return typeof label === "string" && label.trim() !== "" ? label.trim() : text;
+    });
+
+    const self = displayNameOf(vaultRelative);
+    const rawUid = typedFm["exo__Asset_uid"];
+
+    return {
+      asset: {
+        uid: typeof rawUid === "string" && rawUid.trim() ? rawUid.trim() : null,
+        path: vaultRelative,
+        displayName: self.displayName,
+        classes,
+      },
+      properties,
+      body: cardBody(content, bodyChars),
+      buttons: { groups, hidden },
+    };
+  });
+}
+
+function printHuman(card: AssetCard): void {
+  console.log(`${card.asset.displayName}  (${card.asset.path})`);
+  if (card.asset.uid) console.log(`uid: ${card.asset.uid}`);
+  if (card.asset.classes.length > 0) console.log(`classes: ${card.asset.classes.join(", ")}`);
+  console.log("\nProperties:");
+  for (const p of card.properties) {
+    const values = p.values.map((v) => v.text).join(", ");
+    console.log(`  ${p.label}${p.service ? " (service)" : ""}: ${values}`);
+  }
+  console.log(`\nBody (${card.body.length} characters${card.body.truncated ? ", truncated" : ""}):`);
+  if (card.body.text.length > 0) console.log(card.body.text);
+  console.log("\nButtons:");
+  if (card.buttons.groups.length === 0) console.log("  (none)");
+  for (const g of card.buttons.groups) {
+    console.log(`  ${g.title}:`);
+    for (const b of g.buttons) {
+      const flags = [
+        b.cliName ? `(${b.cliName})` : null,
+        b.destructive ? "destructive" : null,
+        b.needsInput ? "needs input" : null,
+      ].filter((x): x is string => x !== null);
+      console.log(`    ✓ ${b.label}${flags.length ? `  ${flags.join(" ")}` : ""}`);
+    }
+  }
+  if (card.buttons.hidden.length > 0) {
+    console.log(`\nHidden by precondition (${card.buttons.hidden.length}):`);
+    for (const b of card.buttons.hidden) {
+      console.log(`  ✗ ${b.label}${b.cliName ? `  (${b.cliName})` : ""}`);
+    }
+  }
+}
+
+export interface CardCommandOptions {
+  vault: string;
+  json?: boolean;
+  useCache?: boolean;
+  showHidden?: boolean;
+  bodyChars?: string;
+}
+
+/** `exocortex card <target> [--vault <v>] [--json] [--use-cache] [--show-hidden] [--body-chars <n>]`. */
+export function cardCommand(): Command {
+  return new Command("card")
+    .description(
+      "Print an asset's card as one document — properties with display labels and a " +
+        "service flag, the start of the body, and command buttons grouped by category " +
+        "(req 5a88440e). One graph load per call.",
+    )
+    .argument("<target>", "Vault-relative path to the asset, or its exo__Asset_uid")
+    .option("--vault <path>", "Path to Obsidian vault", process.cwd())
+    .option("--json", "Emit the card as one JSON document instead of text")
+    .option(
+      "--use-cache",
+      "Use the persistent triple cache (faster vault loading); notes are not changed, the cache file may be rebuilt",
+    )
+    .option(
+      "--show-hidden",
+      "Also list commands that bind but are hidden by their precondition",
+    )
+    .option(
+      "--body-chars <n>",
+      `Length of the body start in Unicode code points (default ${DEFAULT_BODY_CHARS})`,
+    )
+    .action(async (targetArg: string, options: CardCommandOptions) => {
+      ErrorHandler.setFormat((options.json ? "json" : "text") as OutputFormat);
+      try {
+        const bodyChars = parseBodyChars(options.bodyChars);
+        const card = await buildCard(options.vault, targetArg, {
+          bodyChars,
+          showHidden: options.showHidden ?? false,
+          useCache: options.useCache ?? false,
+          log: (line) => process.stderr.write(`${line}\n`),
+        });
+        if (options.json) {
+          console.log(JSON.stringify(card, null, 2));
+        } else {
+          printHuman(card);
+        }
+      } catch (error) {
+        ErrorHandler.handle(error as Error);
+        process.exit(ExitCodes.OPERATION_FAILED);
+      }
+    });
+}

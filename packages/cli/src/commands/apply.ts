@@ -239,7 +239,7 @@ async function resolveSlugToUuid(
 /**
  * Look up whether the command asset is marked destructive (exocmd__Command_destructive).
  */
-async function isDestructive(
+export async function isDestructive(
   tripleStore: InMemoryTripleStore,
   commandUid: string,
 ): Promise<boolean> {
