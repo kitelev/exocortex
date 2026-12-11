@@ -186,7 +186,8 @@ export interface PropertyDefinitionLookup {
 }
 
 interface AssetRecord {
-  readonly uid: string;
+  /** null — the asset has no `exo__Asset_uid` (it can still be a definition). */
+  readonly uid: string | null;
   readonly frontmatter: Record<string, unknown>;
   readonly label: string | null;
   readonly classLocalName: string | null;
@@ -201,8 +202,14 @@ interface AssetRecord {
  * symbolic one resolves to the asset carrying that label, and stays its own key
  * when no such asset is in the records (`exo__Property` itself may be absent).
  *
- * Two definitions with the same label are a data defect: the one with the
- * smallest `exo__Asset_uid` wins — deterministic whatever the record order.
+ * A definition needs no `exo__Asset_uid` (the plugin indexes one without it);
+ * a CLASS does — classes are referenced by UID or found by label among the
+ * uid-bearing records.
+ *
+ * Two definitions with the same label are a data defect. The winner is
+ * determined by the set of definitions, never by the record order: a definition
+ * with a uid beats one without, the smallest uid wins among uid-bearing ones,
+ * and uid-less ones are ranked by their short name, then class.
  */
 export class PropertyDefinitionIndex implements PropertyDefinitionLookup {
   private constructor(
@@ -218,7 +225,6 @@ export class PropertyDefinitionIndex implements PropertyDefinitionLookup {
     for (const fm of frontmatters) {
       if (!fm) continue;
       const uid = nonEmptyString(fm["exo__Asset_uid"]);
-      if (!uid) continue;
       const record: AssetRecord = {
         uid,
         frontmatter: fm,
@@ -226,6 +232,7 @@ export class PropertyDefinitionIndex implements PropertyDefinitionLookup {
         classLocalName: nonEmptyString(fm["exo__Class_localName"]),
       };
       records.push(record);
+      if (uid === null) continue;
       recordByUid.set(uid, record);
       if (record.label !== null) {
         // Same label twice is a data defect — the smallest uid wins, so the
@@ -249,6 +256,7 @@ export class PropertyDefinitionIndex implements PropertyDefinitionLookup {
     if (rootByLabel !== undefined) closure.add(rootByLabel);
     const parents = new Map<string, string[]>();
     for (const r of records) {
+      if (r.uid === null) continue;
       const keys = asList(r.frontmatter["exo__Class_superClass"])
         .map(classKey)
         .filter((k): k is string => k !== null);
@@ -284,24 +292,30 @@ export class PropertyDefinitionIndex implements PropertyDefinitionLookup {
       return labelClassSegment(propertyLabel);
     };
 
-    const byLabel = new Map<string, { uid: string; info: PropertyDefinitionInfo }>();
+    const byLabel = new Map<string, { rank: string; info: PropertyDefinitionInfo }>();
     for (const r of records) {
       if (r.label === null) continue;
       const classes = asList(r.frontmatter["exo__Instance_class"]).map(classKey);
       if (!classes.some((k) => k !== null && closure.has(k))) continue;
-      const existing = byLabel.get(r.label);
-      if (existing && existing.uid <= r.uid) continue;
       const fm = r.frontmatter;
-      byLabel.set(r.label, {
-        uid: r.uid,
-        info: {
-          shortName:
-            nonEmptyString(fm["exo__Property_displayName"]) ??
-            nonEmptyString(fm["exo__Property_localName"]) ??
-            labelLocalPart(r.label),
-          className: className(fm["exo__Property_domain"], r.label),
-        },
-      });
+      const info: PropertyDefinitionInfo = {
+        shortName:
+          nonEmptyString(fm["exo__Property_displayName"]) ??
+          nonEmptyString(fm["exo__Property_localName"]) ??
+          labelLocalPart(r.label),
+        className: className(fm["exo__Property_domain"], r.label),
+      };
+      // Rank of a duplicate-label candidate (smaller wins): uid-bearing first,
+      // then the smallest uid, then — among uid-less ones — short name, class.
+      const rank = [
+        r.uid === null ? "1" : "0",
+        r.uid ?? "",
+        info.shortName,
+        info.className ?? "",
+      ].join("\u0000");
+      const existing = byLabel.get(r.label);
+      if (existing && existing.rank <= rank) continue;
+      byLabel.set(r.label, { rank, info });
     }
     return new PropertyDefinitionIndex(
       new Map([...byLabel].map(([label, v]) => [label, v.info])),

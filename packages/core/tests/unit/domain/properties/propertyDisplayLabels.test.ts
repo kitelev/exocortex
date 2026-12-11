@@ -160,7 +160,8 @@ describe("@req:ee3720e1-bb48-47d0-931c-5801d6ee9b6e property display labels in c
       expect(idx.lookup("test__Thing_sub")?.shortName).toBe("sub");
       expect(idx.lookup("test__Thing_widget")).toBeNull();
       expect(idx.lookup("test__Thing_noClass")).toBeNull();
-      expect(idx.lookup("test__Thing_noUid")).toBeNull();
+      // A definition needs no exo__Asset_uid — the plugin indexes one without it.
+      expect(idx.lookup("test__Thing_noUid")?.shortName).toBe("noUid");
     });
 
     it("@req:ee3720e1-bb48-47d0-931c-5801d6ee9b6e D2 the key matches the trimmed label exactly; a vault whose exo__Property asset has another uid still resolves it by symbol", () => {
@@ -178,6 +179,34 @@ describe("@req:ee3720e1-bb48-47d0-931c-5801d6ee9b6e property display labels in c
       const b = { exo__Asset_uid: "0e3720e1-0000-4000-8000-00000000bbbb", exo__Asset_label: "test__Dup_x", exo__Instance_class: [`[[${EXO_PROPERTY_CLASS_UID}]]`], exo__Property_displayName: "B" };
       expect(PropertyDefinitionIndex.fromFrontmatters([a, b]).lookup("test__Dup_x")?.shortName).toBe("A");
       expect(PropertyDefinitionIndex.fromFrontmatters([b, a]).lookup("test__Dup_x")?.shortName).toBe("A");
+    });
+  });
+
+  describe("definitions without exo__Asset_uid", () => {
+    it("@req:ee3720e1-bb48-47d0-931c-5801d6ee9b6e D4 a uid-less definition is recognised by a UID or a symbolic class ref, with its domain class", () => {
+      const idx = index([
+        {
+          exo__Asset_label: "test__Thing_lessA",
+          exo__Instance_class: [`[[${OBJECT_PROPERTY}]]`],
+          exo__Property_displayName: "Без uid",
+          exo__Property_domain: `[[${CLASS_EFFORT}]]`,
+        },
+        { exo__Asset_label: "test__Thing_lessB", exo__Instance_class: "[[exo__Property]]" },
+        { exo__Asset_label: "test__Thing_lessWidget", exo__Instance_class: [`[[${NOT_A_PROPERTY_CLASS}]]`] },
+      ]);
+      expect(idx.lookup("test__Thing_lessA")).toEqual({ shortName: "Без uid", className: "Effort" });
+      expect(idx.lookup("test__Thing_lessB")).toEqual({ shortName: "lessB", className: "Thing" });
+      expect(idx.lookup("test__Thing_lessWidget")).toBeNull();
+    });
+
+    it("@req:ee3720e1-bb48-47d0-931c-5801d6ee9b6e D5 one label, with and without uid — the uid-bearing one wins; two uid-less — the same winner in both orders", () => {
+      const withUid = { exo__Asset_uid: "0e3720e1-0000-4000-8000-00000000cccc", exo__Asset_label: "test__Dup_y", exo__Instance_class: [`[[${EXO_PROPERTY_CLASS_UID}]]`], exo__Property_displayName: "WithUid" };
+      const lessA = { exo__Asset_label: "test__Dup_y", exo__Instance_class: [`[[${EXO_PROPERTY_CLASS_UID}]]`], exo__Property_displayName: "Aaa" };
+      const lessZ = { exo__Asset_label: "test__Dup_y", exo__Instance_class: [`[[${EXO_PROPERTY_CLASS_UID}]]`], exo__Property_displayName: "Zzz" };
+      expect(PropertyDefinitionIndex.fromFrontmatters([lessA, withUid]).lookup("test__Dup_y")?.shortName).toBe("WithUid");
+      expect(PropertyDefinitionIndex.fromFrontmatters([withUid, lessA]).lookup("test__Dup_y")?.shortName).toBe("WithUid");
+      expect(PropertyDefinitionIndex.fromFrontmatters([lessZ, lessA]).lookup("test__Dup_y")?.shortName).toBe("Aaa");
+      expect(PropertyDefinitionIndex.fromFrontmatters([lessA, lessZ]).lookup("test__Dup_y")?.shortName).toBe("Aaa");
     });
   });
 

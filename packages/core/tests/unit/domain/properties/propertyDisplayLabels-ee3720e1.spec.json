@@ -32,8 +32,8 @@
     },
     "M4_localName_before_displayName": {
       "_note": "Requirement A2 mutant «localName before displayName».",
-      "from": "            nonEmptyString(fm[\"exo__Property_displayName\"]) ??\n            nonEmptyString(fm[\"exo__Property_localName\"]) ??",
-      "to": "            nonEmptyString(fm[\"exo__Property_localName\"]) ??\n            nonEmptyString(fm[\"exo__Property_displayName\"]) ??",
+      "from": "          nonEmptyString(fm[\"exo__Property_displayName\"]) ??\n          nonEmptyString(fm[\"exo__Property_localName\"]) ??",
+      "to": "          nonEmptyString(fm[\"exo__Property_localName\"]) ??\n          nonEmptyString(fm[\"exo__Property_displayName\"]) ??",
       "expect": ["N1"]
     },
     "M5_whitespace_not_empty": {
@@ -43,10 +43,10 @@
       "expect": ["N1", "N2", "C2"]
     },
     "M6_class_from_label_before_domain": {
-      "_note": "Requirement A2 mutant «class from the property label before the domain».",
+      "_note": "Requirement A2 mutant «class from the property label before the domain». D4 is red too: its uid-less definition has domain Effort and label segment Thing.",
       "from": "    const className = (domain: unknown, propertyLabel: string): string | null => {\n      for (const entry of asList(domain)) {",
       "to": "    const className = (domain: unknown, propertyLabel: string): string | null => {\n      const fromLabel = labelClassSegment(propertyLabel);\n      if (fromLabel) return fromLabel;\n      for (const entry of asList(domain)) {",
-      "expect": ["C1", "C2", "C3", "C4"]
+      "expect": ["C1", "C2", "C3", "C4", "D4"]
     },
     "M7_first_key_wins_collision": {
       "_note": "Requirement A3 mutant «the first key wins a collision»: of equal short names the first key in input order keeps it. Every axis whose input has a collision in a fixed order is red too: L1-L3 (the shared input, against the hand-written expectation and the plugin), S2 and S4 (the first status key keeps the bare short name).",
@@ -55,16 +55,28 @@
       "expect": ["L1", "L2", "L3", "S2", "S4", "P1"]
     },
     "M8_subclass_not_a_definition": {
-      "_note": "The exo__Property closure stops at the root: a subclass instance (exo__ObjectProperty) is no definition.",
+      "_note": "The exo__Property closure stops at the root: a subclass instance (exo__ObjectProperty) is no definition. D4 is red too: its uid-less definition is typed by exo__ObjectProperty.",
       "from": "        if (parentKeys.some((p) => closure.has(p))) {",
       "to": "        if (parentKeys.some((p) => closure.has(p) && false)) {",
-      "expect": ["D1"]
+      "expect": ["D1", "D4"]
     },
     "M9_duplicate_label_order_dependent": {
-      "_note": "Two definitions with one label: the first record wins instead of the smallest uid.",
-      "from": "      if (existing && existing.uid <= r.uid) continue;",
+      "_note": "Two definitions with one label: the first record wins instead of the rank (uid-bearing, smallest uid, then short name and class).",
+      "from": "      if (existing && existing.rank <= rank) continue;",
       "to": "      if (existing) continue;",
-      "expect": ["D3"]
+      "expect": ["D3", "D5"]
+    },
+    "M10_definition_requires_uid": {
+      "_note": "Review LOW-1a (orchestrator, round 1): a definition without exo__Asset_uid is skipped — the plugin indexes it, requirement item 1 does not ask for a uid. D5 is red too: two of its three definitions have no uid.",
+      "from": "      if (r.label === null) continue;",
+      "to": "      if (r.label === null || r.uid === null) continue;",
+      "expect": ["D1", "D4", "D5"]
+    },
+    "M11_uid_presence_not_ranked": {
+      "_note": "A uid-less duplicate no longer loses to a uid-bearing one (the empty uid sorts first).",
+      "from": "        r.uid === null ? \"1\" : \"0\",",
+      "to": "        r.uid === null ? \"0\" : \"0\",",
+      "expect": ["D5"]
     }
   }
 }
