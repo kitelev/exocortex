@@ -557,6 +557,28 @@ async function readJournalEntries(app: App): Promise<SwitchJournalEntry[]> {
 
 // === Tests ===
 
+describe("ProfileApplyManager.applyProfile — a non-GitHub descriptor on the desktop git path (req de7e45bc п. 9, bug 1cdcf0a8)", () => {
+  it("@req:de7e45bc-12bf-40db-83b5-a47e429fa782 refuses before the lock, the confirm and any git op when the target set holds a GitLab descriptor", async () => {
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: null,
+      targetIncludes: [TS_FLOOR_AS_UID_EXO, TS_FLOOR_AS_UID_EXOCMD, TS_FLOOR_AS_UID_SHARED_IDENTITIES, "ems-uid"],
+      materialized: [TS_FLOOR_AS_UID_EXO],
+    });
+    const fm = ctx.app.metadataCache.getFileCache(
+      ctx.app.vault.getMarkdownFiles().find((f) => f.path.endsWith("/ems-uid.md"))!,
+    )!.frontmatter as Record<string, unknown>;
+    fm["exo__AssetSpace_source"] = "https://gitlab.example.org/kitelev/exoas-ems";
+    await expect(ctx.mgr.applyProfile("target")).rejects.toThrow(
+      /Apply profile supports GitHub knowledge packs only; refusing \(no mount changed, no request made\): ems-uid — source host gitlab\.example\.org is not github\.com/,
+    );
+    expect(ctx.gitOps.calls).toEqual([]);
+    expect(ctx.cacheLayer.cachedCalls).toEqual([]);
+    expect(ctx.confirmGate.lastPlan).toBeNull();
+    expect(ctx.fsFiles.has(".exocortex/switch-lock.json")).toBe(false);
+  });
+});
+
 describe("ProfileApplyManager.applyProfile", () => {
   describe("R24 — TS-floor guard", () => {
     it("@req:f640c8f8-3d29-43da-8610-0187ac488876 throws TsFloorViolationError when target excludes any floor AS UID before any mutation", async () => {

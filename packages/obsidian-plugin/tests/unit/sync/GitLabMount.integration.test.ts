@@ -72,6 +72,10 @@ interface Harness {
   confirms: string[];
   results: BootstrapResultInfo[];
   githubMounts: string[];
+  /** Every `listFolder` call, in order (bug cd954022: the materialised check stops early). */
+  listings: string[];
+  /** The arguments of every «Add a knowledge pack» prompt (bug 189b027f). */
+  prompts: unknown[][];
   commands: BootstrapAssetSpaceCommands;
 }
 
@@ -115,6 +119,8 @@ async function makeHarness(opts: {
   const confirms: string[] = [];
   const results: BootstrapResultInfo[] = [];
   const githubMounts: string[] = [];
+  const listings: string[] = [];
+  const prompts: unknown[][] = [];
   const commands = new BootstrapAssetSpaceCommands({
     ...(opts.desktop === true
       ? {
@@ -136,7 +142,10 @@ async function makeHarness(opts: {
           },
         }),
     vaultExists: (p) => adapter.exists(p),
-    listFolder: (d) => adapter.list(d),
+    listFolder: (d) => {
+      listings.push(d);
+      return adapter.list(d);
+    },
     isGitVault: async () => false,
     validateUrl: (url) => {
       if (!/^https:\/\/github\.com\/[^/]+\/[^/]+$/.test(url)) throw new Error(`Invalid GitHub repo URL: ${url}`);
@@ -146,7 +155,10 @@ async function makeHarness(opts: {
       exoUrl: opts.answer.url,
       ...(opts.answer.platform === "gitlab" ? { platform: "gitlab" as const } : {}),
     }),
-    promptAddAssetSpaceUrl: async () => opts.answer,
+    promptAddAssetSpaceUrl: async (...args: unknown[]) => {
+      prompts.push(args);
+      return opts.answer;
+    },
     confirm: async (m: string) => {
       confirms.push(m);
       return opts.confirm ?? true;
@@ -157,7 +169,7 @@ async function makeHarness(opts: {
     checkGitHubMountHost: () => checkGitHubMountHost(adapter as never),
     pinnedGitLabHost: () => pinnedGitLabHost(adapter as never),
   });
-  return { stand, adapter, app, log, notices, confirms, results, githubMounts, commands };
+  return { stand, adapter, app, log, notices, confirms, results, githubMounts, listings, prompts, commands };
 }
 
 const fileText = (h: Harness, path: string): string | undefined => {
@@ -170,6 +182,18 @@ const fileBytes = (h: Harness, path: string): Buffer | undefined => {
 };
 const mountedPaths = (h: Harness): string[] =>
   [...h.adapter.files.keys()].filter((p) => p.startsWith(`${MOUNT}/`)).sort();
+
+/** The GraphQL requests of the log, as «size» (the sizes read) or «text» (the texts read). */
+const gqlKinds = (log: readonly RecordedRequest[]): string[] =>
+  log
+    .filter((r) => r.url.endsWith("/api/graphql"))
+    .map((r) => (/nodes \{ path size \}/.test(r.body ?? "") ? "size" : "text"));
+
+/** A filled CR-1 pack: the files one folder below `assetspaces/<group>/<repo>/` (bug cd954022). */
+function seedCr1Pack(a: InMemoryAdapter, pack: string, files = 3): void {
+  a.mkdirAll(`${pack}/ns`);
+  for (let i = 0; i < files; i++) a.seedFile(`${pack}/ns/f${i}.md`, `local ${i}\n`);
+}
 
 function expectGitLabOnly(log: readonly RecordedRequest[]): void {
   expect(log.length).toBeGreaterThan(0);
@@ -202,7 +226,9 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     expect(JSON.stringify(base)).toContain(h.stand.headSha()!);
     expect(fileText(h, PIN_PATH)).toBe(`${HOST}\n`);
     expectGitLabOnly(h.log);
-    expect(h.log.filter((r) => r.url.endsWith("/api/graphql"))).toHaveLength(1);
+    // bug 189b027f — the sizes first (the byte cap is judged before any
+    // content), then the texts: one GraphQL request each.
+    expect(gqlKinds(h.log)).toEqual(["size", "text"]);
     expect(h.log.filter((r) => /\/repository\/blobs\/[^/]+\/raw$/.test(r.url))).toEqual([]);
     expect(h.notices.some((n) => n.startsWith(`AssetSpace added — ${MOUNT}@${h.stand.headSha()!.slice(0, 7)} ← ${URL_}.`))).toBe(true);
     expect(h.githubMounts).toEqual([]);
@@ -250,8 +276,10 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     });
     await h.commands.invokeBootstrap();
     expect(fileText(h, "assetspaces/group/exoas-exo/exo.md")).toBe(asset("e1", "exo"));
+    // bug 189b027f — the result names the pinned host: the panel offers the
+    // next pack from it, not the GitHub registry.
     expect(h.results).toEqual([
-      { kind: "bootstrapped", folderName: "assetspaces/group/exoas-exo", sha: h.stand.headSha()!.slice(0, 7) },
+      { kind: "bootstrapped", folderName: "assetspaces/group/exoas-exo", sha: h.stand.headSha()!.slice(0, 7), host: HOST },
     ]);
     expect(fileText(h, PIN_PATH)).toBe(`${HOST}\n`);
     expectGitLabOnly(h.log);
@@ -351,7 +379,7 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     expect(h.githubMounts).toEqual([]);
     expect(fileText(h, `${MOUNT}/a.md`)).toBe(asset("u1", "one"));
     expectGitLabOnly(h.log);
-    expect(h.results).toEqual([{ kind: "fetched", fetched: 1, total: 1 }]);
+    expect(h.results).toEqual([{ kind: "fetched", fetched: 1, total: 1, host: HOST }]);
   });
 
   it(`P10 ${R} a binary file reaches the vault byte for byte through the REST fallback`, async () => {
@@ -389,7 +417,9 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     const plan = await mounter.prepare(URL_);
     await mounter.mount(plan, MOUNT);
     expect(waits).toEqual([3000]);
-    expect(h.log.filter((r) => r.url.endsWith("/api/graphql"))).toHaveLength(2);
+    // bug 189b027f — the first GraphQL request is the sizes read: the 429
+    // lands on it, it is repeated once, then the texts.
+    expect(gqlKinds(h.log)).toEqual(["size", "size", "text"]);
     expect(h.log.filter((r) => r.url.includes("/repository/tree"))).toHaveLength(1);
     expect(fileText(h, `${MOUNT}/a.md`)).toBe(asset("u1", "one"));
   });
@@ -514,7 +544,7 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
       },
     });
     await h.commands.invokeBootstrap();
-    expect(h.results).toEqual([{ kind: "fetched", fetched: 1, total: 1 }]);
+    expect(h.results).toEqual([{ kind: "fetched", fetched: 1, total: 1, host: HOST }]);
     expect(h.confirms).toEqual([expect.stringContaining(`from ${HOST}: group/repo?`)]);
     expect(fileText(h, `${MOUNT}/a.md`)).toBe(asset("u1", "one"));
     expect(h.log.filter((r) => decodeURIComponent(r.url).includes("assetspaces/exo"))).toEqual([]);
@@ -562,19 +592,23 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
   });
 
   it(`P27 ${R} a GitLab mount into a folder that already has content is refused before any request — «Set up the engine» and «Add a knowledge pack»`, async () => {
+    // «Set up the engine» reaches the mount only on a vault with no `.md`
+    // anywhere (bug cd954022 — a pack with `.md` at any depth is «already set
+    // up», P32), so its leg seeds a non-markdown file one level down.
     for (const run of ["bootstrap", "add"] as const) {
+      const content = run === "bootstrap" ? `${MOUNT}/exo/att.bin` : `${MOUNT}/exo/a.md`;
       const h = await makeHarness({
         pin: `${HOST}\n`,
         answer: { url: URL_, platform: "gitlab" },
         seed: (a) => {
           a.mkdirAll(`${MOUNT}/exo`);
-          a.seedFile(`${MOUNT}/exo/a.md`, "local edit\n");
+          a.seedFile(content, "local edit\n");
         },
       });
       if (run === "bootstrap") await h.commands.invokeBootstrap();
       else await h.commands.invokeAddAssetSpace();
       expect(h.log).toEqual([]);
-      expect(fileText(h, `${MOUNT}/exo/a.md`)).toBe("local edit\n");
+      expect(fileText(h, content)).toBe("local edit\n");
       expect(h.results[0]).toEqual(
         expect.objectContaining({ kind: "failed", cause: "bad-url", detail: expect.stringMatching(/already has content/) }),
       );
@@ -622,7 +656,148 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
       maxBytes: 15,
     });
     const plan = await mounter.prepare(URL_);
-    await expect(mounter.mount(plan, MOUNT)).rejects.toThrow(/exceed maxBytes \(22 > 15\)/);
+    // bug 189b027f — refused by the sizes, before any content is requested.
+    await expect(mounter.mount(plan, MOUNT)).rejects.toThrow(/exceed maxBytes by their sizes \(22 > 15\) — no content was read/);
+    expect(gqlKinds(h.log)).toEqual(["size"]);
+    expect(h.log.filter((r) => /\/repository\/blobs\/[^/]+\/raw$/.test(r.url))).toEqual([]);
+    expect(mountedPaths(h)).toEqual([]);
+    expect(h.adapter.files.has(PIN_PATH)).toBe(false);
+  });
+
+  // ─── bugs cd954022, 189b027f (req de7e45bc п. 8, delta 11.12.2026) ───
+
+  it(`P28 ${R} a filled CR-1 vault (files in assetspaces/<group>/<repo>/<ns>/) is «already set up» on the GitHub path — no fetch over it, no confirm, no request (bug cd954022)`, async () => {
+    const h = await makeHarness({
+      answer: { url: "unused" },
+      seed: (a) => {
+        seedCr1Pack(a, "assetspaces/kitelev/exoas-public");
+        seedCr1Pack(a, "assetspaces/kitelev/exoas-exocmd");
+      },
+    });
+    await h.commands.invokeBootstrap();
+    expect(h.results).toEqual([{ kind: "already-bootstrapped" }]);
+    expect(h.confirms).toEqual([]);
+    expect(h.githubMounts).toEqual([]);
+    expect(h.log).toEqual([]);
+    expect(fileText(h, "assetspaces/kitelev/exoas-public/ns/f0.md")).toBe("local 0\n");
+  });
+
+  it(`P29 ${R} the same on desktop (a git vault with .gitmodules) — a filled Maven CR-1 pack is «already set up», no fetch (bug cd954022)`, async () => {
+    const h = await makeHarness({
+      desktop: true,
+      answer: { url: "unused" },
+      seed: (a) => seedCr1Pack(a, "assetspaces/kitelev/exoas-exo"),
+    });
+    await h.commands.invokeBootstrap();
+    expect(h.results).toEqual([{ kind: "already-bootstrapped" }]);
+    expect(h.confirms).toEqual([]);
+    expect(h.log).toEqual([]);
+  });
+
+  it(`P30 ${R} the materialised check stops at the first .md: one listing per level of the first filled pack, the rest of the vault is not walked (bug cd954022)`, async () => {
+    const h = await makeHarness({
+      answer: { url: "unused" },
+      seed: (a) => {
+        seedCr1Pack(a, "assetspaces/a/first", 50);
+        for (let i = 0; i < 20; i++) seedCr1Pack(a, `assetspaces/b/pack${i}`, 5);
+      },
+    });
+    h.listings.length = 0;
+    expect(await h.commands.detectVaultState()).toBe("bootstrapped");
+    // listTrackedEntries (folder enumeration) runs first; the check itself
+    // reads assetspaces → a → a/first → a/first/ns and stops.
+    const checkReads = h.listings.slice(h.listings.lastIndexOf("assetspaces"));
+    expect(checkReads).toEqual(["assetspaces", "assetspaces/a", "assetspaces/a/first", "assetspaces/a/first/ns"]);
+  });
+
+  it(`P31 ${R} an empty pack before a filled one is walked, hidden folders are not entered, files of assetspaces/ itself do not count (bug cd954022)`, async () => {
+    const h = await makeHarness({
+      answer: { url: "unused" },
+      seed: (a) => {
+        a.mkdirAll("assetspaces/a/empty/ns");
+        a.mkdirAll("assetspaces/a/hidden/.git");
+        a.seedFile("assetspaces/a/hidden/.git/readme.md", "not a pack file\n");
+        a.seedFile("assetspaces/stray.md", "a top-level file\n");
+      },
+    });
+    h.listings.length = 0;
+    expect(await h.commands.detectVaultState()).toBe("clone-needs-fetch");
+    expect(h.listings.some((d) => d.includes(".git"))).toBe(false);
+    seedCr1Pack(h.adapter, "assetspaces/z/filled", 1);
+    expect(await h.commands.detectVaultState()).toBe("bootstrapped");
+  });
+
+  it(`P32 ${R} on a GitLab-pinned device a filled CR-1 vault is «already set up» and the result names the host (bugs cd954022, 189b027f)`, async () => {
+    const h = await makeHarness({
+      pin: `${HOST}\n`,
+      answer: { url: "unused" },
+      seed: (a) => seedCr1Pack(a, MOUNT),
+    });
+    await h.commands.invokeBootstrap();
+    expect(h.results).toEqual([{ kind: "already-bootstrapped", host: HOST }]);
+    expect(h.confirms).toEqual([]);
+    expect(h.log).toEqual([]);
+  });
+
+  it(`P33 ${R} after a GitLab «Set up the engine» the next-step button opens «Add a knowledge pack» on GitLab with an empty address — no GitHub registry (bug 189b027f)`, async () => {
+    const h = await makeHarness({
+      files: { "exo.md": asset("e1", "exo") },
+      projectPath: "group/exoas-exo",
+      answer: { url: `https://${HOST}/group/exoas-exo`, platform: "gitlab" },
+    });
+    await h.commands.invokeBootstrap();
+    h.log.length = 0;
+    await h.commands.invokeAddRecommended("https://github.com/kitelev/exoas-registry");
+    expect(h.prompts).toEqual([[undefined, "gitlab"]]);
+    expect(h.githubMounts).toEqual([]);
+    expect(h.log.filter((r) => isGitHubHost(r.url))).toEqual([]);
+  });
+
+  for (const [axis, pin, desktop] of [
+    ["P34", null, false],
+    ["P35", "github.com\n", false],
+    ["P36", null, true],
+    ["P37", "github.com\n", true],
+  ] as const) {
+    it(`${axis} ${R} ${pin === null ? "no pin" : "a github.com pin"}${desktop ? " (desktop)" : " (REST)"}: the next-step button keeps the GitHub registry pre-filled, the result carries no host (bug 189b027f)`, async () => {
+      const REGISTRY = "https://github.com/kitelev/exoas-registry";
+      const h = await makeHarness({
+        ...(pin !== null ? { pin } : {}),
+        ...(desktop ? { desktop: true } : {}),
+        answer: { url: "unused" },
+        seed: (a) => seedCr1Pack(a, desktop ? "assetspaces/exo" : "assetspaces/kitelev/exoas-public"),
+      });
+      await h.commands.invokeBootstrap();
+      expect(h.results).toEqual([{ kind: "already-bootstrapped" }]);
+      expect("host" in h.results[0]).toBe(false);
+      await h.commands.invokeAddRecommended(REGISTRY);
+      await h.commands.invokeAddRecommended();
+      expect(h.prompts).toEqual([[REGISTRY], [undefined]]);
+    });
+  }
+
+  it(`P38 ${R} a GitLab pack holding a symbolic link is refused through the plugin mount: no content request, nothing written, no pin (bug 189b027f)`, async () => {
+    const h = await makeHarness({ files: { "a.md": asset("u1", "one") }, answer: { url: URL_, platform: "gitlab" } });
+    const okId = h.stand.store.blobAt(h.stand.headSha()!, "a.md")!;
+    h.stand.interceptor = (req): StandResponse | undefined =>
+      req.path.includes("/repository/tree")
+        ? {
+            status: 200,
+            headers: { "content-type": "application/json" },
+            body: new Uint8Array(
+              Buffer.from(
+                JSON.stringify([
+                  { id: okId, name: "a.md", type: "blob", path: "a.md", mode: "100644" },
+                  { id: okId, name: "l.md", type: "blob", path: "l.md", mode: "120000" },
+                ]),
+              ),
+            ),
+          }
+        : undefined;
+    await h.commands.invokeAddAssetSpace();
+    expect(h.results[0]).toEqual(expect.objectContaining({ kind: "failed", detail: expect.stringMatching(/"l\.md", a symbolic link/) }));
+    expect(gqlKinds(h.log)).toEqual([]);
+    expect(h.log.filter((r) => /\/repository\/blobs\//.test(r.url))).toEqual([]);
     expect(mountedPaths(h)).toEqual([]);
     expect(h.adapter.files.has(PIN_PATH)).toBe(false);
   });

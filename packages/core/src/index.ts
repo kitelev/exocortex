@@ -1083,6 +1083,7 @@ export {
   readSpacePlatform,
   readSpaceSource,
   sourceHostOf,
+  nonGitHubDescriptorReason,
   type PullOnlyListEntry,
   type SourcePlatform,
   type SpaceClassification,

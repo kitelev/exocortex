@@ -24,6 +24,8 @@ export function createHostingSelect(
   parent: HTMLElement,
   id: string,
   onChange: (choice: HostingChoice) => void,
+  /** The choice shown first (bug 189b027f: a GitLab-pinned device opens on GitLab). Default GitHub. */
+  initial: HostingChoice = "github",
 ): HTMLSelectElement {
   const wrap = parent.createDiv({ cls: "bootstrap-hosting-field" });
   const labelEl = wrap.createEl("label", { text: "Hosting" });
@@ -36,7 +38,7 @@ export function createHostingSelect(
   github.value = "github";
   const gitlab = select.createEl("option", { text: "GitLab" });
   gitlab.value = "gitlab";
-  select.value = "github";
+  select.value = initial;
   select.addEventListener("change", () => {
     onChange(select.value === "gitlab" ? "gitlab" : "github");
   });
