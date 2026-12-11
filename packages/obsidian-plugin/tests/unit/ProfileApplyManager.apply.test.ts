@@ -2096,6 +2096,77 @@ describe("ProfileApplyManager.recoverIncompleteSwitch — the REST resume is ref
     expect(ctx.localDataStore.isSwitchInProgress()).toBe(false);
   });
 
+  it("RR-11 a non-GitHub refusal closes the window even while some file is still unparsed (#4734 behaviour kept)", async () => {
+    // Review round 4 (MEDIUM): the cold-cache hold-back must not reach the
+    // non-GitHub refusal — it is raised only from a parsed descriptor.
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [...FLOORS, "ems-uid"],
+      materialized: [...FLOORS, "kpc-uid"],
+      wireRestMount: true,
+    });
+    const fm = ctx.app.metadataCache.getFileCache(
+      ctx.app.vault.getMarkdownFiles().find((f) => f.path.endsWith("/ems-uid.md"))!,
+    )!.frontmatter as Record<string, unknown>;
+    fm["exo__AssetSpace_source"] = "https://gitlab.example.org/kitelev/exoas-ems";
+    const cache = ctx.app.metadataCache as unknown as { getFileCache: (f: TFile) => unknown };
+    const warm = cache.getFileCache;
+    cache.getFileCache = (f: TFile) => (f.path === "profiles/source.md" ? null : warm(f));
+    await interrupt(ctx);
+    await expect(ctx.mgr.recoverIncompleteSwitch()).resolves.toEqual({ restored: [], resumed: false, resumedTo: null });
+    expect(ctx.localDataStore.isSwitchInProgress()).toBe(false);
+    expect(ctx.notifyMessages.filter((m) => /not on GitHub/.test(m))).toHaveLength(1);
+  });
+
+  it("RR-12 a failed lock release after closing does not hide the notice: flag cleared, told once, the resume resolves", async () => {
+    const lockMgrOverride = {
+      acquireLock: jest.fn(async () => true),
+      releaseLock: jest.fn(async () => {
+        throw new Error("EBUSY: lock file in use");
+      }),
+      heartbeat: jest.fn(async () => undefined),
+      reclaimIfForeignOrStale: jest.fn(async () => false),
+    };
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [TS_FLOOR_AS_UID_EXOCMD, TS_FLOOR_AS_UID_SHARED_IDENTITIES, "ems-uid"],
+      materialized: [...FLOORS, "kpc-uid"],
+      wireRestMount: true,
+      lockMgrOverride,
+    });
+    await interrupt(ctx);
+    await expect(ctx.mgr.recoverIncompleteSwitch()).resolves.toEqual({ restored: [], resumed: false, resumedTo: null });
+    expect(ctx.localDataStore.isSwitchInProgress()).toBe(false);
+    expect(ctx.notifyMessages.filter((m) => /not resumed/.test(m))).toHaveLength(1);
+    expect(lockMgrOverride.releaseLock).toHaveBeenCalled();
+  });
+
+  it("RR-13 the cold-cache probe cannot read the file list: the safe side keeps the base handling (rethrow, flag kept)", async () => {
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [TS_FLOOR_AS_UID_EXOCMD, TS_FLOOR_AS_UID_SHARED_IDENTITIES, "ems-uid"],
+      materialized: [...FLOORS, "kpc-uid"],
+      wireRestMount: true,
+    });
+    await interrupt(ctx);
+    const cache = ctx.app.metadataCache as unknown as { getFileCache: (f: TFile) => unknown };
+    const warm = cache.getFileCache;
+    // The apply itself reads the cache fine; only the probe after the refusal fails.
+    let calls = 0;
+    cache.getFileCache = (f: TFile) => {
+      calls++;
+      if (new Error().stack?.includes("metadataCacheStillParsing")) throw new Error("cache unavailable");
+      return warm(f);
+    };
+    await expect(ctx.mgr.recoverIncompleteSwitch()).rejects.toThrow(/floor/i);
+    expect(calls).toBeGreaterThan(0);
+    expect(ctx.localDataStore.isSwitchInProgress()).toBe(true);
+    expect((await readJournalEntries(ctx.app)).some((e) => e.phase === "recovery-completed")).toBe(false);
+  });
+
   it("RR-6 control: a failure past the mutation gate (a live apply holds the lock) still throws and leaves the flag to its owner", async () => {
     const lockMgrOverride = {
       acquireLock: jest.fn(async () => false),

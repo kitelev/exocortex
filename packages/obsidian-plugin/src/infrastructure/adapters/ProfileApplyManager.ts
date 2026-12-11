@@ -2256,12 +2256,16 @@ export class ProfileApplyManager {
   }
 
   /**
-   * bug 195a42b2 (review round 3) — whether a markdown file of the vault has no
-   * metadata-cache entry yet, i.e. is still queued for the parser. Obsidian
-   * keeps an entry (frontmatter or not) for every file it has parsed, so `null`
-   * means "not parsed yet". Called only on the rare refusal branch of the
-   * resume (a scan of the file list). A failure counts as "still parsing" —
-   * the safe side keeps the base handling.
+   * bug 195a42b2 (review rounds 3–4) — whether a markdown file of the vault has
+   * no metadata-cache entry: a NEW file still queued for the parser (Obsidian
+   * 1.15.1 creates an empty record for it and `getCache` is null until the
+   * worker has parsed it), or — rarely — a file the worker fails on every time.
+   * A parsed file always has an entry (with or without frontmatter); a changed
+   * file keeps its previous entry until re-parsed. A precise signal exists only
+   * in Obsidian's private API (`inProgressTaskCount` / `isCacheClean`).
+   * Called only on the refusal branch of the resume (one scan of the file
+   * list, stops at the first null). A failure counts as "still parsing" — the
+   * safe side keeps the base handling.
    */
   private metadataCacheStillParsing(): boolean {
     try {
@@ -2420,15 +2424,19 @@ export class ProfileApplyManager {
         // Past the gate this run took the lock and wrote state: keep the base
         // handling (rethrow; the next reload retries).
         if (mutationGateReached) throw e;
-        // Review rounds 2–3: the resume runs at onLayoutReady. Obsidian's
-        // `metadataCache.initialized` is already true there, but files new
+        // Review rounds 2–4: the resume runs at onLayoutReady. Obsidian's
+        // `metadataCache.initialized` is already true there, but files NEW
         // since the last session (an empty / evicted IndexedDB cache, a fresh
-        // device, files pulled while Obsidian was closed) are still queued for
-        // the parser — `getFileCache` is null for them. A profile or a
-        // descriptor among them reads as missing and the refusal (TS-floor, a
-        // hard dependency) may be an artefact of the cold cache: keep the base
-        // handling then, so the next reload judges it on a parsed cache.
-        if (this.metadataCacheStillParsing()) throw e;
+        // device, files created while Obsidian was closed) are still queued for
+        // the parser — `getFileCache` is null for them (a changed file keeps
+        // its previous entry until re-parsed). A profile or a descriptor among
+        // them reads as missing and the refusal (TS-floor, a hard dependency)
+        // may be an artefact of the cold cache: keep the base handling then, so
+        // the next reload judges it on a parsed cache. Not for the non-GitHub
+        // refusal (#4734): it is raised only from a PARSED descriptor carrying
+        // a non-GitHub source, so a cold cache cannot fake it — it closes at
+        // once, as in v17.53.1.
+        if (!(e instanceof NonGitHubProfileError) && this.metadataCacheStillParsing()) throw e;
         // req de7e45bc п. 9 (bug 1cdcf0a8) and bug 195a42b2 — the resume was
         // refused BEFORE the lock and any mutation (a non-GitHub member, the
         // TS-floor, a hard dependency left out, uncommitted edits, a guard that
