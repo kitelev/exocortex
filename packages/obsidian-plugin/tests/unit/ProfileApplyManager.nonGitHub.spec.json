@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for req de7e45bc-12bf-40db-83b5-a47e429fa782 п. 9 (bug 1cdcf0a8) — Apply profile refuses, before the lock, any write and any request, a target set holding a descriptor not on GitHub (the CLI's rule, core nonGitHubDescriptorReason), with the one narrowing for a file:// local repository. Axes P9-1..P9-6 in ProfileApplyManager.restApply.test.ts (REST path), P9-7 in ProfileApplyManager.apply.test.ts (desktop git path). Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "_doc": "Revert-verify for req de7e45bc-12bf-40db-83b5-a47e429fa782 п. 9 (bug 1cdcf0a8) — Apply profile refuses, before the lock, any write and any request, a target set holding a descriptor not on GitHub (the CLI's rule, core nonGitHubDescriptorReason), with the one narrowing for a file:// local repository. Axes P9-1..P9-6 in ProfileApplyManager.restApply.test.ts (REST path), P9-7 in ProfileApplyManager.apply.test.ts (desktop git path). Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>. `--bail=0`: under CI=true the jest config bails after 3 failures, which stopped the second test file before it ran (P9-7/P9-8 silently absent under every mutant).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -11,20 +11,20 @@
     "packages/services/node_modules"
   ],
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/ProfileApplyManager.ts",
-  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/ProfileApplyManager.restApply.test.ts tests/unit/ProfileApplyManager.apply.test.ts --verbose 2>&1",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ProfileApplyManager.restApply.test.ts tests/unit/ProfileApplyManager.apply.test.ts --verbose 2>&1",
   "red_re": "› (P9-\\d+) ",
   "mutants": {
     "N1_no_refusal": {
-      "_note": "The base: a non-GitHub member is not refused up front (the REST path mounted the members before it, then failed late).",
+      "_note": "The base: a non-GitHub member is not refused up front (the REST path mounted the members before it, then failed late). P9-8: with nothing refused, the resume proceeds instead of closing the window.",
       "from": "    if (nonGitHub.length > 0) throw new NonGitHubProfileError(nonGitHub);",
       "to": "    void nonGitHub;",
-      "expect": ["P9-1", "P9-2", "P9-3", "P9-6", "P9-7"]
+      "expect": ["P9-1", "P9-2", "P9-3", "P9-6", "P9-7", "P9-8"]
     },
     "N2_reason_not_kept": {
-      "_note": "The scan drops the reason — nothing is ever refused.",
+      "_note": "The scan drops the reason — nothing is ever refused. P9-8: with nothing refused, the resume proceeds instead of closing the window.",
       "from": "        ...(nonGitHubReason !== undefined ? { nonGitHubReason } : {}),",
       "to": "        ...({}),",
-      "expect": ["P9-1", "P9-2", "P9-3", "P9-6", "P9-7"]
+      "expect": ["P9-1", "P9-2", "P9-3", "P9-6", "P9-7", "P9-8"]
     },
     "N3_whole_catalogue_judged": {
       "_note": "A non-GitHub descriptor OUTSIDE the target set refuses the apply.",

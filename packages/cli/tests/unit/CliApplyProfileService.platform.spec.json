@@ -23,10 +23,10 @@
       "expect": ["P1"]
     },
     "AP3_unreadable_host_rewritten": {
-      "_note": "Review MEDIUM-1: an unreadable host (schemeless address) was rewritten to github.com.",
+      "_note": "Review MEDIUM-1: an unreadable host (schemeless address) was rewritten to github.com. P6 (bug 1cdcf0a8): the CLI rule then disagrees with the core's on an unreadable host.",
       "from": "  if (host !== GITHUB_HOST) {\n    return `source host",
       "to": "  if (host !== null && host !== GITHUB_HOST) {\n    return `source host",
-      "expect": ["P3"]
+      "expect": ["P3", "P6"]
     },
     "K6_cli_unreadable_platform_is_github": {
       "_note": "bug 1cdcf0a8 parity: the CLI rule reads an unreadable platform value as GitHub — it then disagrees with the core's (the plugin's) rule.",

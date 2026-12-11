@@ -126,10 +126,21 @@
       "expect": ["P27"]
     },
     "M20_depth_two": {
-      "_note": "bug cd954022: the check stops above the CR-1 namespace folder (the base's reach).",
+      "_note": "bug cd954022: the check stops above the CR-1 namespace folder (the base's reach). P40: an .md at level 16 is no longer reached.",
       "from": "    if (depth >= MATERIALIZED_SCAN_MAX_DEPTH) return false;",
       "to": "    if (depth >= 2) return false;",
-      "expect": ["P28", "P29", "P30", "P31", "P32", "P34", "P35", "P36", "P37"]
+      "expect": [
+        "P28",
+        "P29",
+        "P30",
+        "P31",
+        "P32",
+        "P34",
+        "P35",
+        "P36",
+        "P37",
+        "P40"
+      ]
     },
     "M21_no_early_stop": {
       "_note": "bug cd954022 (orchestrator's condition): the walk visits every folder before answering.",

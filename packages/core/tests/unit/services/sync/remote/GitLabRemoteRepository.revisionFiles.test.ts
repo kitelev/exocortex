@@ -382,8 +382,14 @@ describe("GitLabRemoteRepository.revisionFiles — files without the archive (re
     expect(waits).toHaveLength(1);
     expect(sizeSeen).toBe(2);
 
+    // Without a backoff the refused SIZES request itself must surface as a
+    // rate limit (the texts request is left alone: it would answer).
     const bare = new FakeGitLabRepo({ "a.md": "a\n" });
-    bare.interceptor = (req) => (req.path === "/api/graphql" ? status(429, { message: "Retry later" }) : undefined);
+    bare.interceptor = (req) => {
+      if (req.path !== "/api/graphql") return undefined;
+      const body = typeof req.body === "string" ? req.body : Buffer.from(req.body ?? new Uint8Array()).toString("utf-8");
+      return /path size/.test(body) ? status(429, { message: "Retry later" }) : undefined;
+    };
     const err = await provider(bare)
       .revisionFiles("main", { sha1: sha1Hex, maxBytes: 100 })
       .then(() => undefined, (e: unknown) => e);
