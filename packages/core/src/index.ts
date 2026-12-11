@@ -118,6 +118,42 @@ export {
   hasUidFilename,
   registerDefaultHostFunctions,
 } from "./services/preconditionHostFunctions";
+// req e11cfb66 (RFC 40ada8af slice 1) — an asset's command-button set and its
+// grouping by category, computed in core for every surface (CLI resolve-buttons,
+// card); the plugin keeps its own copy, held identical by a parity test.
+export {
+  resolveCommandButtonSet,
+  cleanRef,
+  extractClasses,
+  deriveStoreSymbolicClasses,
+  type CommandButton,
+  type CommandButtonSet,
+  type CommandButtonVaultPort,
+  type ResolveCommandButtonSetInput,
+} from "./services/commandButtonSet";
+export {
+  groupCommandButtons,
+  buttonGroupKey,
+  buttonGroupTitle,
+  DEFAULT_BUTTON_GROUP_ORDER,
+  OTHER_BUTTON_GROUP,
+  type CommandButtonGroup,
+} from "./domain/commands/buttonGroups";
+// req ee3720e1 (RFC 40ada8af slice 1) — display labels of an asset's
+// frontmatter keys (short name + disambiguation by class), the plugin
+// Properties-block rule, computed in core.
+export {
+  PropertyDefinitionIndex,
+  computePropertyDisplayLabels,
+  disambiguatePropertyLabels,
+  labelLocalPart,
+  labelClassSegment,
+  classNameFromLabel,
+  EXO_PROPERTY_CLASS_UID,
+  type PropertyLabelKey,
+  type PropertyDefinitionInfo,
+  type PropertyDefinitionLookup,
+} from "./domain/properties/propertyDisplayLabels";
 export {
   GroundingExecutor,
   ServiceRegistry,
