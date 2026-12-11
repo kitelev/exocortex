@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { existsSync, readFileSync } from "fs";
+import { existsSync } from "fs";
 import { resolve, relative, isAbsolute, sep as pathSep } from "path";
 import * as yaml from "js-yaml";
 import {
@@ -400,7 +400,8 @@ export async function buildCard(
       string,
       unknown
     >;
-    const content = readFileSync(resolve(resolvedVault, vaultRelative), "utf-8");
+    // Through the adapter (no existsSync-then-readFileSync pair here — js/file-system-race).
+    const content = file ? await vaultAdapter.read(file) : "";
     const block = matchFrontmatterBlock(content);
     const writtenLoaded = block ? loadBlock(block.body, yaml.FAILSAFE_SCHEMA) : null;
     const writtenFm = isPlainObject(writtenLoaded) ? writtenLoaded : {};
