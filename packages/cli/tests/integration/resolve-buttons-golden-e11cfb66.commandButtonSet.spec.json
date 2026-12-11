@@ -1,0 +1,106 @@
+{
+  "_doc": "Revert-verify mutants for req e11cfb66-dfdb-44d5-b3c9-0ee042d58652 axis A3 (byte-identical resolve-buttons output) and the core axes K1-K8, SUBJECT packages/core/src/services/commandButtonSet.ts. Harness: the CLI reference-output suite (case names, e.g. json-show-hidden; the CLI jest maps @kitelev/exocortex-core to core/src) and the core unit suite. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/commandButtonSet.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "● .*› @req:\\S+ ([A-Z]\\d+|[a-z][a-z-]*)[: ]",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/resolve-buttons-golden-e11cfb66.integration.test.ts 2>&1; CI=true node node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/unit/services/commandButtonSet.test.ts 2>&1",
+  "mutants": {
+    "M1_hidden_order_changed": {
+      "_note": "Requirement A3 mutant «change the order of hidden commands». K2 is red too: it pins the hidden order of the port-less run.",
+      "from": "  const hidden = evaluated\n    .filter((e) => !e.available)",
+      "to": "  const hidden = [...evaluated].reverse()\n    .filter((e) => !e.available)",
+      "expect": [
+        "json-show-hidden",
+        "text-show-hidden",
+        "json-show-hidden--use-cache",
+        "text-show-hidden--use-cache",
+        "json-show-hidden--use-cache-warm",
+        "K1",
+        "K2"
+      ]
+    },
+    "M2_reason_dropped": {
+      "_note": "Requirement A3 mutant «drop reason from a hidden command» (the text form does not print the reason).",
+      "from": "    .map((e) => ({ ...toButton(e.rc), reason: \"precondition-false\" as const }));",
+      "to": "    .map((e) => ({ ...toButton(e.rc) }));",
+      "expect": [
+        "json-show-hidden",
+        "json-show-hidden--use-cache",
+        "json-show-hidden--use-cache-warm",
+        "K1"
+      ]
+    },
+    "M3_port_host_functions_not_registered": {
+      "_note": "The host-function port is ignored: hasObsoleteProperties / isInWrongFolder are unregistered, evaluate fail-open, and two hidden commands turn visible.",
+      "from": "    evaluator.registerHostFunction(name, fn);",
+      "to": "    void name; void fn;",
+      "expect": [
+        "json",
+        "json-show-hidden",
+        "text",
+        "text-show-hidden",
+        "json--use-cache",
+        "json-show-hidden--use-cache",
+        "text--use-cache",
+        "text-show-hidden--use-cache",
+        "json-show-hidden--use-cache-warm",
+        "K1",
+        "K3"
+      ]
+    },
+    "M4_builtin_host_functions_not_registered": {
+      "_note": "The built-in host functions are not registered: hasNonUidFilename evaluates fail-open and «Rename To UID» turns visible.",
+      "from": "  registerDefaultHostFunctions(evaluator);",
+      "to": "  void registerDefaultHostFunctions;",
+      "expect": [
+        "json",
+        "json-show-hidden",
+        "text",
+        "text-show-hidden",
+        "json--use-cache",
+        "json-show-hidden--use-cache",
+        "text--use-cache",
+        "text-show-hidden--use-cache",
+        "json-show-hidden--use-cache-warm",
+        "K1",
+        "K2"
+      ]
+    },
+    "M5_logger_port_ignored": {
+      "_note": "The logger port is ignored: the resolver's [warn] line disappears from stderr.",
+      "from": "  const resolver = new CommandResolver(tripleStore, input.logger ?? NullLogger);",
+      "to": "  const resolver = new CommandResolver(tripleStore, NullLogger);",
+      "expect": [
+        "json",
+        "json-show-hidden",
+        "text",
+        "text-show-hidden",
+        "json--use-cache",
+        "json-show-hidden--use-cache",
+        "text--use-cache",
+        "text-show-hidden--use-cache",
+        "json-show-hidden--use-cache-warm",
+        "K5"
+      ]
+    },
+    "M6_evaluation_error_fail_open": {
+      "_note": "An evaluation that throws shows the command (fail-open). No reference case throws, so only the core axis can see it.",
+      "from": "        available = false; // fail-closed on evaluator error (plugin parity)",
+      "to": "        available = true; // fail-closed on evaluator error (plugin parity)",
+      "expect": ["K4"]
+    },
+    "M7_folder_from_wrong_place": {
+      "_note": "The host functions see the root folder for a nested target.",
+      "from": "  return slash === -1 ? \"\" : vaultRelative.slice(0, slash);",
+      "to": "  return slash === -1 ? \"\" : \"\";",
+      "expect": ["K3"]
+    }
+  }
+}

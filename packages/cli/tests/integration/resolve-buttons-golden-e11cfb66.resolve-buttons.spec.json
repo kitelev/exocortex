@@ -1,0 +1,66 @@
+{
+  "_doc": "Revert-verify mutants for req e11cfb66-dfdb-44d5-b3c9-0ee042d58652 axis A3 on the CLI side, SUBJECT packages/cli/src/commands/resolve-buttons.ts (after the move: path checks, graph loading, printing, and the ports it hands to core). Harness: the CLI reference-output suite. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/resolve-buttons.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "● .*› @req:\\S+ ([a-z][a-z-]*): ",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/resolve-buttons-golden-e11cfb66.integration.test.ts 2>&1",
+  "mutants": {
+    "M1_cache_notice_on_stdout": {
+      "_note": "Requirement A3 mutant «move the cache notice line to stdout».",
+      "from": "    load.log?.(cacheLoadNotice(loaded));",
+      "to": "    console.log(cacheLoadNotice(loaded));",
+      "expect": [
+        "json--use-cache",
+        "json-show-hidden--use-cache",
+        "text--use-cache",
+        "text-show-hidden--use-cache",
+        "json-show-hidden--use-cache-warm"
+      ]
+    },
+    "M2_cli_host_functions_not_passed": {
+      "_note": "The CLI hands core no host functions: hasObsoleteProperties / isInWrongFolder evaluate fail-open.",
+      "from": "    hostFunctions: {\n      isInWrongFolder: createIsInWrongFolderHostFunction(\n        vaultAdapter,\n        folderRepairService,\n      ),\n      hasObsoleteProperties: createHasEmptyPropertiesHostFunction(vaultAdapter),\n    },",
+      "to": "    hostFunctions: {},",
+      "expect": [
+        "json",
+        "json-show-hidden",
+        "text",
+        "text-show-hidden",
+        "json--use-cache",
+        "json-show-hidden--use-cache",
+        "text--use-cache",
+        "text-show-hidden--use-cache",
+        "json-show-hidden--use-cache-warm"
+      ]
+    },
+    "M3_cli_logger_not_passed": {
+      "_note": "The CLI hands core no logger: the resolver's [warn] line disappears from stderr.",
+      "from": "    logger: StderrLogger,\n",
+      "to": "",
+      "expect": [
+        "json",
+        "json-show-hidden",
+        "text",
+        "text-show-hidden",
+        "json--use-cache",
+        "json-show-hidden--use-cache",
+        "text--use-cache",
+        "text-show-hidden--use-cache",
+        "json-show-hidden--use-cache-warm"
+      ]
+    },
+    "M4_outside_vault_check_dropped": {
+      "_note": "The outside-the-vault refusal is removed: the escaping target is resolved instead of refused.",
+      "from": "    vaultRelative.startsWith(`..${pathSep}`) ||",
+      "to": "    false ||",
+      "expect": ["refusal-target-outside--json", "refusal-target-outside--text"]
+    }
+  }
+}
