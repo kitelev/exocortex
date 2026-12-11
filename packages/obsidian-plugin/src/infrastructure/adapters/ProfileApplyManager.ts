@@ -2398,8 +2398,13 @@ export class ProfileApplyManager {
           ts: this.now().toISOString(),
           error: e.message,
         });
+        // Review round 2 (L-b): the refusal's own text («no mount changed»)
+        // is true of the resume only — the crashed run may have left the vault
+        // partly switched, and the same profile is refused again.
         this.notify(
-          `The interrupted profile switch was not resumed — ${e.message}. Apply a profile again to finish setting up this vault.`,
+          `The interrupted profile switch was not resumed: it targets knowledge packs that are not on GitHub (${e.descriptors
+            .map((d) => `${d.uid} — ${d.reason}`)
+            .join("; ")}). The vault may be partly switched; apply a profile without these packs to finish.`,
         );
         return { restored: [], resumed: false, resumedTo: null };
       }

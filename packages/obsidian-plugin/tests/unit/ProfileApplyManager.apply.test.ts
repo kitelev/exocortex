@@ -1868,9 +1868,17 @@ describe("ProfileApplyManager.recoverIncompleteSwitch — the resume meets a non
     expect(journal[journal.length - 1]).toEqual(
       expect.objectContaining({ phase: "recovery-completed", targetUid: "target", error: expect.stringMatching(/ems-uid — source host gitlab\.example\.org/) }),
     );
-    expect(ctx.notifyMessages.some((m) => /interrupted profile switch was not resumed — Apply profile supports GitHub knowledge packs only/.test(m))).toBe(true);
-    // A second reload finds nothing to recover.
+    expect(
+      ctx.notifyMessages.some((m) =>
+        /interrupted profile switch was not resumed: it targets knowledge packs that are not on GitHub \(ems-uid — source host gitlab\.example\.org is not github\.com\)\. The vault may be partly switched/.test(m),
+      ),
+    ).toBe(true);
+    // A second reload finds nothing to recover: no new journal entry, no new notice.
+    const journalLength = journal.length;
+    const notices = ctx.notifyMessages.length;
     await expect(ctx.mgr.recoverIncompleteSwitch()).resolves.toEqual({ restored: [], resumed: false, resumedTo: null });
+    expect((await readJournalEntries(ctx.app)).length).toBe(journalLength);
+    expect(ctx.notifyMessages.length).toBe(notices);
   });
 });
 
