@@ -9,7 +9,7 @@
     "packages/obsidian-plugin/node_modules",
     "packages/test-utils/node_modules"
   ],
-  "red_re": "● .*› @req:\\S+ (I\\d+[a-z]?) ",
+  "red_re": "● .*› @req:\\S+ (I\\d+[a-z]*) ",
   "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/card-input-fields-fec5d5b6.integration.test.ts 2>&1",
   "mutants": {
     "N1_required_always_false": {
@@ -109,10 +109,10 @@
       "expect": ["I1", "I1yn"]
     },
     "N17_needsInput_always_false": {
-      "_note": "The 5a88440e mutant M3 seen from this suite: needsInput false while the fields stay — only I2 tells it from M2 (destructive always false), whose red set it shares there.",
+      "_note": "The 5a88440e mutant M3 seen from this suite: needsInput false while the fields stay (I2); the text note is gated on needsInput, so the visible Log Time and hidden Archive lines lose their field names (I4, I4h). It tells M3 from M2 (destructive always false), whose red set it shares in the 5a88440e suite.",
       "from": "        needsInput: inputFields.length > 0,",
       "to": "        needsInput: false,",
-      "expect": ["I2"]
+      "expect": ["I2", "I4", "I4h"]
     }
   }
 }
