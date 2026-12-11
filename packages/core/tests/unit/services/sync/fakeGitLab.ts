@@ -476,7 +476,8 @@ export class FakeGitLabRepo {
 
   /**
    * `POST /api/graphql` — only the `project(fullPath).repository.blobs(ref,
-   * paths) { nodes { path rawTextBlob } }` read of RFC abf58840 Ф6 is modelled
+   * paths) { nodes { path rawTextBlob } }` read of RFC abf58840 Ф6 and its
+   * `{ nodes { path size } }` sibling (bug 189b027f) are modelled
    * (any other query gets the stand's own 400). Answers as gitlab.com does
    * (measured 2026-12-11): a path absent at the revision is left out; a binary
    * blob (a NUL byte or invalid UTF-8) answers `rawTextBlob: null`; a project
@@ -497,7 +498,7 @@ export class FakeGitLabRepo {
     if (
       typeof parsed.query !== "string" ||
       !/blobs\(ref: \$ref, paths: \$paths\)/.test(parsed.query) ||
-      !/rawTextBlob/.test(parsed.query) ||
+      !/nodes \{ path (rawTextBlob|size) \}/.test(parsed.query) ||
       typeof vars.fullPath !== "string" ||
       typeof vars.ref !== "string" ||
       !Array.isArray(paths) ||
@@ -513,6 +514,17 @@ export class FakeGitLabRepo {
     }
     if (vars.fullPath !== this.projectPath) return json(200, { data: { project: null } });
     const commit = this.store.resolve(vars.ref);
+    // The sizes read (bug 189b027f): `size` is a GraphQL BigInt — a decimal
+    // string on the wire.
+    if (/nodes \{ path size \}/.test(parsed.query)) {
+      const sized: Array<{ path: string; size: string }> = [];
+      for (const path of paths) {
+        const sha = commit === undefined ? undefined : this.store.blobAt(commit, path);
+        if (sha === undefined) continue;
+        sized.push({ path, size: String(this.store.blob(sha)!.byteLength) });
+      }
+      return json(200, { data: { project: { repository: { blobs: { nodes: sized } } } } });
+    }
     const nodes: Array<{ path: string; rawTextBlob: string | null }> = [];
     for (const path of paths) {
       const sha = commit === undefined ? undefined : this.store.blobAt(commit, path);
