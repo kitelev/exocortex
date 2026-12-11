@@ -91,10 +91,10 @@
       "expect": ["F1", "F2", "F14"]
     },
     "R15_graphql_under_v4": {
-      "_note": "GraphQL is addressed under /api/v4 — the server answers 404 and every file goes through REST.",
+      "_note": "GraphQL is addressed under /api/v4 — the server answers 404 and every file goes through REST. Measured by the driver 2026-12-11.",
       "from": "      ? `${this.base.slice(0, -\"/v4\".length)}/graphql`",
       "to": "      ? `${this.base}/graphql`",
-      "expect": null
+      "expect": ["F1", "F2", "F3", "F4", "F7", "F8", "F9", "F10", "F11"]
     }
   }
 }
