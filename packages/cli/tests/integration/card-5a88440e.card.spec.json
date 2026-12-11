@@ -79,7 +79,7 @@
       "expect": ["A5u"]
     },
     "M12_folder_target_accepted": {
-      "_note": "Review round 1 (LOW): a folder target is a refusal (item 12), not an empty card.",
+      "_note": "Review round 1 (LOW): a folder target is a refusal (item 12), not an empty card. Since bug 8898e792 a folder that passes this check is still refused — by the non-asset check, with another reason — so A5d pins the folder refusal's own text.",
       "from": "  if (node === null || !(\"basename\" in node)) {",
       "to": "  if (node === null) {",
       "expect": ["A5d"]

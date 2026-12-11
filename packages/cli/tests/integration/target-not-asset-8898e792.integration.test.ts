@@ -19,8 +19,9 @@
  * - resolve-buttons — from the sealed reference `refusal-target-missing--*` of
  *   `tests/fixtures/resolve-buttons-golden-e11cfb66/goldens.json` (generator pinned by
  *   sha256, so the case is not added there; same derivation as the folder suite);
- * - card — card has no sealed reference: from card's own run on a missing target in the
- *   same vault and form; the `-code` axis pins exit 3 and the error code as literals.
+ * - card — prints the missing-target refusal through the same ErrorHandler, byte for byte
+ *   the same reference, so it is derived from it too (not from a run of card itself);
+ *   the `-code` axis also pins exit 3 and the error code as literals.
  *
  * Axes per case (§A147 — mutants are told apart): `-refused` (non-zero exit, nothing
  * printed for an asset), `-contract` (the derived bytes), `-code` on JSON cases; the
@@ -192,13 +193,13 @@ function refusalRun(cmd: CommandName, c: RefusalCase): Promise<RefusalRun> {
       try {
         const actual = await run(cmd, [c.target, "--vault", vault, ...formArgs(c.form, c.useCache)]);
         const cacheWritten = fs.existsSync(path.join(vault, ".exocortex"));
-        let expected: GoldenRun;
-        if (cmd === "rb") {
-          expected = swapTarget(goldens.cases[`refusal-target-missing--${c.form}`], c.target, c.reason);
-        } else {
-          const ref = await run("card", [MISSING, "--vault", vault, ...formArgs(c.form)]);
-          expected = swapTarget(ref, c.target, c.reason);
-        }
+        // Both commands print the missing-target refusal through the same ErrorHandler,
+        // byte for byte the sealed reference (checked: card's run on a missing target).
+        const expected = swapTarget(
+          goldens.cases[`refusal-target-missing--${c.form}`],
+          c.target,
+          c.reason,
+        );
         return { actual, expected, cacheWritten };
       } finally {
         fs.rmSync(parent, { recursive: true, force: true });

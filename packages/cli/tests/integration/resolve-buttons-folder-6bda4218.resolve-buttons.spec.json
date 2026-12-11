@@ -13,21 +13,15 @@
   "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/resolve-buttons-folder-6bda4218.integration.test.ts 2>&1",
   "mutants": {
     "M1_folder_check_dropped": {
-      "_note": "The folder refusal is removed (only a null node is refused): a folder target resolves to an empty button set again (the bug), and the --use-cache run reaches the graph load and writes the cache. The socket case still refuses via the null branch.",
+      "_note": "The folder refusal is removed (only a null node is refused). Since bug 8898e792 the folder target is still refused before the graph load — by the non-asset check that follows (`Projects` and the root do not end in .md), with the reason `(not a .md file)` — so only the -contract axes see it: the -refused and -no-write axes stay green. The socket case still refuses via the null branch.",
       "from": "  if (node === null || !(\"basename\" in node)) {\n    throw new Error(`Target file not found: ${targetRelative} (not a file)`);",
       "to": "  if (node === null) {\n    throw new Error(`Target file not found: ${targetRelative} (not a file)`);",
       "expect": [
         "refusal-target-folder--json-contract",
-        "refusal-target-folder--json-refused",
         "refusal-target-folder--json-use-cache-contract",
-        "refusal-target-folder--json-use-cache-no-write",
-        "refusal-target-folder--json-use-cache-refused",
         "refusal-target-folder--text-contract",
-        "refusal-target-folder--text-refused",
         "refusal-target-vault-root--json-contract",
-        "refusal-target-vault-root--json-refused",
-        "refusal-target-vault-root--text-contract",
-        "refusal-target-vault-root--text-refused"
+        "refusal-target-vault-root--text-contract"
       ]
     },
     "M2_folder_refused_with_another_text": {
