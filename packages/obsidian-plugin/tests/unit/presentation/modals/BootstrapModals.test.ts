@@ -715,7 +715,7 @@ describe("hosting choice — GitHub by default, GitLab on request (req de7e45bc)
       (document.querySelector("input") as HTMLInputElement).value = bad;
       findButton("Add")!.click();
       expect(result).toBe("sentinel");
-      expect(document.querySelector(".add-assetspace-error")?.textContent).toMatch(/not github\.com/);
+      expect(document.querySelector(".add-assetspace-error")?.textContent).toMatch(/on a GitLab host, not GitHub/);
     }
   });
 

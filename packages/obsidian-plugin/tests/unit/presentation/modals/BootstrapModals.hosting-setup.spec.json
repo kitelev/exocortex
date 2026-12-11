@@ -28,7 +28,7 @@
     },
     "ME3_github_host_looks_gitlab": {
       "_note": "isLikelyGitLabUrl accepts github.com.",
-      "from": "  return host !== \"github.com\" && !host.endsWith(\".github.com\");",
+      "from": "  return host !== GITHUB_HOST && !host.endsWith(`.${GITHUB_HOST}`);",
       "to": "  return host !== \"\u0000\";",
       "expect": ["H3", "H5"]
     },

@@ -1,4 +1,5 @@
 import { App, Modal } from "obsidian";
+import { GITHUB_HOST } from "@kitelev/exocortex-core";
 
 export interface BootstrapVaultUrls {
   exoUrl: string;
@@ -51,7 +52,7 @@ export function isLikelyGitLabUrl(url: string): boolean {
   const m = /^https:\/\/([A-Za-z0-9.-]+)(?::\d{1,5})?\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.exec(url);
   if (m === null) return false;
   const host = m[1].toLowerCase().replace(/\.$/, "");
-  return host !== "github.com" && !host.endsWith(".github.com");
+  return host !== GITHUB_HOST && !host.endsWith(`.${GITHUB_HOST}`);
 }
 
 /**
@@ -336,7 +337,7 @@ export function firstGitLabUrlProblem(exoUrl: string): string | null {
     return "The exo URL is required.";
   }
   if (!isLikelyGitLabUrl(exoUrl)) {
-    return "A GitLab exo URL must look like https://<host>/<group>/<repo> (not github.com).";
+    return "A GitLab exo URL must look like https://<host>/<group>/<repo> on a GitLab host, not GitHub.";
   }
   return null;
 }

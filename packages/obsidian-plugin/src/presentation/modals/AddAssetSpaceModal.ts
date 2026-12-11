@@ -202,7 +202,7 @@ export class AddAssetSpaceModal extends Modal {
         return;
       }
       if (!isLikelyGitLabUrl(url)) {
-        this.showError("URL must look like https://<host>/<group>/<repo> (not github.com).");
+        this.showError("URL must look like https://<host>/<group>/<repo> on a GitLab host, not GitHub.");
         return;
       }
       this.settle({ url, platform: "gitlab" });
