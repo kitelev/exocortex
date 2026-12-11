@@ -25,6 +25,12 @@
       "from": "      if (!isLikelyGitLabUrl(url)) {",
       "to": "      if (!isLikelyGitLabUrl(url) && url === \"\u0000\") {",
       "expect": ["H3"]
+    },
+    "A3_initial_hosting_ignored": {
+      "_note": "bug 189b027f: the dialog opens on GitHub whatever hosting it was asked for.",
+      "from": "    this.hosting = initialHosting ?? \"github\";",
+      "to": "    this.hosting = \"github\";",
+      "expect": ["H7"]
     }
   }
 }

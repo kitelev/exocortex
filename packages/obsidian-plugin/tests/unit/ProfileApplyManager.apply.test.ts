@@ -558,7 +558,7 @@ async function readJournalEntries(app: App): Promise<SwitchJournalEntry[]> {
 // === Tests ===
 
 describe("ProfileApplyManager.applyProfile — a non-GitHub descriptor on the desktop git path (req de7e45bc п. 9, bug 1cdcf0a8)", () => {
-  it("@req:de7e45bc-12bf-40db-83b5-a47e429fa782 refuses before the lock, the confirm and any git op when the target set holds a GitLab descriptor", async () => {
+  it("P9-7 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 refuses before the lock, the confirm and any git op when the target set holds a GitLab descriptor", async () => {
     const ctx = setup({
       targetUid: "target",
       sourceUid: null,
