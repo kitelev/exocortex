@@ -1664,11 +1664,12 @@ export class ProfileApplyManager {
    * self-describing (folder exists = active), T1 mount/unmount are per-op
    * idempotent, and re-running the switch reconciles to the target.
    *
-   * @param opts.onMutationGate - called once, right before the mount/unmount
-   *   critical section starts (never on a refusal or the no-op exit). Lets the
-   *   onload resume tell a refusal raised BEFORE any mutation — whose flag
-   *   nobody else will clear — from a failure past the gate, whose flag belongs
-   *   to the mutation's own catch / watchdog (bug 195a42b2).
+   * @param opts.onMutationGate - called once, after planning and the confirm
+   *   gate, right before this run first writes state (the no-op re-index or the
+   *   mount/unmount critical section — both take the lock); never on a
+   *   refusal. Lets the onload resume tell a refusal raised BEFORE this run
+   *   touched anything from a failure past the gate, which keeps its base
+   *   handling (bug 195a42b2).
    * @throws TsFloorViolationError if target excludes any TS-floor AS.
    * @throws ApplyAbortedByUser if confirmGate declines.
    */
@@ -1860,6 +1861,10 @@ export class ProfileApplyManager {
       opts?.skipConfirm === true ? true : await confirmGate.confirmApply(plan);
     if (!approved) throw new ApplyAbortedByUser();
 
+    // bug 195a42b2 — planning is over; everything below takes the lock and
+    // writes state, so a failure from here on is not a refusal.
+    opts?.onMutationGate?.();
+
     // No-op early exit — mount-state already matches the target. Re-index +
     // record the selection (reindex-only path; already watchdog-wrapped).
     // req `d4ccc901` — `toPark` counts as work: an apply whose only change is a
@@ -1885,7 +1890,6 @@ export class ProfileApplyManager {
     // `vault.adapter` write / refresh rejects deterministically instead of
     // hanging; the timeout handler clears `_switchInProgress` + releases the
     // lock. Deadline scales with the unit count (sequential per-AS mount).
-    opts?.onMutationGate?.();
     await this.withApplyDeadline(
       () =>
         this.runRestApplyMutation({
@@ -2395,9 +2399,11 @@ export class ProfileApplyManager {
           },
         });
       } catch (e) {
-        // Past the gate the mutation owns the flag: its catch / watchdog clear
-        // it, and a live apply holding the lock keeps it — rethrow as before.
-        if (mutationGateReached) throw e;
+        // Past the gate this run took the lock and wrote state: keep the base
+        // handling (rethrow; the next reload retries). A live apply of THIS
+        // session holding the lock owns the flag — never clear it under it
+        // (review round 1, M1: its unmount could then race an ExoSync run).
+        if (mutationGateReached || (await this.lockMgr.isHeldByLiveSelf())) throw e;
         // req de7e45bc п. 9 (bug 1cdcf0a8) and bug 195a42b2 — the resume was
         // refused BEFORE the lock and any mutation (a non-GitHub member, the
         // TS-floor, a hard dependency left out, uncommitted edits, a guard that
@@ -2408,12 +2414,14 @@ export class ProfileApplyManager {
         // the user.
         const snap = localDataStore.snapshot();
         await localDataStore.save({ ...snap, _switchInProgress: false });
-        const reason = this.redactError(e instanceof Error ? e.message : String(e));
+        const reason = this.redactError(
+          e instanceof Error && e.message.trim() !== "" ? e.message : String(e),
+        );
         await this.appendJournal({
           phase: "recovery-completed",
           targetUid: interrupted.targetUid,
           ts: this.now().toISOString(),
-          error: reason,
+          error: this.redactError(String(e)),
         });
         // Review round 2 of #4734 (L-b): the refusal's own text («no mount
         // changed») is true of the resume only — the crashed run may have left

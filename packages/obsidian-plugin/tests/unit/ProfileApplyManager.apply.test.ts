@@ -1916,39 +1916,76 @@ describe("ProfileApplyManager.recoverIncompleteSwitch — the REST resume is ref
     );
   }
 
-  async function expectClosed(ctx: ReturnType<typeof setup>, error: RegExp): Promise<void> {
+  type Facet = "flag" | "journal" | "notice";
+  /**
+   * `facets` narrows the assertions to one guarantee (RR-1 is split by facet so
+   * each mutant of the handler reddens its own set — §A147); the other axes
+   * assert all three.
+   */
+  async function expectClosed(
+    ctx: ReturnType<typeof setup>,
+    error: RegExp,
+    facets: ReadonlyArray<Facet> = ["flag", "journal", "notice"],
+  ): Promise<void> {
     const result = await ctx.mgr.recoverIncompleteSwitch();
     expect(result).toEqual({ restored: [], resumed: false, resumedTo: null });
-    expect(ctx.localDataStore.isSwitchInProgress()).toBe(false);
-    expect(ctx.localDataStore.getActiveProfileUid()).toBe("source");
     expect(ctx.restMount.mounted).toEqual([]);
     expect(ctx.restMount.unmounted).toEqual([]);
+    if (facets.includes("flag")) {
+      expect(ctx.localDataStore.isSwitchInProgress()).toBe(false);
+      expect(ctx.localDataStore.getActiveProfileUid()).toBe("source");
+    }
     const journal = await readJournalEntries(ctx.app);
-    expect(journal[journal.length - 1]).toEqual(
-      expect.objectContaining({ phase: "recovery-completed", targetUid: "target", error: expect.stringMatching(error) }),
-    );
-    const told = ctx.notifyMessages.filter((m) => /interrupted profile switch was not resumed/.test(m));
-    expect(told).toHaveLength(1);
-    expect(told[0]).toMatch(error);
-    expect(told[0]).toMatch(/The vault may be partly switched/);
-    // A second reload finds nothing to recover: no new journal entry, no new notice.
-    const journalLength = journal.length;
-    const notices = ctx.notifyMessages.length;
-    await expect(ctx.mgr.recoverIncompleteSwitch()).resolves.toEqual({ restored: [], resumed: false, resumedTo: null });
-    expect((await readJournalEntries(ctx.app)).length).toBe(journalLength);
-    expect(ctx.notifyMessages.length).toBe(notices);
+    if (facets.includes("journal")) {
+      expect(journal[journal.length - 1]).toEqual(
+        expect.objectContaining({ phase: "recovery-completed", targetUid: "target", error: expect.stringMatching(error) }),
+      );
+    }
+    if (facets.includes("notice")) {
+      const told = ctx.notifyMessages.filter((m) => /interrupted profile switch was not resumed/.test(m));
+      expect(told).toHaveLength(1);
+      expect(told[0]).toMatch(error);
+      expect(told[0]).toMatch(/\S\. The vault may be partly switched; apply a profile to finish\.$/);
+      expect(told[0]).not.toMatch(/\.\s*\./);
+    }
+    if (facets.includes("flag")) {
+      // A second reload finds nothing to recover: no new journal entry, no new
+      // notice. Under the flag facet: a stuck flag is what re-opens the window.
+      const journalLength = journal.length;
+      const notices = ctx.notifyMessages.length;
+      await expect(ctx.mgr.recoverIncompleteSwitch()).resolves.toEqual({ restored: [], resumed: false, resumedTo: null });
+      expect((await readJournalEntries(ctx.app)).length).toBe(journalLength);
+      expect(ctx.notifyMessages.length).toBe(notices);
+    }
   }
 
-  it("RR-1 the target now omits a TS-floor AssetSpace: the window is closed, not left in progress", async () => {
-    const ctx = setup({
+  function floorRefused(): ReturnType<typeof setup> {
+    return setup({
       targetUid: "target",
       sourceUid: "source",
       targetIncludes: [TS_FLOOR_AS_UID_EXOCMD, TS_FLOOR_AS_UID_SHARED_IDENTITIES, "ems-uid"],
       materialized: [...FLOORS, "kpc-uid"],
       wireRestMount: true,
     });
+  }
+
+  it("RR-1 the target now omits a TS-floor AssetSpace: the in-progress flag is cleared", async () => {
+    const ctx = floorRefused();
     await interrupt(ctx);
-    await expectClosed(ctx, /floor/i);
+    await expectClosed(ctx, /floor/i, ["flag"]);
+  });
+
+  it("RR-1j the TS-floor refusal is journalled as recovery-completed with the error and its class", async () => {
+    const ctx = floorRefused();
+    await interrupt(ctx);
+    await expectClosed(ctx, /^TsFloorViolationError: .*floor/i, ["journal"]);
+  });
+
+  it("RR-1n the TS-floor refusal is told once, by its message (no class name, no doubled full stop)", async () => {
+    const ctx = floorRefused();
+    await interrupt(ctx);
+    await expectClosed(ctx, /floor/i, ["notice"]);
+    expect(ctx.notifyMessages.join("\n")).not.toMatch(/TsFloorViolationError/);
   });
 
   it("RR-2 the target's closure now leaves out a hard dependency: the window is closed", async () => {
@@ -1996,6 +2033,19 @@ describe("ProfileApplyManager.recoverIncompleteSwitch — the REST resume is ref
     await expectClosed(ctx, /index\.lock/);
   });
 
+  it("RR-9 a refusal with an empty message is still told by name, not as an empty sentence", async () => {
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [...FLOORS, "ems-uid"],
+      materialized: [...FLOORS, "kpc-uid"],
+      wireRestMount: true,
+    });
+    ctx.uncommittedGuard.check.mockRejectedValueOnce(new Error("") as never);
+    await interrupt(ctx);
+    await expectClosed(ctx, /not resumed: Error\. |^Error$/, ["notice"]);
+  });
+
   it("RR-5 the REST mount factory rejects (no PAT on this device): the window is closed", async () => {
     const ctx = setup({
       targetUid: "target",
@@ -2003,11 +2053,14 @@ describe("ProfileApplyManager.recoverIncompleteSwitch — the REST resume is ref
       targetIncludes: [...FLOORS, "ems-uid"],
       materialized: [...FLOORS, "kpc-uid"],
       restMountFactory: async () => {
-        throw new Error("No GitHub token configured for the REST mount");
+        throw new Error(`No GitHub token configured for the REST mount (tried ghp_${"A".repeat(40)})`);
       },
     });
     await interrupt(ctx);
-    await expectClosed(ctx, /No GitHub token configured/);
+    await expectClosed(ctx, /No GitHub token configured.*\*\*\*REDACTED\*\*\*/);
+    // The token never reaches the journal or a notice.
+    expect(JSON.stringify(await readJournalEntries(ctx.app))).not.toContain("ghp_AAAA");
+    expect(ctx.notifyMessages.join("\n")).not.toContain("ghp_AAAA");
   });
 
   it("RR-6 control: a failure past the mutation gate (a live apply holds the lock) still throws and leaves the flag to its owner", async () => {
@@ -2033,6 +2086,58 @@ describe("ProfileApplyManager.recoverIncompleteSwitch — the REST resume is ref
     expect(ctx.notifyMessages.some((m) => /not resumed/.test(m))).toBe(false);
     expect(ctx.restMount.mounted).toEqual([]);
     expect(ctx.restMount.unmounted).toEqual([]);
+  });
+
+  it("RR-7 control: the no-op resume (disk already at the target) is past the gate — a lock held by another holder still throws and keeps the flag", async () => {
+    // Review round 1 (M1): the no-op exit takes the lock and writes settings,
+    // so it is past the gate. `isHeldByLiveSelf: false` isolates the gate
+    // position from the live-apply check (RR-8).
+    const lockMgrOverride = {
+      acquireLock: jest.fn(async () => false),
+      releaseLock: jest.fn(async () => undefined),
+      heartbeat: jest.fn(async () => undefined),
+      reclaimIfForeignOrStale: jest.fn(async () => false),
+      isHeldByLiveSelf: jest.fn(async () => false),
+    };
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [...FLOORS, "ems-uid"],
+      materialized: [...FLOORS, "ems-uid"],
+      wireRestMount: true,
+      lockMgrOverride,
+    });
+    await interrupt(ctx);
+    await expect(ctx.mgr.recoverIncompleteSwitch()).rejects.toThrow(/lock held/);
+    expect(ctx.localDataStore.isSwitchInProgress()).toBe(true);
+    expect((await readJournalEntries(ctx.app)).some((e) => e.phase === "recovery-completed")).toBe(false);
+    expect(ctx.notifyMessages.some((m) => /not resumed/.test(m))).toBe(false);
+  });
+
+  it("RR-8 a refusal while a live apply of this session holds the lock: the flag that apply owns is not cleared", async () => {
+    // Review round 1 (M1): the user started an apply while the onload resume
+    // was still planning; the resume is then refused (TS-floor). Clearing the
+    // flag would lift the D11 veto under that apply's unmount.
+    const lockMgrOverride = {
+      acquireLock: jest.fn(async () => false),
+      releaseLock: jest.fn(async () => undefined),
+      heartbeat: jest.fn(async () => undefined),
+      reclaimIfForeignOrStale: jest.fn(async () => false),
+      isHeldByLiveSelf: jest.fn(async () => true),
+    };
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [TS_FLOOR_AS_UID_EXOCMD, TS_FLOOR_AS_UID_SHARED_IDENTITIES, "ems-uid"],
+      materialized: [...FLOORS, "kpc-uid"],
+      wireRestMount: true,
+      lockMgrOverride,
+    });
+    await interrupt(ctx);
+    await expect(ctx.mgr.recoverIncompleteSwitch()).rejects.toThrow(/floor/i);
+    expect(ctx.localDataStore.isSwitchInProgress()).toBe(true);
+    expect((await readJournalEntries(ctx.app)).some((e) => e.phase === "recovery-completed")).toBe(false);
+    expect(ctx.notifyMessages.some((m) => /not resumed/.test(m))).toBe(false);
   });
 });
 

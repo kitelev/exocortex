@@ -260,6 +260,34 @@ describe("PluginLockManager.reclaimIfForeignOrStale (#1d1bcde0)", () => {
   });
 });
 
+describe("PluginLockManager.isHeldByLiveSelf (bug 195a42b2)", () => {
+  it("RR-L1 no lock file — false", async () => {
+    const { mgr } = makeHarness();
+    expect(await mgr.isHeldByLiveSelf()).toBe(false);
+  });
+
+  it("RR-L2 our own fresh lock (a live same-session apply) — true", async () => {
+    const { mgr } = makeHarness();
+    await mgr.acquireLock("apply-rest-target");
+    expect(await mgr.isHeldByLiveSelf()).toBe(true);
+  });
+
+  it("RR-L3 a foreign-pid fresh lock (a crashed or other session) — false", async () => {
+    const a = makeHarness({ pid: "pid-A" });
+    await a.mgr.acquireLock("op-A");
+    const other = new PluginLockManager({ app: a.app, pid: "pid-B", now: () => a.clock.current });
+    expect(await other.isHeldByLiveSelf()).toBe(false);
+  });
+
+  it("RR-L4 our own lock gone stale — false, and reading never mutates", async () => {
+    const { mgr, store, clock } = makeHarness({ staleMs: 1000 });
+    await mgr.acquireLock("op");
+    clock.advance(2000);
+    expect(await mgr.isHeldByLiveSelf()).toBe(false);
+    expect(store.files.has(".exocortex/switch-lock.json")).toBe(true);
+  });
+});
+
 describe("PluginLockManager.checkOnPluginLoad", () => {
   it("returns null holder when no lock file present", async () => {
     const { mgr } = makeHarness();

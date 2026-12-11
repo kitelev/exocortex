@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for bug 195a42b2 — the onload REST resume (recoverIncompleteSwitch → applyProfileViaRest) closes the recovery window for ANY refusal raised before the mutation gate (TS-floor, a hard dependency left out, uncommitted edits, a guard that could not tell, the REST mount factory, a non-GitHub member): flag cleared, recovery-completed with the error, one notice, second reload silent. A failure past the gate (a live apply holds the lock) still throws and leaves the flag (RR-6). Axes RR-1..RR-6 and P9-8 in ProfileApplyManager.apply.test.ts. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>. `--bail=0`: under CI=true the jest config bails after 3 failures.",
+  "_doc": "Revert-verify for bug 195a42b2 — the onload REST resume (recoverIncompleteSwitch → applyProfileViaRest) closes the recovery window for ANY refusal raised before the mutation gate (TS-floor, a hard dependency left out, uncommitted edits, a guard that could not tell, the REST mount factory, a non-GitHub member): flag cleared, recovery-completed with the redacted error and its class, one notice by message, second reload silent. Past the gate (the no-op re-index or the mount critical section — both take the lock) the base handling stays (RR-6, RR-7); a live apply of this session holding the lock keeps its flag (RR-8, review round 1 M1). Axes RR-* and P9-8 in ProfileApplyManager.apply.test.ts. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>. `--bail=0`: under CI=true the jest config bails after 3 failures.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -12,25 +12,45 @@
   ],
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/ProfileApplyManager.ts",
   "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ProfileApplyManager.apply.test.ts --verbose 2>&1",
-  "red_re": "› (RR-\\d+|P9-8) ",
+  "red_re": "› (RR-\\d+[jn]?|P9-8) ",
   "mutants": {
     "M1_refusal_rethrown": {
       "_note": "The base: every refusal escapes the resume — the in-progress flag stays set on every reload, ExoSync silently vetoed.",
-      "from": "        if (mutationGateReached) throw e;",
+      "from": "        if (mutationGateReached || (await this.lockMgr.isHeldByLiveSelf())) throw e;",
       "to": "        throw e;",
-      "expect": ["P9-8", "RR-1", "RR-2", "RR-3", "RR-4", "RR-5"]
+      "expect": [
+        "P9-8",
+        "RR-1",
+        "RR-1j",
+        "RR-1n",
+        "RR-2",
+        "RR-3",
+        "RR-4",
+        "RR-5",
+        "RR-9"
+      ]
     },
     "M2_gate_never_signalled": {
-      "_note": "The gate is never signalled: a failure past it (a live apply holds the lock) is swallowed as a refusal — the flag a live apply owns is cleared under it.",
+      "_note": "The gate is never signalled: a failure past it (the no-op re-index or the mutation hits a held lock) is swallowed as a refusal and the flag cleared.",
       "from": "    opts?.onMutationGate?.();",
       "to": "    void 0;",
-      "expect": ["RR-6"]
+      "expect": ["RR-6", "RR-7"]
     },
     "M3_gate_signalled_before_planning": {
       "_note": "The gate is signalled before planning: every refusal counts as past the gate and escapes, as in the base.",
       "from": "    const { confirmGate, localDataStore } = this.assertRestApplyWired();",
       "to": "    opts?.onMutationGate?.(); const { confirmGate, localDataStore } = this.assertRestApplyWired();",
-      "expect": ["P9-8", "RR-1", "RR-2", "RR-3", "RR-4", "RR-5"]
+      "expect": [
+        "P9-8",
+        "RR-1",
+        "RR-1j",
+        "RR-1n",
+        "RR-2",
+        "RR-3",
+        "RR-4",
+        "RR-5",
+        "RR-9"
+      ]
     },
     "M4_flag_not_cleared": {
       "_note": "The refusal is journalled and told, but the in-progress flag stays set.",
@@ -40,15 +60,51 @@
     },
     "M5_reason_not_journalled": {
       "_note": "recovery-completed carries no reason — the journal cannot say why the resume stopped.",
-      "from": "          error: reason,",
-      "to": "          error: \"\",",
-      "expect": ["P9-8", "RR-1", "RR-2", "RR-3", "RR-4", "RR-5"]
+      "from": "          error: this.redactError(String(e)),\n        });\n        // Review round 2 of #4734 (L-b)",
+      "to": "          error: \"\",\n        });\n        // Review round 2 of #4734 (L-b)",
+      "expect": ["P9-8", "RR-1j", "RR-2", "RR-3", "RR-4", "RR-5"]
     },
     "M6_generic_notice_lost": {
       "_note": "Only the non-GitHub refusal is told; every other one closes the window silently.",
       "from": "            : `The interrupted profile switch was not resumed: ${reason.replace(/[\\s.]+$/, \"\")}. The vault may be partly switched; apply a profile to finish.`,",
       "to": "            : `The profile switch stopped: ${reason}`,",
-      "expect": ["RR-1", "RR-2", "RR-3", "RR-4", "RR-5"]
+      "expect": ["RR-1n", "RR-2", "RR-3", "RR-4", "RR-5", "RR-9"]
+    },
+    "M7_live_apply_not_checked": {
+      "_note": "review round 1 (M1): a refusal while a live apply of this session holds the lock clears the flag that apply owns — the D11 veto lifts under its unmount.",
+      "from": "        if (mutationGateReached || (await this.lockMgr.isHeldByLiveSelf())) throw e;",
+      "to": "        if (mutationGateReached) throw e;",
+      "expect": ["RR-8"]
+    },
+    "M8_noop_exit_not_gated": {
+      "_note": "review round 1 (M1): the gate is signalled only before the mount critical section; a no-op resume that meets a held lock is closed as a refusal.",
+      "from": "    opts?.onMutationGate?.();",
+      "to": "    if (toDestroy.length + toPark.length + toMaterialize.length > 0) opts?.onMutationGate?.();",
+      "expect": ["RR-7"]
+    },
+    "M9_notice_not_redacted": {
+      "_note": "review round 1 (L): the notice carries the raw message — a token in a factory error reaches the user's screen. (`String(` keeps the call shape: a bare `(` with the trailing comma is a syntax error — BROKEN in the first run.)",
+      "from": "        const reason = this.redactError(\n",
+      "to": "        const reason = String(\n",
+      "expect": ["RR-5"]
+    },
+    "M10_journal_loses_class": {
+      "_note": "review round 1 (L): the journal keeps the message only, unlike every other error entry (String(e) = class + message).",
+      "from": "          error: this.redactError(String(e)),\n        });\n        // Review round 2 of #4734 (L-b)",
+      "to": "          error: this.redactError(e instanceof Error ? e.message : String(e)),\n        });\n        // Review round 2 of #4734 (L-b)",
+      "expect": ["RR-1j"]
+    },
+    "M11_trailing_stop_kept": {
+      "_note": "review round 1 (L): a message ending in a full stop gives a doubled one in the notice.",
+      "from": "${reason.replace(/[\\s.]+$/, \"\")}",
+      "to": "${reason}",
+      "expect": ["RR-1n", "RR-2", "RR-3"]
+    },
+    "M12_empty_message_told_empty": {
+      "_note": "review round 1 (L): an Error with an empty message is told as «not resumed: . …».",
+      "from": "          e instanceof Error && e.message.trim() !== \"\" ? e.message : String(e),",
+      "to": "          e instanceof Error ? e.message : String(e),",
+      "expect": ["RR-9"]
     }
   }
 }
