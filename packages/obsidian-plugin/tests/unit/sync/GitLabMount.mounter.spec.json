@@ -1,0 +1,120 @@
+{
+  "_doc": "Revert-verify for req de7e45bc-12bf-40db-83b5-a47e429fa782 п. 8 (RFC abf58840 Ф6) — mounting a GitLab knowledge pack in the plugin. Subject: GitLabAssetSpaceMount.ts (the checks before any request, the backoff, the pin). Axes P1-P20 in GitLabMount.integration.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/GitLabAssetSpaceMount.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› (P\\d+) ",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/sync/GitLabMount.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "MA1_pin_mismatch_allowed": {
+      "_note": "A device pinned to another host mounts anyway. P22 goes red too (measured after review r1): with the foreign pin let through, the missing token refuses the mount as auth.",
+      "from": "      if (pin !== target.host) {",
+      "to": "      if (pin === \"\u0000\") {",
+      "expect": ["P4", "P22"]
+    },
+    "MA2_mounted_packs_ignored": {
+      "_note": "No pin while a pack is mounted: the GitLab mount proceeds and pins the device.",
+      "from": "      if (await this.opts.hasMountedPacks()) {",
+      "to": "      if ((await this.opts.hasMountedPacks()) && target.host === \"\u0000\") {",
+      "expect": ["P5"]
+    },
+    "MA3_token_not_required": {
+      "_note": "An empty GitLab token does not refuse; requests go out without Authorization.",
+      "from": "    if (token.length === 0) {",
+      "to": "    if (token.length < 0) {",
+      "expect": ["P6"]
+    },
+    "MA4_github_host_accepted": {
+      "_note": "A github.com address is taken as a GitLab project.",
+      "from": "  if (isGitHubHostName(hosted.host)) {",
+      "to": "  if (isGitHubHostName(hosted.host) && url === \"\u0000\") {",
+      "expect": ["P7"]
+    },
+    "MA5_unparsable_address_not_refused": {
+      "_note": "An address the core parser rejects is not refused as bad-url (it crashes later).",
+      "from": "  if (hosted === null) {",
+      "to": "  if (hosted === null && url === \"\u0000\") {",
+      "expect": ["P16", "P18"]
+    },
+    "MA6_credential_not_masked": {
+      "_note": "A credential typed into the address is echoed in the refusal.",
+      "from": "  const shown = redactTokens(url);",
+      "to": "  const shown = url;",
+      "expect": ["P18"]
+    },
+    "MA7_host_not_pinned": {
+      "_note": "The first mount of an unpinned device does not pin the host (the next sync refuses the set). P14 also goes red, by mechanism: the check «a pin naming another host appeared during the mount» lives inside pinHost, and this mutant skips the whole call, so the mount that P14 expects to fail succeeds. P21 goes red too (measured after review r1): it asserts the pin written before the failed write. P25 goes red too (measured after review r2): the «unreadable pin appeared during the read» check also lives in pinHost.",
+      "from": "    if (plan.pinAfter) await this.pinHost(plan.host);",
+      "to": "    if (plan.pinAfter && plan.host === \"\u0000\") await this.pinHost(plan.host);",
+      "expect": ["P1", "P2", "P3", "P14", "P21", "P25"]
+    },
+    "MA8_no_backoff": {
+      "_note": "Orchestrator's condition: without the backoff a 429 fails the mount instead of being waited out.",
+      "from": "    const transport = withRateLimitBackoff(base, {",
+      "to": "    const transport = ((t: RestCommitTransport, _o: BackoffOptions): RestCommitTransport => t)(base, {",
+      "expect": ["P11"]
+    },
+    "MA9_github_on_gitlab_pin_allowed": {
+      "_note": "A GitHub address mounts into a device pinned to a GitLab host.",
+      "from": "  if (pin !== null && pin !== GITHUB_HOST) {",
+      "to": "  if (pin !== null && pin === \"\u0000\") {",
+      "expect": ["P8", "P17"]
+    },
+    "MA10_gitlab_pin_not_reported": {
+      "_note": "The GitLab pin is not reported: empty pack folders are re-fetched from github.com. P23 goes red too (measured after review r1): without the reported pin the desktop listing falls back to .gitmodules, whose flat folder has no GitLab address. P24 goes red too (measured after review r2): without the reported pin the folder is listed the GitHub way and fetched over. P27 goes red too (measured after review r3): without the reported pin «Set up the engine» lists the filled folder the GitHub way and re-fetches it instead of the refused GitLab mount.",
+      "from": "  return pin !== null && pin !== GITHUB_HOST ? pin : null;",
+      "to": "  return pin !== null && pin === \"\u0000\" ? pin : null;",
+      "expect": ["P9", "P23", "P24", "P27"]
+    },
+    "MA11_appeared_pin_not_compared": {
+      "_note": "A pin naming another host that appeared during the mount is accepted.",
+      "from": "      if (appeared !== host) {",
+      "to": "      if (appeared === \"\u0000\") {",
+      "expect": ["P14"]
+    },
+    "MA12_malformed_pin_not_a_refusal": {
+      "_note": "A malformed pin throws the parser's error, not a bad-url refusal.",
+      "from": "    throw new GitLabMountRefusal(\n      \"bad-url\",\n      `${e instanceof Error ? e.message : String(e)} — no request was made`,\n    );",
+      "to": "    throw e;",
+      "expect": ["P15"]
+    },
+    "MA13_size_cap_not_passed": {
+      "_note": "The size cap does not reach the read.",
+      "from": "      maxBytes: this.opts.maxBytes ?? GITLAB_MOUNT_MAX_BYTES,",
+      "to": "      maxBytes: undefined,",
+      "expect": ["P19"]
+    },
+    "MA14_pin_after_write": {
+      "_note": "The pin goes in after the files (review r1 M3): a mount that fails while writing leaves an unpinned folder, and the retry is refused as «packs but no pin». P14 and P25 go red too (measured after review r2): both assert that nothing is written when the pin check fails.",
+      "from": "    if (plan.pinAfter) await this.pinHost(plan.host);\n    return this.opts.mountRevision(plan.owner, plan.repo, submodulePath, revision);",
+      "to": "    const written = await this.opts.mountRevision(plan.owner, plan.repo, submodulePath, revision);\n    if (plan.pinAfter) await this.pinHost(plan.host);\n    return written;",
+      "expect": ["P14", "P21", "P25"]
+    },
+    "MA15_token_before_pin": {
+      "_note": "The token is read and checked before the device pin (review r1 L1: «before the secret is read» was held by nothing — every pin axis only counted requests). P6 goes red too (measured): the mutant's refusal text does not name the token setting that P6 asserts.",
+      "from": "    const target = parseGitLabMountUrl(url);\n    const pin = await readPin(this.opts.adapter);",
+      "to": "    const target = parseGitLabMountUrl(url);\n    if (((await this.opts.getToken()) ?? \"\").length === 0) throw new GitLabMountRefusal(\"auth\", \"no GitLab token\");\n    const pin = await readPin(this.opts.adapter);",
+      "expect": ["P6", "P22"]
+    },
+    "MA16_token_read_before_pin": {
+      "_note": "The token is READ before the pin is checked, its emptiness still checked after (review r2 L-e.1) — «before the secret is read» was held only for the check.",
+      "from": "    const target = parseGitLabMountUrl(url);\n    const pin = await readPin(this.opts.adapter);",
+      "to": "    const target = parseGitLabMountUrl(url);\n    void (await this.opts.getToken());\n    const pin = await readPin(this.opts.adapter);",
+      "expect": ["P22"]
+    },
+    "MA17_unreadable_pin_overwritten": {
+      "_note": "A pin that cannot be read and appears during the read is overwritten and the mount goes on (review r2 L-e.2).",
+      "from": "    } catch {\n      throw new Error(\n        `${EXPECTED_HOST_PATH} appeared during the mount and cannot be read",
+      "to": "    } catch {\n      appeared = null;\n      if (appeared !== null) throw new Error(\n        `${EXPECTED_HOST_PATH} appeared during the mount and cannot be read",
+      "expect": ["P25"]
+    }
+  }
+}

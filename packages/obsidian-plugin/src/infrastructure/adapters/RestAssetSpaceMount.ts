@@ -187,6 +187,56 @@ export class RestAssetSpaceMount {
   }
 
   /**
+   * Materialise a revision that was already read file by file (req de7e45bc
+   * п. 8 — the GitLab mount of RFC abf58840 Ф6: gitlab.com refuses the
+   * repository archive to `requestUrl`, so the files arrive through the GitLab
+   * provider's `revisionFiles`, not a tarball). The same additive
+   * `vault.adapter` write and the same first-sync base record as {@link mount};
+   * `owner/repo` names the sync key (`<owner>/<repo>#main`), not a host. Writes
+   * no `.gitmodules`.
+   *
+   * The reader already refused unsafe paths; a `..`, empty or `.` segment, a
+   * leading `/` or a backslash is refused here again BEFORE any write — the
+   * materialiser's own check compares strings and would let `a/../../x` pass.
+   */
+  public async mountRevision(
+    owner: string,
+    repo: string,
+    submodulePath: string,
+    revision: { commitSha: string; files: MountFile[] },
+  ): Promise<RestMountResult> {
+    const safePath = validateVaultPathArg(submodulePath);
+    for (const file of revision.files) {
+      const rel = file.relPath;
+      // NUL ends a file name on most file systems (req de7e45bc п. 8: the write
+      // repeats every path check of the read).
+      if (rel.includes("\u0000")) {
+        throw new Error(
+          `RestAssetSpaceMount.mountRevision: entry ${JSON.stringify(rel)} is not a safe relative path — nothing was written`,
+        );
+      }
+      // An empty segment also catches the empty path and a leading `/`.
+      if (rel.includes("\\") || rel.split("/").some((seg) => seg.length === 0 || seg === "." || seg === "..")) {
+        throw new Error(
+          `RestAssetSpaceMount.mountRevision: entry ${JSON.stringify(rel)} is not a safe relative path — nothing was written`,
+        );
+      }
+    }
+    // The group folder (`assetspaces/<group>`) is usually new on a first GitLab
+    // mount: create the parent chain instead of relying on a recursive mkdir.
+    await this.ensureParentDir(safePath);
+    const fileCount = await this.fsPort().materialize(safePath, revision.files);
+    if (this.mountBaseStore !== undefined) {
+      try {
+        await this.mountBaseStore.set(`${owner}/${repo}#${SYNC_BRANCH}`, revision.commitSha);
+      } catch {
+        /* non-fatal — first-sync falls back to full-conflict, never a loss */
+      }
+    }
+    return { sha: revision.commitSha, fileCount };
+  }
+
+  /**
    * Unmount an AssetSpace: strip its `.gitmodules` entry, then remove its
    * vault folder recursively. Idempotent — a missing folder or absent
    * `.gitmodules` stanza is a no-op.

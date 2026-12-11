@@ -1,7 +1,58 @@
 import { App, Modal } from "obsidian";
+import { GITHUB_HOST } from "@kitelev/exocortex-core";
 
 export interface BootstrapVaultUrls {
   exoUrl: string;
+  /**
+   * req de7e45bc п. 8 — present only when the user chose GitLab; absent ⇒
+   * GitHub (the historical result, byte for byte).
+   */
+  platform?: "gitlab";
+}
+
+/** Hosting of a knowledge-pack address (req de7e45bc п. 8, RFC abf58840 Ф6). */
+export type HostingChoice = "github" | "gitlab";
+
+/** Placeholder of a GitLab address — an example shape only, never a default. */
+export const GITLAB_URL_PLACEHOLDER = "https://gitlab.example.org/<group>/exoas-exo";
+
+/**
+ * A «Hosting» select — GitHub (the default) or GitLab (req de7e45bc п. 8). Pure
+ * DOM, identical on desktop and mobile; `onChange` gets the new choice.
+ */
+export function createHostingSelect(
+  parent: HTMLElement,
+  id: string,
+  onChange: (choice: HostingChoice) => void,
+): HTMLSelectElement {
+  const wrap = parent.createDiv({ cls: "bootstrap-hosting-field" });
+  const labelEl = wrap.createEl("label", { text: "Hosting" });
+  labelEl.setAttribute("for", id);
+  const select = wrap.createEl("select", {
+    cls: "dropdown bootstrap-hosting-select",
+    attr: { id, "aria-label": "Hosting of the repository" },
+  });
+  const github = select.createEl("option", { text: "GitHub" });
+  github.value = "github";
+  const gitlab = select.createEl("option", { text: "GitLab" });
+  gitlab.value = "gitlab";
+  select.value = "github";
+  select.addEventListener("change", () => {
+    onChange(select.value === "gitlab" ? "gitlab" : "github");
+  });
+  return select;
+}
+
+/**
+ * Light shape check of a GitLab address: `https://<host>/<group>/<repo>`, the
+ * host not github.com. Authoritative validation (the core parser, the device
+ * pin, the token) runs downstream, before any request.
+ */
+export function isLikelyGitLabUrl(url: string): boolean {
+  const m = /^https:\/\/([A-Za-z0-9.-]+)(?::\d{1,5})?\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.exec(url);
+  if (m === null) return false;
+  const host = m[1].toLowerCase().replace(/\.$/, "");
+  return host !== GITHUB_HOST && !host.endsWith(`.${GITHUB_HOST}`);
 }
 
 /**
@@ -60,6 +111,8 @@ export class BootstrapVaultModal extends Modal {
   private readonly resolveFn: (urls: BootstrapVaultUrls | null) => void;
   private exoInput: HTMLInputElement | null = null;
   private errorEl: HTMLElement | null = null;
+  private hosting: HostingChoice = "github";
+  private useDefaultBtn: HTMLButtonElement | null = null;
 
   constructor(app: App, resolve: (urls: BootstrapVaultUrls | null) => void) {
     super(app);
@@ -86,9 +139,21 @@ export class BootstrapVaultModal extends Modal {
     contentEl.createEl("p", {
       text:
         "Get this empty vault running by pulling the engine — the minimal " +
-        "foundation an Exocortex vault needs — from a GitHub repository. That " +
+        "foundation an Exocortex vault needs — from a GitHub repository or a " +
+        "GitLab project (choose the hosting below). That " +
         "is all a clean start needs; you can add more content afterwards from " +
         "«Add AssetSpace by URL» or by applying a profile.",
+    });
+
+    // req de7e45bc п. 8 — the hosting of the engine repository. GitLab hides
+    // «Use default» (the public floor is on GitHub) and swaps the placeholder.
+    createHostingSelect(contentEl, "bootstrap-vault-hosting", (choice) => {
+      this.hosting = choice;
+      if (this.exoInput !== null) {
+        this.exoInput.placeholder = choice === "gitlab" ? GITLAB_URL_PLACEHOLDER : PUBLIC_EXO_FLOOR_URL;
+      }
+      if (this.useDefaultBtn !== null) this.useDefaultBtn.style.display = choice === "gitlab" ? "none" : "";
+      this.clearError();
     });
 
     // Plain-language field label (was "exo ontology URL (required)" — jargon).
@@ -106,7 +171,7 @@ export class BootstrapVaultModal extends Modal {
     const explainer = contentEl.createEl("p", {
       cls: "bootstrap-vault-explainer",
     });
-    explainer.createEl("span", {
+    explainer.createSpan({
       text:
         "This is the engine floor — use the public floor repo, or your own " +
         "fork. ",
@@ -136,7 +201,7 @@ export class BootstrapVaultModal extends Modal {
       text: "",
     });
 
-    const actions = contentEl.createEl("div", {
+    const actions = contentEl.createDiv({
       cls: "modal-button-container bootstrap-vault-actions",
     });
     const cancelBtn = actions.createEl("button", { text: "Cancel" });
@@ -167,7 +232,7 @@ export class BootstrapVaultModal extends Modal {
     label: string,
     placeholder: string,
   ): HTMLInputElement {
-    const wrap = parent.createEl("div", { cls: "bootstrap-vault-field" });
+    const wrap = parent.createDiv({ cls: "bootstrap-vault-field" });
     // a11y (P16, §3.11): wire the visible <label> to the <input> via for/id so
     // assistive tech reads the field name when focus lands on it.
     const fieldId = "bootstrap-vault-exo-url";
@@ -175,7 +240,7 @@ export class BootstrapVaultModal extends Modal {
     labelEl.setAttribute("for", fieldId);
     // The input and its inline «Use default» button share a row so the
     // affordance sits next to the field (the label stays on its own line above).
-    const inputRow = wrap.createEl("div", {
+    const inputRow = wrap.createDiv({
       cls: "bootstrap-vault-input-row",
     });
     const input = inputRow.createEl("input", {
@@ -201,6 +266,7 @@ export class BootstrapVaultModal extends Modal {
         "aria-label": "Use the default public engine floor URL",
       },
     });
+    this.useDefaultBtn = useDefaultBtn;
     useDefaultBtn.addEventListener("click", () => {
       input.value = PUBLIC_EXO_FLOOR_URL;
       // A valid URL is now present — clear any stale validation error.
@@ -216,12 +282,13 @@ export class BootstrapVaultModal extends Modal {
 
   private submit(): void {
     const exoUrl = (this.exoInput?.value ?? "").trim();
-    const problem = firstUrlProblem(exoUrl);
+    const problem =
+      this.hosting === "gitlab" ? firstGitLabUrlProblem(exoUrl) : firstUrlProblem(exoUrl);
     if (problem !== null) {
       this.showError(problem);
       return;
     }
-    this.settle({ exoUrl });
+    this.settle(this.hosting === "gitlab" ? { exoUrl, platform: "gitlab" } : { exoUrl });
     this.close();
   }
 
@@ -260,6 +327,17 @@ export function firstUrlProblem(exoUrl: string): string | null {
   }
   if (!isLikelyGitHubUrl(exoUrl)) {
     return "exo URL must look like https://github.com/<owner>/<repo>.";
+  }
+  return null;
+}
+
+/** {@link firstUrlProblem} for a GitLab engine address (req de7e45bc п. 8). */
+export function firstGitLabUrlProblem(exoUrl: string): string | null {
+  if (exoUrl.length === 0) {
+    return "The exo URL is required.";
+  }
+  if (!isLikelyGitLabUrl(exoUrl)) {
+    return "A GitLab exo URL must look like https://<host>/<group>/<repo> on a GitLab host, not GitHub.";
   }
   return null;
 }

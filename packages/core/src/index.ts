@@ -835,6 +835,7 @@ export {
 export {
   GITLAB_CAPS,
   GITLAB_COMMIT_BODY_LIMIT_BYTES,
+  GITLAB_GRAPHQL_BLOB_BATCH,
   GITLAB_PATH_PROBE_LIMIT,
   GITLAB_REF_NOT_FOUND_HINT,
   GITLAB_MIN_VERSION,
@@ -844,6 +845,7 @@ export {
   gitLabRemoteFor,
   parseGitLabVersion,
   type GitLabRemoteRepositoryOptions,
+  type RevisionFilesOptions,
 } from "./services/sync/remote/GitLabRemoteRepository";
 // Staleness of a PARKED AssetSpace (req 75dba148): a frozen mount never
 // converges, so the one explicit «am I in sync?» probe has to say how far it

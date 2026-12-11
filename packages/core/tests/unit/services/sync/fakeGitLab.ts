@@ -60,6 +60,13 @@ export const badRequestText = (reason: string): string => `400 Bad request - ${r
  * 2026-12-05 — not from the sources (ems__Bug 68b1c4a1).
  */
 export const ARCHIVE_SEC_FETCH_CORS_TEXT = "406 Not Acceptable";
+/**
+ * gitlab.com's GraphQL complexity ceiling and the cost of a `blobs(paths)`
+ * query with N paths: 2·N + 24 — measured 2026-12-11 (250 paths → «Query has
+ * complexity of 524, which exceeds max complexity of 250»; 100 paths answer).
+ */
+export const GRAPHQL_MAX_COMPLEXITY = 250;
+export const graphqlBlobsComplexity = (paths: number): number => 2 * paths + 24;
 /** rack-oauth2 DEFAULT_DESCRIPTION[:insufficient_scope] (lib/api/api_guard.rb:252 falls back to it). */
 export const INSUFFICIENT_SCOPE_DESCRIPTION =
   "The request requires higher privileges than provided by the access token.";
@@ -152,6 +159,18 @@ export class FakeGitLabRepo {
   onBeforeRefUpdate?: () => void;
   /** When set, a POST commits is refused as a server-side pre-receive rejection with this text. */
   preReceiveError?: string;
+
+  /**
+   * Test hook (RFC abf58840 Ф6): answers a request instead of the stand when it
+   * returns a response — a rate limit, a server error, a forged body. Called
+   * after the request is recorded in {@link requests}.
+   */
+  interceptor?: (req: { method: string; path: string; body?: string | Uint8Array }) => StandResponse | undefined;
+  /**
+   * Test hook (Ф6): the `rawTextBlob` the GraphQL route answers for `path`
+   * (the stand's own value is passed in); `undefined` keeps the stand's own.
+   */
+  graphqlTextOverride?: (path: string, text: string | null) => string | null | undefined;
 
   /** Every request the stand answered: method + path with query (no host). */
   readonly requests: Array<{ method: string; path: string }> = [];
@@ -251,6 +270,8 @@ export class FakeGitLabRepo {
     this.requests.push({ method, path: url.href.slice(url.origin.length) });
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(req.headers ?? {})) headers[k.toLowerCase()] = v;
+    const intercepted = this.interceptor?.({ method, path: url.href.slice(url.origin.length), body: req.body });
+    if (intercepted !== undefined) return intercepted;
     try {
       return this.route(method, rawPath, url.searchParams, headers, req.body);
     } catch (e) {
@@ -268,6 +289,7 @@ export class FakeGitLabRepo {
     headers: Record<string, string>,
     body: string | Uint8Array | undefined,
   ): StandResponse {
+    if (method === "POST" && rawPath === "/api/graphql") return this.postGraphql(headers, body);
     if (!rawPath.startsWith("/api/v4/")) throw new HttpFailure(404, { error: "404 Not Found" });
     const path = rawPath.slice("/api/v4".length);
     const write = method === "POST";
@@ -450,6 +472,62 @@ export class FakeGitLabRepo {
       headers.link = `<${this.projectUrl}/repository/commits?${next.toString()}>; rel="next"`;
     }
     return json(200, slice.map((c) => this.commitEntity(c)), headers);
+  }
+
+  /**
+   * `POST /api/graphql` — only the `project(fullPath).repository.blobs(ref,
+   * paths) { nodes { path rawTextBlob } }` read of RFC abf58840 Ф6 is modelled
+   * (any other query gets the stand's own 400). Answers as gitlab.com does
+   * (measured 2026-12-11): a path absent at the revision is left out; a binary
+   * blob (a NUL byte or invalid UTF-8) answers `rawTextBlob: null`; a project
+   * the path does not name answers `project: null`; a query above the
+   * complexity ceiling answers HTTP 200 with `errors` and no data.
+   */
+  private postGraphql(headers: Record<string, string>, body: string | Uint8Array | undefined): StandResponse {
+    this.authenticate(headers, false);
+    const text = typeof body === "string" ? body : body === undefined ? "" : Buffer.from(body).toString("utf-8");
+    let parsed: { query?: unknown; variables?: Record<string, unknown> };
+    try {
+      parsed = JSON.parse(text) as typeof parsed;
+    } catch {
+      throw message(400, "FakeGitLabRepo: GraphQL body is not JSON");
+    }
+    const vars = parsed.variables ?? {};
+    const paths = vars.paths;
+    if (
+      typeof parsed.query !== "string" ||
+      !/blobs\(ref: \$ref, paths: \$paths\)/.test(parsed.query) ||
+      !/rawTextBlob/.test(parsed.query) ||
+      typeof vars.fullPath !== "string" ||
+      typeof vars.ref !== "string" ||
+      !Array.isArray(paths) ||
+      !paths.every((p): p is string => typeof p === "string")
+    ) {
+      throw message(400, "FakeGitLabRepo: only the repository.blobs(ref, paths) GraphQL read is modelled");
+    }
+    const cost = graphqlBlobsComplexity(paths.length);
+    if (cost > GRAPHQL_MAX_COMPLEXITY) {
+      return json(200, {
+        errors: [{ message: `Query has complexity of ${cost}, which exceeds max complexity of ${GRAPHQL_MAX_COMPLEXITY}` }],
+      });
+    }
+    if (vars.fullPath !== this.projectPath) return json(200, { data: { project: null } });
+    const commit = this.store.resolve(vars.ref);
+    const nodes: Array<{ path: string; rawTextBlob: string | null }> = [];
+    for (const path of paths) {
+      const sha = commit === undefined ? undefined : this.store.blobAt(commit, path);
+      if (sha === undefined) continue;
+      const bytes = this.store.blob(sha)!;
+      let own: string | null;
+      try {
+        own = bytes.includes(0) ? null : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      } catch {
+        own = null;
+      }
+      const forced = this.graphqlTextOverride?.(path, own);
+      nodes.push({ path, rawTextBlob: forced === undefined ? own : forced });
+    }
+    return json(200, { data: { project: { repository: { blobs: { nodes } } } } });
   }
 
   private getTree(query: URLSearchParams): StandResponse {

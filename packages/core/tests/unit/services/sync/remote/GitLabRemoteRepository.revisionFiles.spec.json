@@ -1,0 +1,106 @@
+{
+  "_doc": "Revert-verify for req de7e45bc-12bf-40db-83b5-a47e429fa782 п. 8 (RFC abf58840 Ф6) — GitLabRemoteRepository.revisionFiles: a revision's files without the archive (tree + GraphQL blob batches, every file checked by git blob id, REST raw for the rest). Axes F1-F21 in GitLabRemoteRepository.revisionFiles.test.ts on the FakeGitLab stand. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": ["node_modules", "packages/core/node_modules"],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/remote/GitLabRemoteRepository.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/services/sync/remote/GitLabRemoteRepository.revisionFiles.test.ts --verbose 2>&1",
+  "red_re": "› (F\\d+) ",
+  "mutants": {
+    "R1_no_fallback": {
+      "_note": "Orchestrator's condition «мутант нет отката»: a file the GraphQL answer does not cover (null, an error, another blob id) is skipped instead of read through REST.",
+      "from": "        const raw = await this.blobBytes(entry.blobSha);\n        if ((await gitBlobSha(raw, opts.sha1)) !== expected) {",
+      "to": "        if (entry.path !== \"\\u0000\") continue;\n        const raw = await this.blobBytes(entry.blobSha);\n        if ((await gitBlobSha(raw, opts.sha1)) !== expected) {",
+      "expect": ["F4", "F5", "F6", "F7", "F8", "F10", "F15"]
+    },
+    "R2_graphql_text_unchecked": {
+      "_note": "A GraphQL text is kept without the git blob id check — a tampered text reaches the vault.",
+      "from": "          if ((await gitBlobSha(bytes, opts.sha1)) === expected) {",
+      "to": "          if ((await gitBlobSha(bytes, opts.sha1)) !== \"\") {",
+      "expect": ["F7"]
+    },
+    "R3_rest_bytes_unchecked": {
+      "_note": "A REST raw answer is kept without the git blob id check.",
+      "from": "        if ((await gitBlobSha(raw, opts.sha1)) !== expected) {",
+      "to": "        if ((await gitBlobSha(raw, opts.sha1)) === \"\") {",
+      "expect": ["F8"]
+    },
+    "R4_rate_limit_falls_back": {
+      "_note": "A rate-limited GraphQL request is treated as a failed one: the batch falls back to REST (which the same limit refuses) instead of reaching the backoff.",
+      "from": "      if (classifyGitLabError(err) === \"rate-limit\") throw err;",
+      "to": "      if (classifyGitLabError(err) === (\"never\" as string)) throw err;",
+      "expect": ["F11"]
+    },
+    "R5_graphql_error_rethrown": {
+      "_note": "A failed GraphQL request (HTTP error) fails the whole read instead of falling back to REST.",
+      "from": "      if (classifyGitLabError(err) === \"rate-limit\") throw err;\n      return texts;",
+      "to": "      throw err;",
+      "expect": ["F5"]
+    },
+    "R6_errors_without_data_rethrown": {
+      "_note": "A GraphQL answer without nodes (errors, no data — the complexity refusal) fails the read instead of falling back.",
+      "from": "    if (!Array.isArray(nodes)) return texts;",
+      "to": "    if (!Array.isArray(nodes)) throw new Error(\"no GraphQL nodes\");",
+      "expect": ["F6"]
+    },
+    "R7_batch_above_complexity_ceiling": {
+      "_note": "Batches of 250 paths: gitlab.com refuses them by complexity, every file then goes through REST.",
+      "from": "export const GITLAB_GRAPHQL_BLOB_BATCH = 100;",
+      "to": "export const GITLAB_GRAPHQL_BLOB_BATCH = 250;",
+      "expect": ["F3", "F9"]
+    },
+    "R8_dotdot_segment_allowed": {
+      "_note": "A `..` segment passes the path check. F22 goes red too (measured after review r1): its unsafe path is ../escape.md.",
+      "from": "seg.length > 0 && seg !== \".\" && seg !== \"..\"",
+      "to": "seg.length > 0 && seg !== \".\" && seg !== \"\\u0000..\"",
+      "expect": ["F12", "F16", "F22"]
+    },
+    "R9_dot_segment_allowed": {
+      "_note": "A `.` segment passes the path check.",
+      "from": "seg.length > 0 && seg !== \".\" && seg !== \"..\"",
+      "to": "seg.length > 0 && seg !== \"\\u0000.\" && seg !== \"..\"",
+      "expect": ["F20"]
+    },
+    "R10_empty_segment_allowed": {
+      "_note": "An empty segment (a leading `/`, `//`) passes the path check.",
+      "from": "seg.length > 0 && seg !== \".\" && seg !== \"..\"",
+      "to": "seg.length >= 0 && seg !== \".\" && seg !== \"..\"",
+      "expect": ["F17", "F18"]
+    },
+    "R11_backslash_allowed": {
+      "_note": "A backslash (a separator on Windows) passes the path check.",
+      "from": "  if (path.includes(\"\\\\\") || path.includes(\"\\0\")) return false;",
+      "to": "  if (path.includes(\"\\u0001\") || path.includes(\"\\0\")) return false;",
+      "expect": ["F19"]
+    },
+    "R12_nul_allowed": {
+      "_note": "A NUL byte passes the path check.",
+      "from": "  if (path.includes(\"\\\\\") || path.includes(\"\\0\")) return false;",
+      "to": "  if (path.includes(\"\\\\\") || path.includes(\"\\u0001\")) return false;",
+      "expect": ["F21"]
+    },
+    "R13_max_bytes_loosened": {
+      "_note": "The size cap is checked against ten times the limit.",
+      "from": "      if (opts.maxBytes !== undefined && total > opts.maxBytes) {",
+      "to": "      if (opts.maxBytes !== undefined && total > opts.maxBytes * 10) {",
+      "expect": ["F13"]
+    },
+    "R14_branch_not_resolved": {
+      "_note": "A branch name is used as the revision itself: the read is not pinned to one commit and commitSha is the branch name.",
+      "from": "    return /^[0-9a-f]{40}$/i.test(ref) ? ref.toLowerCase() : this.headSha(ref);",
+      "to": "    return /^[0-9a-f]{40}$/i.test(ref) ? ref.toLowerCase() : Promise.resolve(ref);",
+      "expect": ["F1", "F2", "F14"]
+    },
+    "R15_graphql_under_v4": {
+      "_note": "GraphQL is addressed under /api/v4 — the server answers 404 and every file goes through REST. Measured by the driver 2026-12-11.",
+      "from": "      ? `${this.base.slice(0, -\"/v4\".length)}/graphql`",
+      "to": "      ? `${this.base}/graphql`",
+      "expect": ["F1", "F2", "F3", "F4", "F7", "F8", "F9", "F10", "F11"]
+    },
+    "R16_paths_checked_in_first_batch_only": {
+      "_note": "Only the first batch's paths are checked up front (review r1 L2): an unsafe path after the first 100 entries would be met only after content was read.",
+      "from": "    for (const entry of entries) {\n      if (!isSafeRevisionPath(entry.path)) {",
+      "to": "    for (const entry of entries.slice(0, GITLAB_GRAPHQL_BLOB_BATCH)) {\n      if (!isSafeRevisionPath(entry.path)) {",
+      "expect": ["F22"]
+    }
+  }
+}

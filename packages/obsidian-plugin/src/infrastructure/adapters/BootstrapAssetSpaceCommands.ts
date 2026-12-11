@@ -49,6 +49,7 @@ import {
   formatClosureGapWarning,
 } from "../../domain/profile/closureGap";
 import type { AssetSpaceInfo } from "./AssetSpaceManager";
+import { GitLabMountRefusal } from "./GitLabAssetSpaceMount";
 
 /** Subset of {@link AssetSpaceManager} used here (REST tarball pull). */
 export interface IAssetSpacePuller {
@@ -123,6 +124,24 @@ export interface IFileOnlyAssetSpaceStore {
     sha: string;
     addedAt: string;
   }): Promise<void>;
+}
+
+/**
+ * Hosting of the knowledge pack the user adds (req de7e45bc п. 8, RFC abf58840
+ * Ф6). Absent ⇒ GitHub — the historical path, request for request.
+ */
+export type PackPlatform = "github" | "gitlab";
+
+/**
+ * The GitLab mount (req de7e45bc п. 8) — satisfied by `GitLabAssetSpaceMounter`.
+ * `prepare` runs every check that must hold before the secret is read and
+ * before any request (address, device pin, token) and throws a refusal whose
+ * `failureCause` names the panel's recovery copy; `mount` reads the revision
+ * without the archive and materialises it through `vault.adapter`.
+ */
+export interface IGitLabPackMount<P = unknown> {
+  prepare(url: string): Promise<P>;
+  mount(plan: P, submodulePath: string, ref?: string): Promise<{ sha: string }>;
 }
 
 /** Result of a single AssetSpace materialisation. */
@@ -223,6 +242,8 @@ export interface BootstrapAssetSpaceCommandsDeps {
    */
   promptBootstrapUrls: () => Promise<{
     exoUrl: string;
+    /** req de7e45bc п. 8 — absent ⇒ GitHub. */
+    platform?: PackPlatform;
   } | null>;
   /**
    * Open the add-AssetSpace modal (single URL field). Resolves the entered
@@ -232,7 +253,7 @@ export interface BootstrapAssetSpaceCommandsDeps {
    */
   promptAddAssetSpaceUrl: (
     prefillUrl?: string,
-  ) => Promise<{ url: string } | null>;
+  ) => Promise<{ url: string; platform?: PackPlatform } | null>;
   /** Yes/no confirmation gate (used by the EC2 clone-needs-fetch flow). */
   confirm: (message: string) => Promise<boolean>;
   /** User-facing Notice. */
@@ -266,6 +287,23 @@ export interface BootstrapAssetSpaceCommandsDeps {
     infos: AssetSpaceInfo[];
     materializedUids: Set<string>;
   }>;
+  /**
+   * req de7e45bc п. 8 — the GitLab mount, built per invocation (the token and
+   * the device pin are read at command time). Absent ⇒ a GitLab choice is
+   * refused before any request.
+   */
+  getGitLabMount?: () => Promise<IGitLabPackMount>;
+  /**
+   * req de7e45bc п. 8 — before a GitHub mount: refuse (throw) when the device
+   * is pinned to another host (`.exocortex/exosync-host`). Absent ⇒ no check.
+   */
+  checkGitHubMountHost?: () => Promise<void>;
+  /**
+   * req de7e45bc п. 8 — the device's pinned host when it is not github.com
+   * (`null` otherwise): «Set up the engine» then re-fetches empty pack folders
+   * from THAT host through the GitLab mount, never from github.com.
+   */
+  pinnedGitLabHost?: () => Promise<string | null>;
   /** Branch ref to pull from. Default `"main"`. */
   ref?: string;
 }
@@ -337,6 +375,25 @@ export class BootstrapAssetSpaceCommands {
     const urls = await this.d.promptBootstrapUrls();
     if (urls === null) return; // user cancelled
 
+    // req de7e45bc п. 8 — a GitLab engine pack: every check before the secret
+    // and the first request lives in the GitLab mount; one path on desktop and
+    // mobile (`vault.adapter`), no `.gitmodules`.
+    if (urls.platform === "gitlab") {
+      try {
+        const exo = await this.gitLabMaterialize(urls.exoUrl, null);
+        this.d.notify(
+          `Bootstrap complete — ${exo.folderName}@${exo.sha} ← ${urls.exoUrl}. ` +
+            "Reload Obsidian if the new assets do not appear. Add further knowledge packs from the same GitLab via «Add a knowledge pack».",
+        );
+        this.emitResult({ kind: "bootstrapped", folderName: exo.folderName, sha: exo.sha });
+      } catch (e) {
+        this.d.notify(`Bootstrap failed: ${this.msg(e)}`);
+        this.emitFailure("bootstrap", e, refusalCauseOf(e));
+      }
+      await this.runOnMaterialized();
+      return;
+    }
+
     // Exo-only clean bootstrap (decision 2026-06-20): exo is the SDK/engine
     // floor and is all a minimal clean start needs. exocmd (UI commands) — and
     // any other AssetSpace — is added later via «Add AssetSpace by URL» or
@@ -350,6 +407,7 @@ export class BootstrapAssetSpaceCommands {
       this.emitFailure("bootstrap", e, "bad-url");
       return;
     }
+    if (!(await this.gitHubMountAllowed("bootstrap"))) return;
 
     const isGit = await this.d.isGitVault();
     // On the REST path the cross-platform mount tracks AssetSpaces by folder
@@ -402,6 +460,25 @@ export class BootstrapAssetSpaceCommands {
     const res = await this.d.promptAddAssetSpaceUrl(prefillUrl);
     if (res === null) return; // user cancelled
 
+    // req de7e45bc п. 8 — a GitLab pack (see invokeBootstrap).
+    if (res.platform === "gitlab") {
+      try {
+        const m = await this.gitLabMaterialize(res.url, null);
+        const gapNote = await this.closureGapNote(res.url, m.folderName);
+        this.d.notify(
+          `AssetSpace added — ${m.folderName}@${m.sha} ← ${res.url}.` +
+            (gapNote ??
+              " Add any AssetSpaces it depends on manually — dependencies are not auto-resolved."),
+        );
+      } catch (e) {
+        this.d.notify(`Add AssetSpace failed: ${this.msg(e)}`);
+        this.emitFailure("add", e, refusalCauseOf(e));
+        return;
+      }
+      await this.runOnMaterialized();
+      return;
+    }
+
     try {
       this.d.validateUrl(res.url);
     } catch (e) {
@@ -409,6 +486,7 @@ export class BootstrapAssetSpaceCommands {
       this.emitFailure("add", e, "bad-url");
       return;
     }
+    if (!(await this.gitHubMountAllowed("add"))) return;
 
     // #3538: mount at the canonical Maven path `assetspaces/<owner>/<repo>` —
     // the SAME path `invokeBootstrap` (above) and `apply-profile`
@@ -514,17 +592,34 @@ export class BootstrapAssetSpaceCommands {
    * content back into the same folder.
    */
   private async fetchTrackedAssetSpaces(): Promise<void> {
+    // req de7e45bc п. 8 — a device pinned to a GitLab host re-fetches from THAT
+    // host through the GitLab mount: the recorded (or folder-derived) URLs name
+    // github.com, which a single-host GitLab vault never talks to. The pin is
+    // read once and the listing follows it.
+    let gitLabHost: string | null = null;
+    if (this.d.pinnedGitLabHost !== undefined) {
+      try {
+        gitLabHost = await this.d.pinnedGitLabHost();
+      } catch (e) {
+        this.d.notify(`Bootstrap: ${this.msg(e)}`);
+        return;
+      }
+    }
+
     let entries: Array<{ submodulePath: string; url: string }>;
     try {
-      entries = await this.listTrackedEntries();
+      entries = await this.listTrackedEntries(gitLabHost);
     } catch (e) {
       this.d.notify(`Bootstrap: could not list tracked AssetSpaces — ${this.msg(e)}`);
       return;
     }
 
     const ok = await this.d.confirm(
-      `This vault tracks ${entries.length} AssetSpace(s) but none are materialised ` +
-        "(likely cloned without --recurse-submodules). Fetch them now from the recorded URLs?",
+      gitLabHost === null
+        ? `This vault tracks ${entries.length} AssetSpace(s) but none are materialised ` +
+            "(likely cloned without --recurse-submodules). Fetch them now from the recorded URLs?"
+        : `${entries.length} knowledge pack folder(s) are empty. Fetch them now from ${gitLabHost}: ` +
+            `${entries.map((e) => e.submodulePath.slice(ASSETSPACES_DIR.length + 1)).join(", ")}?`,
     );
     if (!ok) return;
 
@@ -532,6 +627,11 @@ export class BootstrapAssetSpaceCommands {
     for (const entry of entries) {
       if (entry.submodulePath.length === 0) continue;
       try {
+        if (gitLabHost !== null) {
+          await this.gitLabMaterialize(gitLabUrlFor(gitLabHost, entry.submodulePath), entry.submodulePath);
+          fetched++;
+          continue;
+        }
         // Materialise into the exact path `.gitmodules` declares (preserves
         // any nested layout) rather than re-deriving from the basename.
         await this.materialize(entry.url, entry.submodulePath, true);
@@ -560,6 +660,57 @@ export class BootstrapAssetSpaceCommands {
    * (`bootstrap-<basename>`) since a cold bootstrap has no AssetSpace UID yet —
    * it only names the temp dir for orphan tracking.
    */
+  /**
+   * req de7e45bc п. 8 — mount a GitLab pack through the injected GitLab mount:
+   * `prepare` (address, device pin, token — before any request), then the
+   * archive-free read and the `vault.adapter` write. `submodulePath` null ⇒
+   * derived from the URL (`assetspaces/<group>/<repo>`). Throws on any refusal
+   * or failure; the caller owns the notice and the panel.
+   */
+  private async gitLabMaterialize(
+    url: string,
+    submodulePath: string | null,
+  ): Promise<MaterializeResult> {
+    if (this.d.getGitLabMount === undefined) {
+      throw new Error("GitLab knowledge packs are not available here — no request was made");
+    }
+    const mounter = await this.d.getGitLabMount();
+    const plan = await mounter.prepare(url);
+    const path = submodulePath ?? derivePath(url);
+    if (path === null) {
+      throw new Error(`could not derive folder for ${url} — no request was made`);
+    }
+    // A new mount never writes into a folder that already has content (a
+    // GitHub mount on desktop refuses the same way: its rename into a non-empty
+    // folder fails). Only the re-fetch (`submodulePath` given) fills a folder,
+    // and it lists empty folders only.
+    if (submodulePath === null && (await this.folderHasContent(path))) {
+      throw new GitLabMountRefusal(
+        "bad-url",
+        `${path} already has content — a GitLab pack is mounted only into a new or empty folder (delete the folder to mount it again); no request was made`,
+      );
+    }
+    const { sha } = await mounter.mount(plan, path, this.ref);
+    return { folderName: path, sha: sha.slice(0, 7) };
+  }
+
+  /**
+   * req de7e45bc п. 8 — a GitHub mount on a device pinned to another host is
+   * refused before any request (the next sync would refuse the set anyway).
+   * Surfaces the refusal and returns `false`; `true` when allowed or unchecked.
+   */
+  private async gitHubMountAllowed(operation: BootstrapOperation): Promise<boolean> {
+    if (this.d.checkGitHubMountHost === undefined) return true;
+    try {
+      await this.d.checkGitHubMountHost();
+      return true;
+    } catch (e) {
+      this.d.notify(`${operation === "add" ? "Add AssetSpace" : "Bootstrap"}: ${this.msg(e)}`);
+      this.emitFailure(operation, e, refusalCauseOf(e) ?? "bad-url");
+      return false;
+    }
+  }
+
   private async materialize(
     url: string,
     submodulePath: string,
@@ -718,9 +869,18 @@ export class BootstrapAssetSpaceCommands {
    * {@link IGitSubmoduleOps} (reads the committed `.gitmodules` of a git vault,
    * Node fs). Throws if neither is wired.
    */
-  private async listTrackedEntries(): Promise<
+  private async listTrackedEntries(gitLabHost?: string | null): Promise<
     Array<{ submodulePath: string; url: string }>
   > {
+    // req de7e45bc п. 8 — on a device pinned to a GitLab host the packs are
+    // tracked by folder presence on desktop as on mobile: the GitLab mount
+    // writes no `.gitmodules`, and `listFolder` is `vault.adapter.list` on both.
+    // Only EMPTY pack folders are listed: a pack with content is never fetched
+    // over (its files may be deeper than the materialised-check looks).
+    const host = gitLabHost !== undefined ? gitLabHost : await this.pinnedHostForListing();
+    if (host !== null) {
+      return this.listPackFolders();
+    }
     if (this.d.restMount !== undefined) {
       // RFC 0005 Phase 1 — git-free vaults track AssetSpaces by folder presence,
       // not `.gitmodules`: enumerate the mounted folders + derived URLs.
@@ -734,9 +894,71 @@ export class BootstrapAssetSpaceCommands {
     );
   }
 
+  /** Every EMPTY `assetspaces/<group>/<repo>` folder of the vault (no file, no folder). */
+  private async listPackFolders(): Promise<Array<{ submodulePath: string; url: string }>> {
+    const out: Array<{ submodulePath: string; url: string }> = [];
+    if (!(await this.d.vaultExists(ASSETSPACES_DIR))) return out;
+    const groups = await this.d.listFolder(ASSETSPACES_DIR);
+    for (const group of groups.folders) {
+      const repos = await this.d.listFolder(group);
+      for (const repo of repos.folders) {
+        const inside = await this.d.listFolder(repo);
+        if (inside.files.length === 0 && inside.folders.length === 0) out.push({ submodulePath: repo, url: "" });
+      }
+    }
+    return out;
+  }
+
+  /** True when the vault folder exists and holds any file or folder. */
+  private async folderHasContent(path: string): Promise<boolean> {
+    if (!(await this.d.vaultExists(path))) return false;
+    const inside = await this.d.listFolder(path);
+    return inside.files.length > 0 || inside.folders.length > 0;
+  }
+
+  /**
+   * The pinned GitLab host for the state detection. A pin that cannot be read
+   * lists the vault as before; the commands refuse it where they read it.
+   */
+  private async pinnedHostForListing(): Promise<string | null> {
+    if (this.d.pinnedGitLabHost === undefined) return null;
+    try {
+      return await this.d.pinnedGitLabHost();
+    } catch {
+      return null;
+    }
+  }
+
   private msg(e: unknown): string {
     return e instanceof Error ? e.message : String(e);
   }
+}
+
+/**
+ * The recovery cause a pre-request refusal names (`failureCause` of a
+ * `GitLabMountRefusal`), or `undefined` ⇒ the message classifier decides.
+ */
+function refusalCauseOf(e: unknown): BootstrapFailureCause | undefined {
+  const cause = (e as { failureCause?: unknown } | null)?.failureCause;
+  return cause === "bad-url" || cause === "auth" ? cause : undefined;
+}
+
+/**
+ * `https://<host>/<owner>/<repo>` for a pack folder `assetspaces/<owner>/<repo>`
+ * on a device pinned to a GitLab host (req de7e45bc п. 8). A folder of another
+ * shape (a flat legacy `assetspaces/<repo>`) has no address there: refused
+ * before any request — `https://<host>/assetspaces/<repo>` would be another
+ * namespace's project.
+ */
+function gitLabUrlFor(host: string, submodulePath: string): string {
+  const parts = submodulePath.replace(/^\/+|\/+$/g, "").split("/");
+  if (parts.length !== 3 || parts[0] !== ASSETSPACES_DIR) {
+    throw new GitLabMountRefusal(
+      "bad-url",
+      `${submodulePath} is not an ${ASSETSPACES_DIR}/<group>/<repo> pack folder — it has no address on ${host}; no request was made`,
+    );
+  }
+  return `https://${host}/${parts[1]}/${parts[2]}`;
 }
 
 /** Last path segment of a `/`-delimited vault path (`"assetspaces/exo"` → `"exo"`). */

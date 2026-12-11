@@ -1,0 +1,30 @@
+{
+  "_doc": "Revert-verify for req de7e45bc-12bf-40db-83b5-a47e429fa782 п. 8 (RFC abf58840 Ф6) — mounting a GitLab knowledge pack in the plugin. Subject: AddAssetSpaceModal.ts (the hosting choice). Axes H1-H6 in BootstrapModals.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/presentation/modals/AddAssetSpaceModal.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› (H\\d+) ",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/presentation/modals/BootstrapModals.test.ts --verbose 2>&1",
+  "mutants": {
+    "MD1_platform_not_returned": {
+      "_note": "The GitLab choice is not returned: the command takes the GitHub path.",
+      "from": "      this.settle({ url, platform: \"gitlab\" });",
+      "to": "      this.settle({ url });",
+      "expect": ["H2"]
+    },
+    "MD2_gitlab_shape_unchecked": {
+      "_note": "A GitLab address is not shape-checked: a github.com or subgroup address is returned.",
+      "from": "      if (!isLikelyGitLabUrl(url)) {",
+      "to": "      if (!isLikelyGitLabUrl(url) && url === \"\u0000\") {",
+      "expect": ["H3"]
+    }
+  }
+}
