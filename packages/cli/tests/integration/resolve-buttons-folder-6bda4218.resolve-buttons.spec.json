@@ -1,0 +1,59 @@
+{
+  "_doc": "Revert-verify mutants for bug 6bda4218 (addendum to req e11cfb66-dfdb-44d5-b3c9-0ee042d58652 axis A3), SUBJECT packages/cli/src/commands/resolve-buttons.ts: a folder target is refused as a missing target. Harness: the folder-refusal suite; each case has a `-refused` and a `-contract` axis (the --use-cache case also `-no-write`), so every mutant reddens a different set. The `node === null` branch is reachable without a race — a unix socket (or FIFO) exists but is neither file nor folder — and is pinned by the socket case (M3). `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/resolve-buttons.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "● .*› @req:\\S+ ([a-z][a-z-]*): ",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/resolve-buttons-folder-6bda4218.integration.test.ts 2>&1",
+  "mutants": {
+    "M1_folder_check_dropped": {
+      "_note": "The folder refusal is removed (only a null node is refused): a folder target resolves to an empty button set again (the bug), and the --use-cache run reaches the graph load and writes the cache. The socket case still refuses via the null branch.",
+      "from": "  if (node === null || !(\"basename\" in node)) {\n    throw new Error(`Target file not found: ${targetRelative} (not a file)`);",
+      "to": "  if (node === null) {\n    throw new Error(`Target file not found: ${targetRelative} (not a file)`);",
+      "expect": [
+        "refusal-target-folder--json-contract",
+        "refusal-target-folder--json-refused",
+        "refusal-target-folder--json-use-cache-contract",
+        "refusal-target-folder--json-use-cache-no-write",
+        "refusal-target-folder--json-use-cache-refused",
+        "refusal-target-folder--text-contract",
+        "refusal-target-folder--text-refused",
+        "refusal-target-vault-root--json-contract",
+        "refusal-target-vault-root--json-refused",
+        "refusal-target-vault-root--text-contract",
+        "refusal-target-vault-root--text-refused"
+      ]
+    },
+    "M2_folder_refused_with_another_text": {
+      "_note": "Refused, but not as a missing target: the message (and so the JSON error code and exit code) drifts from the missing-target contract. Only the -contract axes see it.",
+      "from": "    throw new Error(`Target file not found: ${targetRelative} (not a file)`);",
+      "to": "    throw new Error(`Target is a folder: ${targetRelative}`);",
+      "expect": [
+        "refusal-target-folder--json-contract",
+        "refusal-target-folder--json-use-cache-contract",
+        "refusal-target-folder--text-contract",
+        "refusal-target-socket--json-contract",
+        "refusal-target-vault-root--json-contract",
+        "refusal-target-vault-root--text-contract"
+      ]
+    },
+    "M3_null_branch_dropped": {
+      "_note": "The `node === null` disjunct is removed: a socket target reaches `\"basename\" in null`, a TypeError → INTERNAL_UNKNOWN, exit 1. Still a refusal (-refused stays green), but not the missing-target contract.",
+      "from": "  if (node === null || !(\"basename\" in node)) {",
+      "to": "  if (!(\"basename\" in (node as object))) {",
+      "expect": ["refusal-target-socket--json-contract"]
+    },
+    "M4_graph_loaded_before_the_check": {
+      "_note": "The graph is loaded before the folder check: the refusal is unchanged on stdout/stderr, but a cold --use-cache run has already written .exocortex/cache — only -no-write sees it.",
+      "from": "  const node = vaultAdapter.getAbstractFileByPath(vaultRelative);",
+      "to": "  await loadVaultTriples(resolvedVault, { useCache: load.useCache ?? false, vaultAdapter });\n  const node = vaultAdapter.getAbstractFileByPath(vaultRelative);",
+      "expect": ["refusal-target-folder--json-use-cache-no-write"]
+    }
+  }
+}
