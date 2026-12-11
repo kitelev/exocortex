@@ -336,13 +336,6 @@ export interface ProfileApplyManagerOptions {
    */
   isSyncBusy?: () => boolean;
   /**
-   * bug 195a42b2 (review round 2) — resolves once the metadata cache has
-   * finished its initial parse (bounded by a timeout). The onload REST resume
-   * awaits it before re-running the apply, so a target profile that is merely
-   * not parsed yet is not judged as a refusal. Absent ⇒ no wait (tests, CLI).
-   */
-  metadataReady?: () => Promise<void>;
-  /**
    * Overall deadline (ms) for the post-confirm apply critical section — lock
    * acquire → Phase 1 pull → Phase 2 destroy/materialize → git commit → RDF
    * refresh (and the REST/reindex equivalents).
@@ -560,7 +553,6 @@ export class ProfileApplyManager {
   private readonly localDataStore?: PluginLocalDataStore;
   private readonly vaultRootPath?: string;
   private readonly isSyncBusy?: () => boolean;
-  private readonly metadataReady?: () => Promise<void>;
   private readonly applyTimeoutMs: number;
   /**
    * Monotonic apply-attempt token (Issue #3532 watchdog, code-review LOW). Each
@@ -595,7 +587,6 @@ export class ProfileApplyManager {
     this.localDataStore = options.localDataStore;
     this.vaultRootPath = options.vaultRootPath;
     this.isSyncBusy = options.isSyncBusy;
-    this.metadataReady = options.metadataReady;
     // Negative is meaningless — clamp to 0 (disabled). `0` keeps the unbounded
     // behaviour (tests that assert pre-watchdog semantics).
     this.applyTimeoutMs = Math.max(
@@ -2264,6 +2255,24 @@ export class ProfileApplyManager {
     }
   }
 
+  /**
+   * bug 195a42b2 (review round 3) — whether a markdown file of the vault has no
+   * metadata-cache entry yet, i.e. is still queued for the parser. Obsidian
+   * keeps an entry (frontmatter or not) for every file it has parsed, so `null`
+   * means "not parsed yet". Called only on the rare refusal branch of the
+   * resume (a scan of the file list). A failure counts as "still parsing" —
+   * the safe side keeps the base handling.
+   */
+  private metadataCacheStillParsing(): boolean {
+    try {
+      return this.app.vault
+        .getMarkdownFiles()
+        .some((f) => this.app.metadataCache.getFileCache(f) === null);
+    } catch {
+      return true;
+    }
+  }
+
   private assertRestApplyWired(): {
     confirmGate: IConfirmGate;
     localDataStore: PluginLocalDataStore;
@@ -2386,11 +2395,6 @@ export class ProfileApplyManager {
     // `apply-completed` ONLY after the mount-state matches the target, so a
     // partial disk is never reported as Applied.
     if (interrupted.kind === "rest-apply" && interrupted.targetUid !== null && this.restWired()) {
-      // bug 195a42b2 (review round 2) — the resume runs at onLayoutReady, when
-      // the metadata cache is typically still parsing: a target profile read
-      // from it would look empty and the resume be refused (TS-floor) — and a
-      // refusal now closes the window for good. Judge it on a parsed cache.
-      await this.metadataReady?.();
       await this.appendJournal({
         phase: "recovery-resuming",
         targetUid: interrupted.targetUid,
@@ -2416,6 +2420,15 @@ export class ProfileApplyManager {
         // Past the gate this run took the lock and wrote state: keep the base
         // handling (rethrow; the next reload retries).
         if (mutationGateReached) throw e;
+        // Review rounds 2–3: the resume runs at onLayoutReady. Obsidian's
+        // `metadataCache.initialized` is already true there, but files new
+        // since the last session (an empty / evicted IndexedDB cache, a fresh
+        // device, files pulled while Obsidian was closed) are still queued for
+        // the parser — `getFileCache` is null for them. A profile or a
+        // descriptor among them reads as missing and the refusal (TS-floor, a
+        // hard dependency) may be an artefact of the cold cache: keep the base
+        // handling then, so the next reload judges it on a parsed cache.
+        if (this.metadataCacheStillParsing()) throw e;
         // req de7e45bc п. 9 (bug 1cdcf0a8) and bug 195a42b2 — the resume was
         // refused BEFORE the lock and any mutation (a non-GitHub member, the
         // TS-floor, a hard dependency left out, uncommitted edits, a guard that
@@ -2445,7 +2458,9 @@ export class ProfileApplyManager {
             error: this.redactError(String(e)),
           });
         } finally {
-          await this.lockMgr.releaseLock();
+          // Review round 3 (LOW): a failed release must not hide the notice;
+          // a lock left behind goes stale on its own (5 min).
+          await this.lockMgr.releaseLock().catch(() => undefined);
         }
         // Review round 2 of #4734 (L-b): the refusal's own text («no mount
         // changed») is true of the resume only — the crashed run may have left

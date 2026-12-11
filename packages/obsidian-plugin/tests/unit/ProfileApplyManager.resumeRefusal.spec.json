@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for bug 195a42b2 — the onload REST resume (recoverIncompleteSwitch → applyProfileViaRest) closes the recovery window for ANY refusal raised before the mutation gate (TS-floor, a hard dependency left out, uncommitted edits, a guard that could not tell, the REST mount factory, a non-GitHub member): flag cleared, recovery-completed with the redacted error and its class, one notice by message, second reload silent. Past the gate (the no-op re-index or the mount critical section — both take the lock) the base handling stays (RR-6, RR-7); the flag is cleared under the lock, so a live apply of this session holding it keeps its flag (RR-8, review rounds 1–2); the resume waits for the metadata cache before judging (RR-10, review round 2). Axes RR-* and P9-8 in ProfileApplyManager.apply.test.ts. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>. `--bail=0`: under CI=true the jest config bails after 3 failures.",
+  "_doc": "Revert-verify for bug 195a42b2 — the onload REST resume (recoverIncompleteSwitch → applyProfileViaRest) closes the recovery window for ANY refusal raised before the mutation gate (TS-floor, a hard dependency left out, uncommitted edits, a guard that could not tell, the REST mount factory, a non-GitHub member): flag cleared, recovery-completed with the redacted error and its class, one notice by message, second reload silent. Past the gate (the no-op re-index or the mount critical section — both take the lock) the base handling stays (RR-6, RR-7); the flag is cleared under the lock, so a live apply of this session holding it keeps its flag (RR-8, review rounds 1–2); a refusal judged while the metadata cache is still parsing keeps the base handling (RR-10, review rounds 2–3). Axes RR-* and P9-8 in ProfileApplyManager.apply.test.ts. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>. `--bail=0`: under CI=true the jest config bails after 3 failures.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -107,16 +107,22 @@
       "expect": ["RR-9"]
     },
     "M13_cold_cache_judged": {
-      "_note": "review round 2 (MEDIUM): the resume does not wait for the metadata cache — a target profile not parsed yet reads as empty, the resume is refused (TS-floor) and the window closed for good.",
-      "from": "      await this.metadataReady?.();",
-      "to": "      void 0;",
+      "_note": "review rounds 2–3 (MEDIUM): a refusal judged on a metadata cache still parsing (a file not read yet) closes the window for good — worse than base, which resumed on the next reload.",
+      "from": "        if (this.metadataCacheStillParsing()) throw e;",
+      "to": "        void 0;",
       "expect": ["RR-10"]
     },
     "M14_lock_not_released": {
       "_note": "The refusal branch keeps the lock it took to clear the flag — every later apply reports «another switch in progress» until the lock goes stale. Read by the lock-file check of the flag facet; P9-8 (the #4734 axis) does not look at the lock — its second reload returns before touching it — so it stays green.",
-      "from": "        } finally {\n          await this.lockMgr.releaseLock();\n        }",
+      "from": "        } finally {\n          // Review round 3 (LOW): a failed release must not hide the notice;\n          // a lock left behind goes stale on its own (5 min).\n          await this.lockMgr.releaseLock().catch(() => undefined);\n        }",
       "to": "        } finally {\n          void 0;\n        }",
       "expect": ["RR-1", "RR-2", "RR-3", "RR-4", "RR-5"]
+    },
+    "M15_unparsed_file_not_seen": {
+      "_note": "The cold-cache probe never sees an unparsed file (compares with undefined, Obsidian returns null) — same effect as M13.",
+      "from": "        .some((f) => this.app.metadataCache.getFileCache(f) === null);",
+      "to": "        .some((f) => this.app.metadataCache.getFileCache(f) === undefined);",
+      "expect": ["RR-10"]
     }
   }
 }

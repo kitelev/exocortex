@@ -361,12 +361,6 @@ interface SetupOptions {
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   restMountFactory?: () => Promise<any>;
-  /**
-   * bug 195a42b2 (review round 2) — simulate the cold metadata cache at
-   * onLayoutReady: the target profile is unreadable until `metadataReady`
-   * (wired only when this is set) resolves.
-   */
-  coldTargetUntilMetadataReady?: boolean;
 }
 
 function setup(opts: SetupOptions) {
@@ -451,16 +445,8 @@ function setup(opts: SetupOptions) {
     includes: opts.targetIncludes,
     label: "Target Profile",
   };
-  const profileMap = new Map<string, ProfileResolution>(
-    opts.coldTargetUntilMetadataReady === true ? [] : [[opts.targetUid, targetResolution]],
-  );
+  const profileMap = new Map<string, ProfileResolution>([[opts.targetUid, targetResolution]]);
   const resolver = new FakeResolver(profileMap);
-  const metadataReady =
-    opts.coldTargetUntilMetadataReady === true
-      ? async (): Promise<void> => {
-          profileMap.set(opts.targetUid, targetResolution);
-        }
-      : undefined;
   if (opts.sourceUid !== null) {
     resolver.profilesAdd?.(
       opts.sourceUid,
@@ -527,7 +513,6 @@ function setup(opts: SetupOptions) {
       ? /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
         { restMountFactory: opts.restMountFactory as any }
       : {}),
-    ...(metadataReady !== undefined ? { metadataReady } : {}),
   });
   return {
     mgr,
@@ -545,6 +530,8 @@ function setup(opts: SetupOptions) {
     fsFiles,
     fsFolders,
     allAs,
+    profileMap,
+    targetResolution,
   };
 }
 
@@ -2075,25 +2062,38 @@ describe("ProfileApplyManager.recoverIncompleteSwitch — the REST resume is ref
     expect(ctx.notifyMessages.join("\n")).not.toContain("ghp_AAAA");
   });
 
-  it("RR-10 the cache is still parsing when the resume starts: it waits for the parse and resumes, not refuses", async () => {
-    // Review round 2 (MEDIUM): at onLayoutReady the target profile is not
-    // parsed yet; judged then it reads as empty and the resume is refused
-    // (TS-floor) — closing the window although the next reload would resume.
+  it("RR-10 the metadata cache is still parsing (the profile not read yet): the refusal keeps the base handling, and the next reload resumes", async () => {
+    // Review rounds 2–3 (MEDIUM): at onLayoutReady Obsidian's cache is
+    // `initialized`, but files new since the last session are still queued for
+    // the parser (getFileCache → null). The target profile then reads as empty
+    // and the resume is refused (TS-floor) — an artefact of the cold cache that
+    // must not close the window for good.
     const ctx = setup({
       targetUid: "target",
       sourceUid: "source",
       targetIncludes: [...FLOORS, "ems-uid"],
       materialized: [...FLOORS, "kpc-uid"],
       wireRestMount: true,
-      coldTargetUntilMetadataReady: true,
     });
+    ctx.profileMap.delete("target");
+    const cache = ctx.app.metadataCache as unknown as { getFileCache: (f: TFile) => unknown };
+    const warm = cache.getFileCache;
+    cache.getFileCache = (f: TFile) => (f.path === "profiles/target.md" ? null : warm(f));
     await interrupt(ctx);
+
+    await expect(ctx.mgr.recoverIncompleteSwitch()).rejects.toThrow(/floor/i);
+    expect(ctx.localDataStore.isSwitchInProgress()).toBe(true);
+    expect((await readJournalEntries(ctx.app)).some((e) => e.phase === "recovery-completed")).toBe(false);
+    expect(ctx.notifyMessages.some((m) => /not resumed/.test(m))).toBe(false);
+
+    // The next reload, with the cache parsed, resumes the switch.
+    cache.getFileCache = warm;
+    ctx.profileMap.set("target", ctx.targetResolution);
     const result = await ctx.mgr.recoverIncompleteSwitch();
     expect(result).toEqual({ restored: [], resumed: true, resumedTo: "target" });
     expect(ctx.restMount.mounted.map((m) => m.submodulePath)).toEqual(["assetspaces/kitelev/exoas-ems"]);
     expect(ctx.restMount.unmounted).toEqual(["assetspaces/kitelev/exoas-kpc"]);
     expect(ctx.localDataStore.isSwitchInProgress()).toBe(false);
-    expect(ctx.notifyMessages.some((m) => /not resumed/.test(m))).toBe(false);
   });
 
   it("RR-6 control: a failure past the mutation gate (a live apply holds the lock) still throws and leaves the flag to its owner", async () => {
