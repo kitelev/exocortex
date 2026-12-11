@@ -99,7 +99,20 @@ export async function resolveDisplayName(
   }
 
   const vaultAdapter = new FileSystemVaultAdapter(resolvedVault);
+  return createDisplayNameComputer(vaultAdapter)(vaultRelative);
+}
 
+/**
+ * The display-name computation of {@link resolveDisplayName} over an already-built vault adapter
+ * — the spec scan runs ONCE here, the returned function names any number of assets.
+ *
+ * Shared with `card` (req 5a88440e): the card's `asset.displayName` and the names of its link
+ * targets are this function's output, so they cannot drift from what `resolve-display-name`
+ * prints for the same file.
+ */
+export function createDisplayNameComputer(
+  vaultAdapter: FileSystemVaultAdapter,
+): (vaultRelative: string) => ResolveDisplayNameResult {
   // Scan the vault for exo__DisplayNameSpec assets — the same scan the plugin runs on load.
   //
   // ⛤ The built-in host functions ARE registered (req 5cd9fffe). Until they moved to core, this
@@ -124,55 +137,57 @@ export async function resolveDisplayName(
     ruleService.createMetadataResolver(),
   );
 
-  const node = vaultAdapter.getAbstractFileByPath(vaultRelative);
-  const file = node !== null && "basename" in node ? (node as IFile) : null;
-  const metadata = (file ? vaultAdapter.getFrontmatter(file) : null) ?? {};
-  const basename = pathBasename(vaultRelative).replace(/\.md$/, "");
+  return (vaultRelative: string): ResolveDisplayNameResult => {
+    const node = vaultAdapter.getAbstractFileByPath(vaultRelative);
+    const file = node !== null && "basename" in node ? (node as IFile) : null;
+    const metadata = (file ? vaultAdapter.getFrontmatter(file) : null) ?? {};
+    const basename = pathBasename(vaultRelative).replace(/\.md$/, "");
 
-  const resolved = resolver.resolveWithProvenance({
-    metadata: metadata as Record<string, unknown>,
-    basename,
-  });
-  const rawLabel = (metadata as Record<string, unknown>).exo__Asset_label;
-  const hasLabel = typeof rawLabel === "string" && rawLabel.trim().length > 0;
-  const labelText = hasLabel ? (rawLabel as string).trim() : null;
+    const resolved = resolver.resolveWithProvenance({
+      metadata: metadata as Record<string, unknown>,
+      basename,
+    });
+    const rawLabel = (metadata as Record<string, unknown>).exo__Asset_label;
+    const hasLabel = typeof rawLabel === "string" && rawLabel.trim().length > 0;
+    const labelText = hasLabel ? (rawLabel as string).trim() : null;
 
-  // ⛔ The label tier is not optional politeness — it is what req c67e4c69 scenario D1 requires:
-  // when a spec DECLINES (render → null) "the label is what a consumer prints", and this command
-  // is a consumer. `?? basename` skipped straight past an existing label, so a labelled asset
-  // under a declining spec showed a bare UID here while Obsidian showed its label (TabTitlePatch
-  // and GraphViewPatch run exactly this null → label → basename chain). The divergence predates
-  // c67e4c69 — a separator-mode decline did the same — but only separator specs declined then,
-  // so it was unreachable in practice until c67e4c69 widened the declining set.
-  const displayName = resolved.displayName ?? labelText ?? basename;
+    // ⛔ The label tier is not optional politeness — it is what req c67e4c69 scenario D1 requires:
+    // when a spec DECLINES (render → null) "the label is what a consumer prints", and this command
+    // is a consumer. `?? basename` skipped straight past an existing label, so a labelled asset
+    // under a declining spec showed a bare UID here while Obsidian showed its label (TabTitlePatch
+    // and GraphViewPatch run exactly this null → label → basename chain). The divergence predates
+    // c67e4c69 — a separator-mode decline did the same — but only separator specs declined then,
+    // so it was unreachable in practice until c67e4c69 widened the declining set.
+    const displayName = resolved.displayName ?? labelText ?? basename;
 
-  // ⛔ A null render shares its branch with provenance "default", and that is not tidiness.
-  // `render()` returns null even when a spec PARTICIPATED — the engine documents the path ("every
-  // field empty → the affixes alone are not a name") and req c67e4c69 made it reachable for every
-  // plain spec, not just separator ones. Reporting the engine's provenance there would announce
-  // "a spec named this" over a name the spec refused to compose — the alarm this command exists
-  // to raise, silenced. So both branches report WHICH FALLBACK TIER actually produced the printed
-  // string, which is a property of the ASSET (does it carry a label?), not a naming decision
-  // re-made on this side: label if one exists, else the stem.
-  //
-  // ⛤ Previously the null branch was hard-wired to "basename" — true while nothing consulted the
-  // label, false once `displayName` above began falling to it. The two are now derived from the
-  // same `hasLabel`, so `source` cannot drift from what was printed.
-  const source: DisplayNameSource =
-    resolved.displayName === null || resolved.provenance === "default"
-      ? hasLabel
-        ? "label"
-        : "basename"
-      : resolved.provenance;
+    // ⛔ A null render shares its branch with provenance "default", and that is not tidiness.
+    // `render()` returns null even when a spec PARTICIPATED — the engine documents the path ("every
+    // field empty → the affixes alone are not a name") and req c67e4c69 made it reachable for every
+    // plain spec, not just separator ones. Reporting the engine's provenance there would announce
+    // "a spec named this" over a name the spec refused to compose — the alarm this command exists
+    // to raise, silenced. So both branches report WHICH FALLBACK TIER actually produced the printed
+    // string, which is a property of the ASSET (does it carry a label?), not a naming decision
+    // re-made on this side: label if one exists, else the stem.
+    //
+    // ⛤ Previously the null branch was hard-wired to "basename" — true while nothing consulted the
+    // label, false once `displayName` above began falling to it. The two are now derived from the
+    // same `hasLabel`, so `source` cannot drift from what was printed.
+    const source: DisplayNameSource =
+      resolved.displayName === null || resolved.provenance === "default"
+        ? hasLabel
+          ? "label"
+          : "basename"
+        : resolved.provenance;
 
-  const uid = (metadata as Record<string, unknown>).exo__Asset_uid;
+    const uid = (metadata as Record<string, unknown>).exo__Asset_uid;
 
-  return {
-    target: vaultRelative,
-    uid: typeof uid === "string" && uid.trim() ? uid.trim() : null,
-    basename,
-    displayName,
-    source,
+    return {
+      target: vaultRelative,
+      uid: typeof uid === "string" && uid.trim() ? uid.trim() : null,
+      basename,
+      displayName,
+      source,
+    };
   };
 }
 
