@@ -8,12 +8,13 @@
  *
  * Un-ignoring the package in `transformIgnorePatterns` is not enough on its
  * own:
- *   - a config whose `transform` matches only `.ts`/`.tsx` never transforms
- *     the package's `.js` files at all;
- *   - a bare `babel-jest` entry does nothing useful either: babel resolves
- *     `babel.config.js` from its `cwd`, which jest sets to the package
- *     `rootDir` (`packages/<name>`), so the repo-root config with
- *     `@babel/preset-env` is never found and ESM syntax survives.
+ *   - a config whose `transform` matches only `.ts`/`.tsx` (UI, services)
+ *     never transforms the package's `.js` files at all;
+ *   - a bare `babel-jest` entry (core, plugin) does nothing useful either:
+ *     babel-jest passes `root: <jest rootDir>` (`packages/<name>`), so babel
+ *     looks for `babel.config.js` there, the repo-root config with
+ *     `@babel/preset-env` is never found and ESM syntax survives — whatever
+ *     directory jest is started from.
  *
  * Hence the entry carries its own preset and ignores config files, so the
  * result does not depend on where jest is started from.
@@ -35,7 +36,9 @@ const babelOptions = {
 };
 
 const esmDependencyTransform = {
-  [`/node_modules/(${ESM_DEPENDENCIES.join("|")})/.+\\.js$`]: [
+  // Path separators as a class: jest does not normalise `transform` keys
+  // to Windows separators (it does for `transformIgnorePatterns`).
+  [`[\\\\/]node_modules[\\\\/](${ESM_DEPENDENCIES.join("|")})[\\\\/].+\\.js$`]: [
     "babel-jest",
     babelOptions,
   ],
