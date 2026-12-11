@@ -43,8 +43,9 @@ import {
  * (with `Sec-Fetch-Site: none`, `Sec-Fetch-Dest: empty`), and gitlab.com
  * answers `repository/archive.tar.gz` with 406 to any `Sec-Fetch-Mode` but
  * `navigate` (measured 10.12.2026; the CLI's ems__Bug 68b1c4a1 is the same
- * refusal for `cors`). A self-managed GitLab was not measured. The plugin's sync commands never read the archive (only mounting
- * does — a non-goal of the plugin delivery); head, commit, tree, raw blob,
+ * refusal for `cors`). A self-managed GitLab was not measured. Neither the plugin's sync commands nor its GitLab mount read the
+ * archive — the mount reads the tree and GraphQL blob batches (req de7e45bc
+ * п. 8); head, commit, tree, raw blob,
  * HEAD of a file, history and the batch commit answer normally (measured the
  * same day against gitlab.com through `requestUrl`).
  *

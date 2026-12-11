@@ -83,6 +83,11 @@ async function makeHarness(opts: {
   answer: { url: string; platform?: PackPlatform };
   projectPath?: string;
   confirm?: boolean;
+  /**
+   * Desktop wiring: no `restMount`; a git vault whose `.gitmodules` names a flat
+   * legacy folder `assetspaces/exo` (the layout before #3538).
+   */
+  desktop?: boolean;
 }): Promise<Harness> {
   const stand = new FakeGitLabRepo(opts.files ?? { "a.md": asset("u1", "one") }, {
     host: HOST,
@@ -109,15 +114,25 @@ async function makeHarness(opts: {
   const results: BootstrapResultInfo[] = [];
   const githubMounts: string[] = [];
   const commands = new BootstrapAssetSpaceCommands({
-    restMount: {
-      // The GitHub path is a spy: a GitHub mount must never run on these axes
-      // unless the axis expects it.
-      mount: async (url: string) => {
-        githubMounts.push(url);
-        return { sha: "abc1234" };
-      },
-      listMountedAssetSpaces: () => realMount.listMountedAssetSpaces(),
-    },
+    ...(opts.desktop === true
+      ? {
+          gitOps: {
+            readGitmodulesEntries: async () => [
+              { submodulePath: "assetspaces/exo", url: "https://github.com/someone/exo" },
+            ],
+          } as never,
+        }
+      : {
+          restMount: {
+            // The GitHub path is a spy: a GitHub mount must never run on these
+            // axes unless the axis expects it.
+            mount: async (url: string) => {
+              githubMounts.push(url);
+              return { sha: "abc1234" };
+            },
+            listMountedAssetSpaces: () => realMount.listMountedAssetSpaces(),
+          },
+        }),
     vaultExists: (p) => adapter.exists(p),
     listFolder: (d) => adapter.list(d),
     isGitVault: async () => false,
@@ -391,7 +406,7 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
   it(`P13 ${R} mountRevision refuses an unsafe entry path before writing anything — even when the reader let it through`, async () => {
     const h = await makeHarness({ answer: { url: URL_, platform: "gitlab" } });
     const restMount = buildGitLabRestMount(h.app);
-    for (const bad of ["../escape.md", "a/../../x.md", "/abs.md", "./a.md"]) {
+    for (const bad of ["../escape.md", "a/../../x.md", "/abs.md", "./a.md", "a\u0000b.md"]) {
       await expect(
         restMount.mountRevision("group", "repo", MOUNT, {
           commitSha: "f".repeat(40),
@@ -433,6 +448,57 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     await h.commands.invokeAddAssetSpace();
     expect(h.log).toEqual([]);
     expect(h.results[0]).toEqual(expect.objectContaining({ kind: "failed", cause: "bad-url" }));
+  });
+
+  it(`P21 ${R} a mount that fails while writing has already pinned the host — the retry mounts instead of being refused`, async () => {
+    const h = await makeHarness({ answer: { url: URL_, platform: "gitlab" } });
+    const restMount = buildGitLabRestMount(h.app);
+    let failOnce = true;
+    const mounter = new GitLabAssetSpaceMounter({
+      adapter: h.adapter as never,
+      getToken: async () => GITLAB_TOKEN,
+      hasMountedPacks: async () => (await restMount.listMountedAssetSpaces()).length > 0,
+      mountRevision: async (o, r, p, rev) => {
+        if (failOnce) {
+          failOnce = false;
+          h.adapter.mkdirAll(p);
+          throw new Error("disk full");
+        }
+        return restMount.mountRevision(o, r, p, rev);
+      },
+      sha1: sha1Hex,
+    });
+    await expect(mounter.mount(await mounter.prepare(URL_), MOUNT)).rejects.toThrow(/disk full/);
+    expect(fileText(h, PIN_PATH)).toBe(`${HOST}\n`);
+    const retry = await mounter.prepare(URL_);
+    expect(retry.pinAfter).toBe(false);
+    await mounter.mount(retry, MOUNT);
+    expect(fileText(h, `${MOUNT}/a.md`)).toBe(asset("u1", "one"));
+  });
+
+  it(`P22 ${R} a pin naming another host is refused before the token is read — with no GitLab token stored the cause is still bad-url, not auth`, async () => {
+    const h = await makeHarness({ pin: "gitlab.other.test\n", secrets: { pat: GITHUB_PAT }, answer: { url: URL_, platform: "gitlab" } });
+    await h.commands.invokeAddAssetSpace();
+    expect(h.log).toEqual([]);
+    expect(h.results[0]).toEqual(expect.objectContaining({ kind: "failed", cause: "bad-url" }));
+  });
+
+  it(`P23 ${R} on desktop a GitLab-pinned «Set up the engine» re-fetches the empty pack folder found on disk — a flat .gitmodules folder asks nothing`, async () => {
+    const h = await makeHarness({
+      desktop: true,
+      pin: `${HOST}\n`,
+      files: { "a.md": asset("u1", "one") },
+      answer: { url: "unused" },
+      seed: (a) => {
+        a.mkdirAll(MOUNT);
+        a.mkdirAll("assetspaces/exo");
+      },
+    });
+    await h.commands.invokeBootstrap();
+    expect(h.results).toEqual([{ kind: "fetched", fetched: 1, total: 1 }]);
+    expect(fileText(h, `${MOUNT}/a.md`)).toBe(asset("u1", "one"));
+    expect(h.log.filter((r) => decodeURIComponent(r.url).includes("assetspaces/exo"))).toEqual([]);
+    expectGitLabOnly(h.log);
   });
 
   it(`P20 ${R} mountRevision refuses a backslash path (a separator on Windows) before writing anything`, async () => {

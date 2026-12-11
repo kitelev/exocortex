@@ -208,6 +208,13 @@ export class RestAssetSpaceMount {
     const safePath = validateVaultPathArg(submodulePath);
     for (const file of revision.files) {
       const rel = file.relPath;
+      // NUL ends a file name on most file systems (req de7e45bc п. 8: the write
+      // repeats every path check of the read).
+      if (rel.includes("\u0000")) {
+        throw new Error(
+          `RestAssetSpaceMount.mountRevision: entry ${JSON.stringify(rel)} is not a safe relative path — nothing was written`,
+        );
+      }
       // An empty segment also catches the empty path and a leading `/`.
       if (rel.includes("\\") || rel.split("/").some((seg) => seg.length === 0 || seg === "." || seg === "..")) {
         throw new Error(

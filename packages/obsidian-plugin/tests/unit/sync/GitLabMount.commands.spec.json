@@ -39,22 +39,35 @@
       "expect": ["P17"]
     },
     "MB5_refetch_ignores_gitlab_pin": {
-      "_note": "Empty pack folders of a GitLab-pinned device are re-fetched from github.com.",
+      "_note": "Empty pack folders of a GitLab-pinned device are re-fetched from github.com. P23 goes red too (measured after review r1): it is the desktop twin of P9 — the same re-fetch, listed through the pack folders.",
       "from": "        if (gitLabHost !== null) {",
       "to": "        if (gitLabHost === \"\u0000\") {",
-      "expect": ["P9"]
+      "expect": ["P9", "P23"]
     },
     "MB6_refusal_cause_dropped": {
-      "_note": "A pre-request refusal loses its cause; the result panel falls back to the message classifier.",
+      "_note": "A pre-request refusal loses its cause; the result panel falls back to the message classifier. P22 goes red too (measured after review r1): it asserts the cause bad-url of a refusal before the token.",
       "from": "  return cause === \"bad-url\" || cause === \"auth\" ? cause : undefined;",
       "to": "  return cause === \"\u0000\" ? cause : undefined;",
-      "expect": ["P4", "P5", "P6", "P7", "P15", "P16", "P18"]
+      "expect": ["P4", "P5", "P6", "P7", "P15", "P16", "P18", "P22"]
     },
     "MB7_full_sha_shown": {
       "_note": "The full SHA is reported instead of the 7-character form the GitHub path shows.",
       "from": "    return { folderName: path, sha: sha.slice(0, 7) };",
       "to": "    return { folderName: path, sha: sha.slice(0, 40) };",
       "expect": ["P1", "P3"]
+    },
+    "MB8_gitlab_tracked_by_gitmodules": {
+      "_note": "A GitLab-pinned device lists its packs from .gitmodules / the GitHub folder listing as before (review r1 M2): on desktop the GitLab mount writes no .gitmodules, so the empty pack folder is never re-fetched and a flat legacy entry is.",
+      "from": "    if (this.d.pinnedGitLabHost !== undefined && (await this.d.pinnedGitLabHost()) !== null) {\n      return this.listPackFolders();\n    }\n",
+      "to": "",
+      "expect": ["P23"]
+    },
+    "MB9_flat_folder_address_guessed": {
+      "_note": "A declared zero (review r1 M1): gitLabUrlFor guesses https://<host>/<folder> for a folder that is not assetspaces/<group>/<repo>. Unreachable through the commands once the GitLab-pinned listing enumerates assetspaces/<group>/<repo> folders only (MB8's guard); kept fail-closed as defence. The canary MB8 removes that listing — then P23 goes red through this very guard (the flat .gitmodules entry is refused, nothing is fetched).",
+      "from": "  if (parts.length !== 3 || parts[0] !== ASSETSPACES_DIR) {",
+      "to": "  if (parts.length < 0) {",
+      "expect": [],
+      "_canary": "MB8_gitlab_tracked_by_gitmodules"
     }
   }
 }

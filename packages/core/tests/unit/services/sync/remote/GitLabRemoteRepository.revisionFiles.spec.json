@@ -49,10 +49,10 @@
       "expect": ["F3", "F9"]
     },
     "R8_dotdot_segment_allowed": {
-      "_note": "A `..` segment passes the path check.",
+      "_note": "A `..` segment passes the path check. F22 goes red too (measured after review r1): its unsafe path is ../escape.md.",
       "from": "seg.length > 0 && seg !== \".\" && seg !== \"..\"",
       "to": "seg.length > 0 && seg !== \".\" && seg !== \"\\u0000..\"",
-      "expect": ["F12", "F16"]
+      "expect": ["F12", "F16", "F22"]
     },
     "R9_dot_segment_allowed": {
       "_note": "A `.` segment passes the path check.",
@@ -95,6 +95,12 @@
       "from": "      ? `${this.base.slice(0, -\"/v4\".length)}/graphql`",
       "to": "      ? `${this.base}/graphql`",
       "expect": ["F1", "F2", "F3", "F4", "F7", "F8", "F9", "F10", "F11"]
+    },
+    "R16_paths_checked_in_first_batch_only": {
+      "_note": "Only the first batch's paths are checked up front (review r1 L2): an unsafe path after the first 100 entries would be met only after content was read.",
+      "from": "    for (const entry of entries) {\n      if (!isSafeRevisionPath(entry.path)) {",
+      "to": "    for (const entry of entries.slice(0, GITLAB_GRAPHQL_BLOB_BATCH)) {\n      if (!isSafeRevisionPath(entry.path)) {",
+      "expect": ["F22"]
     }
   }
 }

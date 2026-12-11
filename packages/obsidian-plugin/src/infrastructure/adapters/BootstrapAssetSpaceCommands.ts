@@ -49,6 +49,7 @@ import {
   formatClosureGapWarning,
 } from "../../domain/profile/closureGap";
 import type { AssetSpaceInfo } from "./AssetSpaceManager";
+import { GitLabMountRefusal } from "./GitLabAssetSpaceMount";
 
 /** Subset of {@link AssetSpaceManager} used here (REST tarball pull). */
 export interface IAssetSpacePuller {
@@ -859,6 +860,12 @@ export class BootstrapAssetSpaceCommands {
   private async listTrackedEntries(): Promise<
     Array<{ submodulePath: string; url: string }>
   > {
+    // req de7e45bc п. 8 — on a device pinned to a GitLab host the packs are
+    // tracked by folder presence on desktop as on mobile: the GitLab mount
+    // writes no `.gitmodules`, and `listFolder` is `vault.adapter.list` on both.
+    if (this.d.pinnedGitLabHost !== undefined && (await this.d.pinnedGitLabHost()) !== null) {
+      return this.listPackFolders();
+    }
     if (this.d.restMount !== undefined) {
       // RFC 0005 Phase 1 — git-free vaults track AssetSpaces by folder presence,
       // not `.gitmodules`: enumerate the mounted folders + derived URLs.
@@ -870,6 +877,18 @@ export class BootstrapAssetSpaceCommands {
     throw new Error(
       "BootstrapAssetSpaceCommands: neither restMount (mobile) nor gitOps (desktop) wired",
     );
+  }
+
+  /** Every `assetspaces/<group>/<repo>` folder of the vault (folders only). */
+  private async listPackFolders(): Promise<Array<{ submodulePath: string; url: string }>> {
+    const out: Array<{ submodulePath: string; url: string }> = [];
+    if (!(await this.d.vaultExists(ASSETSPACES_DIR))) return out;
+    const groups = await this.d.listFolder(ASSETSPACES_DIR);
+    for (const group of groups.folders) {
+      const repos = await this.d.listFolder(group);
+      for (const repo of repos.folders) out.push({ submodulePath: repo, url: "" });
+    }
+    return out;
   }
 
   private msg(e: unknown): string {
@@ -889,13 +908,19 @@ function refusalCauseOf(e: unknown): BootstrapFailureCause | undefined {
 /**
  * `https://<host>/<owner>/<repo>` for a pack folder `assetspaces/<owner>/<repo>`
  * on a device pinned to a GitLab host (req de7e45bc п. 8). A folder of another
- * shape yields an address the GitLab mount refuses before any request.
+ * shape (a flat legacy `assetspaces/<repo>`) has no address there: refused
+ * before any request — `https://<host>/assetspaces/<repo>` would be another
+ * namespace's project.
  */
 function gitLabUrlFor(host: string, submodulePath: string): string {
   const parts = submodulePath.replace(/^\/+|\/+$/g, "").split("/");
-  return parts.length === 3 && parts[0] === ASSETSPACES_DIR
-    ? `https://${host}/${parts[1]}/${parts[2]}`
-    : `https://${host}/${submodulePath}`;
+  if (parts.length !== 3 || parts[0] !== ASSETSPACES_DIR) {
+    throw new GitLabMountRefusal(
+      "bad-url",
+      `${submodulePath} is not an ${ASSETSPACES_DIR}/<group>/<repo> pack folder — it has no address on ${host}; no request was made`,
+    );
+  }
+  return `https://${host}/${parts[1]}/${parts[2]}`;
 }
 
 /** Last path segment of a `/`-delimited vault path (`"assetspaces/exo"` → `"exo"`). */

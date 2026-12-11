@@ -15,10 +15,10 @@
   "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/sync/GitLabMount.integration.test.ts --verbose 2>&1",
   "mutants": {
     "MA1_pin_mismatch_allowed": {
-      "_note": "A device pinned to another host mounts anyway.",
+      "_note": "A device pinned to another host mounts anyway. P22 goes red too (measured after review r1): with the foreign pin let through, the missing token refuses the mount as auth.",
       "from": "      if (pin !== target.host) {",
       "to": "      if (pin === \"\u0000\") {",
-      "expect": ["P4"]
+      "expect": ["P4", "P22"]
     },
     "MA2_mounted_packs_ignored": {
       "_note": "No pin while a pack is mounted: the GitLab mount proceeds and pins the device.",
@@ -51,10 +51,10 @@
       "expect": ["P18"]
     },
     "MA7_host_not_pinned": {
-      "_note": "The first mount of an unpinned device does not pin the host (the next sync refuses the set). P14 also goes red, by mechanism: the check «a pin naming another host appeared during the mount» lives inside pinHost, and this mutant skips the whole call, so the mount that P14 expects to fail succeeds.",
+      "_note": "The first mount of an unpinned device does not pin the host (the next sync refuses the set). P14 also goes red, by mechanism: the check «a pin naming another host appeared during the mount» lives inside pinHost, and this mutant skips the whole call, so the mount that P14 expects to fail succeeds. P21 goes red too (measured after review r1): it asserts the pin written before the failed write.",
       "from": "    if (plan.pinAfter) await this.pinHost(plan.host);",
       "to": "    if (plan.pinAfter && plan.host === \"\u0000\") await this.pinHost(plan.host);",
-      "expect": ["P1", "P2", "P3", "P14"]
+      "expect": ["P1", "P2", "P3", "P14", "P21"]
     },
     "MA8_no_backoff": {
       "_note": "Orchestrator's condition: without the backoff a 429 fails the mount instead of being waited out.",
@@ -69,10 +69,10 @@
       "expect": ["P8", "P17"]
     },
     "MA10_gitlab_pin_not_reported": {
-      "_note": "The GitLab pin is not reported: empty pack folders are re-fetched from github.com.",
+      "_note": "The GitLab pin is not reported: empty pack folders are re-fetched from github.com. P23 goes red too (measured after review r1): without the reported pin the desktop listing falls back to .gitmodules, whose flat folder has no GitLab address.",
       "from": "  return pin !== null && pin !== GITHUB_HOST ? pin : null;",
       "to": "  return pin !== null && pin === \"\u0000\" ? pin : null;",
-      "expect": ["P9"]
+      "expect": ["P9", "P23"]
     },
     "MA11_appeared_pin_not_compared": {
       "_note": "A pin naming another host that appeared during the mount is accepted.",
@@ -91,6 +91,18 @@
       "from": "      maxBytes: this.opts.maxBytes ?? GITLAB_MOUNT_MAX_BYTES,",
       "to": "      maxBytes: undefined,",
       "expect": ["P19"]
+    },
+    "MA14_pin_after_write": {
+      "_note": "The pin goes in after the files (review r1 M3): a mount that fails while writing leaves an unpinned folder, and the retry is refused as «packs but no pin».",
+      "from": "    if (plan.pinAfter) await this.pinHost(plan.host);\n    return this.opts.mountRevision(plan.owner, plan.repo, submodulePath, revision);",
+      "to": "    const written = await this.opts.mountRevision(plan.owner, plan.repo, submodulePath, revision);\n    if (plan.pinAfter) await this.pinHost(plan.host);\n    return written;",
+      "expect": ["P21"]
+    },
+    "MA15_token_before_pin": {
+      "_note": "The token is read and checked before the device pin (review r1 L1: «before the secret is read» was held by nothing — every pin axis only counted requests). P6 goes red too (measured): the mutant's refusal text does not name the token setting that P6 asserts.",
+      "from": "    const target = parseGitLabMountUrl(url);\n    const pin = await readPin(this.opts.adapter);",
+      "to": "    const target = parseGitLabMountUrl(url);\n    if (((await this.opts.getToken()) ?? \"\").length === 0) throw new GitLabMountRefusal(\"auth\", \"no GitLab token\");\n    const pin = await readPin(this.opts.adapter);",
+      "expect": ["P6", "P22"]
     }
   }
 }

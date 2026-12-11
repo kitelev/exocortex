@@ -243,6 +243,23 @@ describe("GitLabRemoteRepository.revisionFiles — files without the archive (re
     });
   }
 
+  it(`F22 ${REQ} an unsafe path after the first ${GITLAB_GRAPHQL_BLOB_BATCH} entries is refused before any content is read`, async () => {
+    const stand = new FakeGitLabRepo({ "ok.md": "ok\n" });
+    const okId = stand.store.blobAt(stand.headSha()!, "ok.md")!;
+    const tree = Array.from({ length: GITLAB_GRAPHQL_BLOB_BATCH }, (_, n) => ({
+      id: okId,
+      name: `f${n}.md`,
+      type: "blob",
+      path: `f${n}.md`,
+      mode: "100644",
+    }));
+    tree.push({ id: "0".repeat(40), name: "x", type: "blob", path: "../escape.md", mode: "100644" });
+    stand.interceptor = (req) => (req.path.includes("/repository/tree") ? status(200, tree) : undefined);
+    await expect(provider(stand).revisionFiles("main", { sha1: sha1Hex })).rejects.toThrow(/not a safe relative path/);
+    expect(graphqlCalls(stand)).toBe(0);
+    expect(rawCalls(stand)).toEqual([]);
+  });
+
   it(`F13 ${REQ} files larger together than maxBytes are refused`, async () => {
     const stand = new FakeGitLabRepo({ "a.md": "aaaaaaaaaa\n", "b.md": "bbbbbbbbbb\n" });
     await expect(provider(stand).revisionFiles("main", { sha1: sha1Hex, maxBytes: 15 })).rejects.toThrow(

@@ -37,6 +37,12 @@
       "from": "      if (rel.includes(\"\\\\\") || rel.split",
       "to": "      if (rel.includes(\"\u0000\") || rel.split",
       "expect": ["P20"]
+    },
+    "MC5_nul_allowed": {
+      "_note": "mountRevision lets a NUL path through (review r1 L3: the write repeats every path check of the read).",
+      "from": "      if (rel.includes(\"\\u0000\")) {",
+      "to": "      if (rel.includes(\"\\u0000\") && rel.length < 0) {",
+      "expect": ["P13"]
     }
   }
 }

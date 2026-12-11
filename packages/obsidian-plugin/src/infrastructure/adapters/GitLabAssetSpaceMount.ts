@@ -219,7 +219,8 @@ export class GitLabAssetSpaceMounter {
 
   /**
    * Read the revision `ref` of the planned project and materialise it under
-   * `submodulePath`; pin the host when the plan says so.
+   * `submodulePath`; when the plan says so, pin the host between the read and
+   * the first write.
    */
   async mount(plan: GitLabMountPlan, submodulePath: string, ref = "main"): Promise<RestMountResult> {
     const apiBase = platformApiBase("gitlab", plan.host);
@@ -242,21 +243,33 @@ export class GitLabAssetSpaceMounter {
       sha1: this.opts.sha1,
       maxBytes: this.opts.maxBytes ?? GITLAB_MOUNT_MAX_BYTES,
     });
-    const result = await this.opts.mountRevision(plan.owner, plan.repo, submodulePath, revision);
+    // req de7e45bc п. 8 — the pin goes in after the read and BEFORE the first
+    // file: a mount that fails while writing leaves its folder, and an unpinned
+    // folder would read as «packs but no pin» (the retry refused) and, in «Set
+    // up the engine», as a GitHub pack to re-fetch from github.com.
     if (plan.pinAfter) await this.pinHost(plan.host);
-    return result;
+    return this.opts.mountRevision(plan.owner, plan.repo, submodulePath, revision);
   }
 
   /**
-   * Pin the host after the first mount. A pin that appeared during the mount
-   * must name the same host; another one is an error (the files are already
-   * written — the next sync refuses the set, as the CLI's `wx` pin does).
+   * Pin the host of the first mount — after the read, before the first write.
+   * A pin that appeared during the read must name the same host; another one,
+   * or one that cannot be read, stops the mount before any file is written.
    */
   private async pinHost(host: string): Promise<void> {
-    const appeared = await readPin(this.opts.adapter);
+    let appeared: string | null;
+    try {
+      appeared = await readPin(this.opts.adapter);
+    } catch {
+      throw new Error(
+        `${EXPECTED_HOST_PATH} appeared during the mount and cannot be read — the mount stopped before writing any file`,
+      );
+    }
     if (appeared !== null) {
       if (appeared !== host) {
-        throw new Error(`${EXPECTED_HOST_PATH} appeared during the mount and names ${appeared}, not ${host}`);
+        throw new Error(
+          `${EXPECTED_HOST_PATH} appeared during the mount and names ${appeared}, not ${host} — the mount stopped before writing any file`,
+        );
       }
       return;
     }
