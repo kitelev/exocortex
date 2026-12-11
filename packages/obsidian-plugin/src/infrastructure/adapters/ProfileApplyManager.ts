@@ -2433,9 +2433,12 @@ export class ProfileApplyManager {
         // them reads as missing and the refusal (TS-floor, a hard dependency)
         // may be an artefact of the cold cache: keep the base handling then, so
         // the next reload judges it on a parsed cache. Not for the non-GitHub
-        // refusal (#4734): it is raised only from a PARSED descriptor carrying
-        // a non-GitHub source, so a cold cache cannot fake it — it closes at
-        // once, as in v17.53.1.
+        // refusal (#4734): it closes at once, as in v17.53.1. A descriptor not
+        // parsed yet cannot raise it (a missing closure member fails the hard
+        // dependency check first), but a stale entry of a CHANGED descriptor
+        // still can — that matches the base, so it is not held either. The
+        // same stale-entry case can fake a TS-floor / hard-dependency refusal
+        // the probe cannot see (it only sees null) — named in the PR body.
         if (!(e instanceof NonGitHubProfileError) && this.metadataCacheStillParsing()) throw e;
         // req de7e45bc п. 9 (bug 1cdcf0a8) and bug 195a42b2 — the resume was
         // refused BEFORE the lock and any mutation (a non-GitHub member, the
