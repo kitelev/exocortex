@@ -15,6 +15,7 @@ import {
   vaultPathToIRI,
   liveClock,
   type CommandButton,
+  type GroundingDefinition,
   type IClock,
   type IFile,
 } from "@kitelev/exocortex-core";
@@ -105,6 +106,25 @@ export interface CardProperty {
   values: CardValue[];
 }
 
+/**
+ * One field of a command's input form (req fec5d5b6 item 2): a fixed shape — every key is
+ * always present, absent schema facts are `null`.
+ */
+export interface CardInputField {
+  /** The schema property key — the key `apply --input` expects. */
+  name: string;
+  /** The form field type the resolver projects (`text`, `assetRef`, `integer`, …), or `null`. */
+  type: string | null;
+  /** The property's `title`, otherwise `name`. */
+  label: string;
+  /** Listed in the schema's `required` array. */
+  required: boolean;
+  /** The static prefill as text, or `null`. */
+  defaultValue: string | null;
+  /** The class a reference picker offers instances of, or `null`. */
+  targetClassUid: string | null;
+}
+
 export interface CardButton {
   id: string;
   label: string;
@@ -112,6 +132,7 @@ export interface CardButton {
   destructive: boolean;
   confirmMessage: string | null;
   needsInput: boolean;
+  inputFields: CardInputField[];
 }
 
 export interface CardHiddenButton extends CardButton {
@@ -359,14 +380,15 @@ export async function buildCard(
     const definitionById = new Map(resolved.map((rc) => [rc.command.id, rc.command]));
     const toCardButton = async (b: CommandButton): Promise<CardButton> => {
       const def = definitionById.get(b.id);
-      const inputSchema = (def?.grounding as { inputSchema?: unknown } | undefined)?.inputSchema;
+      const inputFields = cardInputFields(def?.grounding);
       return {
         id: b.id,
         label: b.label,
         cliName: b.cliName,
         destructive: await isDestructive(tripleStore, b.id),
         confirmMessage: def?.confirmMessage ?? null,
-        needsInput: Array.isArray(inputSchema) && inputSchema.length > 0,
+        needsInput: inputFields.length > 0,
+        inputFields,
       };
     };
     const groups = [];
@@ -460,6 +482,39 @@ export async function buildCard(
   });
 }
 
+/**
+ * req fec5d5b6 — the fields of a command's input form, read from the input schema of the
+ * command's OWN grounding as the resolver projects it (the schema the plugin's input form
+ * opens). ⛔ The steps of a composite grounding are deliberately NOT walked: `needsInput`
+ * (req 5a88440e item 7) is defined on this same schema, so `needsInput` is "the list is
+ * non-empty" by construction; a schema declared only on a step is still checked by
+ * `apply`'s pre-flight (req 656bd2d9), which refuses a call that misses a required key.
+ */
+export function cardInputFields(grounding: GroundingDefinition | undefined): CardInputField[] {
+  const schema: unknown = grounding?.inputSchema;
+  if (!Array.isArray(schema)) return [];
+  const fields: CardInputField[] = [];
+  for (const raw of schema) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const f = raw as Record<string, unknown>;
+    if (typeof f.name !== "string") continue;
+    fields.push({
+      name: f.name,
+      type: typeof f.type === "string" ? f.type : null,
+      label: typeof f.label === "string" ? f.label : f.name,
+      required: f.required === true,
+      defaultValue: typeof f.defaultValue === "string" ? f.defaultValue : null,
+      targetClassUid: typeof f.targetClassUid === "string" ? f.targetClassUid : null,
+    });
+  }
+  return fields;
+}
+
+/** The text-output note of a button that needs input: its field names, `*` = required. */
+function inputNote(b: CardButton): string | null {
+  return b.needsInput ? `needs input: ${b.inputFields.map((f) => `${f.name}${f.required ? "*" : ""}`).join(", ")}` : null;
+}
+
 function printHuman(card: AssetCard): void {
   console.log(`${card.asset.displayName}  (${card.asset.path})`);
   if (card.asset.uid) console.log(`uid: ${card.asset.uid}`);
@@ -479,7 +534,7 @@ function printHuman(card: AssetCard): void {
       const flags = [
         b.cliName ? `(${b.cliName})` : null,
         b.destructive ? "destructive" : null,
-        b.needsInput ? "needs input" : null,
+        inputNote(b),
       ].filter((x): x is string => x !== null);
       console.log(`    ✓ ${b.label}${flags.length ? `  ${flags.join(" ")}` : ""}`);
     }
@@ -487,7 +542,8 @@ function printHuman(card: AssetCard): void {
   if (card.buttons.hidden.length > 0) {
     console.log(`\nHidden by precondition (${card.buttons.hidden.length}):`);
     for (const b of card.buttons.hidden) {
-      console.log(`  ✗ ${b.label}${b.cliName ? `  (${b.cliName})` : ""}`);
+      const note = inputNote(b);
+      console.log(`  ✗ ${b.label}${b.cliName ? `  (${b.cliName})` : ""}${note !== null ? `  ${note}` : ""}`);
     }
   }
 }
