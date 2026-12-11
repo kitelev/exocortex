@@ -1664,12 +1664,17 @@ export class ProfileApplyManager {
    * self-describing (folder exists = active), T1 mount/unmount are per-op
    * idempotent, and re-running the switch reconciles to the target.
    *
+   * @param opts.onMutationGate - called once, right before the mount/unmount
+   *   critical section starts (never on a refusal or the no-op exit). Lets the
+   *   onload resume tell a refusal raised BEFORE any mutation — whose flag
+   *   nobody else will clear — from a failure past the gate, whose flag belongs
+   *   to the mutation's own catch / watchdog (bug 195a42b2).
    * @throws TsFloorViolationError if target excludes any TS-floor AS.
    * @throws ApplyAbortedByUser if confirmGate declines.
    */
   async applyProfileViaRest(
     targetProfileUid: string,
-    opts?: { skipConfirm?: boolean },
+    opts?: { skipConfirm?: boolean; onMutationGate?: () => void },
   ): Promise<void> {
     if (typeof targetProfileUid !== "string" || targetProfileUid.length === 0) {
       throw new Error("applyProfileViaRest: targetProfileUid is required");
@@ -1880,6 +1885,7 @@ export class ProfileApplyManager {
     // `vault.adapter` write / refresh rejects deterministically instead of
     // hanging; the timeout handler clears `_switchInProgress` + releases the
     // lock. Deadline scales with the unit count (sequential per-AS mount).
+    opts?.onMutationGate?.();
     await this.withApplyDeadline(
       () =>
         this.runRestApplyMutation({
@@ -2380,31 +2386,44 @@ export class ProfileApplyManager {
       // so the resume can't stomp a concurrent user-triggered apply (it would
       // instead fail to acquire and defer to the next reload — strictly safe).
       await this.lockMgr.reclaimIfForeignOrStale().catch(() => {});
+      let mutationGateReached = false;
       try {
-        await this.applyProfileViaRest(interrupted.targetUid, { skipConfirm: true });
+        await this.applyProfileViaRest(interrupted.targetUid, {
+          skipConfirm: true,
+          onMutationGate: () => {
+            mutationGateReached = true;
+          },
+        });
       } catch (e) {
-        // req de7e45bc п. 9 (bug 1cdcf0a8, review round 1) — the target set now
-        // holds a non-GitHub descriptor: the resume is refused BEFORE the lock
-        // and any mutation, i.e. before the only code that clears the
-        // in-progress flag. Left as it is, the flag would stay set on every
-        // reload and ExoSync (D11 veto) would refuse silently. Close the window
-        // instead: clear the flag, record the refusal, tell the user.
-        if (!(e instanceof NonGitHubProfileError)) throw e;
+        // Past the gate the mutation owns the flag: its catch / watchdog clear
+        // it, and a live apply holding the lock keeps it — rethrow as before.
+        if (mutationGateReached) throw e;
+        // req de7e45bc п. 9 (bug 1cdcf0a8) and bug 195a42b2 — the resume was
+        // refused BEFORE the lock and any mutation (a non-GitHub member, the
+        // TS-floor, a hard dependency left out, uncommitted edits, a guard that
+        // could not tell, the REST mount factory), i.e. before the only code
+        // that clears the in-progress flag. Left as it is, the flag would stay
+        // set on every reload and ExoSync (D11 veto) would refuse silently.
+        // Close the window instead: clear the flag, record the refusal, tell
+        // the user.
         const snap = localDataStore.snapshot();
         await localDataStore.save({ ...snap, _switchInProgress: false });
+        const reason = this.redactError(e instanceof Error ? e.message : String(e));
         await this.appendJournal({
           phase: "recovery-completed",
           targetUid: interrupted.targetUid,
           ts: this.now().toISOString(),
-          error: e.message,
+          error: reason,
         });
-        // Review round 2 (L-b): the refusal's own text («no mount changed»)
-        // is true of the resume only — the crashed run may have left the vault
-        // partly switched, and the same profile is refused again.
+        // Review round 2 of #4734 (L-b): the refusal's own text («no mount
+        // changed») is true of the resume only — the crashed run may have left
+        // the vault partly switched, and the same profile is refused again.
         this.notify(
-          `The interrupted profile switch was not resumed: it targets knowledge packs that are not on GitHub (${e.descriptors
-            .map((d) => `${d.uid} — ${d.reason}`)
-            .join("; ")}). The vault may be partly switched; apply a profile without these packs to finish.`,
+          e instanceof NonGitHubProfileError
+            ? `The interrupted profile switch was not resumed: it targets knowledge packs that are not on GitHub (${e.descriptors
+                .map((d) => `${d.uid} — ${d.reason}`)
+                .join("; ")}). The vault may be partly switched; apply a profile without these packs to finish.`
+            : `The interrupted profile switch was not resumed: ${reason.replace(/[\s.]+$/, "")}. The vault may be partly switched; apply a profile to finish.`,
         );
         return { restored: [], resumed: false, resumedTo: null };
       }

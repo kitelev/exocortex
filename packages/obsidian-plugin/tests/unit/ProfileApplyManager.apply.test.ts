@@ -354,6 +354,13 @@ interface SetupOptions {
    * the existing desktop-git apply tests keep exercising the git path.
    */
   wireRestMount?: boolean;
+  /**
+   * bug 195a42b2 — wire a fresh-PAT `restMountFactory` (production wiring) so a
+   * test can make the REST apply refuse at its very first step (the factory
+   * rejects), before the lock and before any mutation.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  restMountFactory?: () => Promise<any>;
 }
 
 function setup(opts: SetupOptions) {
@@ -506,6 +513,10 @@ function setup(opts: SetupOptions) {
     ...(opts.assetSpaceManagerFactory !== undefined
       ? /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
         { assetSpaceManagerFactory: opts.assetSpaceManagerFactory as any }
+      : {}),
+    ...(opts.restMountFactory !== undefined
+      ? /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+        { restMountFactory: opts.restMountFactory as any }
       : {}),
   });
   return {
@@ -1879,6 +1890,149 @@ describe("ProfileApplyManager.recoverIncompleteSwitch — the resume meets a non
     await expect(ctx.mgr.recoverIncompleteSwitch()).resolves.toEqual({ restored: [], resumed: false, resumedTo: null });
     expect((await readJournalEntries(ctx.app)).length).toBe(journalLength);
     expect(ctx.notifyMessages.length).toBe(notices);
+  });
+});
+
+// ============================================================================
+// bug 195a42b2 — the REST resume meets ANY refusal before the mutation.
+// P9-8 above closed the window for a non-GitHub member only; every other
+// refusal raised by `applyProfileViaRest` before its mutation (TS-floor, a hard
+// dependency left out, uncommitted edits, a guard that could not tell, the
+// REST mount factory) escaped the resume with `_switchInProgress` still set —
+// on every reload, silently vetoing ExoSync (D11). Each axis: the window is
+// closed (flag cleared, `recovery-completed` with the error, one notice,
+// nothing mounted) and a second reload is silent. RR-6 is the control: a
+// failure past the mutation gate (a live apply holds the lock) still throws and
+// leaves the flag to the apply that owns it.
+// ============================================================================
+describe("ProfileApplyManager.recoverIncompleteSwitch — the REST resume is refused before the mutation (bug 195a42b2)", () => {
+  const FLOORS = [TS_FLOOR_AS_UID_EXO, TS_FLOOR_AS_UID_EXOCMD, TS_FLOOR_AS_UID_SHARED_IDENTITIES];
+
+  async function interrupt(ctx: ReturnType<typeof setup>): Promise<void> {
+    await ctx.localDataStore.save({ activeProfileUid: "source", _switchInProgress: true });
+    await ctx.app.vault.adapter.write(
+      ".exocortex/switch-journal.jsonl",
+      JSON.stringify({ phase: "apply-starting", targetUid: "target", ts: "2026-06-19T00:00:00Z" }) + "\n",
+    );
+  }
+
+  async function expectClosed(ctx: ReturnType<typeof setup>, error: RegExp): Promise<void> {
+    const result = await ctx.mgr.recoverIncompleteSwitch();
+    expect(result).toEqual({ restored: [], resumed: false, resumedTo: null });
+    expect(ctx.localDataStore.isSwitchInProgress()).toBe(false);
+    expect(ctx.localDataStore.getActiveProfileUid()).toBe("source");
+    expect(ctx.restMount.mounted).toEqual([]);
+    expect(ctx.restMount.unmounted).toEqual([]);
+    const journal = await readJournalEntries(ctx.app);
+    expect(journal[journal.length - 1]).toEqual(
+      expect.objectContaining({ phase: "recovery-completed", targetUid: "target", error: expect.stringMatching(error) }),
+    );
+    const told = ctx.notifyMessages.filter((m) => /interrupted profile switch was not resumed/.test(m));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatch(error);
+    expect(told[0]).toMatch(/The vault may be partly switched/);
+    // A second reload finds nothing to recover: no new journal entry, no new notice.
+    const journalLength = journal.length;
+    const notices = ctx.notifyMessages.length;
+    await expect(ctx.mgr.recoverIncompleteSwitch()).resolves.toEqual({ restored: [], resumed: false, resumedTo: null });
+    expect((await readJournalEntries(ctx.app)).length).toBe(journalLength);
+    expect(ctx.notifyMessages.length).toBe(notices);
+  }
+
+  it("RR-1 the target now omits a TS-floor AssetSpace: the window is closed, not left in progress", async () => {
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [TS_FLOOR_AS_UID_EXOCMD, TS_FLOOR_AS_UID_SHARED_IDENTITIES, "ems-uid"],
+      materialized: [...FLOORS, "kpc-uid"],
+      wireRestMount: true,
+    });
+    await interrupt(ctx);
+    await expectClosed(ctx, /floor/i);
+  });
+
+  it("RR-2 the target's closure now leaves out a hard dependency: the window is closed", async () => {
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [...FLOORS, "ems-uid"],
+      materialized: [...FLOORS, "kpc-uid"],
+      wireRestMount: true,
+    });
+    const fm = ctx.app.metadataCache.getFileCache(
+      ctx.app.vault.getMarkdownFiles().find((f) => f.path.endsWith("/ems-uid.md"))!,
+    )!.frontmatter as Record<string, unknown>;
+    fm["exo__AssetSpace_dependsOn"] = ["[[9999aaaa-0000-0000-0000-0000000000gg|exoas-ghost]]"];
+    await interrupt(ctx);
+    await expectClosed(ctx, /9999aaaa/);
+  });
+
+  it("RR-3 an AssetSpace the resume would remove holds uncommitted edits: the window is closed, nothing removed", async () => {
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [...FLOORS, "ems-uid"],
+      materialized: [...FLOORS, "kpc-uid"],
+      wireRestMount: true,
+    });
+    ctx.uncommittedGuard.check.mockResolvedValueOnce({
+      clean: false,
+      affectedFiles: [{ asUid: "kpc-uid", files: ["assetspaces/kitelev/exoas-kpc/draft.md"] }],
+    } as never);
+    await interrupt(ctx);
+    await expectClosed(ctx, /uncommitted file/);
+  });
+
+  it("RR-4 the uncommitted-changes guard cannot tell (not a git-unavailable error): the window is closed", async () => {
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [...FLOORS, "ems-uid"],
+      materialized: [...FLOORS, "kpc-uid"],
+      wireRestMount: true,
+    });
+    ctx.uncommittedGuard.check.mockRejectedValueOnce(new Error("Unable to create index.lock: File exists") as never);
+    await interrupt(ctx);
+    await expectClosed(ctx, /index\.lock/);
+  });
+
+  it("RR-5 the REST mount factory rejects (no PAT on this device): the window is closed", async () => {
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [...FLOORS, "ems-uid"],
+      materialized: [...FLOORS, "kpc-uid"],
+      restMountFactory: async () => {
+        throw new Error("No GitHub token configured for the REST mount");
+      },
+    });
+    await interrupt(ctx);
+    await expectClosed(ctx, /No GitHub token configured/);
+  });
+
+  it("RR-6 control: a failure past the mutation gate (a live apply holds the lock) still throws and leaves the flag to its owner", async () => {
+    const lockMgrOverride = {
+      acquireLock: jest.fn(async () => false),
+      releaseLock: jest.fn(async () => undefined),
+      heartbeat: jest.fn(async () => undefined),
+      reclaimIfForeignOrStale: jest.fn(async () => undefined),
+    };
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [...FLOORS, "ems-uid"],
+      materialized: [...FLOORS, "kpc-uid"],
+      wireRestMount: true,
+      lockMgrOverride,
+    });
+    await interrupt(ctx);
+    await expect(ctx.mgr.recoverIncompleteSwitch()).rejects.toThrow(/lock held/);
+    expect(ctx.localDataStore.isSwitchInProgress()).toBe(true);
+    const journal = await readJournalEntries(ctx.app);
+    expect(journal.some((e) => e.phase === "recovery-completed")).toBe(false);
+    expect(ctx.notifyMessages.some((m) => /not resumed/.test(m))).toBe(false);
+    expect(ctx.restMount.mounted).toEqual([]);
+    expect(ctx.restMount.unmounted).toEqual([]);
   });
 });
 

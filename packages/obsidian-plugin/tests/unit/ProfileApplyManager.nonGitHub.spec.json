@@ -45,9 +45,9 @@
       "expect": ["P9-6"]
     },
     "N6_resume_refusal_unhandled": {
-      "_note": "review round 1 (M1): the refusal escapes the REST resume — the in-progress flag stays set on every reload.",
-      "from": "        if (!(e instanceof NonGitHubProfileError)) throw e;",
-      "to": "        if (!(e instanceof Error && e.message === \"never\")) throw e;",
+      "_note": "review round 1 (M1): the refusal escapes the REST resume — the in-progress flag stays set on every reload. Re-anchored by bug 195a42b2: the resume now closes the window for EVERY refusal raised before the mutation gate, not only the non-GitHub one (axes RR-1..RR-6, spec ProfileApplyManager.resumeRefusal.spec.json).",
+      "from": "        if (mutationGateReached) throw e;",
+      "to": "        throw e;",
       "expect": ["P9-8"]
     }
   }
