@@ -1,3 +1,8 @@
+const {
+  esmDependencyTransform,
+  esmDependenciesIgnorePattern,
+} = require("../test-utils/src/jest/esmDependencyTransform.cjs");
+
 /**
  * Jest configuration for UI/Integration tests with Obsidian environment
  * Uses jest-environment-obsidian for better Obsidian API mocking
@@ -12,6 +17,7 @@ module.exports = {
   testMatch: ["**/?(*.)+(ui|integration).test.ts"],
   testEnvironment: "jest-environment-obsidian",
   transform: {
+    ...esmDependencyTransform,
     "^.+\\.(ts|tsx)$": [
       "ts-jest",
       {
@@ -41,7 +47,9 @@ module.exports = {
       },
     ],
   },
-  transformIgnorePatterns: ["node_modules/(?!(react|react-dom)/)"],
+  // ESM-only dependencies (uuid >= 12) are compiled to CommonJS by the shared
+  // transform above.
+  transformIgnorePatterns: [esmDependenciesIgnorePattern(["react", "react-dom"])],
   moduleNameMapper: {
     // Подпуть ДО точного: moduleNameMapper берёт первый совпавший паттерн.
     "^@kitelev/exocortex-core/(.*)$": "<rootDir>/../core/src/$1",

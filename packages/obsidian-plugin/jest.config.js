@@ -1,3 +1,8 @@
+const {
+  esmDependencyTransform,
+  esmDependenciesIgnorePattern,
+} = require("../test-utils/src/jest/esmDependencyTransform.cjs");
+
 module.exports = {
   globalSetup: "<rootDir>/../test-utils/src/jest/stripRepoGitEnv.cjs",
   preset: "ts-jest",
@@ -62,8 +67,9 @@ module.exports = {
       lines: 76,
     },
   },
-  // Handle ES modules from node_modules
-  transformIgnorePatterns: ["node_modules/(?!(chai|uuid)/)"],
+  // ESM-only dependencies (uuid >= 12) are compiled to CommonJS by the shared
+  // transform below; chai is only un-ignored, as before.
+  transformIgnorePatterns: [esmDependenciesIgnorePattern(["chai"])],
   // Test timeout: 30s default, extended in CI for stability
   testTimeout: process.env.CI ? 60000 : 30000,
   // Performance optimizations
@@ -111,6 +117,7 @@ module.exports = {
   forceExit: process.env.CI ? true : false,
   // Modern ts-jest configuration
   transform: {
+    ...esmDependencyTransform,
     "^.+\\.tsx?$": [
       "ts-jest",
       {
