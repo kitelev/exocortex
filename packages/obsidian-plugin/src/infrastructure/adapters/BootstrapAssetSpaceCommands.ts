@@ -680,6 +680,16 @@ export class BootstrapAssetSpaceCommands {
     if (path === null) {
       throw new Error(`could not derive folder for ${url} — no request was made`);
     }
+    // A new mount never writes into a folder that already has content (a
+    // GitHub mount on desktop refuses the same way: its rename into a non-empty
+    // folder fails). Only the re-fetch (`submodulePath` given) fills a folder,
+    // and it lists empty folders only.
+    if (submodulePath === null && (await this.folderHasContent(path))) {
+      throw new GitLabMountRefusal(
+        "bad-url",
+        `${path} already has content — a GitLab pack is mounted only into a new or empty folder; no request was made`,
+      );
+    }
     const { sha } = await mounter.mount(plan, path, this.ref);
     return { folderName: path, sha: sha.slice(0, 7) };
   }
@@ -897,6 +907,13 @@ export class BootstrapAssetSpaceCommands {
       }
     }
     return out;
+  }
+
+  /** True when the vault folder exists and holds any file or folder. */
+  private async folderHasContent(path: string): Promise<boolean> {
+    if (!(await this.d.vaultExists(path))) return false;
+    const inside = await this.d.listFolder(path);
+    return inside.files.length > 0 || inside.folders.length > 0;
   }
 
   /**

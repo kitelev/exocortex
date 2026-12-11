@@ -15,7 +15,7 @@
   "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/sync/GitLabMount.integration.test.ts --verbose 2>&1",
   "mutants": {
     "MB1_add_ignores_gitlab": {
-      "_note": "«Add a knowledge pack» ignores the GitLab choice and takes the GitHub path. P12 and P15 stay green under this mutant by mechanism, not by a blind axis: the GitLab address then takes the GitHub path, which refuses it as well — validateUrl / the host check end the command as a failed `add` with cause `bad-url`, before any request and before the GitLab token is read, so «failed, nothing written, no token in the notice» (P12) and «bad-url before any request» (P15) hold on both paths. The GitLab branch is held by P1, P2, P4-P7, P10, P14, P16, P18. P25 goes red too (measured after review r2): its failure detail comes from the GitLab mount.",
+      "_note": "«Add a knowledge pack» ignores the GitLab choice and takes the GitHub path. P12 and P15 stay green under this mutant by mechanism, not by a blind axis: the GitLab address then takes the GitHub path, which refuses it as well — validateUrl / the host check end the command as a failed `add` with cause `bad-url`, before any request and before the GitLab token is read, so «failed, nothing written, no token in the notice» (P12) and «bad-url before any request» (P15) hold on both paths. The GitLab branch is held by P1, P2, P4-P7, P10, P14, P16, P18. P25 goes red too (measured after review r2): its failure detail comes from the GitLab mount. P27 goes red too (measured after review r3): its «Add» run takes the GitHub path, whose refusal is another one.",
       "from": "    if (res.platform === \"gitlab\") {",
       "to": "    if (res.platform === (\"never\" as string)) {",
       "expect": [
@@ -29,14 +29,15 @@
         "P14",
         "P16",
         "P18",
-        "P25"
+        "P25",
+        "P27"
       ]
     },
     "MB2_bootstrap_ignores_gitlab": {
-      "_note": "«Set up the engine» ignores the GitLab choice.",
+      "_note": "«Set up the engine» ignores the GitLab choice. P27 goes red too (measured after review r3): its «Set up the engine» run takes the GitHub path, whose refusal is another one.",
       "from": "    if (urls.platform === \"gitlab\") {",
       "to": "    if (urls.platform === (\"never\" as string)) {",
-      "expect": ["P3"]
+      "expect": ["P3", "P27"]
     },
     "MB3_add_skips_host_check": {
       "_note": "«Add a knowledge pack» mounts a GitHub address on a GitLab-pinned device.",
@@ -57,10 +58,10 @@
       "expect": ["P9", "P23"]
     },
     "MB6_refusal_cause_dropped": {
-      "_note": "A pre-request refusal loses its cause; the result panel falls back to the message classifier. P22 goes red too (measured after review r1): it asserts the cause bad-url of a refusal before the token.",
+      "_note": "A pre-request refusal loses its cause; the result panel falls back to the message classifier. P22 goes red too (measured after review r1): it asserts the cause bad-url of a refusal before the token. P27 goes red too (measured after review r3): it asserts the cause bad-url of the refusal.",
       "from": "  return cause === \"bad-url\" || cause === \"auth\" ? cause : undefined;",
       "to": "  return cause === \"\u0000\" ? cause : undefined;",
-      "expect": ["P4", "P5", "P6", "P7", "P15", "P16", "P18", "P22"]
+      "expect": ["P4", "P5", "P6", "P7", "P15", "P16", "P18", "P22", "P27"]
     },
     "MB7_full_sha_shown": {
       "_note": "The full SHA is reported instead of the 7-character form the GitHub path shows.",
@@ -69,10 +70,10 @@
       "expect": ["P1", "P3"]
     },
     "MB8_gitlab_tracked_by_gitmodules": {
-      "_note": "A GitLab-pinned device lists its packs from .gitmodules / the GitHub folder listing as before (review r1 M2): on desktop the GitLab mount writes no .gitmodules, so the empty pack folder is never re-fetched and a flat legacy entry is. Re-anchored after review r2 (the pin is read once and passed down). P24 goes red too (measured after review r2): the non-GitLab listing returns the filled folder and it is fetched over.",
+      "_note": "A GitLab-pinned device lists its packs from .gitmodules / the GitHub folder listing as before (review r1 M2): on desktop the GitLab mount writes no .gitmodules, so the empty pack folder is never re-fetched and a flat legacy entry is. Re-anchored after review r2 (the pin is read once and passed down). P24 goes red too (measured after review r2): the non-GitLab listing returns the filled folder and it is fetched over. P27 goes red too (measured after review r3): the non-GitLab listing returns the filled folder, which is then re-fetched over.",
       "from": "    if (host !== null) {\n      return this.listPackFolders();\n    }\n",
       "to": "",
-      "expect": ["P23", "P24"]
+      "expect": ["P23", "P24", "P27"]
     },
     "MB9_flat_folder_address_guessed": {
       "_note": "A declared zero (review r1 M1): gitLabUrlFor guesses https://<host>/<folder> for a folder that is not assetspaces/<group>/<repo>. Unreachable through the commands once the GitLab-pinned listing enumerates assetspaces/<group>/<repo> folders only (MB8's guard); kept fail-closed as defence. The canary MB8 removes that listing — then P23 goes red through this very guard (the flat .gitmodules entry is refused, nothing is fetched).",
@@ -82,10 +83,10 @@
       "_canary": "MB8_gitlab_tracked_by_gitmodules"
     },
     "MB10_full_folders_refetched": {
-      "_note": "A GitLab-pinned «Set up the engine» lists every pack folder, not only the empty ones (review r2 H1): a pack whose files sit one level deeper than the materialised check reads as «tracked, none materialised» and is fetched over — local edits lost.",
+      "_note": "A GitLab-pinned «Set up the engine» lists every pack folder, not only the empty ones (review r2 H1): a pack whose files sit one level deeper than the materialised check reads as «tracked, none materialised» and is fetched over — local edits lost. P27 goes red too (measured after review r3): the filled folder is listed and re-fetched over instead of reaching the refused new mount.",
       "from": "        if (inside.files.length === 0 && inside.folders.length === 0) out.push({ submodulePath: repo, url: \"\" });",
       "to": "        out.push({ submodulePath: repo, url: \"\" });",
-      "expect": ["P24"]
+      "expect": ["P24", "P27"]
     },
     "MB11_confirm_names_no_pack": {
       "_note": "The confirmation names only the host, not the <group>/<repo> each address is derived from (review r2 M-a).",
@@ -98,6 +99,18 @@
       "from": "      return await this.d.pinnedGitLabHost();\n    } catch {\n      return null;",
       "to": "      return await this.d.pinnedGitLabHost();\n    } catch (e) {\n      throw e;",
       "expect": ["P26"]
+    },
+    "MB13_empty_means_no_folders": {
+      "_note": "A pack folder counts as empty when it has no sub-folder, whatever files it holds (review r3 L-g.1): a pack whose root holds only an attachment would be fetched over.",
+      "from": "        if (inside.files.length === 0 && inside.folders.length === 0) out.push({ submodulePath: repo, url: \"\" });",
+      "to": "        if (inside.folders.length === 0) out.push({ submodulePath: repo, url: \"\" });",
+      "expect": ["P24"]
+    },
+    "MB14_mount_into_full_folder": {
+      "_note": "A new GitLab mount writes into a folder that already has content (review r3 M-b): the «empty vault» modal of «Set up the engine» or «Add a knowledge pack» with the address of a mounted pack overwrites its files with the remote head.",
+      "from": "    if (submodulePath === null && (await this.folderHasContent(path))) {",
+      "to": "    if (submodulePath === null && path.length < 0) {",
+      "expect": ["P27"]
     }
   }
 }

@@ -69,10 +69,10 @@
       "expect": ["P8", "P17"]
     },
     "MA10_gitlab_pin_not_reported": {
-      "_note": "The GitLab pin is not reported: empty pack folders are re-fetched from github.com. P23 goes red too (measured after review r1): without the reported pin the desktop listing falls back to .gitmodules, whose flat folder has no GitLab address. P24 goes red too (measured after review r2): without the reported pin the folder is listed the GitHub way and fetched over.",
+      "_note": "The GitLab pin is not reported: empty pack folders are re-fetched from github.com. P23 goes red too (measured after review r1): without the reported pin the desktop listing falls back to .gitmodules, whose flat folder has no GitLab address. P24 goes red too (measured after review r2): without the reported pin the folder is listed the GitHub way and fetched over. P27 goes red too (measured after review r3): without the reported pin «Set up the engine» lists the filled folder the GitHub way and re-fetches it instead of the refused GitLab mount.",
       "from": "  return pin !== null && pin !== GITHUB_HOST ? pin : null;",
       "to": "  return pin !== null && pin === \"\u0000\" ? pin : null;",
-      "expect": ["P9", "P23", "P24"]
+      "expect": ["P9", "P23", "P24", "P27"]
     },
     "MA11_appeared_pin_not_compared": {
       "_note": "A pin naming another host that appeared during the mount is accepted.",

@@ -528,6 +528,9 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
       seed: (a) => {
         a.mkdirAll(`${MOUNT}/exo`);
         a.seedFile(`${MOUNT}/exo/a.md`, "local edit\n");
+        // A pack whose root holds only a non-markdown file is not empty either.
+        a.mkdirAll("assetspaces/group/other");
+        a.seedFile("assetspaces/group/other/att.bin", "x");
       },
     });
     await h.commands.invokeBootstrap();
@@ -556,6 +559,26 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     expect(h.log).toEqual([]);
     expect(h.githubMounts).toEqual([]);
     expect(h.results[0]).toEqual(expect.objectContaining({ kind: "failed", cause: "bad-url" }));
+  });
+
+  it(`P27 ${R} a GitLab mount into a folder that already has content is refused before any request — «Set up the engine» and «Add a knowledge pack»`, async () => {
+    for (const run of ["bootstrap", "add"] as const) {
+      const h = await makeHarness({
+        pin: `${HOST}\n`,
+        answer: { url: URL_, platform: "gitlab" },
+        seed: (a) => {
+          a.mkdirAll(`${MOUNT}/exo`);
+          a.seedFile(`${MOUNT}/exo/a.md`, "local edit\n");
+        },
+      });
+      if (run === "bootstrap") await h.commands.invokeBootstrap();
+      else await h.commands.invokeAddAssetSpace();
+      expect(h.log).toEqual([]);
+      expect(fileText(h, `${MOUNT}/exo/a.md`)).toBe("local edit\n");
+      expect(h.results[0]).toEqual(
+        expect.objectContaining({ kind: "failed", cause: "bad-url", detail: expect.stringMatching(/already has content/) }),
+      );
+    }
   });
 
   it(`P20 ${R} mountRevision refuses a backslash path (a separator on Windows) before writing anything`, async () => {
