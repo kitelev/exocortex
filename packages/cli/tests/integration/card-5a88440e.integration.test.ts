@@ -18,6 +18,7 @@
  *   A2  the button set equals `resolve-buttons` on the same target;
  *   A3  `--use-cache` leaves stdout byte-identical, its notice goes to stderr;
  *   A5  target by uid equals target by path; refusals (non-zero exit, no card on stdout);
+ *   A5u a uid in upper case names the same asset; A5d a folder target is refused;
  *   A0  the command writes no note of the vault.
  */
 import { describe, it, expect, beforeAll, afterAll } from "@jest/globals";
@@ -334,6 +335,25 @@ describe("@req:5a88440e-012d-4b71-826a-95953b6f0aa0 card <target>", () => {
       expect([name, human.exitCode === 0, human.stdout]).toEqual([name, false, ""]);
     }
   }, 120_000);
+
+  it("@req:5a88440e-012d-4b71-826a-95953b6f0aa0 A5u a uid written in upper case names the same asset", async () => {
+    // Not vacuous only while the fixture uid carries letters a-f.
+    expect(TASK.toUpperCase()).not.toBe(TASK);
+    const byPath = await card(TASK_PATH, "--vault", vault, "--json", "--show-hidden");
+    const byUpper = await card(TASK.toUpperCase(), "--vault", vault, "--json", "--show-hidden");
+    expect(byUpper.exitCode).toBe(0);
+    expect(byUpper.stdout).toBe(byPath.stdout);
+  }, 60_000);
+
+  it("@req:5a88440e-012d-4b71-826a-95953b6f0aa0 A5d a folder target is refused as a missing target, no card", async () => {
+    fs.mkdirSync(path.join(vault, "a-folder"), { recursive: true });
+    const json = await card("a-folder", "--vault", vault, "--json");
+    expect(json.exitCode).not.toBe(0);
+    const doc = JSON.parse(json.stdout) as Record<string, unknown>;
+    expect(["asset" in doc, JSON.stringify(doc)]).toEqual([false, expect.stringMatching(/Target file not found/)]);
+    const human = await card("a-folder", "--vault", vault);
+    expect([human.exitCode === 0, human.stdout]).toEqual([false, ""]);
+  }, 60_000);
 
   it("@req:5a88440e-012d-4b71-826a-95953b6f0aa0 A0 no note of the vault changes", () => {
     expect(snapshotNotes(vault)).toEqual(before);

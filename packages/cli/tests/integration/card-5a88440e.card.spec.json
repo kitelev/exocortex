@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 5a88440e-012d-4b71-826a-95953b6f0aa0 (CLI `card`), SUBJECT packages/cli/src/commands/card.ts. Harness: the two card suites (axes A0-A5). `tree`/`subject` are placeholders (§A145): run on a copy with them set to your checkout. M1-M9 are the mutants the requirement names (A1 x6, A2, A3, A4); M10 is added for A5.",
+  "_doc": "Revert-verify mutants for req 5a88440e-012d-4b71-826a-95953b6f0aa0 (CLI `card`), SUBJECT packages/cli/src/commands/card.ts. Harness: the two card suites (axes A0-A5). `tree`/`subject` are placeholders (§A145): run on a copy with them set to your checkout. M1-M9 are the mutants the requirement names (A1 x6, A2, A3, A4); M10 is added for A5; M11-M12 for the review round 1 findings (A5u, A5d).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/card.ts",
   "symlink_node_modules": [
@@ -71,6 +71,18 @@
       "from": "    if (hits.length > 1) {",
       "to": "    if (hits.length > 99) {",
       "expect": ["A5"]
+    },
+    "M11_uid_compared_case_sensitively": {
+      "_note": "Review round 1 (MEDIUM): a uid is compared case-insensitively on both sides, as `resolve` does.",
+      "from": "      if (typeof uid === \"string\" && uid.trim().toLowerCase() === wanted) hits.push(file.path);",
+      "to": "      if (typeof uid === \"string\" && uid.trim() === targetArg) hits.push(file.path);",
+      "expect": ["A5u"]
+    },
+    "M12_folder_target_accepted": {
+      "_note": "Review round 1 (LOW): a folder target is a refusal (item 12), not an empty card.",
+      "from": "  if (node === null || !(\"basename\" in node)) {",
+      "to": "  if (node === null) {",
+      "expect": ["A5d"]
     }
   }
 }

@@ -258,11 +258,13 @@ function resolveTarget(
   targetArg: string,
 ): string {
   if (UUID_ARG_RE.test(targetArg)) {
+    // Case-insensitive on both sides, as `resolve` compares a declared uid.
+    const wanted = targetArg.toLowerCase();
     const hits: string[] = [];
     for (const file of vaultAdapter.getAllFiles()) {
       const fm = vaultAdapter.getFrontmatter(file) as Record<string, unknown> | null;
       const uid = fm?.["exo__Asset_uid"];
-      if (typeof uid === "string" && uid.trim() === targetArg) hits.push(file.path);
+      if (typeof uid === "string" && uid.trim().toLowerCase() === wanted) hits.push(file.path);
     }
     if (hits.length === 0) {
       throw new Error(`No asset with exo__Asset_uid ${targetArg} in the vault`);
@@ -288,6 +290,11 @@ function resolveTarget(
     throw new Error(
       `Target is outside the vault: ${targetArg} (vault: ${resolvedVault})`,
     );
+  }
+  // A folder is not an asset: refused as a missing target (requirement item 12), not an empty card.
+  const node = vaultAdapter.getAbstractFileByPath(vaultRelative);
+  if (node === null || !("basename" in node)) {
+    throw new Error(`Target file not found: ${targetArg} (not a file)`);
   }
   return vaultRelative;
 }
@@ -506,7 +513,7 @@ export function cardCommand(): Command {
     .option("--json", "Emit the card as one JSON document instead of text")
     .option(
       "--use-cache",
-      "Use the persistent triple cache (faster vault loading; read-only, nothing is written through)",
+      "Use the persistent triple cache (faster vault loading); notes are not changed, the cache file may be rebuilt",
     )
     .option(
       "--show-hidden",

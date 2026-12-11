@@ -548,14 +548,14 @@ Print an asset's card as one document — what the asset page shows, outside Obs
 npx @kitelev/exocortex-cli card <target> [--json] [--use-cache] [--show-hidden] [--body-chars <n>] --vault ~/vault
 ```
 
-| Argument / Option  | Default      | Description                                                                             |
-| ------------------ | ------------ | --------------------------------------------------------------------------------------- |
-| `<target>`         | **required** | Vault-relative path to the asset, or its `exo__Asset_uid` (36 characters)               |
-| `--vault <path>`   | cwd          | Path to Obsidian vault                                                                  |
-| `--json`           | off          | One JSON document `{asset, properties, body, buttons}` instead of text                  |
-| `--use-cache`      | off          | Load the triple store from the persistent cache (read-only; nothing is written)         |
-| `--show-hidden`    | off          | Also list the commands that bind but are hidden by their precondition                   |
-| `--body-chars <n>` | `500`        | Length of the body start in Unicode code points (an integer ≥ 0; anything else refuses) |
+| Argument / Option  | Default      | Description                                                                                            |
+| ------------------ | ------------ | ------------------------------------------------------------------------------------------------------ |
+| `<target>`         | **required** | Vault-relative path to the asset, or its `exo__Asset_uid` (36 characters)                              |
+| `--vault <path>`   | cwd          | Path to Obsidian vault                                                                                 |
+| `--json`           | off          | One JSON document `{asset, properties, body, buttons}` instead of text                                 |
+| `--use-cache`      | off          | Load the triple store from the persistent cache (notes are not changed; the cache file may be rebuilt) |
+| `--show-hidden`    | off          | Also list the commands that bind but are hidden by their precondition                                  |
+| `--body-chars <n>` | `500`        | Length of the body start in Unicode code points (an integer ≥ 0; anything else refuses)                |
 
 What the document holds:
 
@@ -564,7 +564,7 @@ What the document holds:
 - **`body`** — `text` (the start of the body after the frontmatter, Markdown as written, never cut inside a character), `length` (the whole body in code points) and `truncated`.
 - **`buttons`** — `groups` (`category`, `title`, `buttons`) of the visible commands, grouped by the plugin's command-panel rule; a button carries `id`, `label`, `cliName` (as in `resolve-inline-buttons`), `destructive` (`apply` refuses it without `--yes`), `confirmMessage` and `needsInput` (its grounding declares input fields, so the plugin opens a form). `hidden` is empty without `--show-hidden`; with it, the hidden commands in resolver order with their `category` and `reason`.
 
-The button set is the one `resolve-inline-buttons` prints for the same target. One call loads the vault graph once. With `--use-cache` one stderr line names the load mode, and stdout is the same as without the flag. A missing target, a target outside the vault, an unknown uid, a uid declared by two files and an invalid `--body-chars` exit non-zero; with `--json` stdout then holds the error as JSON and no card. The command writes nothing. Not in the card: the asset's incoming links, the fields of a command's input form, running commands (that is `apply`).
+The button set is the one `resolve-inline-buttons` prints for the same target. One call loads the vault graph once. With `--use-cache` one stderr line names the load mode, and stdout is the same as without the flag. A missing target, a target outside the vault, an unknown uid, a uid declared by two files and an invalid `--body-chars` exit non-zero; with `--json` stdout then holds the error as JSON and no card. The command changes no note (a cold `--use-cache` run may rebuild the cache file). Not in the card: the asset's incoming links, the fields of a command's input form, running commands (that is `apply`).
 
 ### resolve-inline-buttons
 
