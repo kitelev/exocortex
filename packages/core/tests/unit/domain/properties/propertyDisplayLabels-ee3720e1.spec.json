@@ -1,0 +1,70 @@
+{
+  "_doc": "Revert-verify mutants for req ee3720e1-bb48-47d0-931c-5801d6ee9b6e axes A1-A3, SUBJECT packages/core/src/domain/properties/propertyDisplayLabels.ts. Harness: the plugin parity suite (L1-L4; the plugin jest maps @kitelev/exocortex-core to core/src) and the core unit suite (N, C, D, S, P axes). `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/domain/properties/propertyDisplayLabels.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "● .*› @req:\\S+ ([A-Z]\\d+) ",
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && CI=true node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/presentation/properties/corePropertyLabelsParity-ee3720e1.test.ts 2>&1; CI=true node node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/unit/domain/properties/propertyDisplayLabels.test.ts 2>&1",
+  "mutants": {
+    "M1_no_disambiguation": {
+      "_note": "Requirement A1 mutant «remove disambiguation»: every defined key reads its short name.",
+      "from": "    const text = secondTexts[i];",
+      "to": "    const text = k.shortName;",
+      "expect": ["L1", "L2", "L3", "S2", "S3", "S4", "P1"]
+    },
+    "M2_no_second_collision_check": {
+      "_note": "Requirement A1 mutant «disambiguate without checking the second collision».",
+      "from": "    if (text === null || (wasPrefixed && (secondCounts.get(text) ?? 0) > 1)) {",
+      "to": "    if (text === null) {",
+      "expect": ["L1", "L2", "L3", "S4", "P1"]
+    },
+    "M3_count_only_defined_keys": {
+      "_note": "Requirement A1 mutant «count only keys with a definition»: a raw key without a definition no longer collides with a short name.",
+      "from": "  const firstTexts = keys.map((k) => k.shortName ?? k.key);",
+      "to": "  const firstTexts = keys.map((k) => k.shortName);",
+      "expect": ["L1", "L2", "L3", "S3", "P1"]
+    },
+    "M4_localName_before_displayName": {
+      "_note": "Requirement A2 mutant «localName before displayName».",
+      "from": "            nonEmptyString(fm[\"exo__Property_displayName\"]) ??\n            nonEmptyString(fm[\"exo__Property_localName\"]) ??",
+      "to": "            nonEmptyString(fm[\"exo__Property_localName\"]) ??\n            nonEmptyString(fm[\"exo__Property_displayName\"]) ??",
+      "expect": ["N1"]
+    },
+    "M5_whitespace_not_empty": {
+      "_note": "Requirement A2 mutant «whitespace not treated as empty»: a whitespace-only value counts as present (and reads as \"\"). C2 is red too: its domain class carries a whitespace-only exo__Class_localName, which now reads as \"\" and hides the label-derived name.",
+      "from": "  return trimmed.length > 0 ? trimmed : null;\n}\n\n/**\n * Split a predicate label",
+      "to": "  return value.length > 0 ? trimmed : null;\n}\n\n/**\n * Split a predicate label",
+      "expect": ["N1", "N2", "C2"]
+    },
+    "M6_class_from_label_before_domain": {
+      "_note": "Requirement A2 mutant «class from the property label before the domain».",
+      "from": "    const className = (domain: unknown, propertyLabel: string): string | null => {\n      for (const entry of asList(domain)) {",
+      "to": "    const className = (domain: unknown, propertyLabel: string): string | null => {\n      const fromLabel = labelClassSegment(propertyLabel);\n      if (fromLabel) return fromLabel;\n      for (const entry of asList(domain)) {",
+      "expect": ["C1", "C2", "C3", "C4"]
+    },
+    "M7_first_key_wins_collision": {
+      "_note": "Requirement A3 mutant «the first key wins a collision»: of equal short names the first key in input order keeps it. Every axis whose input has a collision in a fixed order is red too: L1-L3 (the shared input, against the hand-written expectation and the plugin), S2 and S4 (the first status key keeps the bare short name).",
+      "from": "  const secondTexts: Array<string | null> = keys.map((k) => {\n    if (k.shortName === null) return k.key;\n    if ((firstCounts.get(k.shortName) ?? 0) <= 1) return k.shortName;",
+      "to": "  const secondTexts: Array<string | null> = keys.map((k, i) => {\n    if (k.shortName === null) return k.key;\n    if (firstTexts.indexOf(k.shortName) === i) return k.shortName;",
+      "expect": ["L1", "L2", "L3", "S2", "S4", "P1"]
+    },
+    "M8_subclass_not_a_definition": {
+      "_note": "The exo__Property closure stops at the root: a subclass instance (exo__ObjectProperty) is no definition.",
+      "from": "        if (parentKeys.some((p) => closure.has(p))) {",
+      "to": "        if (parentKeys.some((p) => closure.has(p) && false)) {",
+      "expect": ["D1"]
+    },
+    "M9_duplicate_label_order_dependent": {
+      "_note": "Two definitions with one label: the first record wins instead of the smallest uid.",
+      "from": "      if (existing && existing.uid <= r.uid) continue;",
+      "to": "      if (existing) continue;",
+      "expect": ["D3"]
+    }
+  }
+}

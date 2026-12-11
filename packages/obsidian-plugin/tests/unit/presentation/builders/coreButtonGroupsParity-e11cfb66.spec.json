@@ -1,0 +1,46 @@
+{
+  "_doc": "Revert-verify mutants for req e11cfb66-dfdb-44d5-b3c9-0ee042d58652 axes A1/A2, SUBJECT packages/core/src/domain/commands/buttonGroups.ts (core's grouping of visible command buttons). Harness: the plugin parity suite (G1-G4, the plugin jest maps @kitelev/exocortex-core to core/src, so the mutant reaches it without a build), the core unit suite (B1-B4) and the CLI test-vault axis (V1). `tree`/`subject` are placeholders (§A145): set them to YOUR checkout, then python3 -I ~/.claude/bin/mutant-driver.py <copy>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/domain/commands/buttonGroups.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "● .*› @req:\\S+ ([A-Z]\\d+) ",
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && CI=true node node_modules/jest/bin/jest.js --config packages/obsidian-plugin/jest.config.js packages/obsidian-plugin/tests/unit/presentation/builders/coreButtonGroupsParity-e11cfb66.test.ts 2>&1; CI=true node node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/unit/domain/commands/buttonGroups.test.ts 2>&1; CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/resolve-buttons-groups-e11cfb66.integration.test.ts 2>&1",
+  "mutants": {
+    "M1_swap_two_default_categories": {
+      "_note": "Requirement A1 mutant «swap two categories in the default order»: status and planning trade places. B2 is red too: it maps DEFAULT_BUTTON_GROUP_ORDER itself to titles, and the mutant reorders that constant.",
+      "from": "  \"status\",\n  \"planning\",\n",
+      "to": "  \"planning\",\n  \"status\",\n",
+      "expect": ["G1", "G2", "G3", "B2", "V1"]
+    },
+    "M2_category_not_lower_cased": {
+      "_note": "Requirement A1 mutant «do not lower-case the category»: \" Planning \" and \"Maintenance\" land in groups of their own. B3 is red too: its input carries \"zeta\" and \"Zeta\", which stop sharing a group.",
+      "from": "  return (category ?? \"\").trim().toLowerCase() || OTHER_BUTTON_GROUP;",
+      "to": "  return (category ?? \"\").trim() || OTHER_BUTTON_GROUP;",
+      "expect": ["G1", "G2", "G3", "B1", "B3", "V1"]
+    },
+    "M3_lose_last_button_of_each_group": {
+      "_note": "Requirement A1 mutant «lose the last button of a group».",
+      "from": "    buttons: byKey.get(key) as T[],",
+      "to": "    buttons: (byKey.get(key) as T[]).slice(0, -1),",
+      "expect": ["G1", "G2", "G3", "G4", "B3", "B4", "V1"]
+    },
+    "M4_other_last": {
+      "_note": "Requirement A1 mutant «put other last»: other is pushed after every remaining key instead of by its first button.",
+      "from": "  for (const key of byKey.keys()) {\n    if (!order.includes(key)) order.push(key);\n  }",
+      "to": "  for (const key of byKey.keys()) {\n    if (!order.includes(key) && key !== OTHER_BUTTON_GROUP) order.push(key);\n  }\n  if (byKey.has(OTHER_BUTTON_GROUP)) order.push(OTHER_BUTTON_GROUP);",
+      "expect": ["G1", "G2", "G3", "B3", "V1"]
+    },
+    "M5_lose_a_button": {
+      "_note": "Requirement A2 mutant «lose a button»: the first visible button never reaches a group.",
+      "from": "  for (const button of buttons) {",
+      "to": "  for (const button of buttons.slice(1)) {",
+      "expect": ["G1", "G2", "G3", "G4", "B3", "B4", "V1"]
+    }
+  }
+}
