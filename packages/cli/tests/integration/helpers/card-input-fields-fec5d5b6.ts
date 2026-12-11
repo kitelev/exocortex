@@ -47,6 +47,10 @@ export const LOG_TIME_FIELDS: ExpectedInputField[] = [
   field("note", null, "Note", { required: true }),
   // A non-string title → the name; a non-string targetClassUid → `null`.
   field("owner", "assetRef", "owner"),
+  // A union `type` (an array) is not a string → `null`.
+  field("kind", null, "Kind"),
+  // An empty title is a string → the empty label; an empty `default` is the empty prefill.
+  field("memo", "text", "", { defaultValue: "" }),
 ];
 
 /** The hidden Archive: one optional field. */

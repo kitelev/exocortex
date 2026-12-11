@@ -510,6 +510,11 @@ export function cardInputFields(grounding: GroundingDefinition | undefined): Car
   return fields;
 }
 
+/** The text-output note of a button that needs input: its field names, `*` = required. */
+function inputNote(b: CardButton): string | null {
+  return b.needsInput ? `needs input: ${b.inputFields.map((f) => `${f.name}${f.required ? "*" : ""}`).join(", ")}` : null;
+}
+
 function printHuman(card: AssetCard): void {
   console.log(`${card.asset.displayName}  (${card.asset.path})`);
   if (card.asset.uid) console.log(`uid: ${card.asset.uid}`);
@@ -529,7 +534,7 @@ function printHuman(card: AssetCard): void {
       const flags = [
         b.cliName ? `(${b.cliName})` : null,
         b.destructive ? "destructive" : null,
-        b.needsInput ? `needs input: ${b.inputFields.map((f) => `${f.name}${f.required ? "*" : ""}`).join(", ")}` : null,
+        inputNote(b),
       ].filter((x): x is string => x !== null);
       console.log(`    ✓ ${b.label}${flags.length ? `  ${flags.join(" ")}` : ""}`);
     }
@@ -537,7 +542,8 @@ function printHuman(card: AssetCard): void {
   if (card.buttons.hidden.length > 0) {
     console.log(`\nHidden by precondition (${card.buttons.hidden.length}):`);
     for (const b of card.buttons.hidden) {
-      console.log(`  ✗ ${b.label}${b.cliName ? `  (${b.cliName})` : ""}`);
+      const note = inputNote(b);
+      console.log(`  ✗ ${b.label}${b.cliName ? `  (${b.cliName})` : ""}${note !== null ? `  ${note}` : ""}`);
     }
   }
 }

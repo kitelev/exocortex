@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req fec5d5b6-8496-4f2a-9ef0-ecf4da75bba6 (CLI `card`: the input fields of a command button), SUBJECT packages/cli/src/commands/card.ts. Harness: card-input-fields-fec5d5b6.integration.test.ts (axes I1-I4). `tree`/`subject` are placeholders (§A145): run on a copy with them set to your checkout. N1-N8 are the mutants the requirement names (I1 x7, I2); N9-N12 lock the remaining guards of `cardInputFields`, the hidden buttons and the text output.",
+  "_doc": "Revert-verify mutants for req fec5d5b6-8496-4f2a-9ef0-ecf4da75bba6 (CLI `card`: the input fields of a command button), SUBJECT packages/cli/src/commands/card.ts. Harness: card-input-fields-fec5d5b6.integration.test.ts (axes I1-I4h). `tree`/`subject` are placeholders (§A145): run on a copy with them set to your checkout. N1-N8 are the mutants the requirement names (I1 x7, I2); N9-N17 lock the remaining reachable guards of `cardInputFields`, the hidden buttons and the text output (N14-N16 from review round 1; N17 is 5a88440e's M3 seen from this suite). Each attribute has its own axis, so no two mutants share a red set. Not locked by a mutant, named here: (1) the two `continue` guards of `cardInputFields` (an element that is not an object, a name that is not a string) are DEFENSIVE — the resolver's projection always yields objects with a string name, so removing them changes no reachable output; (2) axis I3 (resolve-buttons carries no input fields) cannot be reached by a mutant of card.ts: resolve-buttons' byte identity holds by construction, this change does not touch resolve-buttons.ts or the core button set.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/card.ts",
   "symlink_node_modules": [
@@ -13,40 +13,40 @@
   "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/card-input-fields-fec5d5b6.integration.test.ts 2>&1",
   "mutants": {
     "N1_required_always_false": {
-      "_note": "Requirement I1 mutant «required always false».",
+      "_note": "Requirement I1 mutant «required always false»; the text line loses its `*` marks too (I4).",
       "from": "      required: f.required === true,",
       "to": "      required: false,",
-      "expect": ["I1"]
+      "expect": ["I1", "I1r", "I4"]
     },
     "N2_defaultValue_always_null": {
       "_note": "Requirement I1 mutant «defaultValue always null».",
       "from": "      defaultValue: typeof f.defaultValue === \"string\" ? f.defaultValue : null,",
       "to": "      defaultValue: null,",
-      "expect": ["I1"]
+      "expect": ["I1", "I1d", "I1ed"]
     },
     "N3_targetClassUid_always_null": {
       "_note": "Requirement I1 mutant «targetClassUid always null».",
       "from": "      targetClassUid: typeof f.targetClassUid === \"string\" ? f.targetClassUid : null,",
       "to": "      targetClassUid: null,",
-      "expect": ["I1"]
+      "expect": ["I1", "I1t"]
     },
     "N4_label_always_the_name": {
       "_note": "Requirement I1 mutant «label always the name»: Log Time's titles and the hidden Archive's.",
       "from": "      label: typeof f.label === \"string\" ? f.label : f.name,",
       "to": "      label: f.name,",
-      "expect": ["I1", "I1h"]
+      "expect": ["I1", "I1h", "I1l", "I1el"]
     },
     "N5_type_always_text": {
-      "_note": "Requirement I1 mutant «type always text» (Archive's one field is text, so I1h stays green).",
+      "_note": "Requirement I1 mutant «type always text»: the declared integer/date/assetRef (I1y) and the absent/union types (I1yn); Archive's one field is text, so I1h stays green.",
       "from": "      type: typeof f.type === \"string\" ? f.type : null,",
       "to": "      type: \"text\",",
-      "expect": ["I1"]
+      "expect": ["I1", "I1y", "I1yn"]
     },
     "N6_fields_in_reverse_order": {
       "_note": "Requirement I1 mutant «fields in reverse order»; the text line lists them reversed too (I4).",
       "from": "  return fields;\n}",
       "to": "  return fields.reverse();\n}",
-      "expect": ["I1", "I4"]
+      "expect": ["I1", "I1o", "I4"]
     },
     "N7_read_the_composite_tree": {
       "_note": "Requirement I1 mutant «read the fields over the composite tree»: Ping's step-only field appears, needsInput turns true (I2) and the text line names it (I4).",
@@ -64,25 +64,55 @@
       "_note": "A non-string title falls back to the name, not to its text (owner's title 7).",
       "from": "      label: typeof f.label === \"string\" ? f.label : f.name,",
       "to": "      label: String(f.label ?? f.name),",
-      "expect": ["I1"]
+      "expect": ["I1", "I1l"]
     },
     "N10_absent_type_left_undefined": {
-      "_note": "A property without a type has type null, not a missing key (note).",
+      "_note": "A type that is absent or not a string is null: without the guard note's key disappears from the JSON (I1k) and kind carries the array (I1yn).",
       "from": "      type: typeof f.type === \"string\" ? f.type : null,",
       "to": "      type: f.type as string,",
-      "expect": ["I1"]
+      "expect": ["I1", "I1k", "I1yn"]
     },
     "N11_hidden_buttons_lose_their_fields": {
-      "_note": "Hidden buttons carry their fields: Archive's are dropped while its needsInput stays true (I2).",
+      "_note": "Hidden buttons carry their fields: Archive's are dropped while its needsInput stays true (I2) and its text line names no field (I4h).",
       "from": "          ...(await toCardButton(b)),\n",
       "to": "          ...(await toCardButton(b)),\n          inputFields: [],\n",
-      "expect": ["I1h", "I2"]
+      "expect": ["I1h", "I2", "I4h"]
     },
-    "N12_text_output_without_field_names": {
-      "_note": "Requirement item 5: the text output names the fields.",
-      "from": "        b.needsInput ? `needs input: ${b.inputFields.map((f) => `${f.name}${f.required ? \"*\" : \"\"}`).join(\", \")}` : null,",
-      "to": "        b.needsInput ? \"needs input\" : null,",
-      "expect": ["I4"]
+    "N12_text_note_without_field_names": {
+      "_note": "Requirement item 5: the text output names the fields — visible (I4) and hidden (I4h) lines share the note.",
+      "from": "  return b.needsInput ? `needs input: ${b.inputFields.map((f) => `${f.name}${f.required ? \"*\" : \"\"}`).join(\", \")}` : null;",
+      "to": "  return b.needsInput ? \"needs input\" : null;",
+      "expect": ["I4", "I4h"]
+    },
+    "N13_hidden_line_without_the_note": {
+      "_note": "Requirement item 5 (review round 1, LOW-3): a hidden button that needs input names its fields too.",
+      "from": "      const note = inputNote(b);",
+      "to": "      const note: string | null = null;",
+      "expect": ["I4h"]
+    },
+    "N14_empty_default_dropped": {
+      "_note": "Review round 1 (code-reviewer): `default: \"\"` is the empty prefill, not null — a falsy test would drop it.",
+      "from": "      defaultValue: typeof f.defaultValue === \"string\" ? f.defaultValue : null,",
+      "to": "      defaultValue: (typeof f.defaultValue === \"string\" && f.defaultValue) || null,",
+      "expect": ["I1", "I1ed"]
+    },
+    "N15_empty_title_falls_back_to_name": {
+      "_note": "Review round 1 (code-reviewer): an empty title is a string, so it is the label — not the name.",
+      "from": "      label: typeof f.label === \"string\" ? f.label : f.name,",
+      "to": "      label: typeof f.label === \"string\" && f.label !== \"\" ? f.label : f.name,",
+      "expect": ["I1", "I1el"]
+    },
+    "N16_union_type_passed_through": {
+      "_note": "Review round 1 (code-reviewer): a JSON-Schema union type (an array) reaches the card as an array from the resolver; it must be null, not passed through.",
+      "from": "      type: typeof f.type === \"string\" ? f.type : null,",
+      "to": "      type: (f.type ?? null) as string | null,",
+      "expect": ["I1", "I1yn"]
+    },
+    "N17_needsInput_always_false": {
+      "_note": "The 5a88440e mutant M3 seen from this suite: needsInput false while the fields stay — only I2 tells it from M2 (destructive always false), whose red set it shares there.",
+      "from": "        needsInput: inputFields.length > 0,",
+      "to": "        needsInput: false,",
+      "expect": ["I2"]
     }
   }
 }

@@ -76,7 +76,8 @@ interface CommandSpec {
  * asset-reference → assetRef with a class, integer with a `format` that must not turn it into
  * assetRef plus a numeric `default` and an `enum` that must not leak, date with `defaultValue`
  * and no title, no `type` at all, `assetRef` declared directly with a non-string title and a
- * non-string targetClassUid), three of them required.
+ * non-string targetClassUid, a JSON-Schema union `type` (an array), an empty title with an
+ * empty `default`), three of them required.
  */
 export const LOG_TIME_SCHEMA = JSON.stringify({
   type: "object",
@@ -87,6 +88,8 @@ export const LOG_TIME_SCHEMA = JSON.stringify({
     when: { type: "date", defaultValue: "2026-12-24", description: "the day" },
     note: { title: "Note" },
     owner: { type: "assetRef", title: 7, targetClassUid: 5 },
+    kind: { type: ["string", "null"], title: "Kind" },
+    memo: { type: "string", title: "", default: "" },
   },
   required: ["minutes", "parent", "note"],
 });
