@@ -1664,12 +1664,18 @@ export class ProfileApplyManager {
    * self-describing (folder exists = active), T1 mount/unmount are per-op
    * idempotent, and re-running the switch reconciles to the target.
    *
+   * @param opts.onMutationGate - called once, after planning and the confirm
+   *   gate, right before this run first writes state (the no-op re-index or the
+   *   mount/unmount critical section — both take the lock); never on a
+   *   refusal. Lets the onload resume tell a refusal raised BEFORE this run
+   *   touched anything from a failure past the gate, which keeps its base
+   *   handling (bug 195a42b2).
    * @throws TsFloorViolationError if target excludes any TS-floor AS.
    * @throws ApplyAbortedByUser if confirmGate declines.
    */
   async applyProfileViaRest(
     targetProfileUid: string,
-    opts?: { skipConfirm?: boolean },
+    opts?: { skipConfirm?: boolean; onMutationGate?: () => void },
   ): Promise<void> {
     if (typeof targetProfileUid !== "string" || targetProfileUid.length === 0) {
       throw new Error("applyProfileViaRest: targetProfileUid is required");
@@ -1854,6 +1860,10 @@ export class ProfileApplyManager {
     const approved =
       opts?.skipConfirm === true ? true : await confirmGate.confirmApply(plan);
     if (!approved) throw new ApplyAbortedByUser();
+
+    // bug 195a42b2 — planning is over; everything below takes the lock and
+    // writes state, so a failure from here on is not a refusal.
+    opts?.onMutationGate?.();
 
     // No-op early exit — mount-state already matches the target. Re-index +
     // record the selection (reindex-only path; already watchdog-wrapped).
@@ -2245,6 +2255,28 @@ export class ProfileApplyManager {
     }
   }
 
+  /**
+   * bug 195a42b2 (review rounds 3–4) — whether a markdown file of the vault has
+   * no metadata-cache entry: a NEW file still queued for the parser (Obsidian
+   * 1.15.1 creates an empty record for it and `getCache` is null until the
+   * worker has parsed it), or — rarely — a file the worker fails on every time.
+   * A parsed file always has an entry (with or without frontmatter); a changed
+   * file keeps its previous entry until re-parsed. A precise signal exists only
+   * in Obsidian's private API (`inProgressTaskCount` / `isCacheClean`).
+   * Called only on the refusal branch of the resume (one scan of the file
+   * list, stops at the first null). A failure counts as "still parsing" — the
+   * safe side keeps the base handling.
+   */
+  private metadataCacheStillParsing(): boolean {
+    try {
+      return this.app.vault
+        .getMarkdownFiles()
+        .some((f) => this.app.metadataCache.getFileCache(f) === null);
+    } catch {
+      return true;
+    }
+  }
+
   private assertRestApplyWired(): {
     confirmGate: IConfirmGate;
     localDataStore: PluginLocalDataStore;
@@ -2380,31 +2412,76 @@ export class ProfileApplyManager {
       // so the resume can't stomp a concurrent user-triggered apply (it would
       // instead fail to acquire and defer to the next reload — strictly safe).
       await this.lockMgr.reclaimIfForeignOrStale().catch(() => {});
+      let mutationGateReached = false;
       try {
-        await this.applyProfileViaRest(interrupted.targetUid, { skipConfirm: true });
-      } catch (e) {
-        // req de7e45bc п. 9 (bug 1cdcf0a8, review round 1) — the target set now
-        // holds a non-GitHub descriptor: the resume is refused BEFORE the lock
-        // and any mutation, i.e. before the only code that clears the
-        // in-progress flag. Left as it is, the flag would stay set on every
-        // reload and ExoSync (D11 veto) would refuse silently. Close the window
-        // instead: clear the flag, record the refusal, tell the user.
-        if (!(e instanceof NonGitHubProfileError)) throw e;
-        const snap = localDataStore.snapshot();
-        await localDataStore.save({ ...snap, _switchInProgress: false });
-        await this.appendJournal({
-          phase: "recovery-completed",
-          targetUid: interrupted.targetUid,
-          ts: this.now().toISOString(),
-          error: e.message,
+        await this.applyProfileViaRest(interrupted.targetUid, {
+          skipConfirm: true,
+          onMutationGate: () => {
+            mutationGateReached = true;
+          },
         });
-        // Review round 2 (L-b): the refusal's own text («no mount changed»)
-        // is true of the resume only — the crashed run may have left the vault
-        // partly switched, and the same profile is refused again.
+      } catch (e) {
+        // Past the gate this run took the lock and wrote state: keep the base
+        // handling (rethrow; the next reload retries).
+        if (mutationGateReached) throw e;
+        // Review rounds 2–4: the resume runs at onLayoutReady. Obsidian's
+        // `metadataCache.initialized` is already true there, but files NEW
+        // since the last session (an empty / evicted IndexedDB cache, a fresh
+        // device, files created while Obsidian was closed) are still queued for
+        // the parser — `getFileCache` is null for them (a changed file keeps
+        // its previous entry until re-parsed). A profile or a descriptor among
+        // them reads as missing and the refusal (TS-floor, a hard dependency)
+        // may be an artefact of the cold cache: keep the base handling then, so
+        // the next reload judges it on a parsed cache. Not for the non-GitHub
+        // refusal (#4734): it closes at once, as in v17.53.1. A descriptor not
+        // parsed yet cannot raise it (a missing closure member fails the hard
+        // dependency check first), but a stale entry of a CHANGED descriptor
+        // still can — that matches the base, so it is not held either. The
+        // same stale-entry case can fake a TS-floor / hard-dependency refusal
+        // the probe cannot see (it only sees null) — named in the PR body.
+        if (!(e instanceof NonGitHubProfileError) && this.metadataCacheStillParsing()) throw e;
+        // req de7e45bc п. 9 (bug 1cdcf0a8) and bug 195a42b2 — the resume was
+        // refused BEFORE the lock and any mutation (a non-GitHub member, the
+        // TS-floor, a hard dependency left out, uncommitted edits, a guard that
+        // could not tell, the REST mount factory), i.e. before the only code
+        // that clears the in-progress flag. Left as it is, the flag would stay
+        // set on every reload and ExoSync (D11 veto) would refuse silently.
+        // Close the window instead: clear the flag, record the refusal, tell
+        // the user.
+        //
+        // The flag is cleared UNDER the lock (review rounds 1–2): a live apply
+        // of this session that the user started while the resume was planning
+        // holds the lock and owns the flag — clearing it would lift the D11
+        // veto under that apply's unmount. Every apply takes the lock before it
+        // sets the flag, so the two are serialised; lock held ⇒ rethrow, the
+        // flag stays (base behaviour).
+        if (!(await this.lockMgr.acquireLock(`recovery-close-${interrupted.targetUid}`))) throw e;
+        const reason = this.redactError(
+          e instanceof Error && e.message.trim() !== "" ? e.message : String(e),
+        );
+        try {
+          const snap = localDataStore.snapshot();
+          await localDataStore.save({ ...snap, _switchInProgress: false });
+          await this.appendJournal({
+            phase: "recovery-completed",
+            targetUid: interrupted.targetUid,
+            ts: this.now().toISOString(),
+            error: this.redactError(String(e)),
+          });
+        } finally {
+          // Review round 3 (LOW): a failed release must not hide the notice;
+          // a lock left behind goes stale on its own (5 min).
+          await this.lockMgr.releaseLock().catch(() => undefined);
+        }
+        // Review round 2 of #4734 (L-b): the refusal's own text («no mount
+        // changed») is true of the resume only — the crashed run may have left
+        // the vault partly switched, and the same profile is refused again.
         this.notify(
-          `The interrupted profile switch was not resumed: it targets knowledge packs that are not on GitHub (${e.descriptors
-            .map((d) => `${d.uid} — ${d.reason}`)
-            .join("; ")}). The vault may be partly switched; apply a profile without these packs to finish.`,
+          e instanceof NonGitHubProfileError
+            ? `The interrupted profile switch was not resumed: it targets knowledge packs that are not on GitHub (${e.descriptors
+                .map((d) => `${d.uid} — ${d.reason}`)
+                .join("; ")}). The vault may be partly switched; apply a profile without these packs to finish.`
+            : `The interrupted profile switch was not resumed: ${reason.replace(/[\s.]+$/, "")}. The vault may be partly switched; apply a profile to finish.`,
         );
         return { restored: [], resumed: false, resumedTo: null };
       }

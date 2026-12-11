@@ -1,0 +1,159 @@
+{
+  "_doc": "Revert-verify for bug 195a42b2 — the onload REST resume (recoverIncompleteSwitch → applyProfileViaRest) closes the recovery window for ANY refusal raised before the mutation gate (TS-floor, a hard dependency left out, uncommitted edits, a guard that could not tell, the REST mount factory, a non-GitHub member): flag cleared, recovery-completed with the redacted error and its class, one notice by message, second reload silent. Past the gate (the no-op re-index or the mount critical section — both take the lock) the base handling stays (RR-6, RR-7); the flag is cleared under the lock, so a live apply of this session holding it keeps its flag (RR-8, review rounds 1–2); a refusal judged while the metadata cache is still parsing keeps the base handling (RR-10, review rounds 2–3). Axes RR-* and P9-8 in ProfileApplyManager.apply.test.ts. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>. `--bail=0`: under CI=true the jest config bails after 3 failures.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/ProfileApplyManager.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ProfileApplyManager.apply.test.ts --verbose 2>&1",
+  "red_re": "› (RR-\\d+[jnmr]?|P9-8) ",
+  "mutants": {
+    "M1_refusal_rethrown": {
+      "_note": "The base: every refusal escapes the resume — the in-progress flag stays set on every reload, ExoSync silently vetoed. RR-11/RR-12 (round 4) also expect the window closed — with the handler bypassed both reject.",
+      "from": "        if (mutationGateReached) throw e;",
+      "to": "        throw e;",
+      "expect": [
+        "P9-8",
+        "RR-1",
+        "RR-11",
+        "RR-12",
+        "RR-1j",
+        "RR-1n",
+        "RR-2",
+        "RR-3",
+        "RR-4",
+        "RR-5",
+        "RR-9"
+      ]
+    },
+    "M2_gate_never_signalled": {
+      "_note": "The gate is never signalled: a failure past it is taken for a refusal — with the lock free again (a mount that throws, a failed no-op re-index) the window is closed with a false notice and the base retry lost. RR-6/RR-7 hold the lock, so the refusal branch's own lock check rethrows there anyway (double guard, round 3); RR-6m/RR-7r pin the gate.",
+      "from": "    opts?.onMutationGate?.();",
+      "to": "    void 0;",
+      "expect": ["RR-6m", "RR-7r"]
+    },
+    "M3_gate_signalled_before_planning": {
+      "_note": "The gate is signalled before planning: every refusal counts as past the gate and escapes, as in the base. RR-11/RR-12 (round 4) also expect the window closed — every refusal now counts as past the gate.",
+      "from": "    const { confirmGate, localDataStore } = this.assertRestApplyWired();",
+      "to": "    opts?.onMutationGate?.(); const { confirmGate, localDataStore } = this.assertRestApplyWired();",
+      "expect": [
+        "P9-8",
+        "RR-1",
+        "RR-11",
+        "RR-12",
+        "RR-1j",
+        "RR-1n",
+        "RR-2",
+        "RR-3",
+        "RR-4",
+        "RR-5",
+        "RR-9"
+      ]
+    },
+    "M4_flag_not_cleared": {
+      "_note": "The refusal is journalled and told, but the in-progress flag stays set. RR-11/RR-12 (round 4) assert the flag false.",
+      "from": "        await localDataStore.save({ ...snap, _switchInProgress: false });",
+      "to": "        await localDataStore.save({ ...snap });",
+      "expect": [
+        "P9-8",
+        "RR-1",
+        "RR-11",
+        "RR-12",
+        "RR-2",
+        "RR-3",
+        "RR-4",
+        "RR-5"
+      ]
+    },
+    "M5_reason_not_journalled": {
+      "_note": "recovery-completed carries no reason — the journal cannot say why the resume stopped.",
+      "from": "            error: this.redactError(String(e)),\n          });\n        } finally {",
+      "to": "            error: \"\",\n          });\n        } finally {",
+      "expect": ["P9-8", "RR-1j", "RR-2", "RR-3", "RR-4", "RR-5"]
+    },
+    "M6_generic_notice_lost": {
+      "_note": "Only the non-GitHub refusal is told; every other one closes the window silently. RR-12 (round 4) asserts one «not resumed» notice.",
+      "from": "            : `The interrupted profile switch was not resumed: ${reason.replace(/[\\s.]+$/, \"\")}. The vault may be partly switched; apply a profile to finish.`,",
+      "to": "            : `The profile switch stopped: ${reason}`,",
+      "expect": ["RR-12", "RR-1n", "RR-2", "RR-3", "RR-4", "RR-5", "RR-9"]
+    },
+    "M7_live_apply_not_checked": {
+      "_note": "review rounds 1–2: the flag is cleared without taking the lock — a live apply of this session that holds it loses its flag, the D11 veto lifts under its unmount.",
+      "from": "        if (!(await this.lockMgr.acquireLock(`recovery-close-${interrupted.targetUid}`))) throw e;",
+      "to": "        void 0;",
+      "expect": ["RR-8"]
+    },
+    "M8_noop_exit_not_gated": {
+      "_note": "review round 1 (M1): the gate is signalled only before the mount critical section; a failed no-op re-index is closed as a refusal instead of being retried on the next reload. RR-7 (lock held) stays green by the refusal branch's own lock check; RR-7r (lock free) pins the gate.",
+      "from": "    opts?.onMutationGate?.();",
+      "to": "    if (toDestroy.length + toPark.length + toMaterialize.length > 0) opts?.onMutationGate?.();",
+      "expect": ["RR-7r"]
+    },
+    "M9_notice_not_redacted": {
+      "_note": "review round 1 (L): the notice carries the raw message — a token in a factory error reaches the user's screen. (`String(` keeps the call shape: a bare `(` with the trailing comma is a syntax error — BROKEN in the first run.)",
+      "from": "        const reason = this.redactError(\n",
+      "to": "        const reason = String(\n",
+      "expect": ["RR-5"]
+    },
+    "M10_journal_loses_class": {
+      "_note": "review round 1 (L): the journal keeps the message only, unlike every other error entry (String(e) = class + message).",
+      "from": "            error: this.redactError(String(e)),\n          });\n        } finally {",
+      "to": "            error: this.redactError(e instanceof Error ? e.message : String(e)),\n          });\n        } finally {",
+      "expect": ["RR-1j"]
+    },
+    "M11_trailing_stop_kept": {
+      "_note": "review round 1 (L): a message ending in a full stop gives a doubled one in the notice.",
+      "from": "${reason.replace(/[\\s.]+$/, \"\")}",
+      "to": "${reason}",
+      "expect": ["RR-1n", "RR-2", "RR-3"]
+    },
+    "M12_empty_message_told_empty": {
+      "_note": "review round 1 (L): an Error with an empty message is told as «not resumed: . …».",
+      "from": "          e instanceof Error && e.message.trim() !== \"\" ? e.message : String(e),",
+      "to": "          e instanceof Error ? e.message : String(e),",
+      "expect": ["RR-9"]
+    },
+    "M13_cold_cache_judged": {
+      "_note": "review rounds 2–3 (MEDIUM): a refusal judged on a metadata cache still parsing (a file not read yet) closes the window for good — worse than base, which resumed on the next reload. RR-13 (round 4): with the probe never consulted, its failure cannot keep the base handling either.",
+      "from": "        if (!(e instanceof NonGitHubProfileError) && this.metadataCacheStillParsing()) throw e;",
+      "to": "        void 0;",
+      "expect": ["RR-10", "RR-13"]
+    },
+    "M14_lock_not_released": {
+      "_note": "The refusal branch keeps the lock it took to clear the flag — every later apply reports «another switch in progress» until the lock goes stale. Read by the lock-file check of the flag facet; P9-8 (the #4734 axis) does not look at the lock — its second reload returns before touching it — so it stays green. RR-12 (round 4) asserts releaseLock is called.",
+      "from": "          await this.lockMgr.releaseLock().catch(() => undefined);",
+      "to": "          void 0;",
+      "expect": ["RR-1", "RR-12", "RR-2", "RR-3", "RR-4", "RR-5"]
+    },
+    "M15_unparsed_file_not_seen": {
+      "_note": "The cold-cache probe never sees an unparsed file (compares with undefined, Obsidian returns null) — same effect as M13.",
+      "from": "        .some((f) => this.app.metadataCache.getFileCache(f) === null);",
+      "to": "        .some((f) => this.app.metadataCache.getFileCache(f) === undefined);",
+      "expect": ["RR-10"]
+    },
+    "M16_cold_cache_holds_non_github": {
+      "_note": "review round 4 (MEDIUM): the cold-cache hold-back also catches the non-GitHub refusal — a regression of #4734 (v17.53.1 closed it at once; a vault with one never-parsable file would keep the flag forever).",
+      "from": "        if (!(e instanceof NonGitHubProfileError) && this.metadataCacheStillParsing()) throw e;",
+      "to": "        if (this.metadataCacheStillParsing()) throw e;",
+      "expect": ["RR-11"]
+    },
+    "M17_release_failure_hides_notice": {
+      "_note": "review round 4 (LOW): a failed lock release escapes — the notice is never shown and the resume rejects.",
+      "from": "          await this.lockMgr.releaseLock().catch(() => undefined);",
+      "to": "          await this.lockMgr.releaseLock();",
+      "expect": ["RR-12"]
+    },
+    "M18_probe_failure_closes": {
+      "_note": "review round 4 (LOW): a probe that cannot read the cache counts as parsed — the window is closed on an unjudgeable cache.",
+      "from": "    } catch {\n      return true;\n    }",
+      "to": "    } catch {\n      return false;\n    }",
+      "expect": ["RR-13"]
+    }
+  }
+}
