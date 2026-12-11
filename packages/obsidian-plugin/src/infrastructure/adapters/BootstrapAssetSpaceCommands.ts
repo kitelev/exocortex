@@ -687,7 +687,7 @@ export class BootstrapAssetSpaceCommands {
     if (submodulePath === null && (await this.folderHasContent(path))) {
       throw new GitLabMountRefusal(
         "bad-url",
-        `${path} already has content — a GitLab pack is mounted only into a new or empty folder; no request was made`,
+        `${path} already has content — a GitLab pack is mounted only into a new or empty folder (delete the folder to mount it again); no request was made`,
       );
     }
     const { sha } = await mounter.mount(plan, path, this.ref);

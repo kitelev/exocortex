@@ -579,6 +579,23 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
         expect.objectContaining({ kind: "failed", cause: "bad-url", detail: expect.stringMatching(/already has content/) }),
       );
     }
+
+    // Files at the pack root count as content too; an existing EMPTY folder mounts.
+    const rootFiles = await makeHarness({
+      pin: `${HOST}\n`,
+      answer: { url: URL_, platform: "gitlab" },
+      seed: (a) => {
+        a.mkdirAll(MOUNT);
+        a.seedFile(`${MOUNT}/a.md`, "local edit\n");
+      },
+    });
+    await rootFiles.commands.invokeAddAssetSpace();
+    expect(rootFiles.log).toEqual([]);
+    expect(fileText(rootFiles, `${MOUNT}/a.md`)).toBe("local edit\n");
+    const empty = await makeHarness({ pin: `${HOST}\n`, answer: { url: URL_, platform: "gitlab" }, seed: (a) => a.mkdirAll(MOUNT) });
+    await empty.commands.invokeAddAssetSpace();
+    expect(empty.results).toEqual([]);
+    expect(fileText(empty, `${MOUNT}/a.md`)).toBe(asset("u1", "one"));
   });
 
   it(`P20 ${R} mountRevision refuses a backslash path (a separator on Windows) before writing anything`, async () => {

@@ -111,6 +111,18 @@
       "from": "    if (submodulePath === null && (await this.folderHasContent(path))) {",
       "to": "    if (submodulePath === null && path.length < 0) {",
       "expect": ["P27"]
+    },
+    "MB15_content_means_folders_only": {
+      "_note": "A folder counts as having content only when it holds a sub-folder (review r4 L-i): «Add a knowledge pack» with the address of a mounted pack whose files sit at its root would write over them.",
+      "from": "    return inside.files.length > 0 || inside.folders.length > 0;",
+      "to": "    return inside.folders.length > 0;",
+      "expect": ["P27"]
+    },
+    "MB16_existing_empty_folder_refused": {
+      "_note": "An existing but empty folder counts as content (review r4): a pack folder created ahead of the mount could never be mounted.",
+      "from": "    if (!(await this.d.vaultExists(path))) return false;\n    const inside = await this.d.listFolder(path);\n    return inside.files.length > 0 || inside.folders.length > 0;",
+      "to": "    if (!(await this.d.vaultExists(path))) return false;\n    const inside = await this.d.listFolder(path);\n    return inside !== null;",
+      "expect": ["P27"]
     }
   }
 }
