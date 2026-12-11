@@ -318,6 +318,8 @@ const ASSETSPACES_DIR = "assetspaces";
 const TS_FLOOR_EXO_PATH = `${ASSETSPACES_DIR}/exo`;
 /** Deepest folder level below `assetspaces/` the materialised check enters (bug cd954022). */
 const MATERIALIZED_SCAN_MAX_DEPTH = 16;
+/** Most folder listings one materialised check makes (review round 1, L1 — symlink loops). */
+const MATERIALIZED_SCAN_MAX_LISTINGS = 2000;
 
 export type VaultBootstrapState =
   | "empty"
@@ -823,11 +825,17 @@ export class BootstrapAssetSpaceCommands {
   private async hasMaterializedAssetSpaces(): Promise<boolean> {
     const exists = await this.d.vaultExists(ASSETSPACES_DIR);
     if (!exists) return false;
-    return this.anyMarkdownUnder(ASSETSPACES_DIR, 0);
+    return this.anyMarkdownUnder(ASSETSPACES_DIR, 0, { left: MATERIALIZED_SCAN_MAX_LISTINGS });
   }
 
-  /** Depth-first «is there an `.md` below `dir`» (files of `assetspaces/` itself do not count). */
-  private async anyMarkdownUnder(dir: string, depth: number): Promise<boolean> {
+  /**
+   * Depth-first «is there an `.md` below `dir`» (files of `assetspaces/` itself
+   * do not count). `budget` bounds the listings of one check: a symlink loop
+   * (desktop) cannot turn it into an exponential walk; exhausted ⇒ «not found».
+   */
+  private async anyMarkdownUnder(dir: string, depth: number, budget: { left: number }): Promise<boolean> {
+    if (budget.left <= 0) return false;
+    budget.left--;
     let listing: { files: string[]; folders: string[] };
     try {
       listing = await this.d.listFolder(dir);
@@ -838,7 +846,7 @@ export class BootstrapAssetSpaceCommands {
     if (depth >= MATERIALIZED_SCAN_MAX_DEPTH) return false;
     for (const sub of listing.folders) {
       if (basename(sub).startsWith(".")) continue;
-      if (await this.anyMarkdownUnder(sub, depth + 1)) return true;
+      if (await this.anyMarkdownUnder(sub, depth + 1, budget)) return true;
     }
     return false;
   }
@@ -916,7 +924,8 @@ export class BootstrapAssetSpaceCommands {
     // tracked by folder presence on desktop as on mobile: the GitLab mount
     // writes no `.gitmodules`, and `listFolder` is `vault.adapter.list` on both.
     // Only EMPTY pack folders are listed: a pack with content is never fetched
-    // over (its files may be deeper than the materialised-check looks).
+    // over (its content may hold no `.md` at all — a folder the materialised
+    // check, which looks for `.md` only, does not count as filled).
     const host = gitLabHost !== undefined ? gitLabHost : await this.pinnedHostForListing();
     if (host !== null) {
       return this.listPackFolders();

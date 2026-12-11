@@ -51,10 +51,10 @@
       "expect": ["P18"]
     },
     "MA7_host_not_pinned": {
-      "_note": "The first mount of an unpinned device does not pin the host (the next sync refuses the set). P14 also goes red, by mechanism: the check «a pin naming another host appeared during the mount» lives inside pinHost, and this mutant skips the whole call, so the mount that P14 expects to fail succeeds. P21 goes red too (measured after review r1): it asserts the pin written before the failed write. P25 goes red too (measured after review r2): the «unreadable pin appeared during the read» check also lives in pinHost.",
+      "_note": "The first mount of an unpinned device does not pin the host (the next sync refuses the set). P14 also goes red, by mechanism: the check «a pin naming another host appeared during the mount» lives inside pinHost, and this mutant skips the whole call, so the mount that P14 expects to fail succeeds. P21 goes red too (measured after review r1): it asserts the pin written before the failed write. P25 goes red too (measured after review r2): the «unreadable pin appeared during the read» check also lives in pinHost. P33 (bug 189b027f): without the pin the next step is not routed to GitLab.",
       "from": "    if (plan.pinAfter) await this.pinHost(plan.host);",
       "to": "    if (plan.pinAfter && plan.host === \"\u0000\") await this.pinHost(plan.host);",
-      "expect": ["P1", "P2", "P3", "P14", "P21", "P25"]
+      "expect": ["P1", "P2", "P3", "P14", "P21", "P25", "P33"]
     },
     "MA8_no_backoff": {
       "_note": "Orchestrator's condition: without the backoff a 429 fails the mount instead of being waited out.",
@@ -69,10 +69,10 @@
       "expect": ["P8", "P17"]
     },
     "MA10_gitlab_pin_not_reported": {
-      "_note": "The GitLab pin is not reported: empty pack folders are re-fetched from github.com. P23 goes red too (measured after review r1): without the reported pin the desktop listing falls back to .gitmodules, whose flat folder has no GitLab address. P24 goes red too (measured after review r2): without the reported pin the folder is listed the GitHub way and fetched over. P27 goes red too (measured after review r3): without the reported pin «Set up the engine» lists the filled folder the GitHub way and re-fetches it instead of the refused GitLab mount.",
+      "_note": "The GitLab pin is not reported: empty pack folders are re-fetched from github.com. P23 goes red too (measured after review r1): without the reported pin the desktop listing falls back to .gitmodules, whose flat folder has no GitLab address. P24 goes red too (measured after review r2): without the reported pin the folder is listed the GitHub way and fetched over. P27 goes red too (measured after review r3): without the reported pin «Set up the engine» lists the filled folder the GitHub way and re-fetches it instead of the refused GitLab mount. P3, P32, P33 (bug 189b027f): the success result and the next step read the same pin.",
       "from": "  return pin !== null && pin !== GITHUB_HOST ? pin : null;",
       "to": "  return pin !== null && pin === \"\u0000\" ? pin : null;",
-      "expect": ["P9", "P23", "P24", "P27"]
+      "expect": ["P9", "P23", "P24", "P27", "P3", "P32", "P33"]
     },
     "MA11_appeared_pin_not_compared": {
       "_note": "A pin naming another host that appeared during the mount is accepted.",
@@ -87,10 +87,10 @@
       "expect": ["P15"]
     },
     "MA13_size_cap_not_passed": {
-      "_note": "The size cap does not reach the read.",
+      "_note": "The size cap does not reach the read. P1, P11 (bug 189b027f): without the cap there is no sizes read, so the GraphQL sequence is text only.",
       "from": "      maxBytes: this.opts.maxBytes ?? GITLAB_MOUNT_MAX_BYTES,",
       "to": "      maxBytes: undefined,",
-      "expect": ["P19"]
+      "expect": ["P19", "P1", "P11"]
     },
     "MA14_pin_after_write": {
       "_note": "The pin goes in after the files (review r1 M3): a mount that fails while writing leaves an unpinned folder, and the retry is refused as «packs but no pin». P14 and P25 go red too (measured after review r2): both assert that nothing is written when the pin check fails.",

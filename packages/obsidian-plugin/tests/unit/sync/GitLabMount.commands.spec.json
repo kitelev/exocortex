@@ -15,7 +15,7 @@
   "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/sync/GitLabMount.integration.test.ts --verbose 2>&1",
   "mutants": {
     "MB1_add_ignores_gitlab": {
-      "_note": "«Add a knowledge pack» ignores the GitLab choice and takes the GitHub path. P12 and P15 stay green under this mutant by mechanism, not by a blind axis: the GitLab address then takes the GitHub path, which refuses it as well — validateUrl / the host check end the command as a failed `add` with cause `bad-url`, before any request and before the GitLab token is read, so «failed, nothing written, no token in the notice» (P12) and «bad-url before any request» (P15) hold on both paths. The GitLab branch is held by P1, P2, P4-P7, P10, P14, P16, P18. P25 goes red too (measured after review r2): its failure detail comes from the GitLab mount. P27 goes red too (measured after review r3): its «Add» run takes the GitHub path, whose refusal is another one.",
+      "_note": "«Add a knowledge pack» ignores the GitLab choice and takes the GitHub path. P12 and P15 stay green under this mutant by mechanism, not by a blind axis: the GitLab address then takes the GitHub path, which refuses it as well — validateUrl / the host check end the command as a failed `add` with cause `bad-url`, before any request and before the GitLab token is read, so «failed, nothing written, no token in the notice» (P12) and «bad-url before any request» (P15) hold on both paths. The GitLab branch is held by P1, P2, P4-P7, P10, P14, P16, P18. P25 goes red too (measured after review r2): its failure detail comes from the GitLab mount. P27 goes red too (measured after review r3): its «Add» run takes the GitHub path, whose refusal is another one. P38 (bug 189b027f): the symlink refusal is reached through «Add a knowledge pack» with GitLab.",
       "from": "    if (res.platform === \"gitlab\") {",
       "to": "    if (res.platform === (\"never\" as string)) {",
       "expect": [
@@ -30,14 +30,15 @@
         "P16",
         "P18",
         "P25",
-        "P27"
+        "P27",
+        "P38"
       ]
     },
     "MB2_bootstrap_ignores_gitlab": {
-      "_note": "«Set up the engine» ignores the GitLab choice. P27 goes red too (measured after review r3): its «Set up the engine» run takes the GitHub path, whose refusal is another one.",
+      "_note": "«Set up the engine» ignores the GitLab choice. P27 goes red too (measured after review r3): its «Set up the engine» run takes the GitHub path, whose refusal is another one. P33 (bug 189b027f): it starts with a GitLab «Set up the engine» whose pin routes the next step.",
       "from": "    if (urls.platform === \"gitlab\") {",
       "to": "    if (urls.platform === (\"never\" as string)) {",
-      "expect": ["P3", "P27"]
+      "expect": ["P3", "P27", "P33"]
     },
     "MB3_add_skips_host_check": {
       "_note": "«Add a knowledge pack» mounts a GitHub address on a GitLab-pinned device.",
@@ -132,8 +133,8 @@
     },
     "M21_no_early_stop": {
       "_note": "bug cd954022 (orchestrator's condition): the walk visits every folder before answering.",
-      "from": "    for (const sub of listing.folders) {\n      if (basename(sub).startsWith(\".\")) continue;\n      if (await this.anyMarkdownUnder(sub, depth + 1)) return true;\n    }\n    return false;",
-      "to": "    let found = false;\n    for (const sub of listing.folders) {\n      if (basename(sub).startsWith(\".\")) continue;\n      if (await this.anyMarkdownUnder(sub, depth + 1)) found = true;\n    }\n    return found;",
+      "from": "    for (const sub of listing.folders) {\n      if (basename(sub).startsWith(\".\")) continue;\n      if (await this.anyMarkdownUnder(sub, depth + 1, budget)) return true;\n    }\n    return false;",
+      "to": "    let found = false;\n    for (const sub of listing.folders) {\n      if (basename(sub).startsWith(\".\")) continue;\n      if (await this.anyMarkdownUnder(sub, depth + 1, budget)) found = true;\n    }\n    return found;",
       "expect": ["P30"]
     },
     "M22_hidden_entered": {
@@ -165,6 +166,18 @@
       "from": "    this.emitResult(host === null ? result : { ...result, host });",
       "to": "    this.emitResult(host === \"never\" ? result : result);",
       "expect": ["P3", "P9", "P23", "P32"]
+    },
+    "M27_no_listing_budget": {
+      "_note": "review round 1 (L1): the materialised check reads every folder however many there are.",
+      "from": "    if (budget.left <= 0) return false;",
+      "to": "    if (budget.left <= -1) return false;",
+      "expect": ["P39"]
+    },
+    "M28_depth_cap_raised": {
+      "_note": "review round 1 (L3): the depth cap of the materialised check is raised far past 16.",
+      "from": "const MATERIALIZED_SCAN_MAX_DEPTH = 16;",
+      "to": "const MATERIALIZED_SCAN_MAX_DEPTH = 100000;",
+      "expect": ["P40"]
     }
   }
 }

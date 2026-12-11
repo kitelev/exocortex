@@ -43,10 +43,10 @@
       "expect": ["F6"]
     },
     "R7_batch_above_complexity_ceiling": {
-      "_note": "Batches of 250 paths: gitlab.com refuses them by complexity, every file then goes through REST.",
+      "_note": "Batches of 250 paths: gitlab.com refuses them by complexity, every file then goes through REST. F25 (bug 189b027f): the sizes read uses the same batches, so its 230 paths go in one refused request instead of 100+100+30.",
       "from": "export const GITLAB_GRAPHQL_BLOB_BATCH = 100;",
       "to": "export const GITLAB_GRAPHQL_BLOB_BATCH = 250;",
-      "expect": ["F3", "F9"]
+      "expect": ["F3", "F9", "F25"]
     },
     "R8_dotdot_segment_allowed": {
       "_note": "A `..` segment passes the path check. F22 goes red too (measured after review r1): its unsafe path is ../escape.md.",
@@ -79,10 +79,10 @@
       "expect": ["F21"]
     },
     "R13_max_bytes_loosened": {
-      "_note": "The size cap is checked against ten times the limit.",
+      "_note": "The size cap is checked against ten times the limit. Since bug 189b027f the cap is judged first by the sizes (F13 is refused there); the check as files arrive now holds only a size the answer did not carry — F26 pins it.",
       "from": "      if (opts.maxBytes !== undefined && total > opts.maxBytes) {",
       "to": "      if (opts.maxBytes !== undefined && total > opts.maxBytes * 10) {",
-      "expect": ["F13"]
+      "expect": ["F26"]
     },
     "R14_branch_not_resolved": {
       "_note": "A branch name is used as the revision itself: the read is not pinned to one commit and commitSha is the branch name.",
@@ -91,10 +91,24 @@
       "expect": ["F1", "F2", "F14"]
     },
     "R15_graphql_under_v4": {
-      "_note": "GraphQL is addressed under /api/v4 — the server answers 404 and every file goes through REST. Measured by the driver 2026-12-11.",
+      "_note": "GraphQL is addressed under /api/v4 — the server answers 404 and every file goes through REST. Measured by the driver 2026-12-11. F13, F25, F27, F28 (bug 189b027f): the sizes read goes to the same GraphQL address — no size is read, the cap falls back to the check as files arrive.",
       "from": "      ? `${this.base.slice(0, -\"/v4\".length)}/graphql`",
       "to": "      ? `${this.base}/graphql`",
-      "expect": ["F1", "F2", "F3", "F4", "F7", "F8", "F9", "F10", "F11"]
+      "expect": [
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "F7",
+        "F8",
+        "F9",
+        "F10",
+        "F11",
+        "F13",
+        "F25",
+        "F27",
+        "F28"
+      ]
     },
     "R16_paths_checked_in_first_batch_only": {
       "_note": "Only the first batch's paths are checked up front (review r1 L2): an unsafe path after the first 100 entries would be met only after content was read.",

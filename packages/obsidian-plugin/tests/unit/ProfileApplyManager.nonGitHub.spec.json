@@ -43,6 +43,12 @@
       "from": "  if (!/^file:\\/\\//i.test(source.trim())) return false;",
       "to": "  if (source.length >= 0) return false;",
       "expect": ["P9-6"]
+    },
+    "N6_resume_refusal_unhandled": {
+      "_note": "review round 1 (M1): the refusal escapes the REST resume — the in-progress flag stays set on every reload.",
+      "from": "        if (!(e instanceof NonGitHubProfileError)) throw e;",
+      "to": "        if (!(e instanceof Error && e.message === \"never\")) throw e;",
+      "expect": ["P9-8"]
     }
   }
 }

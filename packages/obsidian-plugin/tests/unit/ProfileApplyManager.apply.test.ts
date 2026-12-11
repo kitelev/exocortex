@@ -1838,6 +1838,42 @@ describe("ProfileApplyManager.recoverIncompleteSwitch", () => {
 // applied with no auto-resume. The fix drives the mount-delta to the target
 // idempotently via `applyProfileViaRest` (mount missing + unmount leftover).
 // ============================================================================
+describe("ProfileApplyManager.recoverIncompleteSwitch — the resume meets a non-GitHub member (req de7e45bc п. 9, bug 1cdcf0a8)", () => {
+  it("P9-8 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 an interrupted REST apply whose target now holds a GitLab descriptor is closed, not left in progress: flag cleared, refusal journalled and told, nothing mounted", async () => {
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [TS_FLOOR_AS_UID_EXO, TS_FLOOR_AS_UID_EXOCMD, TS_FLOOR_AS_UID_SHARED_IDENTITIES, "ems-uid"],
+      materialized: [TS_FLOOR_AS_UID_EXO, TS_FLOOR_AS_UID_EXOCMD, TS_FLOOR_AS_UID_SHARED_IDENTITIES, "kpc-uid"],
+      wireRestMount: true,
+    });
+    const fm = ctx.app.metadataCache.getFileCache(
+      ctx.app.vault.getMarkdownFiles().find((f) => f.path.endsWith("/ems-uid.md"))!,
+    )!.frontmatter as Record<string, unknown>;
+    fm["exo__AssetSpace_source"] = "https://gitlab.example.org/kitelev/exoas-ems";
+    await ctx.localDataStore.save({ activeProfileUid: "source", _switchInProgress: true });
+    await ctx.app.vault.adapter.write(
+      ".exocortex/switch-journal.jsonl",
+      JSON.stringify({ phase: "apply-starting", targetUid: "target", ts: "2026-06-19T00:00:00Z" }) + "\n",
+    );
+
+    const result = await ctx.mgr.recoverIncompleteSwitch();
+
+    expect(result).toEqual({ restored: [], resumed: false, resumedTo: null });
+    expect(ctx.localDataStore.isSwitchInProgress()).toBe(false);
+    expect(ctx.localDataStore.getActiveProfileUid()).toBe("source");
+    expect(ctx.restMount.mounted).toEqual([]);
+    expect(ctx.restMount.unmounted).toEqual([]);
+    const journal = await readJournalEntries(ctx.app);
+    expect(journal[journal.length - 1]).toEqual(
+      expect.objectContaining({ phase: "recovery-completed", targetUid: "target", error: expect.stringMatching(/ems-uid — source host gitlab\.example\.org/) }),
+    );
+    expect(ctx.notifyMessages.some((m) => /interrupted profile switch was not resumed — Apply profile supports GitHub knowledge packs only/.test(m))).toBe(true);
+    // A second reload finds nothing to recover.
+    await expect(ctx.mgr.recoverIncompleteSwitch()).resolves.toEqual({ restored: [], resumed: false, resumedTo: null });
+  });
+});
+
 describe("ProfileApplyManager.recoverIncompleteSwitch — REST apply resume (#1d1bcde0)", () => {
   it("REGRESSION: interrupted REST apply (phase2-materialized, NO phase2-destroy-cached) drives the mount-delta to target", async () => {
     // Pre-apply: source = floors + kpc. Target = floors + ems. The user clicks

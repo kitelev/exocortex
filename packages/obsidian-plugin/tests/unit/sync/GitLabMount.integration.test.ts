@@ -551,13 +551,16 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     expectGitLabOnly(h.log);
   });
 
-  it(`P24 ${R} a GitLab-pinned «Set up the engine» never fetches over a pack with content — files one level deeper than the materialised check stay as they are`, async () => {
+  it(`P24 ${R} a GitLab-pinned «Set up the engine» never fetches over a pack with content — a pack holding no .md (the materialised check does not count it) stays as it is`, async () => {
+    // bug cd954022 — an `.md` at any depth now makes the vault «already set
+    // up», so the «never fetch over content» guard is reached only by content
+    // the materialised check does not see: files that are not `.md`.
     const h = await makeHarness({
       pin: `${HOST}\n`,
       answer: { url: "unused" },
       seed: (a) => {
         a.mkdirAll(`${MOUNT}/exo`);
-        a.seedFile(`${MOUNT}/exo/a.md`, "local edit\n");
+        a.seedFile(`${MOUNT}/exo/a.json`, "local edit\n");
         // A pack whose root holds only a non-markdown file is not empty either.
         a.mkdirAll("assetspaces/group/other");
         a.seedFile("assetspaces/group/other/att.bin", "x");
@@ -566,7 +569,8 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     await h.commands.invokeBootstrap();
     expect(h.log).toEqual([]);
     expect(h.githubMounts).toEqual([]);
-    expect(fileText(h, `${MOUNT}/exo/a.md`)).toBe("local edit\n");
+    expect(h.confirms).toEqual([]);
+    expect(fileText(h, `${MOUNT}/exo/a.json`)).toBe("local edit\n");
   });
 
   it(`P25 ${R} a pin that cannot be read and appears during the read stops the mount before any file is written`, async () => {
@@ -765,7 +769,7 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
         ...(pin !== null ? { pin } : {}),
         ...(desktop ? { desktop: true } : {}),
         answer: { url: "unused" },
-        seed: (a) => seedCr1Pack(a, desktop ? "assetspaces/exo" : "assetspaces/kitelev/exoas-public"),
+        seed: (a) => seedCr1Pack(a, desktop ? "assetspaces/kitelev/exoas-exo" : "assetspaces/kitelev/exoas-public"),
       });
       await h.commands.invokeBootstrap();
       expect(h.results).toEqual([{ kind: "already-bootstrapped" }]);
@@ -800,5 +804,29 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     expect(h.log.filter((r) => /\/repository\/blobs\//.test(r.url))).toEqual([]);
     expect(mountedPaths(h)).toEqual([]);
     expect(h.adapter.files.has(PIN_PATH)).toBe(false);
+  });
+
+  it(`P39 ${R} the materialised check is bounded: at most ${2000} listings — a tree of more empty folders (a symlink loop on desktop looks the same) is read no further (review round 1)`, async () => {
+    const h = await makeHarness({
+      answer: { url: "unused" },
+      seed: (a) => {
+        for (let i = 0; i < 60; i++) for (let j = 0; j < 40; j++) a.mkdirAll(`assetspaces/g${i}/r${j}`);
+        a.mkdirAll("assetspaces/zz/late/ns");
+        a.seedFile("assetspaces/zz/late/ns/f.md", "x\n");
+      },
+    });
+    h.listings.length = 0;
+    await h.commands.detectVaultState();
+    const checkReads = h.listings.slice(h.listings.lastIndexOf("assetspaces"));
+    expect(checkReads.length).toBe(2000);
+  });
+
+  it(`P40 ${R} the materialised check enters 16 folder levels below assetspaces/ — an .md at level 16 counts, at level 17 does not (review round 1)`, async () => {
+    // `deep(n)` is a folder n levels below assetspaces/ (assetspaces/<owner> is level 1).
+    const deep = (n: number): string => `assetspaces/${Array.from({ length: n }, (_, i) => `d${i}`).join("/")}`;
+    const at16 = await makeHarness({ answer: { url: "unused" }, seed: (a) => { a.mkdirAll(deep(16)); a.seedFile(`${deep(16)}/f.md`, "x\n"); } });
+    expect(await at16.commands.detectVaultState()).toBe("bootstrapped");
+    const at17 = await makeHarness({ answer: { url: "unused" }, seed: (a) => { a.mkdirAll(deep(17)); a.seedFile(`${deep(17)}/f.md`, "x\n"); } });
+    expect(await at17.commands.detectVaultState()).not.toBe("bootstrapped");
   });
 });

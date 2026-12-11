@@ -2380,7 +2380,29 @@ export class ProfileApplyManager {
       // so the resume can't stomp a concurrent user-triggered apply (it would
       // instead fail to acquire and defer to the next reload — strictly safe).
       await this.lockMgr.reclaimIfForeignOrStale().catch(() => {});
-      await this.applyProfileViaRest(interrupted.targetUid, { skipConfirm: true });
+      try {
+        await this.applyProfileViaRest(interrupted.targetUid, { skipConfirm: true });
+      } catch (e) {
+        // req de7e45bc п. 9 (bug 1cdcf0a8, review round 1) — the target set now
+        // holds a non-GitHub descriptor: the resume is refused BEFORE the lock
+        // and any mutation, i.e. before the only code that clears the
+        // in-progress flag. Left as it is, the flag would stay set on every
+        // reload and ExoSync (D11 veto) would refuse silently. Close the window
+        // instead: clear the flag, record the refusal, tell the user.
+        if (!(e instanceof NonGitHubProfileError)) throw e;
+        const snap = localDataStore.snapshot();
+        await localDataStore.save({ ...snap, _switchInProgress: false });
+        await this.appendJournal({
+          phase: "recovery-completed",
+          targetUid: interrupted.targetUid,
+          ts: this.now().toISOString(),
+          error: e.message,
+        });
+        this.notify(
+          `The interrupted profile switch was not resumed — ${e.message}. Apply a profile again to finish setting up this vault.`,
+        );
+        return { restored: [], resumed: false, resumedTo: null };
+      }
       // Close the recovery window + reconcile the last-applied cache to the
       // resumed target. The mutation path of applyProfileViaRest already does
       // this (writes `apply-completed` + persists `activeProfileUid=target`),
