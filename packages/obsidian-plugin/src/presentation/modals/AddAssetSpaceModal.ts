@@ -1,10 +1,23 @@
 import { App, Modal } from "obsidian";
 import { derivePath } from "@kitelev/exocortex-core";
-import { isLikelyGitHubUrl } from "./BootstrapVaultModal";
+import {
+  GITLAB_URL_PLACEHOLDER,
+  createHostingSelect,
+  isLikelyGitHubUrl,
+  isLikelyGitLabUrl,
+  type HostingChoice,
+} from "./BootstrapVaultModal";
 
 export interface AddAssetSpaceInput {
   url: string;
+  /**
+   * req de7e45bc п. 8 — present only when the user chose GitLab; absent ⇒
+   * GitHub (the historical result, byte for byte).
+   */
+  platform?: "gitlab";
 }
+
+const GITHUB_PLACEHOLDER = "https://github.com/kitelev/exoas-pmbok-ontology";
 
 /**
  * AddAssetSpaceModal — input gate for the `Exocortex: Add AssetSpace by URL`
@@ -33,6 +46,7 @@ export class AddAssetSpaceModal extends Modal {
   private urlInput: HTMLInputElement | null = null;
   private previewEl: HTMLElement | null = null;
   private errorEl: HTMLElement | null = null;
+  private hosting: HostingChoice = "github";
 
   constructor(
     app: App,
@@ -62,11 +76,20 @@ export class AddAssetSpaceModal extends Modal {
     });
     contentEl.createEl("p", {
       text:
-        "Pull a single knowledge pack from a public GitHub repository into this " +
+        "Pull a single knowledge pack from a GitHub repository or a GitLab project into this " +
         "vault. The folder name is derived from the repository name.",
     });
 
-    const wrap = contentEl.createEl("div", { cls: "add-assetspace-field" });
+    // req de7e45bc п. 8 — the hosting of the repository (GitHub by default).
+    createHostingSelect(contentEl, "add-assetspace-hosting", (choice) => {
+      this.hosting = choice;
+      if (this.urlInput !== null) {
+        this.urlInput.placeholder = choice === "gitlab" ? GITLAB_URL_PLACEHOLDER : GITHUB_PLACEHOLDER;
+      }
+      this.refreshPreview();
+    });
+
+    const wrap = contentEl.createDiv({ cls: "add-assetspace-field" });
     // a11y (RFC 0002 §3.11 / P16): wire the visible <label> to the <input> via
     // for/id so assistive tech reads the field name when focus lands on it, and
     // add an aria-label so the field is named even out of visual context.
@@ -75,7 +98,7 @@ export class AddAssetSpaceModal extends Modal {
     labelEl.setAttribute("for", fieldId);
     const input = wrap.createEl("input", {
       type: "text",
-      placeholder: "https://github.com/kitelev/exoas-pmbok-ontology",
+      placeholder: GITHUB_PLACEHOLDER,
       cls: "add-assetspace-input bootstrap-modal-input",
       attr: { id: fieldId, "aria-label": "Repository URL" },
     });
@@ -105,7 +128,7 @@ export class AddAssetSpaceModal extends Modal {
       text: "",
     });
 
-    const actions = contentEl.createEl("div", {
+    const actions = contentEl.createDiv({
       cls: "modal-button-container add-assetspace-actions",
     });
     const cancelBtn = actions.createEl("button", { text: "Cancel" });
@@ -150,9 +173,12 @@ export class AddAssetSpaceModal extends Modal {
         isPlaceholder: true,
       };
     }
-    if (!isLikelyGitHubUrl(url)) {
+    if (this.hosting === "gitlab" ? !isLikelyGitLabUrl(url) : !isLikelyGitHubUrl(url)) {
       return {
-        text: "Target folder: enter a valid GitHub URL",
+        text:
+          this.hosting === "gitlab"
+            ? "Target folder: enter a valid GitLab URL"
+            : "Target folder: enter a valid GitHub URL",
         isPlaceholder: true,
       };
     }
@@ -170,6 +196,19 @@ export class AddAssetSpaceModal extends Modal {
 
   private submit(): void {
     const url = (this.urlInput?.value ?? "").trim();
+    if (this.hosting === "gitlab") {
+      if (url.length === 0) {
+        this.showError("A GitLab URL is required.");
+        return;
+      }
+      if (!isLikelyGitLabUrl(url)) {
+        this.showError("URL must look like https://<host>/<group>/<repo> (not github.com).");
+        return;
+      }
+      this.settle({ url, platform: "gitlab" });
+      this.close();
+      return;
+    }
     if (url.length === 0) {
       this.showError("A GitHub URL is required.");
       return;

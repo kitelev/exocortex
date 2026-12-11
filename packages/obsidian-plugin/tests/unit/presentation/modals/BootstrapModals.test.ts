@@ -665,3 +665,85 @@ describe("SimpleConfirmModal", () => {
     expect(calls).toBe(1);
   });
 });
+
+// ── req de7e45bc п. 8 (RFC abf58840 Ф6) — the «Hosting» choice ─────────────
+describe("hosting choice — GitHub by default, GitLab on request (req de7e45bc)", () => {
+  const REQ_HOSTING = "@req:de7e45bc-12bf-40db-83b5-a47e429fa782";
+  const GITLAB = "https://gitlab.example.org/group/exoas-exo";
+
+  function chooseHosting(value: "github" | "gitlab"): void {
+    const select = document.querySelector("select") as HTMLSelectElement;
+    select.value = value;
+    select.dispatchEvent(new Event("change"));
+  }
+
+  it(`H1 ${REQ_HOSTING} Add: the default stays GitHub and resolves { url } exactly as before`, () => {
+    let result: unknown;
+    new AddAssetSpaceModal(fakeApp, (u) => u, (r) => {
+      result = r;
+    }).open();
+    expect((document.querySelector("select") as HTMLSelectElement).value).toBe("github");
+    (document.querySelector("input") as HTMLInputElement).value = "https://github.com/me/thing";
+    findButton("Add")!.click();
+    expect(result).toEqual({ url: "https://github.com/me/thing" });
+  });
+
+  it(`H2 ${REQ_HOSTING} Add: GitLab resolves { url, platform: "gitlab" } and previews assetspaces/<group>/<repo>`, () => {
+    let result: unknown;
+    new AddAssetSpaceModal(fakeApp, (u) => u, (r) => {
+      result = r;
+    }).open();
+    chooseHosting("gitlab");
+    const input = document.querySelector("input") as HTMLInputElement;
+    input.value = GITLAB;
+    input.dispatchEvent(new Event("input"));
+    expect(document.querySelector(".add-assetspace-preview")?.textContent).toBe(
+      "Target folder: assetspaces/group/exoas-exo",
+    );
+    findButton("Add")!.click();
+    expect(result).toEqual({ url: GITLAB, platform: "gitlab" });
+  });
+
+  it(`H3 ${REQ_HOSTING} Add: with GitLab chosen a github.com address or a subgroup address is not accepted`, () => {
+    for (const bad of ["https://github.com/me/thing", "https://gitlab.example.org/a/b/c", "http://gitlab.example.org/a/b"]) {
+      document.body.innerHTML = "";
+      let result: unknown = "sentinel";
+      new AddAssetSpaceModal(fakeApp, (u) => u, (r) => {
+        result = r;
+      }).open();
+      chooseHosting("gitlab");
+      (document.querySelector("input") as HTMLInputElement).value = bad;
+      findButton("Add")!.click();
+      expect(result).toBe("sentinel");
+      expect(document.querySelector(".add-assetspace-error")?.textContent).toMatch(/not github\.com/);
+    }
+  });
+
+  it(`H4 ${REQ_HOSTING} Set up the engine: GitLab resolves { exoUrl, platform: "gitlab" } and hides «Use default» (the public floor is on GitHub)`, () => {
+    let result: unknown;
+    new BootstrapVaultModal(fakeApp, (r) => {
+      result = r;
+    }).open();
+    const useDefault = findButton("Use default")!;
+    chooseHosting("gitlab");
+    expect(useDefault.style.display).toBe("none");
+    (document.querySelector("input") as HTMLInputElement).value = GITLAB;
+    findButton("Bootstrap")!.click();
+    expect(result).toEqual({ exoUrl: GITLAB, platform: "gitlab" });
+  });
+
+  it(`H5 ${REQ_HOSTING} Set up the engine: GitLab refuses a github.com address; switching back to GitHub restores «Use default» and { exoUrl }`, () => {
+    let result: unknown = "sentinel";
+    new BootstrapVaultModal(fakeApp, (r) => {
+      result = r;
+    }).open();
+    chooseHosting("gitlab");
+    (document.querySelector("input") as HTMLInputElement).value = PUBLIC_EXO_FLOOR_URL;
+    findButton("Bootstrap")!.click();
+    expect(result).toBe("sentinel");
+    chooseHosting("github");
+    expect(findButton("Use default")!.style.display).toBe("");
+    findButton("Bootstrap")!.click();
+    expect(result).toEqual({ exoUrl: PUBLIC_EXO_FLOOR_URL });
+  });
+});

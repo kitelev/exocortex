@@ -223,6 +223,11 @@ import {
   buildRestAssetSpaceMount,
   type ApplyDeps,
 } from "./infrastructure/adapters/ApplyDepsFactory";
+import {
+  checkGitHubMountHost,
+  pinnedGitLabHost,
+} from "./infrastructure/adapters/GitLabAssetSpaceMount";
+import { buildGitLabAssetSpaceMounter } from "./infrastructure/adapters/GitLabMountFactory";
 import { ModalConfirmGate } from "./infrastructure/adapters/ModalConfirmGate";
 import type { RestAssetSpaceMount } from "./infrastructure/adapters/RestAssetSpaceMount";
 import { SyncCommands } from "./infrastructure/adapters/SyncCommands";
@@ -4347,6 +4352,12 @@ export default class ExocortexPlugin extends Plugin {
       listFolder: (dir) => this.app.vault.adapter.list(dir),
       isGitVault: () => this.app.vault.adapter.exists(".git"),
       validateUrl: (url) => GitHubRestClient.validateRepoURL(url),
+      // req de7e45bc п. 8 (RFC abf58840 Ф6) — knowledge packs from GitLab:
+      // the same `vault.adapter` + `requestUrl` path on desktop and mobile,
+      // built per invocation (token and device pin read at command time).
+      getGitLabMount: async () => buildGitLabAssetSpaceMounter({ app: this.app }),
+      checkGitHubMountHost: () => checkGitHubMountHost(this.app.vault.adapter),
+      pinnedGitLabHost: () => pinnedGitLabHost(this.app.vault.adapter),
       deriveFolderName,
       promptBootstrapUrls: () =>
         new Promise((resolve) => {
