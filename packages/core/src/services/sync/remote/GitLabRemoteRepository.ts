@@ -46,7 +46,8 @@ import {
   type RestCommitTransport,
 } from "../../../infrastructure/github/restCommit";
 import { utf8ToBase64 } from "../../../utilities/base64";
-import { parseSingleRootArchive } from "../../assetspace/AssetSpaceMount";
+import { parseSingleRootArchive, type MountFile } from "../../assetspace/AssetSpaceMount";
+import { gitBlobSha } from "../gitBlobSha";
 import type { RemoteTreeEntry } from "../githubRepoReader";
 import type {
   ArchiveOptions,
@@ -57,7 +58,7 @@ import type {
   RemoteErrorKind,
   RemoteRepository,
 } from "./RemoteRepository";
-import type { SyncRepoSpec } from "../syncTypes";
+import type { Sha1Fn, SyncRepoSpec } from "../syncTypes";
 import { SYNC_BRANCH } from "../spaceSpecCore";
 import { platformApiBase } from "../platformApiBase";
 
@@ -113,6 +114,43 @@ const PAGE_SIZE = 100;
  * instead of spinning: 10 000 pages are a million files.
  */
 const MAX_PAGES = 10_000;
+
+/**
+ * Paths per GraphQL `blobs` request of {@link GitLabRemoteRepository.revisionFiles}.
+ * gitlab.com caps a query's complexity at 250: measured 2026-12-11, 100 paths
+ * pass and 250 are refused (`complexity of 524`), so the ceiling is about 113.
+ */
+export const GITLAB_GRAPHQL_BLOB_BATCH = 100;
+
+/**
+ * The texts of up to {@link GITLAB_GRAPHQL_BLOB_BATCH} files of one revision in
+ * ONE request. `rawTextBlob` is `null` for a binary file; such a file, like any
+ * text whose git blob id differs from its tree entry, is read through REST.
+ */
+const GRAPHQL_BLOBS_QUERY =
+  "query ExoSyncRevisionBlobs($fullPath: ID!, $ref: String!, $paths: [String!]!) " +
+  "{ project(fullPath: $fullPath) { repository { blobs(ref: $ref, paths: $paths) { nodes { path rawTextBlob } } } } }";
+
+/** Options of {@link GitLabRemoteRepository.revisionFiles}. */
+export interface RevisionFilesOptions {
+  /** SHA-1 over bytes: every file is checked against its tree entry by git blob id. */
+  sha1: Sha1Fn;
+  /** Refuse when the files together exceed this many bytes (checked as they arrive). */
+  maxBytes?: number;
+}
+
+/**
+ * A tree path the mount may write under its folder: relative, no empty, `.` or
+ * `..` segment, no backslash (a separator on Windows) and no NUL. Git itself
+ * never stores such a path; a server that answers one is refused before any
+ * content is read.
+ */
+function isSafeRevisionPath(path: string): boolean {
+  if (path.length === 0 || path.startsWith("/") || path.includes("\\") || path.includes("\0")) {
+    return false;
+  }
+  return path.split("/").every((seg) => seg.length > 0 && seg !== "." && seg !== "..");
+}
 
 /**
  * GitLab's capability flags (RFC abf58840 §Ч1 `caps`, decision tree-id).
@@ -357,6 +395,8 @@ export class GitLabRemoteRepository implements RemoteRepository {
   private readonly host: string;
   private readonly projectPath: string;
   private readonly base: string;
+  /** `https://<host>/api/graphql` — the GraphQL endpoint next to {@link base}. */
+  private readonly graphqlUrl: string;
   private state: Promise<ProjectState> | undefined;
 
   constructor(opts: GitLabRemoteRepositoryOptions) {
@@ -376,6 +416,9 @@ export class GitLabRemoteRepository implements RemoteRepository {
         `ExoSync: GitLab API base ${this.base} is not on the project host ${this.host} — refusing to send requests elsewhere`,
       );
     }
+    this.graphqlUrl = /\/api\/v4$/.test(this.base)
+      ? `${this.base.slice(0, -"/v4".length)}/graphql`
+      : `${new URL(this.base).origin}/api/graphql`;
   }
 
   /**
@@ -685,6 +728,126 @@ export class GitLabRemoteRepository implements RemoteRepository {
       `${this.host}/${this.projectPath}@${commitSha}`,
     );
     return { commitSha, files };
+  }
+
+  /**
+   * The files of revision `ref` WITHOUT the repository archive (req de7e45bc
+   * п. 8, RFC abf58840 Ф6) — for a client that cannot read the archive: on
+   * gitlab.com `repository/archive.*` answers 406 to every `Sec-Fetch-Mode`
+   * but `navigate` (measured 2026-12-11), and neither Obsidian's `requestUrl`
+   * nor `fetch` can send that.
+   *
+   *  - the full SHA first (as {@link archive}): a branch name is resolved
+   *    through its head, so every later read addresses ONE commit;
+   *  - the tree through {@link listTree}; every path is checked before any
+   *    content is read (relative, no empty, `.` or `..` segment, no backslash);
+   *  - texts in GraphQL `blobs(paths, ref: <sha>)` requests of at most
+   *    {@link GITLAB_GRAPHQL_BLOB_BATCH} paths — one request instead of one per
+   *    file (gitlab.com free plan: 100 requests a minute per user);
+   *  - EVERY file is checked against its tree entry by git blob id. A file the
+   *    GraphQL answer leaves out, answers `null` for (a binary file), or answers
+   *    with another blob id — and every file of a batch whose request failed
+   *    (HTTP error, an unreadable answer, `errors` without data) — is read
+   *    through REST `repository/blobs/<sha>/raw` and checked again; a mismatch
+   *    there refuses the whole read, before anything is returned to be written;
+   *  - a rate-limited GraphQL request is NOT a fallback: the error travels to
+   *    the transport's backoff (REST would be refused the same way).
+   *
+   * Nothing is retried here: a 429 is waited out by the caller's transport
+   * decorator, which repeats only the refused request — files already read stay.
+   */
+  async revisionFiles(ref: string, opts: RevisionFilesOptions): Promise<RemoteArchive> {
+    const commitSha = /^[0-9a-f]{40}$/i.test(ref) ? ref.toLowerCase() : await this.headSha(ref);
+    const label = `${this.host}/${this.projectPath}@${commitSha}`;
+    const entries = await this.listTree(commitSha);
+    for (const entry of entries) {
+      if (!isSafeRevisionPath(entry.path)) {
+        throw new GitLabRemoteError(
+          "rejected",
+          `ExoSync: the tree of ${label} names ${JSON.stringify(entry.path)}, which is not a safe relative path — nothing was read or written`,
+        );
+      }
+    }
+    const encoder = new TextEncoder();
+    const files: MountFile[] = [];
+    let total = 0;
+    const keep = (path: string, content: Uint8Array): void => {
+      total += content.byteLength;
+      if (opts.maxBytes !== undefined && total > opts.maxBytes) {
+        throw new GitLabRemoteError(
+          "rejected",
+          `ExoSync: the files of ${label} exceed maxBytes (${total} > ${opts.maxBytes}) — nothing was written`,
+        );
+      }
+      files.push({ relPath: path, content });
+    };
+    for (let i = 0; i < entries.length; i += GITLAB_GRAPHQL_BLOB_BATCH) {
+      const batch = entries.slice(i, i + GITLAB_GRAPHQL_BLOB_BATCH);
+      const texts = await this.graphqlBlobTexts(
+        commitSha,
+        batch.map((e) => e.path),
+      );
+      for (const entry of batch) {
+        const expected = entry.blobSha.toLowerCase();
+        const text = texts.get(entry.path);
+        if (text !== undefined) {
+          const bytes = encoder.encode(text);
+          if ((await gitBlobSha(bytes, opts.sha1)) === expected) {
+            keep(entry.path, bytes);
+            continue;
+          }
+        }
+        const raw = await this.blobBytes(entry.blobSha);
+        if ((await gitBlobSha(raw, opts.sha1)) !== expected) {
+          throw new GitLabRemoteError(
+            "fatal",
+            `ExoSync: the content of ${entry.path} in ${label} does not match its blob id ${entry.blobSha} — nothing was written`,
+          );
+        }
+        keep(entry.path, raw);
+      }
+    }
+    return { commitSha, files };
+  }
+
+  /**
+   * path → text of ONE GraphQL `blobs` request (see {@link revisionFiles}).
+   * Empty when the request fails for any reason but a rate limit — every path
+   * of the batch then goes through REST; a path the answer leaves out, or
+   * answers with a non-string text, is simply absent from the map.
+   */
+  private async graphqlBlobTexts(ref: string, paths: string[]): Promise<Map<string, string>> {
+    const texts = new Map<string, string>();
+    let resp: RestCommitResponse;
+    try {
+      resp = await this.t({
+        method: "POST",
+        url: this.graphqlUrl,
+        contentType: "application/json",
+        body: JSON.stringify({
+          query: GRAPHQL_BLOBS_QUERY,
+          variables: { fullPath: this.projectPath, ref, paths },
+        }),
+      });
+    } catch (err) {
+      if (classifyGitLabError(err) === "rate-limit") throw err;
+      return texts;
+    }
+    const blobs = asRecord(
+      asRecord(asRecord(asRecord(resp.json)?.data)?.project)?.repository,
+    )?.blobs;
+    const nodes = asRecord(blobs)?.nodes;
+    if (!Array.isArray(nodes)) return texts;
+    const asked = new Set(paths);
+    for (const node of nodes) {
+      const rec = asRecord(node);
+      const path = rec?.path;
+      const text = rec?.rawTextBlob;
+      if (typeof path === "string" && asked.has(path) && typeof text === "string") {
+        texts.set(path, text);
+      }
+    }
+    return texts;
   }
 
   /**
