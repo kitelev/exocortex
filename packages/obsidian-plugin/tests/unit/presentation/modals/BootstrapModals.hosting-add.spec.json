@@ -15,16 +15,22 @@
   "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/presentation/modals/BootstrapModals.test.ts --verbose 2>&1",
   "mutants": {
     "MD1_platform_not_returned": {
-      "_note": "The GitLab choice is not returned: the command takes the GitHub path.",
+      "_note": "The GitLab choice is not returned: the command takes the GitHub path. H7 (bug 189b027f): a dialog opened on GitLab resolves with platform gitlab.",
       "from": "      this.settle({ url, platform: \"gitlab\" });",
       "to": "      this.settle({ url });",
-      "expect": ["H2"]
+      "expect": ["H2", "H7"]
     },
     "MD2_gitlab_shape_unchecked": {
       "_note": "A GitLab address is not shape-checked: a github.com or subgroup address is returned.",
       "from": "      if (!isLikelyGitLabUrl(url)) {",
       "to": "      if (!isLikelyGitLabUrl(url) && url === \"\u0000\") {",
       "expect": ["H3"]
+    },
+    "A3_initial_hosting_ignored": {
+      "_note": "bug 189b027f: the dialog opens on GitHub whatever hosting it was asked for.",
+      "from": "    this.hosting = initialHosting ?? \"github\";",
+      "to": "    this.hosting = \"github\";",
+      "expect": ["H7"]
     }
   }
 }

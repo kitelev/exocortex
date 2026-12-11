@@ -17,6 +17,7 @@ import {
   toHttpsGitHubUrl,
 } from "../../src/services/CliApplyProfileService";
 import { ASSET_SPACE_CLASS_UID } from "../../src/services/CliProfileResolver";
+import { nonGitHubDescriptorReason } from "@kitelev/exocortex-core";
 
 const R = "@req:bd51bdfc-273a-4ab2-824f-3fb8cbe9bd3f";
 const FLOOR_UID = "11111111-1111-1111-1111-111111111111";
@@ -103,5 +104,35 @@ describe("CliApplyProfileService.buildDiff — non-GitHub target refused (req bd
 
   it(`P5 ${R} a GitLab descriptor OUTSIDE the target set does not block a GitHub-only apply`, () => {
     expect(() => diffFor([])).not.toThrow();
+  });
+});
+
+describe("nonGitHubReasonOf — the same rule as the plugin's Apply profile (req de7e45bc п. 9, bug 1cdcf0a8)", () => {
+  it(`P6 @req:de7e45bc-12bf-40db-83b5-a47e429fa782 the CLI rule and the core's nonGitHubDescriptorReason (the plugin's) answer every form alike`, () => {
+    const forms: Array<[Record<string, unknown>, string]> = [
+      [{}, "https://github.com/o/r"],
+      [{}, "https://github.com/o/r.git"],
+      [{}, "https://GitHub.com./o/r"],
+      [{}, "git@github.com:o/r.git"],
+      [{}, "https://gl.corp/g/r"],
+      [{}, "https://gl.corp/g/r.git"],
+      [{}, "gitlab.example.org/g/r"],
+      [{}, "https://gl.corp\\@github.com/o/r"],
+      [{}, ""],
+      [{ exo__AssetSpace_platform: GITLAB }, "https://gl.corp/g/r"],
+      [{ exo__AssetSpace_platform: GITLAB }, "https://github.com/o/r"],
+      [{ exo__AssetSpace_platform: "[[exo__SourcePlatformGitHub]]" }, "https://github.com/o/r"],
+      [{ exo__AssetSpace_platform: "[[exo__SourcePlatformGitHub]]" }, "https://gl.corp/g/r"],
+      [{ exo__AssetSpace_platform: "[[exo__SourcePlatformGitLabb]]" }, "https://github.com/o/r"],
+      [{ exo__AssetSpace_platform: [GITLAB, GITLAB] }, "https://github.com/o/r"],
+      [{ exo__AssetSpace_platform: 7 }, "https://github.com/o/r"],
+      [{ exo__AssetSpace_platform: "" }, "https://github.com/o/r"],
+    ];
+    for (const [fm, source] of forms) {
+      expect([fm, source, nonGitHubDescriptorReason(fm, source)]).toEqual([fm, source, nonGitHubReasonOf(fm, source)]);
+    }
+    // Not vacuous: the table holds both verdicts.
+    expect(forms.filter(([fm, s]) => nonGitHubDescriptorReason(fm, s) === undefined).length).toBeGreaterThan(0);
+    expect(forms.filter(([fm, s]) => nonGitHubDescriptorReason(fm, s) !== undefined).length).toBeGreaterThan(0);
   });
 });

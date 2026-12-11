@@ -37,6 +37,12 @@
       "from": "      this.hosting === \"gitlab\" ? firstGitLabUrlProblem(exoUrl) : firstUrlProblem(exoUrl);",
       "to": "      firstUrlProblem(exoUrl);",
       "expect": ["H4", "H5"]
+    },
+    "V5_select_initial_ignored": {
+      "_note": "bug 189b027f: the hosting select shows GitHub whatever choice it was given first.",
+      "from": "  select.value = initial;",
+      "to": "  select.value = \"github\";",
+      "expect": ["H7"]
     }
   }
 }

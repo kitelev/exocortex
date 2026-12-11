@@ -53,11 +53,17 @@ export class AddAssetSpaceModal extends Modal {
     deriveFolderName: (url: string) => string,
     resolve: (input: AddAssetSpaceInput | null) => void,
     initialUrl?: string,
+    /**
+     * req de7e45bc п. 8 (bug 189b027f) — the hosting the dialog opens with;
+     * absent ⇒ GitHub. A GitLab-pinned device's next-step buttons pass GitLab.
+     */
+    initialHosting?: HostingChoice,
   ) {
     super(app);
     this.deriveFolderName = deriveFolderName;
     this.resolveFn = resolve;
     this.initialUrl = (initialUrl ?? "").trim();
+    this.hosting = initialHosting ?? "github";
   }
 
   private settle(value: AddAssetSpaceInput | null): void {
@@ -81,13 +87,18 @@ export class AddAssetSpaceModal extends Modal {
     });
 
     // req de7e45bc п. 8 — the hosting of the repository (GitHub by default).
-    createHostingSelect(contentEl, "add-assetspace-hosting", (choice) => {
-      this.hosting = choice;
-      if (this.urlInput !== null) {
-        this.urlInput.placeholder = choice === "gitlab" ? GITLAB_URL_PLACEHOLDER : GITHUB_PLACEHOLDER;
-      }
-      this.refreshPreview();
-    });
+    createHostingSelect(
+      contentEl,
+      "add-assetspace-hosting",
+      (choice) => {
+        this.hosting = choice;
+        if (this.urlInput !== null) {
+          this.urlInput.placeholder = choice === "gitlab" ? GITLAB_URL_PLACEHOLDER : GITHUB_PLACEHOLDER;
+        }
+        this.refreshPreview();
+      },
+      this.hosting,
+    );
 
     const wrap = contentEl.createDiv({ cls: "add-assetspace-field" });
     // a11y (RFC 0002 §3.11 / P16): wire the visible <label> to the <input> via
@@ -98,7 +109,7 @@ export class AddAssetSpaceModal extends Modal {
     labelEl.setAttribute("for", fieldId);
     const input = wrap.createEl("input", {
       type: "text",
-      placeholder: GITHUB_PLACEHOLDER,
+      placeholder: this.hosting === "gitlab" ? GITLAB_URL_PLACEHOLDER : GITHUB_PLACEHOLDER,
       cls: "add-assetspace-input bootstrap-modal-input",
       attr: { id: fieldId, "aria-label": "Repository URL" },
     });

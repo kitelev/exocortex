@@ -29,6 +29,7 @@ import type { ApplyPlan, IConfirmGate } from "@kitelev/exocortex-core";
 import {
   ProfileApplyManager,
   ApplyAbortedByUser,
+  NonGitHubProfileError,
   TsFloorViolationError,
   type IProfileResolver,
   type IRdfIndexer,
@@ -646,6 +647,121 @@ describe("ProfileApplyManager.applyProfileViaRest — hard-dependency guard (req
     // the fixture. Drop the ghost edge and the identical apply succeeds.
     const { mgr } = build([`[[${AS_EXO_EKA}|exoas-exo]]`]);
     await expect(mgr.applyProfileViaRest("p-leaf")).resolves.toBeUndefined();
+  });
+});
+
+describe("ProfileApplyManager.applyProfileViaRest — a non-GitHub descriptor (req de7e45bc п. 9, bug 1cdcf0a8)", () => {
+  const REQ = "@req:de7e45bc-12bf-40db-83b5-a47e429fa782";
+  const AS_EXO = "e5c47526-e72f-42e3-8535-3d243dd2db94";
+  const AS_A = "aaaa0000-0000-0000-0000-000000000001";
+  const AS_GL = "bbbb0000-0000-0000-0000-000000000002";
+  const MOUNT_EXO = "assetspaces/kitelev/exoas-exo";
+  const GITLAB_PLATFORM = "[[771b62a0-162f-43e7-bc2b-5496919f0970]]";
+
+  /** `gl` — the frontmatter extras of the second leaf (platform, source). */
+  function build(gl: Record<string, unknown>) {
+    const descriptor = (uid: string, repo: string, extra: Record<string, unknown> = {}): FakeFile => ({
+      path: `assetspaces/kitelev/exoas-registry/registry/${repo}.md`,
+      basename: repo,
+      frontmatter: {
+        exo__Asset_uid: uid,
+        exo__Asset_label: `kitelev/${repo}`,
+        exo__Instance_class: ["[[exo__AssetSpace]]"],
+        exo__AssetSpace_source: `https://github.com/kitelev/${repo}`,
+        exo__AssetSpace_namespace: repo.replace("exoas-", ""),
+        ...extra,
+      },
+    });
+    const files: FakeFile[] = [
+      {
+        path: "assetspaces/kitelev/exoas-profiles/profiles/p.md",
+        basename: "p",
+        frontmatter: { exo__Asset_uid: "p", exo__Asset_label: "$$p", exo__Instance_class: ["[[exo__Profile]]"] },
+      },
+      descriptor(AS_EXO, "exoas-exo"),
+      // Listed BEFORE the GitLab member: the old REST path mounted it from
+      // github.com, then failed late on the GitLab one.
+      descriptor(AS_A, "exoas-aaa", { exo__AssetSpace_dependsOn: [`[[${AS_EXO}]]`] }),
+      descriptor(AS_GL, "exoas-gl", { exo__AssetSpace_dependsOn: [`[[${AS_EXO}]]`], ...gl }),
+    ];
+    const { app, fsFolders } = makeFakeApp(files);
+    fsFolders.set(MOUNT_EXO, { files: [`${MOUNT_EXO}/f.md`], folders: [] });
+    const restMount = new FakeRestMount();
+    const confirmGate = new FakeConfirmGate();
+    const mgr = new ProfileApplyManager({
+      app,
+      lockMgr: new PluginLockManager({ app }),
+      resolver: new FakeResolver(
+        new Map<string, ProfileResolution>([["p", { uid: "p", includes: [AS_EXO, AS_A, AS_GL], label: "$$p" }]]),
+      ),
+      rdfIndexer: new FakeIndexer(),
+      settingsStore: new FakeSettingsStore(),
+      notify: () => {},
+      confirmGate,
+      localDataStore:
+        new FakeLocalDataStore() as unknown as ConstructorParameters<typeof ProfileApplyManager>[0]["localDataStore"],
+      restMount: restMount as unknown as ConstructorParameters<typeof ProfileApplyManager>[0]["restMount"],
+    });
+    return { mgr, restMount, confirmGate, app };
+  }
+
+  async function expectRefused(gl: Record<string, unknown>, reason: RegExp): Promise<void> {
+    const { mgr, restMount, confirmGate, app } = build(gl);
+    const err = await mgr.applyProfileViaRest("p").then(() => undefined, (e: unknown) => e);
+    expect(err).toBeInstanceOf(NonGitHubProfileError);
+    expect((err as NonGitHubProfileError).descriptors.map((d) => d.uid)).toEqual([AS_GL]);
+    expect((err as Error).message).toMatch(/^Apply profile supports GitHub knowledge packs only; refusing \(no mount changed, no request made\): /);
+    expect((err as NonGitHubProfileError).descriptors[0].reason).toMatch(reason);
+    // Before the confirm, the lock, any mount and any unmount.
+    expect(restMount.mounted).toEqual([]);
+    expect(restMount.unmounted).toEqual([]);
+    expect(confirmGate.lastPlan).toBeNull();
+    expect(await app.vault.adapter.exists(".exocortex/switch-lock.json")).toBe(false);
+  }
+
+  it(`P9-1 ${REQ} a GitLab platform value refuses the apply — the GitHub member listed before it is not mounted`, async () => {
+    await expectRefused(
+      { exo__AssetSpace_platform: GITLAB_PLATFORM, exo__AssetSpace_source: "https://gitlab.com/kitelev/exoas-gl" },
+      /exo__AssetSpace_platform is gitlab/,
+    );
+  });
+
+  it(`P9-2 ${REQ} no platform value and a source host other than github.com refuses`, async () => {
+    await expectRefused({ exo__AssetSpace_source: "https://gitlab.example.org/kitelev/exoas-gl.git" }, /source host gitlab\.example\.org is not github\.com/);
+  });
+
+  it(`P9-3 ${REQ} an unreadable platform value refuses (never silently GitHub), and so does a GitLab value on a github.com address`, async () => {
+    await expectRefused({ exo__AssetSpace_platform: "[[exo__SourcePlatformGitLabb]]" }, /unknown exo__AssetSpace_platform value/);
+    await expectRefused({ exo__AssetSpace_platform: GITLAB_PLATFORM }, /exo__AssetSpace_platform is gitlab/);
+  });
+
+  it(`P9-4 ${REQ} control: the same profile with every member on GitHub applies (the refusal is caused by the descriptor, not the fixture)`, async () => {
+    const { mgr, restMount } = build({});
+    await expect(mgr.applyProfileViaRest("p")).resolves.toBeUndefined();
+    expect(restMount.mounted.map((m) => m.gitUrl).sort()).toEqual([
+      "https://github.com/kitelev/exoas-aaa",
+      "https://github.com/kitelev/exoas-gl",
+    ]);
+  });
+
+  it(`P9-6 ${REQ} a file:// address (a local repository, no host) is not refused — the desktop git path clones it locally; a GitLab platform value on it still is`, async () => {
+    const { mgr } = build({ exo__AssetSpace_source: "file:///tmp/remotes/exoas-gl" });
+    const err = await mgr.applyProfileViaRest("p").then(() => undefined, (e: unknown) => e);
+    expect(err).not.toBeInstanceOf(NonGitHubProfileError);
+    await expectRefused(
+      { exo__AssetSpace_source: "file:///tmp/remotes/exoas-gl", exo__AssetSpace_platform: GITLAB_PLATFORM },
+      /exo__AssetSpace_platform is gitlab/,
+    );
+  });
+
+  it(`P9-5 ${REQ} a non-GitHub descriptor OUTSIDE the target set does not refuse the apply`, async () => {
+    const { mgr, restMount } = build({ exo__AssetSpace_source: "https://gitlab.example.org/kitelev/exoas-gl" });
+    const resolver = (mgr as unknown as { resolver: FakeResolver }).resolver as unknown as {
+      profiles: Map<string, ProfileResolution>;
+    };
+    resolver.profiles.set("p", { uid: "p", includes: [AS_EXO, AS_A], label: "$$p" });
+    await expect(mgr.applyProfileViaRest("p")).resolves.toBeUndefined();
+    expect(restMount.mounted.map((m) => m.gitUrl)).toEqual(["https://github.com/kitelev/exoas-aaa"]);
   });
 });
 

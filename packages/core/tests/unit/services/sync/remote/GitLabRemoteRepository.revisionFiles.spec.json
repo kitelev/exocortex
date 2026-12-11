@@ -25,9 +25,9 @@
       "expect": ["F8"]
     },
     "R4_rate_limit_falls_back": {
-      "_note": "A rate-limited GraphQL request is treated as a failed one: the batch falls back to REST (which the same limit refuses) instead of reaching the backoff.",
-      "from": "      if (classifyGitLabError(err) === \"rate-limit\") throw err;",
-      "to": "      if (classifyGitLabError(err) === (\"never\" as string)) throw err;",
+      "_note": "A rate-limited GraphQL request is treated as a failed one: the batch falls back to REST (which the same limit refuses) instead of reaching the backoff. Anchored with the following `return texts;` (bug 189b027f: the sizes read carries the same catch line, so the bare line is no longer unique).",
+      "from": "      if (classifyGitLabError(err) === \"rate-limit\") throw err;\n      return texts;",
+      "to": "      if (classifyGitLabError(err) === (\"never\" as string)) throw err;\n      return texts;",
       "expect": ["F11"]
     },
     "R5_graphql_error_rethrown": {
@@ -43,10 +43,10 @@
       "expect": ["F6"]
     },
     "R7_batch_above_complexity_ceiling": {
-      "_note": "Batches of 250 paths: gitlab.com refuses them by complexity, every file then goes through REST.",
+      "_note": "Batches of 250 paths: gitlab.com refuses them by complexity, every file then goes through REST. F25 (bug 189b027f): the sizes read uses the same batches, so its 230 paths go in one refused request instead of 100+100+30.",
       "from": "export const GITLAB_GRAPHQL_BLOB_BATCH = 100;",
       "to": "export const GITLAB_GRAPHQL_BLOB_BATCH = 250;",
-      "expect": ["F3", "F9"]
+      "expect": ["F3", "F9", "F25"]
     },
     "R8_dotdot_segment_allowed": {
       "_note": "A `..` segment passes the path check. F22 goes red too (measured after review r1): its unsafe path is ../escape.md.",
@@ -79,10 +79,10 @@
       "expect": ["F21"]
     },
     "R13_max_bytes_loosened": {
-      "_note": "The size cap is checked against ten times the limit.",
+      "_note": "The size cap is checked against ten times the limit. Since bug 189b027f the cap is judged first by the sizes (F13 is refused there); the check as files arrive now holds only a size the answer did not carry — F26 pins it.",
       "from": "      if (opts.maxBytes !== undefined && total > opts.maxBytes) {",
       "to": "      if (opts.maxBytes !== undefined && total > opts.maxBytes * 10) {",
-      "expect": ["F13"]
+      "expect": ["F26"]
     },
     "R14_branch_not_resolved": {
       "_note": "A branch name is used as the revision itself: the read is not pinned to one commit and commitSha is the branch name.",
@@ -91,16 +91,60 @@
       "expect": ["F1", "F2", "F14"]
     },
     "R15_graphql_under_v4": {
-      "_note": "GraphQL is addressed under /api/v4 — the server answers 404 and every file goes through REST. Measured by the driver 2026-12-11.",
+      "_note": "GraphQL is addressed under /api/v4 — the server answers 404 and every file goes through REST. Measured by the driver 2026-12-11. F13, F25, F27, F28 (bug 189b027f): the sizes read goes to the same GraphQL address — no size is read, the cap falls back to the check as files arrive.",
       "from": "      ? `${this.base.slice(0, -\"/v4\".length)}/graphql`",
       "to": "      ? `${this.base}/graphql`",
-      "expect": ["F1", "F2", "F3", "F4", "F7", "F8", "F9", "F10", "F11"]
+      "expect": [
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "F7",
+        "F8",
+        "F9",
+        "F10",
+        "F11",
+        "F13",
+        "F25",
+        "F27",
+        "F28"
+      ]
     },
     "R16_paths_checked_in_first_batch_only": {
       "_note": "Only the first batch's paths are checked up front (review r1 L2): an unsafe path after the first 100 entries would be met only after content was read.",
       "from": "    for (const entry of entries) {\n      if (!isSafeRevisionPath(entry.path)) {",
       "to": "    for (const entry of entries.slice(0, GITLAB_GRAPHQL_BLOB_BATCH)) {\n      if (!isSafeRevisionPath(entry.path)) {",
       "expect": ["F22"]
+    },
+    "S1_symlink_admitted": {
+      "_note": "bug 189b027f: a tree entry with mode 120000 is read as a file.",
+      "from": "      if (entry.mode === SYMLINK_MODE) {",
+      "to": "      if (entry.mode === \"symlink-never\") {",
+      "expect": ["F23"]
+    },
+    "S2_no_size_phase": {
+      "_note": "bug 189b027f: the cap is judged only as files arrive (the base) — no sizes read before content.",
+      "from": "    if (opts.maxBytes !== undefined) await this.refuseOverCapBySize(commitSha, label, entries, opts.maxBytes);",
+      "to": "    void this.refuseOverCapBySize;",
+      "expect": ["F13", "F25", "F27", "F28"]
+    },
+    "S3_size_string_unread": {
+      "_note": "bug 189b027f: a BigInt size (a decimal string — gitlab.com answers so) is not read; only a JSON number counts.",
+      "from": "typeof raw === \"string\" && /^\\d+$/.test(raw) ? Number(raw) : NaN",
+      "to": "NaN",
+      "expect": ["F13", "F28"]
+    },
+    "S4_foreign_node_counted": {
+      "_note": "bug 189b027f: every node of the answer is summed, also one for a path not asked for.",
+      "from": "      for (const entry of batch) known += sizes.get(entry.path) ?? 0;",
+      "to": "      for (const v of sizes.values()) known += v;",
+      "expect": ["F27"]
+    },
+    "S5_size_rate_limit_falls_back": {
+      "_note": "bug 189b027f: a rate-limited sizes request is taken as «size unknown» instead of reaching the backoff — the cap falls back to the check as files arrive.",
+      "from": "      if (classifyGitLabError(err) === \"rate-limit\") throw err;\n      return sizes;",
+      "to": "      if (classifyGitLabError(err) === (\"never\" as string)) throw err;\n      return sizes;",
+      "expect": ["F28"]
     }
   }
 }

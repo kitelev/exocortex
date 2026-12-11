@@ -1,0 +1,30 @@
+{
+  "_doc": "Revert-verify for req de7e45bc-12bf-40db-83b5-a47e429fa782 п. 8 (bug 189b027f) — BootstrapResultModal on a GitLab-pinned device: the next step names the host and offers «Add a knowledge pack», not the GitHub registry. Axes H8, H9 in BootstrapModals.test.ts. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/presentation/modals/BootstrapResultModal.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/presentation/modals/BootstrapModals.test.ts --verbose 2>&1",
+  "red_re": "› (H\\d+) ",
+  "mutants": {
+    "R1_copy_ignores_host": {
+      "_note": "The panel copy points at the GitHub registry on a GitLab-pinned device.",
+      "from": "  if (result.kind !== \"failed\" && result.host !== undefined) {",
+      "to": "  if (result.kind !== \"failed\" && result.host !== undefined && result.host === \"\") {",
+      "expect": ["H8"]
+    },
+    "R2_button_ignores_host": {
+      "_note": "The button keeps «Add the AssetSpace registry» on a GitLab-pinned device.",
+      "from": "        text: host === undefined ? \"Add the AssetSpace registry\" : `Add a knowledge pack from ${host}`,",
+      "to": "        text: host === undefined ? \"Add the AssetSpace registry\" : \"Add the AssetSpace registry\",",
+      "expect": ["H8"]
+    }
+  }
+}

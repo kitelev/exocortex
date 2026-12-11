@@ -54,6 +54,12 @@ export interface AssetSpaceInfo {
    * unrecognised alike as HARD — the safe default.
    */
   dependsOnKind?: string;
+  /**
+   * Why the descriptor is NOT on GitHub (`nonGitHubDescriptorReason` of the
+   * core), absent when it is. Apply profile refuses a target set holding one
+   * (req de7e45bc п. 9, bug 1cdcf0a8) — set by `listAllAssetSpaceInfos`.
+   */
+  nonGitHubReason?: string;
 }
 
 export interface AssetSpaceManagerOptions {

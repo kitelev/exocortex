@@ -41,6 +41,9 @@ function provider(
 const sent = (stand: FakeGitLabRepo): string[] => stand.requests.map((r) => `${r.method} ${r.path}`);
 const graphqlCalls = (stand: FakeGitLabRepo): number => sent(stand).filter((r) => r === "POST /api/graphql").length;
 const rawCalls = (stand: FakeGitLabRepo): string[] => sent(stand).filter((r) => /\/repository\/blobs\/[^/]+\/raw$/.test(r));
+/** GraphQL requests of the transport log whose query reads `field` (`size` or `rawTextBlob`). */
+const queriesOf = (log: RestCommitRequest[], field: "size" | "rawTextBlob"): number =>
+  log.filter((r) => r.url.endsWith("/api/graphql") && new RegExp(`nodes \\{ path ${field} \\}`).test(r.body ?? "")).length;
 
 const text = (bytes: Uint8Array): string => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
 const byPath = (files: Array<{ relPath: string; content: Uint8Array }>): Map<string, Uint8Array> =>
@@ -260,12 +263,138 @@ describe("GitLabRemoteRepository.revisionFiles — files without the archive (re
     expect(rawCalls(stand)).toEqual([]);
   });
 
-  it(`F13 ${REQ} files larger together than maxBytes are refused`, async () => {
+  it(`F13 ${REQ} files larger together than maxBytes are refused by their sizes, before any content is requested (bug 189b027f)`, async () => {
     const stand = new FakeGitLabRepo({ "a.md": "aaaaaaaaaa\n", "b.md": "bbbbbbbbbb\n" });
-    await expect(provider(stand).revisionFiles("main", { sha1: sha1Hex, maxBytes: 15 })).rejects.toThrow(
-      /exceed maxBytes \(22 > 15\)/,
+    const log: RestCommitRequest[] = [];
+    await expect(provider(stand, { log }).revisionFiles("main", { sha1: sha1Hex, maxBytes: 15 })).rejects.toThrow(
+      /exceed maxBytes by their sizes \(22 > 15\) — no content was read/,
     );
+    expect(queriesOf(log, "size")).toBe(1);
+    expect(queriesOf(log, "rawTextBlob")).toBe(0);
+    expect(rawCalls(stand)).toEqual([]);
     await expect(provider(stand).revisionFiles("main", { sha1: sha1Hex, maxBytes: 22 })).resolves.toBeDefined();
+  });
+
+  it(`F23 ${REQ} a symbolic link in the tree (mode 120000, listed as a blob) refuses the read before any content (bug 189b027f)`, async () => {
+    const stand = new FakeGitLabRepo({ "ok.md": "ok\n" });
+    const okId = stand.store.blobAt(stand.headSha()!, "ok.md")!;
+    stand.interceptor = (req) =>
+      req.path.includes("/repository/tree")
+        ? status(200, [
+            { id: okId, name: "ok.md", type: "blob", path: "ok.md", mode: "100644" },
+            { id: okId, name: "link.md", type: "blob", path: "dir/link.md", mode: "120000" },
+          ])
+        : undefined;
+    await expect(provider(stand).revisionFiles("main", { sha1: sha1Hex, maxBytes: 1000 })).rejects.toThrow(
+      /"dir\/link\.md", a symbolic link — a knowledge pack with links is not mounted; nothing was read or written/,
+    );
+    expect(graphqlCalls(stand)).toBe(0);
+    expect(rawCalls(stand)).toEqual([]);
+  });
+
+  it(`F24 ${REQ} a mode other than 120000 (an executable file, 100755) is read as a file`, async () => {
+    const stand = new FakeGitLabRepo({ "run.sh": "echo\n" });
+    const id = stand.store.blobAt(stand.headSha()!, "run.sh")!;
+    stand.interceptor = (req) =>
+      req.path.includes("/repository/tree")
+        ? status(200, [{ id, name: "run.sh", type: "blob", path: "run.sh", mode: "100755" }])
+        : undefined;
+    const result = await provider(stand).revisionFiles("main", { sha1: sha1Hex });
+    expect(text(byPath(result.files).get("run.sh")!)).toBe("echo\n");
+  });
+
+  it(`F25 ${REQ} the sizes are read in batches of ${GITLAB_GRAPHQL_BLOB_BATCH} paths, all before the first text request`, async () => {
+    const stand = new FakeGitLabRepo(manyFiles(230));
+    const log: RestCommitRequest[] = [];
+    const result = await provider(stand, { log }).revisionFiles("main", { sha1: sha1Hex, maxBytes: 10_000_000 });
+    expect(result.files).toHaveLength(230);
+    const kinds = log
+      .filter((r) => r.url.endsWith("/api/graphql"))
+      .map((r) => {
+        const body = JSON.parse(r.body!) as { query: string; variables: { paths: string[] } };
+        return `${/rawTextBlob/.test(body.query) ? "text" : "size"}:${body.variables.paths.length}`;
+      });
+    expect(kinds).toEqual(["size:100", "size:100", "size:30", "text:100", "text:100", "text:30"]);
+  });
+
+  it(`F26 ${REQ} a size the answer does not carry is checked as the file arrives — a failed sizes request still refuses an oversized read`, async () => {
+    const stand = new FakeGitLabRepo({ "a.md": "aaaaaaaaaa\n", "b.md": "bbbbbbbbbb\n" });
+    stand.interceptor = (req) => {
+      if (req.path !== "/api/graphql") return undefined;
+      const body = typeof req.body === "string" ? req.body : Buffer.from(req.body ?? new Uint8Array()).toString("utf-8");
+      return /path size/.test(body) ? status(500, { message: "500 Internal Server Error" }) : undefined;
+    };
+    await expect(provider(stand).revisionFiles("main", { sha1: sha1Hex, maxBytes: 15 })).rejects.toThrow(
+      /exceed maxBytes \(22 > 15\) — nothing was written/,
+    );
+  });
+
+  it(`F27 ${REQ} a size answered as a number, a negative or non-numeric size, and a node for another path — only the readable own sizes count`, async () => {
+    const stand = new FakeGitLabRepo({ "a.md": "aaaaaaaaaa\n", "b.md": "bbbbbbbbbb\n" });
+    stand.interceptor = (req) => {
+      if (req.path !== "/api/graphql") return undefined;
+      const body = typeof req.body === "string" ? req.body : Buffer.from(req.body ?? new Uint8Array()).toString("utf-8");
+      if (!/path size/.test(body)) return undefined;
+      return status(200, {
+        data: {
+          project: {
+            repository: {
+              blobs: {
+                nodes: [
+                  { path: "a.md", size: 20 },
+                  { path: "b.md", size: "-5" },
+                  { path: "zzz.md", size: "999999" },
+                ],
+              },
+            },
+          },
+        },
+      });
+    };
+    const log: RestCommitRequest[] = [];
+    await expect(provider(stand, { log }).revisionFiles("main", { sha1: sha1Hex, maxBytes: 19 })).rejects.toThrow(
+      /by their sizes \(20 > 19\)/,
+    );
+    expect(queriesOf(log, "rawTextBlob")).toBe(0);
+    await expect(provider(stand).revisionFiles("main", { sha1: sha1Hex, maxBytes: 22 })).resolves.toBeDefined();
+  });
+
+  it(`F28 ${REQ} a 429 on the sizes request is waited out and repeated — not taken as «size unknown»`, async () => {
+    const stand = new FakeGitLabRepo({ "a.md": "aaaaaaaaaa\n" });
+    let sizeSeen = 0;
+    stand.interceptor = (req) => {
+      if (req.path !== "/api/graphql") return undefined;
+      const body = typeof req.body === "string" ? req.body : Buffer.from(req.body ?? new Uint8Array()).toString("utf-8");
+      if (!/path size/.test(body)) return undefined;
+      sizeSeen++;
+      return sizeSeen === 1 ? status(429, { message: "Retry later" }, { "retry-after": "3" }) : undefined;
+    };
+    const waits: number[] = [];
+    const transport = withRateLimitBackoff(standTransport(fetchOf(stand)), {
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+      random: () => 0,
+    });
+    await expect(provider(stand, { transport }).revisionFiles("main", { sha1: sha1Hex, maxBytes: 5 })).rejects.toThrow(
+      /by their sizes \(11 > 5\)/,
+    );
+    expect(waits).toHaveLength(1);
+    expect(sizeSeen).toBe(2);
+
+    // Without a backoff the refused SIZES request itself must surface as a
+    // rate limit (the texts request is left alone: it would answer).
+    const bare = new FakeGitLabRepo({ "a.md": "a\n" });
+    bare.interceptor = (req) => {
+      if (req.path !== "/api/graphql") return undefined;
+      const body = typeof req.body === "string" ? req.body : Buffer.from(req.body ?? new Uint8Array()).toString("utf-8");
+      return /path size/.test(body) ? status(429, { message: "Retry later" }) : undefined;
+    };
+    const err = await provider(bare)
+      .revisionFiles("main", { sha1: sha1Hex, maxBytes: 100 })
+      .then(() => undefined, (e: unknown) => e);
+    expect(classifyGitLabError(err)).toBe("rate-limit");
+    expect(rawCalls(bare)).toEqual([]);
   });
 
   it(`F14 ${REQ} a full SHA is read as given — no branch request; a branch name is resolved through its head first`, async () => {

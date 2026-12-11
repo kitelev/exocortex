@@ -131,11 +131,28 @@ const GRAPHQL_BLOBS_QUERY =
   "query ExoSyncRevisionBlobs($fullPath: ID!, $ref: String!, $paths: [String!]!) " +
   "{ project(fullPath: $fullPath) { repository { blobs(ref: $ref, paths: $paths) { nodes { path rawTextBlob } } } } }";
 
+/**
+ * The sizes of up to {@link GITLAB_GRAPHQL_BLOB_BATCH} files of one revision in
+ * ONE request, WITHOUT their texts (req de7e45bc п. 8, bug 189b027f): the
+ * mount's byte cap is judged before any content is requested. `size` is a
+ * GraphQL `BigInt` — a decimal string on the wire.
+ */
+const GRAPHQL_SIZES_QUERY =
+  "query ExoSyncRevisionSizes($fullPath: ID!, $ref: String!, $paths: [String!]!) " +
+  "{ project(fullPath: $fullPath) { repository { blobs(ref: $ref, paths: $paths) { nodes { path size } } } } }";
+
+/** Git's file mode of a symbolic link (a tree entry the GitLab tree lists as a `blob`). */
+const SYMLINK_MODE = "120000";
+
 /** Options of {@link GitLabRemoteRepository.revisionFiles}. */
 export interface RevisionFilesOptions {
   /** SHA-1 over bytes: every file is checked against its tree entry by git blob id. */
   sha1: Sha1Fn;
-  /** Refuse when the files together exceed this many bytes (checked as they arrive). */
+  /**
+   * Refuse when the files together exceed this many bytes. Judged BEFORE any
+   * content is requested from the sizes GraphQL reports; a file whose size it
+   * does not report is checked again as it arrives.
+   */
   maxBytes?: number;
 }
 
@@ -525,11 +542,20 @@ export class GitLabRemoteRepository implements RemoteRepository {
   }
 
   async listTree(treeId: string): Promise<RemoteTreeEntry[]> {
+    return (await this.readTree(treeId)).map(({ path, blobSha }) => ({ path, blobSha }));
+  }
+
+  /**
+   * The blob entries of a tree with their git file mode (`mode` absent when the
+   * answer does not carry one). {@link listTree} keeps the port's shape; the
+   * mount ({@link revisionFiles}) needs the mode to refuse a symbolic link.
+   */
+  private async readTree(treeId: string): Promise<Array<RemoteTreeEntry & { mode?: string }>> {
     const state = await this.project();
     const first = `${this.projectBase(state)}/repository/tree?ref=${encodeURIComponent(treeId)}&recursive=true&per_page=${PAGE_SIZE}&pagination=keyset`;
     let url: string | undefined = first;
     const tokens = new Set<string>();
-    const entries: RemoteTreeEntry[] = [];
+    const entries: Array<RemoteTreeEntry & { mode?: string }> = [];
     while (url !== undefined) {
       const resp = await this.get(url);
       if (!Array.isArray(resp.json)) {
@@ -550,7 +576,7 @@ export class GitLabRemoteRepository implements RemoteRepository {
         const path = rec.path;
         const id = rec.id;
         if (typeof path === "string" && path.length > 0 && typeof id === "string" && id.length > 0) {
-          entries.push({ path, blobSha: id });
+          entries.push(typeof rec.mode === "string" ? { path, blobSha: id, mode: rec.mode } : { path, blobSha: id });
         }
       }
       const next = nextLink(resp.headers?.("link") ?? undefined);
@@ -739,7 +765,12 @@ export class GitLabRemoteRepository implements RemoteRepository {
    *  - the full SHA first (as {@link archive}): a branch name is resolved
    *    through its head, so every later read addresses ONE commit;
    *  - the tree through {@link listTree}; every path is checked before any
-   *    content is read (relative, no empty, `.` or `..` segment, no backslash);
+   *    content is read (relative, no empty, `.` or `..` segment, no backslash),
+   *    and a symbolic link (mode `120000`) refuses the read (bug 189b027f);
+   *  - with `maxBytes`, the sizes of all files are read first (GraphQL
+   *    `blobs { path size }`, the same batches) and a sum over the cap refuses
+   *    before any content is requested; a size not reported is checked as the
+   *    file arrives (bug 189b027f);
    *  - texts in GraphQL `blobs(paths, ref: <sha>)` requests of at most
    *    {@link GITLAB_GRAPHQL_BLOB_BATCH} paths — one request instead of one per
    *    file (gitlab.com free plan: 100 requests a minute per user);
@@ -758,7 +789,7 @@ export class GitLabRemoteRepository implements RemoteRepository {
   async revisionFiles(ref: string, opts: RevisionFilesOptions): Promise<RemoteArchive> {
     const commitSha = await this.fullShaOf(ref);
     const label = `${this.host}/${this.projectPath}@${commitSha}`;
-    const entries = await this.listTree(commitSha);
+    const entries = await this.readTree(commitSha);
     for (const entry of entries) {
       if (!isSafeRevisionPath(entry.path)) {
         throw new GitLabRemoteError(
@@ -766,7 +797,17 @@ export class GitLabRemoteRepository implements RemoteRepository {
           `ExoSync: the tree of ${label} names ${JSON.stringify(entry.path)}, which is not a safe relative path — nothing was read or written`,
         );
       }
+      // bug 189b027f — the tree lists a symbolic link as a `blob`; written as
+      // a file it would hold the link's target text. The CLI's archive path
+      // refuses a pack with a link, so the mount does too.
+      if (entry.mode === SYMLINK_MODE) {
+        throw new GitLabRemoteError(
+          "rejected",
+          `ExoSync: the tree of ${label} names ${JSON.stringify(entry.path)}, a symbolic link — a knowledge pack with links is not mounted; nothing was read or written`,
+        );
+      }
     }
+    if (opts.maxBytes !== undefined) await this.refuseOverCapBySize(commitSha, label, entries, opts.maxBytes);
     const encoder = new TextEncoder();
     const files: MountFile[] = [];
     let total = 0;
@@ -807,6 +848,73 @@ export class GitLabRemoteRepository implements RemoteRepository {
       }
     }
     return { commitSha, files };
+  }
+
+  /**
+   * bug 189b027f — the byte cap judged before any content is requested: the
+   * sizes of every path, in batches of {@link GITLAB_GRAPHQL_BLOB_BATCH}, summed;
+   * over the cap ⇒ refused. A size the answer does not carry (a failed request,
+   * a missing node, an unreadable value) is left to the check as files arrive.
+   */
+  private async refuseOverCapBySize(
+    commitSha: string,
+    label: string,
+    entries: ReadonlyArray<RemoteTreeEntry>,
+    maxBytes: number,
+  ): Promise<void> {
+    let known = 0;
+    for (let i = 0; i < entries.length; i += GITLAB_GRAPHQL_BLOB_BATCH) {
+      const batch = entries.slice(i, i + GITLAB_GRAPHQL_BLOB_BATCH);
+      const sizes = await this.graphqlBlobSizes(
+        commitSha,
+        batch.map((e) => e.path),
+      );
+      for (const entry of batch) known += sizes.get(entry.path) ?? 0;
+      if (known > maxBytes) {
+        throw new GitLabRemoteError(
+          "rejected",
+          `ExoSync: the files of ${label} exceed maxBytes by their sizes (${known} > ${maxBytes}) — no content was read, nothing was written`,
+        );
+      }
+    }
+  }
+
+  /**
+   * path → size of ONE GraphQL `blobs { path size }` request (see
+   * {@link refuseOverCapBySize}). Empty when the request fails for any reason
+   * but a rate limit; a node without a readable non-negative size is absent.
+   */
+  private async graphqlBlobSizes(ref: string, paths: string[]): Promise<Map<string, number>> {
+    const sizes = new Map<string, number>();
+    let resp: RestCommitResponse;
+    try {
+      resp = await this.t({
+        method: "POST",
+        url: this.graphqlUrl,
+        contentType: "application/json",
+        body: JSON.stringify({
+          query: GRAPHQL_SIZES_QUERY,
+          variables: { fullPath: this.projectPath, ref, paths },
+        }),
+      });
+    } catch (err) {
+      if (classifyGitLabError(err) === "rate-limit") throw err;
+      return sizes;
+    }
+    const blobs = asRecord(
+      asRecord(asRecord(asRecord(resp.json)?.data)?.project)?.repository,
+    )?.blobs;
+    const nodes = asRecord(blobs)?.nodes;
+    if (!Array.isArray(nodes)) return sizes;
+    for (const node of nodes) {
+      const rec = asRecord(node);
+      const path = rec?.path;
+      const raw = rec?.size;
+      const size =
+        typeof raw === "number" ? raw : typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN;
+      if (typeof path === "string" && Number.isSafeInteger(size) && size >= 0) sizes.set(path, size);
+    }
+    return sizes;
   }
 
   /**

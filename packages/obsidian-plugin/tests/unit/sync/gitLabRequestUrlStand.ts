@@ -19,6 +19,8 @@ export interface RecordedRequest {
   method: string;
   url: string;
   headers: Record<string, string>;
+  /** The text body, when the request carries one as a string (the GraphQL reads — bug 189b027f). */
+  body?: string;
 }
 
 export interface StandRequestUrlParam {
@@ -62,7 +64,11 @@ export function fakeGitLabRequestUrl(
     const method = (param.method ?? "GET").toUpperCase();
     const headers: Record<string, string> = { ...(param.headers ?? {}) };
     if (param.contentType !== undefined) headers["Content-Type"] = param.contentType;
-    log.push({ method, url: param.url, headers: { ...headers } });
+    log.push(
+      typeof param.body === "string"
+        ? { method, url: param.url, headers: { ...headers }, body: param.body }
+        : { method, url: param.url, headers: { ...headers } },
+    );
     let host = "";
     try {
       host = new URL(param.url).host;

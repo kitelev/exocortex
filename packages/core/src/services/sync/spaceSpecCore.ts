@@ -192,6 +192,31 @@ export function sourceHostOf(source: string): string | null {
   return null;
 }
 
+/**
+ * Why an AssetSpace descriptor `fm` whose address is `source` is NOT on GitHub,
+ * or `undefined` when it is — the rule `apply-profile` refuses by, in the CLI
+ * and in the plugin (RFC abf58840 §Ч4; plugin parity: bug 1cdcf0a8, req
+ * de7e45bc п. 9). The platform property decides (an unreadable value is a
+ * reason, never silently GitHub); without it, a source host other than
+ * github.com is not GitHub either. `.git` at the end of the address is ignored.
+ */
+export function nonGitHubDescriptorReason(
+  fm: Record<string, unknown>,
+  source: string,
+): string | undefined {
+  const platform = readSpacePlatform(fm);
+  if (!platform.ok) return platform.reason;
+  if (platform.platform !== null && platform.platform !== "github") {
+    return `exo__AssetSpace_platform is ${platform.platform}`;
+  }
+  // GitHub only when proven: an unreadable host is not GitHub either.
+  const host = sourceHostOf(source.replace(/\.git$/i, ""));
+  if (host !== GITHUB_HOST) {
+    return `source host ${host ?? "(unreadable)"} is not ${GITHUB_HOST}`;
+  }
+  return undefined;
+}
+
 /** Lower-cased, one trailing DNS root dot removed (`github.com.` ≡ `github.com`). */
 function canonicalHost(host: string): string {
   return host.toLowerCase().replace(/\.$/, "");

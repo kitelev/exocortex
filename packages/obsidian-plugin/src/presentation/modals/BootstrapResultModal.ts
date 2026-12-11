@@ -139,14 +139,19 @@ export class BootstrapResultModal extends Modal {
         this.firstFocusable = retryBtn;
       }
     } else {
-      // Success (§3.3) — the next-step nudge + one-click forward action.
+      // Success (§3.3) — the next-step nudge + one-click forward action. On a
+      // device pinned to a GitLab host (bug 189b027f) the action opens «Add a
+      // knowledge pack» on GitLab: the GitHub registry would be refused.
+      const host = this.result.host;
       const nextBtn = actions.createEl("button", {
         cls: "mod-cta bootstrap-result-next-action",
-        text: "Add the AssetSpace registry",
+        text: host === undefined ? "Add the AssetSpace registry" : `Add a knowledge pack from ${host}`,
       });
       nextBtn.setAttribute(
         "aria-label",
-        "Add the AssetSpace registry (opens a dialog pre-filled with the recommended EKA registry)",
+        host === undefined
+          ? "Add the AssetSpace registry (opens a dialog pre-filled with the recommended EKA registry)"
+          : `Add a knowledge pack from ${host} (opens the dialog with GitLab hosting and an empty address)`,
       );
       nextBtn.addEventListener("click", () => {
         this.close();
@@ -194,6 +199,23 @@ interface ResultCopy {
  * (no DOM / Obsidian) so the per-outcome wording is unit-testable in isolation.
  */
 export function resultCopy(result: BootstrapResultInfo): ResultCopy {
+  // bug 189b027f — a device pinned to a GitLab host is pointed at that host,
+  // not at the GitHub registry its pin would refuse.
+  if (result.kind !== "failed" && result.host !== undefined) {
+    return { ...baseCopy(result), nextHint: gitLabNextHint(result.host) };
+  }
+  return baseCopy(result);
+}
+
+/** The next step of a device pinned to the GitLab host `host` (bug 189b027f). */
+function gitLabNextHint(host: string): string {
+  return (
+    `Next: add further knowledge packs from ${host} — the registry and profiles ` +
+    "you use live there too (this device syncs with that host only)."
+  );
+}
+
+function baseCopy(result: BootstrapResultInfo): ResultCopy {
   switch (result.kind) {
     case "bootstrapped":
       return {

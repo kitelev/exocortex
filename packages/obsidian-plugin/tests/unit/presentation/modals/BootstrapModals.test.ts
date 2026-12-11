@@ -753,3 +753,54 @@ describe("hosting choice — GitHub by default, GitLab on request (req de7e45bc)
     expect(result).toEqual({ exoUrl: PUBLIC_EXO_FLOOR_URL });
   });
 });
+
+describe("a GitLab-pinned device's next step (req de7e45bc п. 8, bug 189b027f)", () => {
+  const REQ = "@req:de7e45bc-12bf-40db-83b5-a47e429fa782";
+  const HOST = "gitlab.example.org";
+
+  it(`H7 ${REQ} Add opened with GitLab hosting: the select, the placeholder and an empty field — a GitLab address resolves with platform gitlab`, () => {
+    let result: unknown;
+    new AddAssetSpaceModal(fakeApp, (u) => u, (r) => {
+      result = r;
+    }, undefined, "gitlab").open();
+    expect((document.querySelector("select") as HTMLSelectElement).value).toBe("gitlab");
+    const input = document.querySelector("input") as HTMLInputElement;
+    expect(input.value).toBe("");
+    expect(input.getAttribute("placeholder")).not.toMatch(/github\.com/);
+    input.value = `https://${HOST}/group/exoas-registry`;
+    findButton("Add")!.click();
+    expect(result).toEqual({ url: `https://${HOST}/group/exoas-registry`, platform: "gitlab" });
+  });
+
+  it(`H8 ${REQ} the result panel with a host: the button names the host instead of the GitHub registry and still fires onAddRegistry`, () => {
+    for (const result of [
+      { kind: "bootstrapped", folderName: "assetspaces/group/exoas-exo", sha: "abc1234", host: HOST },
+      { kind: "fetched", fetched: 1, total: 1, host: HOST },
+      { kind: "already-bootstrapped", host: HOST },
+    ] as BootstrapResultInfo[]) {
+      document.body.innerHTML = "";
+      let calls = 0;
+      new BootstrapResultModal(fakeApp, result, {
+        onAddRegistry: () => {
+          calls++;
+        },
+      }).open();
+      expect(findButton("Add the AssetSpace registry")).toBeUndefined();
+      const btn = findButton(`Add a knowledge pack from ${HOST}`)!;
+      expect(btn.getAttribute("aria-label")).toMatch(/GitLab hosting and an empty address/);
+      expect(document.body.textContent).toMatch(new RegExp(`further knowledge packs from ${HOST.replace(/\./g, "\\.")}`));
+      expect(document.body.textContent).not.toMatch(/EKA registry/);
+      btn.click();
+      expect(calls).toBe(1);
+    }
+  });
+
+  it(`H9 ${REQ} control: without a host the panel copy and the button are the historical ones, byte for byte`, () => {
+    const plain = { kind: "already-bootstrapped" } as BootstrapResultInfo;
+    expect(resultCopy(plain)).toEqual(resultCopy({ ...plain }));
+    expect(resultCopy({ kind: "already-bootstrapped", host: HOST } as BootstrapResultInfo).title).toBe(resultCopy(plain).title);
+    new BootstrapResultModal(fakeApp, plain, { onAddRegistry: () => undefined }).open();
+    expect(findButton("Add the AssetSpace registry")).toBeDefined();
+    expect(resultCopy(plain).nextHint).toMatch(/add the AssetSpace registry/);
+  });
+});

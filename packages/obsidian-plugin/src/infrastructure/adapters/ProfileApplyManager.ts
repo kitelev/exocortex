@@ -14,6 +14,8 @@ import {
   transitiveDependsOnClosure,
   TsFloorViolationError,
   isAssetSpaceFrontmatter,
+  nonGitHubDescriptorReason,
+  readSpacePlatform,
   classifyMountTransition,
   parkedPathFor,
 } from "@kitelev/exocortex-core";
@@ -441,6 +443,35 @@ interface RestApplyMutationContext {
  * export here for backward-compat with the profile command palette et al.
  */
 export { TsFloorViolationError };
+
+/**
+ * A `file://` address with no platform value, or the GitHub one (req de7e45bc
+ * п. 9): a local repository the desktop git path clones without any network
+ * request — the only address the plugin's rule does not refuse although the
+ * CLI's would (no host). A GitLab or unreadable platform value still refuses.
+ */
+function isLocalGitHubPathSource(fm: Record<string, unknown>, source: string): boolean {
+  if (!/^file:\/\//i.test(source.trim())) return false;
+  const platform = readSpacePlatform(fm);
+  return platform.ok && (platform.platform === null || platform.platform === "github");
+}
+
+/**
+ * Apply profile refused before the lock, any write and any request (req
+ * de7e45bc п. 9, bug 1cdcf0a8; the plugin's twin of the CLI's
+ * `NonGitHubAssetSpaceError`): the target set holds a descriptor that is not
+ * on GitHub. Each descriptor is named with its reason.
+ */
+export class NonGitHubProfileError extends Error {
+  constructor(readonly descriptors: Array<{ uid: string; reason: string }>) {
+    super(
+      `Apply profile supports GitHub knowledge packs only; refusing (no mount changed, no request made): ${descriptors
+        .map((d) => `${d.uid} — ${d.reason}`)
+        .join("; ")}`,
+    );
+    this.name = "NonGitHubProfileError";
+  }
+}
 
 /**
  * Custom error thrown by Vision Lock #5 uncommitted abort.
@@ -1059,7 +1090,7 @@ export class ProfileApplyManager {
         throw new UncommittedChangesAbortError(
           `Apply aborted — ${total} uncommitted file(s) in ${uncommitted.affectedFiles.length} AssetSpace(s) this profile would remove. ` +
             `Commit or stash the vault before applying. On a fresh git-backed vault, Bootstrap / Add-AssetSpace leave the pulled ` +
-            `assetspaces/ untracked — run \`git add -A && git commit -m "vault setup"\` first (and gitignore \`.obsidian/\` + ` +
+            `assetspaces/ untracked — run \`git add -A && git commit -m "vault setup"\` first (and gitignore \`${this.app.vault.configDir}/\` + ` +
             `\`.exocortex/\` so your PAT is never committed). See docs/explanation/profile.md → "Apply on a git-backed vault (commit first)".`,
           uncommitted.affectedFiles,
         );
@@ -1754,7 +1785,7 @@ export class ProfileApplyManager {
           throw new UncommittedChangesAbortError(
             `Apply aborted — ${total} uncommitted file(s) in ${uncommitted.affectedFiles.length} AssetSpace(s) this profile would remove. ` +
               `Commit or stash the vault before applying. On a fresh git-backed vault, Bootstrap / Add-AssetSpace leave the pulled ` +
-              `assetspaces/ untracked — run \`git add -A && git commit -m "vault setup"\` first (and gitignore \`.obsidian/\` + ` +
+              `assetspaces/ untracked — run \`git add -A && git commit -m "vault setup"\` first (and gitignore \`${this.app.vault.configDir}/\` + ` +
               `\`.exocortex/\` so your PAT is never committed). See docs/explanation/profile.md → "Apply on a git-backed vault (commit first)".`,
             uncommitted.affectedFiles,
           );
@@ -2349,7 +2380,34 @@ export class ProfileApplyManager {
       // so the resume can't stomp a concurrent user-triggered apply (it would
       // instead fail to acquire and defer to the next reload — strictly safe).
       await this.lockMgr.reclaimIfForeignOrStale().catch(() => {});
-      await this.applyProfileViaRest(interrupted.targetUid, { skipConfirm: true });
+      try {
+        await this.applyProfileViaRest(interrupted.targetUid, { skipConfirm: true });
+      } catch (e) {
+        // req de7e45bc п. 9 (bug 1cdcf0a8, review round 1) — the target set now
+        // holds a non-GitHub descriptor: the resume is refused BEFORE the lock
+        // and any mutation, i.e. before the only code that clears the
+        // in-progress flag. Left as it is, the flag would stay set on every
+        // reload and ExoSync (D11 veto) would refuse silently. Close the window
+        // instead: clear the flag, record the refusal, tell the user.
+        if (!(e instanceof NonGitHubProfileError)) throw e;
+        const snap = localDataStore.snapshot();
+        await localDataStore.save({ ...snap, _switchInProgress: false });
+        await this.appendJournal({
+          phase: "recovery-completed",
+          targetUid: interrupted.targetUid,
+          ts: this.now().toISOString(),
+          error: e.message,
+        });
+        // Review round 2 (L-b): the refusal's own text («no mount changed»)
+        // is true of the resume only — the crashed run may have left the vault
+        // partly switched, and the same profile is refused again.
+        this.notify(
+          `The interrupted profile switch was not resumed: it targets knowledge packs that are not on GitHub (${e.descriptors
+            .map((d) => `${d.uid} — ${d.reason}`)
+            .join("; ")}). The vault may be partly switched; apply a profile without these packs to finish.`,
+        );
+        return { restored: [], resumed: false, resumedTo: null };
+      }
       // Close the recovery window + reconcile the last-applied cache to the
       // resumed target. The mutation path of applyProfileViaRest already does
       // this (writes `apply-completed` + persists `activeProfileUid=target`),
@@ -3002,6 +3060,17 @@ export class ProfileApplyManager {
       effectiveAsUids,
       allInfos,
     );
+    // req de7e45bc п. 9 (bug 1cdcf0a8) — Apply profile is GitHub-only, as the
+    // CLI's `apply-profile` (RFC abf58840 §Ч4): a target set holding a
+    // descriptor that is not on GitHub is refused HERE — both apply paths
+    // (desktop git, REST on desktop and mobile) call this before the lock,
+    // before any write and before the first request. Without it the REST path
+    // mounted the members listed before the GitLab one from github.com and
+    // failed late on `validateRepoURL` (rolled back).
+    const nonGitHub = allInfos
+      .filter((i) => effectiveAsUids.has(i.uid) && i.nonGitHubReason !== undefined)
+      .map((i) => ({ uid: i.uid, reason: i.nonGitHubReason as string }));
+    if (nonGitHub.length > 0) throw new NonGitHubProfileError(nonGitHub);
     return { declaredAsUids, declaredNamespaces, effectiveAsUids };
   }
 
@@ -3095,6 +3164,13 @@ export class ProfileApplyManager {
       // (post-migration the descriptor lives in the registry). parentFolderOf
       // is a defensive fallback for unresolvable sources.
       const folderName = derivePath(git) ?? parentFolderOf(file.path);
+      // req de7e45bc п. 9 (bug 1cdcf0a8) — the CLI's rule: the platform
+      // property decides, else the address host (`resolveDeclaredAndEffective`
+      // refuses a target set holding such a descriptor). One narrowing: a
+      // `file://` address names a LOCAL repository (no host; the desktop git
+      // path clones it without a network request) and is not refused — the
+      // CLI cannot mount it at all, the plugin always could.
+      const nonGitHubReason = isLocalGitHubPathSource(fm, git) ? undefined : nonGitHubDescriptorReason(fm, git);
       seen.add(uid);
       out.push({
         uid,
@@ -3104,6 +3180,7 @@ export class ProfileApplyManager {
         lastPulledSha,
         dependsOn,
         dependsOnKind,
+        ...(nonGitHubReason !== undefined ? { nonGitHubReason } : {}),
       });
     }
     return out;

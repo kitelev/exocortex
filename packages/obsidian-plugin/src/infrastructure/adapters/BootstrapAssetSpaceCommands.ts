@@ -183,9 +183,9 @@ export type BootstrapFailureCause = "bad-url" | "network" | "auth" | "unknown";
  * same durable panel rather than a toast that fades.
  */
 export type BootstrapResultInfo =
-  | { kind: "bootstrapped"; folderName: string; sha: string }
-  | { kind: "fetched"; fetched: number; total: number }
-  | { kind: "already-bootstrapped" }
+  | { kind: "bootstrapped"; folderName: string; sha: string; host?: string }
+  | { kind: "fetched"; fetched: number; total: number; host?: string }
+  | { kind: "already-bootstrapped"; host?: string }
   | {
       kind: "failed";
       operation: BootstrapOperation;
@@ -253,6 +253,11 @@ export interface BootstrapAssetSpaceCommandsDeps {
    */
   promptAddAssetSpaceUrl: (
     prefillUrl?: string,
+    /**
+     * req de7e45bc п. 8 (bug 189b027f) — the hosting the modal opens with;
+     * absent ⇒ GitHub, as before. A GitLab-pinned device opens it on GitLab.
+     */
+    platform?: PackPlatform,
   ) => Promise<{ url: string; platform?: PackPlatform } | null>;
   /** Yes/no confirmation gate (used by the EC2 clone-needs-fetch flow). */
   confirm: (message: string) => Promise<boolean>;
@@ -311,6 +316,10 @@ export interface BootstrapAssetSpaceCommandsDeps {
 /** TS-floor folder materialised by a cold (exo-only) bootstrap. */
 const ASSETSPACES_DIR = "assetspaces";
 const TS_FLOOR_EXO_PATH = `${ASSETSPACES_DIR}/exo`;
+/** Deepest folder level below `assetspaces/` the materialised check enters (bug cd954022). */
+const MATERIALIZED_SCAN_MAX_DEPTH = 16;
+/** Most folder listings one materialised check makes (review round 1, L1 — symlink loops). */
+const MATERIALIZED_SCAN_MAX_LISTINGS = 2000;
 
 export type VaultBootstrapState =
   | "empty"
@@ -362,7 +371,7 @@ export class BootstrapAssetSpaceCommands {
       // Durable result (RFC 0002 §3.3 / P5): the already-bootstrapped guard
       // surfaces a persistent "what happened + what next" panel, not just a
       // transient toast.
-      this.emitResult({ kind: "already-bootstrapped" });
+      await this.emitSuccess({ kind: "already-bootstrapped" });
       return;
     }
 
@@ -385,7 +394,7 @@ export class BootstrapAssetSpaceCommands {
           `Bootstrap complete — ${exo.folderName}@${exo.sha} ← ${urls.exoUrl}. ` +
             "Reload Obsidian if the new assets do not appear. Add further knowledge packs from the same GitLab via «Add a knowledge pack».",
         );
-        this.emitResult({ kind: "bootstrapped", folderName: exo.folderName, sha: exo.sha });
+        await this.emitSuccess({ kind: "bootstrapped", folderName: exo.folderName, sha: exo.sha });
       } catch (e) {
         this.d.notify(`Bootstrap failed: ${this.msg(e)}`);
         this.emitFailure("bootstrap", e, refusalCauseOf(e));
@@ -433,7 +442,7 @@ export class BootstrapAssetSpaceCommands {
       );
       // Durable result + next-step nudge (RFC 0002 §3.3 / P5) — survives the
       // transient toast. Only on success (hard failure below keeps the toast).
-      this.emitResult({
+      await this.emitSuccess({
         kind: "bootstrapped",
         folderName: exo.folderName,
         sha: exo.sha,
@@ -456,8 +465,11 @@ export class BootstrapAssetSpaceCommands {
    * (RFC 0002 §3.1 steps 3-4). The user still reviews + confirms in the modal;
    * the materialisation path below is unchanged.
    */
-  async invokeAddAssetSpace(prefillUrl?: string): Promise<void> {
-    const res = await this.d.promptAddAssetSpaceUrl(prefillUrl);
+  async invokeAddAssetSpace(prefillUrl?: string, platform?: PackPlatform): Promise<void> {
+    const res =
+      platform === undefined
+        ? await this.d.promptAddAssetSpaceUrl(prefillUrl)
+        : await this.d.promptAddAssetSpaceUrl(prefillUrl, platform);
     if (res === null) return; // user cancelled
 
     // req de7e45bc п. 8 — a GitLab pack (see invokeBootstrap).
@@ -543,6 +555,24 @@ export class BootstrapAssetSpaceCommands {
       return;
     }
     await this.runOnMaterialized();
+  }
+
+  /**
+   * «Add a knowledge pack» from a next-step button (result panel, first-run
+   * onboarding, retry) — req de7e45bc п. 8, bug 189b027f. A device pinned to a
+   * GitLab host opens the dialog on GitLab with an EMPTY address: the
+   * recommended GitHub registry / profiles URL would be refused by the device
+   * pin anyway, so offering it leads only to a failure. Any other device (no
+   * pin, a github.com pin, a pin that cannot be read) gets the historical call
+   * — `recommendedUrl` pre-filled, GitHub hosting.
+   */
+  async invokeAddRecommended(recommendedUrl?: string): Promise<void> {
+    const host = await this.pinnedHostForListing();
+    if (host !== null) {
+      await this.invokeAddAssetSpace(undefined, "gitlab");
+      return;
+    }
+    await this.invokeAddAssetSpace(recommendedUrl);
   }
 
   /**
@@ -647,7 +677,7 @@ export class BootstrapAssetSpaceCommands {
       // Durable result for the EC2 restore path (RFC 0002 §3.3 / P5) — fire only
       // when something was actually restored (an all-failed fetch is an error
       // surfaced per-entry, not a "what next" success).
-      this.emitResult({ kind: "fetched", fetched, total: entries.length });
+      await this.emitSuccess({ kind: "fetched", fetched, total: entries.length });
       await this.runOnMaterialized();
     }
   }
@@ -781,38 +811,42 @@ export class BootstrapAssetSpaceCommands {
   }
 
   /**
-   * True when a materialised AssetSpace exists — at least one `.md` under either
-   * the flat layout (`assetspaces/<ns>/*.md`) or the Maven layout
-   * (`assetspaces/<owner>/<repo>/*.md`, RFC 5aa2a73a B4). Missing `assetspaces/`
-   * dir → false.
+   * True when a materialised AssetSpace exists — at least one `.md` at ANY
+   * depth under a folder of `assetspaces/` (req de7e45bc п. 8, bug cd954022):
+   * the flat layout (`assetspaces/<ns>/*.md`), the Maven layout
+   * (`assetspaces/<owner>/<repo>/*.md`, RFC 5aa2a73a B4) and the CR-1 layout
+   * (`assetspaces/<owner>/<repo>/<ns>/*.md`, where nearly every pack keeps its
+   * files — the old depth-2/3 look read a filled vault as «not materialised»).
+   * Depth-first, it STOPS at the first `.md` found: a filled vault costs one
+   * listing per level of the first filled pack, not a walk of the vault.
+   * Hidden folders (`.git`, …) are not entered; the depth is capped. Missing
+   * `assetspaces/` dir → false; an unreadable folder is skipped.
    */
   private async hasMaterializedAssetSpaces(): Promise<boolean> {
     const exists = await this.d.vaultExists(ASSETSPACES_DIR);
     if (!exists) return false;
-    let top: { files: string[]; folders: string[] };
+    return this.anyMarkdownUnder(ASSETSPACES_DIR, 0, { left: MATERIALIZED_SCAN_MAX_LISTINGS });
+  }
+
+  /**
+   * Depth-first «is there an `.md` below `dir`» (files of `assetspaces/` itself
+   * do not count). `budget` bounds the listings of one check: a symlink loop
+   * (desktop) cannot turn it into an exponential walk; exhausted ⇒ «not found».
+   */
+  private async anyMarkdownUnder(dir: string, depth: number, budget: { left: number }): Promise<boolean> {
+    if (budget.left <= 0) return false;
+    budget.left--;
+    let listing: { files: string[]; folders: string[] };
     try {
-      top = await this.d.listFolder(ASSETSPACES_DIR);
+      listing = await this.d.listFolder(dir);
     } catch {
       return false;
     }
-    for (const folder of top.folders) {
-      try {
-        const inner = await this.d.listFolder(folder);
-        // Flat layout: `assetspaces/<ns>/*.md`.
-        if (inner.files.some((f) => f.endsWith(".md"))) return true;
-        // Maven layout (B4): the `.md` live one level deeper, under
-        // `assetspaces/<owner>/<repo>/` — scan the owner folder's children too.
-        for (const sub of inner.folders) {
-          try {
-            const deep = await this.d.listFolder(sub);
-            if (deep.files.some((f) => f.endsWith(".md"))) return true;
-          } catch {
-            // Unreadable nested subfolder — ignore, keep scanning.
-          }
-        }
-      } catch {
-        // Unreadable subfolder — ignore, keep scanning.
-      }
+    if (depth > 0 && listing.files.some((f) => f.endsWith(".md"))) return true;
+    if (depth >= MATERIALIZED_SCAN_MAX_DEPTH) return false;
+    for (const sub of listing.folders) {
+      if (basename(sub).startsWith(".")) continue;
+      if (await this.anyMarkdownUnder(sub, depth + 1, budget)) return true;
     }
     return false;
   }
@@ -824,6 +858,20 @@ export class BootstrapAssetSpaceCommands {
     } catch {
       // Best-effort re-index; failure must not surface as a bootstrap error.
     }
+  }
+
+  /**
+   * A success outcome for the panel, carrying the device's pinned GitLab host
+   * when there is one (req de7e45bc п. 8, bug 189b027f): the panel then offers
+   * «Add a knowledge pack» from that host instead of the GitHub registry. No
+   * pin, a github.com pin or an unreadable pin ⇒ the result as before.
+   */
+  private async emitSuccess(
+    result: Exclude<BootstrapResultInfo, { kind: "failed" }>,
+  ): Promise<void> {
+    if (this.d.showResult === undefined) return;
+    const host = await this.pinnedHostForListing();
+    this.emitResult(host === null ? result : { ...result, host });
   }
 
   /**
@@ -876,7 +924,8 @@ export class BootstrapAssetSpaceCommands {
     // tracked by folder presence on desktop as on mobile: the GitLab mount
     // writes no `.gitmodules`, and `listFolder` is `vault.adapter.list` on both.
     // Only EMPTY pack folders are listed: a pack with content is never fetched
-    // over (its files may be deeper than the materialised-check looks).
+    // over (its content may hold no `.md` at all — a folder the materialised
+    // check, which looks for `.md` only, does not count as filled).
     const host = gitLabHost !== undefined ? gitLabHost : await this.pinnedHostForListing();
     if (host !== null) {
       return this.listPackFolders();

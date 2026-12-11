@@ -4118,14 +4118,16 @@ export default class ExocortexPlugin extends Plugin {
             unavailable("Add the AssetSpace registry");
             return;
           }
-          void bootstrapCommands.invokeAddAssetSpace(REGISTRY_ASSETSPACE_URL);
+          // bug 189b027f — a GitLab-pinned device opens «Add a knowledge
+          // pack» on GitLab instead of the GitHub registry its pin refuses.
+          void bootstrapCommands.invokeAddRecommended(REGISTRY_ASSETSPACE_URL);
         },
         onAddProfiles: () => {
           if (bootstrapCommands === null) {
             unavailable("Add the profiles AssetSpace");
             return;
           }
-          void bootstrapCommands.invokeAddAssetSpace(PROFILES_ASSETSPACE_URL);
+          void bootstrapCommands.invokeAddRecommended(PROFILES_ASSETSPACE_URL);
         },
         onApplyProfile: () => {
           void profileCommands.invokeApplyProfile();
@@ -4363,13 +4365,14 @@ export default class ExocortexPlugin extends Plugin {
         new Promise((resolve) => {
           new BootstrapVaultModal(this.app, resolve).open();
         }),
-      promptAddAssetSpaceUrl: (prefillUrl?: string) =>
+      promptAddAssetSpaceUrl: (prefillUrl?: string, platform?: "github" | "gitlab") =>
         new Promise((resolve) => {
           new AddAssetSpaceModal(
             this.app,
             deriveFolderName,
             resolve,
             prefillUrl,
+            platform,
           ).open();
         }),
       confirm: (message) =>
@@ -4396,8 +4399,10 @@ export default class ExocortexPlugin extends Plugin {
       // is in scope by the time this closure runs).
       showResult: (result) =>
         new BootstrapResultModal(this.app, result, {
+          // bug 189b027f — on a GitLab-pinned device the next step opens «Add
+          // a knowledge pack» on GitLab with an empty address.
           onAddRegistry: () =>
-            void bootstrapCommands.invokeAddAssetSpace(REGISTRY_ASSETSPACE_URL),
+            void bootstrapCommands.invokeAddRecommended(REGISTRY_ASSETSPACE_URL),
           // #3705 — this CTA performs the onboarding panel's Step 3 (Add the
           // AssetSpace registry); tick that step done if the panel is still open
           // underneath, so the checklist matches what the user actually did.
@@ -4412,7 +4417,7 @@ export default class ExocortexPlugin extends Plugin {
           onRetry: (operation) =>
             operation === "bootstrap"
               ? void bootstrapCommands.invokeBootstrap()
-              : void bootstrapCommands.invokeAddAssetSpace(),
+              : void bootstrapCommands.invokeAddRecommended(),
         }).open(),
       onMaterialized: () => {
         // req 6171f443 — bootstrap / add-assetspace mount new AssetSpaces, so
