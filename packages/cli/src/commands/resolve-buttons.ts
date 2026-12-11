@@ -242,7 +242,7 @@ export function resolveButtonsCommand(): Command {
     )
     .option(
       "--use-cache",
-      "Use the persistent triple cache (faster vault loading; read-only, nothing is written through)",
+      "Use the persistent triple cache (faster vault loading); notes are not changed, the cache file may be rebuilt or updated",
     )
     .action(async (targetArg: string, options: ResolveButtonsOptions) => {
       // LOW#4 (#3833) — honour --json on the error path too, so a failing
