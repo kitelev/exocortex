@@ -51,6 +51,7 @@ The following v15 verbs were **removed**: `batch`, `batch-repair`, `command`, `d
 | [`validate`](#validate)                   | Validate vault files: `iri`, `schema`, `frontmatter`                               |
 | [`classes`](#classes)                     | List vault classes or describe one class                                           |
 | [`create`](#create)                       | Create a new vault asset with auto-generated UUID and frontmatter                  |
+| [`card`](#card)                           | Print an asset's card: properties with labels, body start, grouped buttons         |
 | [`resolve`](#resolve)                     | Resolve a UUID (full or partial) to a file path                                    |
 | [`workflow`](#workflow)                   | List / show / validate workflow definitions                                        |
 | [`recover`](#recover)                     | Detect and recover orphaned claude-child tmux sessions                             |
@@ -538,6 +539,32 @@ generate-items | npx @kitelev/exocortex-cli create-batch - --vault ~/vault --dry
 - **Anchors must exist.** An `exo__Asset_isDefinedBy` that names another item of the same batch — or the item's own uid (a self-anchored ontology) — is refused, in every form the range guard resolves (wikilink, aliased, quoted or bare uid): the range guard and co-location read the anchor's file. Create the ontology first, in its own run.
 - **Output.** On success stdout is one JSON array `[{uuid, path, label}]` in input order, and the command exits only after stdout and stderr have been flushed (safe to pipe); a reader that closes the pipe early (`| head`) does not change the exit code. `--dry-run` prints the planned mapping — for items without `uid` the uids are generated for that run. Diagnostics are prefixed with the item that raised them, printed once, and followed by the list of other items that raised them. `null` for an optional key means "absent"; a UTF-8 BOM is ignored.
 - **Not in v1:** `--validate`, `--use-cache`, `--write-through` (run `validate schema --shapes-mode` after the batch); existing assets are never updated.
+
+### card
+
+Print an asset's card as one document — what the asset page shows, outside Obsidian: the asset (uid, path, display name, classes), every frontmatter property with its display label, the start of the body, and the command buttons grouped by category with the flags a client needs to run them (req `5a88440e`).
+
+```bash
+npx @kitelev/exocortex-cli card <target> [--json] [--use-cache] [--show-hidden] [--body-chars <n>] --vault ~/vault
+```
+
+| Argument / Option  | Default      | Description                                                                             |
+| ------------------ | ------------ | --------------------------------------------------------------------------------------- |
+| `<target>`         | **required** | Vault-relative path to the asset, or its `exo__Asset_uid` (36 characters)               |
+| `--vault <path>`   | cwd          | Path to Obsidian vault                                                                  |
+| `--json`           | off          | One JSON document `{asset, properties, body, buttons}` instead of text                  |
+| `--use-cache`      | off          | Load the triple store from the persistent cache (read-only; nothing is written)         |
+| `--show-hidden`    | off          | Also list the commands that bind but are hidden by their precondition                   |
+| `--body-chars <n>` | `500`        | Length of the body start in Unicode code points (an integer ≥ 0; anything else refuses) |
+
+What the document holds:
+
+- **`asset`** — `uid`, `path`, `displayName` (the name `resolve-display-name` prints) and `classes` (the class label when the reference resolves, else the reference as written).
+- **`properties`** — every frontmatter key in file order: `label` (the plugin's Properties-block label: short name, `<Class>.<name>` when two keys share it), `service` (`true` for `exo__Asset_uid`, `exo__Instance_class`, `exo__Asset_isDefinedBy`, `exo__Asset_createdAt`, `exo__Asset_updatedAt`, `exo__Asset_createdBy`, `aliases` — a list in code until the graph carries such a flag) and `values`. A value is `{kind, text, uid, path}`: `link` when the whole value is a wikilink (a resolved one carries the target's display name, uid and path; an unresolved one its alias or link text), `date` when its text is ISO 8601, otherwise `text` as written. An empty value gives `[]`; a list gives one value per item.
+- **`body`** — `text` (the start of the body after the frontmatter, Markdown as written, never cut inside a character), `length` (the whole body in code points) and `truncated`.
+- **`buttons`** — `groups` (`category`, `title`, `buttons`) of the visible commands, grouped by the plugin's command-panel rule; a button carries `id`, `label`, `cliName` (as in `resolve-inline-buttons`), `destructive` (`apply` refuses it without `--yes`), `confirmMessage` and `needsInput` (its grounding declares input fields, so the plugin opens a form). `hidden` is empty without `--show-hidden`; with it, the hidden commands in resolver order with their `category` and `reason`.
+
+The button set is the one `resolve-inline-buttons` prints for the same target. One call loads the vault graph once. With `--use-cache` one stderr line names the load mode, and stdout is the same as without the flag. A missing target, a target outside the vault, an unknown uid, a uid declared by two files and an invalid `--body-chars` exit non-zero; with `--json` stdout then holds the error as JSON and no card. The command writes nothing. Not in the card: the asset's incoming links, the fields of a command's input form, running commands (that is `apply`).
 
 ### resolve-inline-buttons
 

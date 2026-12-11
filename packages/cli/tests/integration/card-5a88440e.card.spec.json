@@ -1,0 +1,76 @@
+{
+  "_doc": "Revert-verify mutants for req 5a88440e-012d-4b71-826a-95953b6f0aa0 (CLI `card`), SUBJECT packages/cli/src/commands/card.ts. Harness: the two card suites (axes A0-A5). `tree`/`subject` are placeholders (§A145): run on a copy with them set to your checkout. M1-M9 are the mutants the requirement names (A1 x6, A2, A3, A4); M10 is added for A5.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/card.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "● .*› @req:\\S+ (A\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/card-5a88440e.integration.test.ts packages/cli/tests/integration/card-one-load-5a88440e.integration.test.ts 2>&1",
+  "mutants": {
+    "M1_drop_a_service_key": {
+      "_note": "Requirement A1 mutant «drop a key from the service list» (aliases).",
+      "from": "  \"exo__Asset_createdBy\",\n  \"aliases\",\n]);",
+      "to": "  \"exo__Asset_createdBy\",\n]);",
+      "expect": ["A1", "A1s"]
+    },
+    "M2_destructive_always_false": {
+      "_note": "Requirement A1 mutant «destructive always false»: the visible Delete Task and the hidden Archive.",
+      "from": "        destructive: await isDestructive(tripleStore, b.id),",
+      "to": "        destructive: false,",
+      "expect": ["A1", "A1g", "A1h"]
+    },
+    "M3_needsInput_always_false": {
+      "_note": "Requirement A1 mutant «needsInput always false».",
+      "from": "        needsInput: Array.isArray(inputSchema) && inputSchema.length > 0,",
+      "to": "        needsInput: false,",
+      "expect": ["A1", "A1g"]
+    },
+    "M4_body_cut_by_utf16_units": {
+      "_note": "Requirement A1 mutant «cut the body by UTF-16 units»: the 🎯 at the boundary is split.",
+      "from": "  const text = codePoints.slice(0, n).join(\"\");",
+      "to": "  const text = body.slice(0, n);",
+      "expect": ["A1", "A1b"]
+    },
+    "M5_date_by_parsed_type": {
+      "_note": "Requirement A1 mutant «date by the parsed YAML type instead of the text»: the quoted updatedAt turns text, the YAML 1.1 plannedAt turns date.",
+      "from": "  if (ISO_DATE_TEXT_RE.test(text)) {",
+      "to": "  if (typed instanceof Date) {",
+      "expect": ["A1", "A1d"]
+    },
+    "M6_unresolved_link_uid_from_text": {
+      "_note": "Requirement A1 mutant «unresolvable link with a uid taken from the link text».",
+      "from": "      text: alias !== undefined && alias.trim() !== \"\" ? alias : inner,\n      uid: null,",
+      "to": "      text: alias !== undefined && alias.trim() !== \"\" ? alias : inner,\n      uid: UUID_ARG_RE.test(inner) ? inner : null,",
+      "expect": ["A1", "A1l"]
+    },
+    "M7_lose_a_button_while_grouping": {
+      "_note": "Requirement A2 mutant «lose a button while grouping»: the first button of every group is dropped.",
+      "from": "      for (const b of g.buttons) buttons.push(await toCardButton(b));",
+      "to": "      for (const b of g.buttons.slice(1)) buttons.push(await toCardButton(b));",
+      "expect": ["A1", "A1g", "A2"]
+    },
+    "M8_cache_notice_on_stdout": {
+      "_note": "Requirement A3 mutant «cache notice on stdout».",
+      "from": "    if (useCache) options.log?.(cacheLoadNotice(loaded));",
+      "to": "    if (useCache) console.log(cacheLoadNotice(loaded));",
+      "expect": ["A3"]
+    },
+    "M9_separate_load_for_buttons": {
+      "_note": "Requirement A4 mutant «a separate load for the buttons».",
+      "from": "    // ── buttons (requirement items 7-9) ──\n",
+      "to": "    // ── buttons (requirement items 7-9) ──\n    await loadVaultTriples(resolvedVault, { useCache, vaultAdapter });\n",
+      "expect": ["A4"]
+    },
+    "M10_uid_on_two_files_takes_the_first": {
+      "_note": "A5: a uid declared by two files must be refused, not resolved to one of them.",
+      "from": "    if (hits.length > 1) {",
+      "to": "    if (hits.length > 99) {",
+      "expect": ["A5"]
+    }
+  }
+}

@@ -17,9 +17,9 @@
       "expect": ["L1"]
     },
     "M2_source_null_branch_hardwired_to_basename": {
-      "from": "    resolved.displayName === null || resolved.provenance === \"default\"\n      ? hasLabel\n        ? \"label\"\n        : \"basename\"\n      : resolved.provenance;",
-      "to": "    resolved.displayName === null\n      ? \"basename\"\n      : resolved.provenance === \"default\"\n        ? hasLabel\n          ? \"label\"\n          : \"basename\"\n        : resolved.provenance;",
-      "_note": "The literal pre-fix shape. Reddens L3 only: the printed name still falls to the label, so L1 stays green and the two tiers are proven independent.",
+      "from": "      resolved.displayName === null || resolved.provenance === \"default\"\n        ? hasLabel\n          ? \"label\"\n          : \"basename\"\n        : resolved.provenance;",
+      "to": "      resolved.displayName === null\n        ? \"basename\"\n        : resolved.provenance === \"default\"\n          ? hasLabel\n            ? \"label\"\n            : \"basename\"\n          : resolved.provenance;",
+      "_note": "The literal pre-fix shape. Reddens L3 only: the printed name still falls to the label, so L1 stays green and the two tiers are proven independent. Re-anchored by req 5a88440e: the computation moved into createDisplayNameComputer's returned closure, two spaces deeper; text unchanged.",
       "expect": ["L3"]
     },
     "M3_label_not_trimmed": {
