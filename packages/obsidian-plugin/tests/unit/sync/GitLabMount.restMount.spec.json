@@ -1,0 +1,42 @@
+{
+  "_doc": "Revert-verify for req de7e45bc-12bf-40db-83b5-a47e429fa782 п. 8 (RFC abf58840 Ф6) — mounting a GitLab knowledge pack in the plugin. Subject: RestAssetSpaceMount.ts (mountRevision: the path check, the parent chain, the first-sync base). Axes P1-P20 in GitLabMount.integration.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/RestAssetSpaceMount.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› (P\\d+) ",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/sync/GitLabMount.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "MC1_wrong_base_recorded": {
+      "_note": "The first-sync base is not the mounted commit: the first sync on an advanced remote quarantines.",
+      "from": "        await this.mountBaseStore.set(`${owner}/${repo}#${SYNC_BRANCH}`, revision.commitSha);",
+      "to": "        await this.mountBaseStore.set(`${owner}/${repo}#${SYNC_BRANCH}`, \"0\".repeat(40));",
+      "expect": ["P1", "P2"]
+    },
+    "MC2_no_parent_chain": {
+      "_note": "The group folder is not created before the write (a non-recursive mkdir refuses).",
+      "from": "    await this.ensureParentDir(safePath);\n    const fileCount = await this.fsPort().materialize(safePath, revision.files);",
+      "to": "    const fileCount = await this.fsPort().materialize(safePath, revision.files);",
+      "expect": null
+    },
+    "MC3_dot_segments_allowed": {
+      "_note": "A `..`, `.` or empty segment passes mountRevision's own check.",
+      "from": "rel.split(\"/\").some((seg) => seg.length === 0 || seg === \".\" || seg === \"..\")",
+      "to": "rel.split(\"/\").some((seg) => seg === \"\u0000\")",
+      "expect": ["P13"]
+    },
+    "MC4_backslash_allowed": {
+      "_note": "A backslash passes mountRevision's own check.",
+      "from": "      if (rel.includes(\"\\\\\") || rel.split",
+      "to": "      if (rel.includes(\"\u0000\") || rel.split",
+      "expect": ["P20"]
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "_doc": "Revert-verify for req de7e45bc-12bf-40db-83b5-a47e429fa782 п. 8 (RFC abf58840 Ф6) — mounting a GitLab knowledge pack in the plugin. Subject: BootstrapVaultModal.ts (the hosting choice, the GitLab shape check). Axes H1-H6 in BootstrapModals.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/presentation/modals/BootstrapVaultModal.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› (H\\d+) ",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/presentation/modals/BootstrapModals.test.ts --verbose 2>&1",
+  "mutants": {
+    "ME1_platform_not_returned": {
+      "_note": "«Set up the engine» does not return the GitLab choice.",
+      "from": "    this.settle(this.hosting === \"gitlab\" ? { exoUrl, platform: \"gitlab\" } : { exoUrl });",
+      "to": "    this.settle({ exoUrl });",
+      "expect": ["H4"]
+    },
+    "ME2_use_default_kept": {
+      "_note": "«Use default» (a GitHub URL) stays visible with GitLab chosen.",
+      "from": "this.useDefaultBtn.style.display = choice === \"gitlab\" ? \"none\" : \"\";",
+      "to": "this.useDefaultBtn.style.display = \"\";",
+      "expect": ["H6"]
+    },
+    "ME3_github_host_looks_gitlab": {
+      "_note": "isLikelyGitLabUrl accepts github.com.",
+      "from": "  return host !== \"github.com\" && !host.endsWith(\".github.com\");",
+      "to": "  return host !== \"\u0000\";",
+      "expect": ["H3", "H5"]
+    },
+    "ME4_github_check_for_gitlab": {
+      "_note": "«Set up the engine» checks a GitLab address with the GitHub shape.",
+      "from": "      this.hosting === \"gitlab\" ? firstGitLabUrlProblem(exoUrl) : firstUrlProblem(exoUrl);",
+      "to": "      firstUrlProblem(exoUrl);",
+      "expect": ["H4", "H5"]
+    }
+  }
+}

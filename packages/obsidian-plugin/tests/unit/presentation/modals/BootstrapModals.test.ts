@@ -719,17 +719,23 @@ describe("hosting choice — GitHub by default, GitLab on request (req de7e45bc)
     }
   });
 
-  it(`H4 ${REQ_HOSTING} Set up the engine: GitLab resolves { exoUrl, platform: "gitlab" } and hides «Use default» (the public floor is on GitHub)`, () => {
+  it(`H4 ${REQ_HOSTING} Set up the engine: GitLab resolves { exoUrl, platform: "gitlab" }`, () => {
     let result: unknown;
     new BootstrapVaultModal(fakeApp, (r) => {
       result = r;
     }).open();
-    const useDefault = findButton("Use default")!;
     chooseHosting("gitlab");
-    expect(useDefault.style.display).toBe("none");
     (document.querySelector("input") as HTMLInputElement).value = GITLAB;
     findButton("Bootstrap")!.click();
     expect(result).toEqual({ exoUrl: GITLAB, platform: "gitlab" });
+  });
+
+  it(`H6 ${REQ_HOSTING} Set up the engine: GitLab hides «Use default» (the public floor is on GitHub) and swaps the placeholder`, () => {
+    new BootstrapVaultModal(fakeApp, () => undefined).open();
+    const useDefault = findButton("Use default")!;
+    chooseHosting("gitlab");
+    expect(useDefault.style.display).toBe("none");
+    expect((document.querySelector("input") as HTMLInputElement).placeholder).toMatch(/^https:\/\/gitlab\./);
   });
 
   it(`H5 ${REQ_HOSTING} Set up the engine: GitLab refuses a github.com address; switching back to GitHub restores «Use default» and { exoUrl }`, () => {

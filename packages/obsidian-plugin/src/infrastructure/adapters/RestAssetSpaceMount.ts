@@ -208,12 +208,8 @@ export class RestAssetSpaceMount {
     const safePath = validateVaultPathArg(submodulePath);
     for (const file of revision.files) {
       const rel = file.relPath;
-      if (
-        rel.length === 0 ||
-        rel.startsWith("/") ||
-        rel.includes("\\") ||
-        rel.split("/").some((seg) => seg.length === 0 || seg === "." || seg === "..")
-      ) {
+      // An empty segment also catches the empty path and a leading `/`.
+      if (rel.includes("\\") || rel.split("/").some((seg) => seg.length === 0 || seg === "." || seg === "..")) {
         throw new Error(
           `RestAssetSpaceMount.mountRevision: entry ${JSON.stringify(rel)} is not a safe relative path — nothing was written`,
         );

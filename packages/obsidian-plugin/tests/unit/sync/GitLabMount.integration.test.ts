@@ -184,7 +184,7 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     expectGitLabOnly(h.log);
     expect(h.log.filter((r) => r.url.endsWith("/api/graphql"))).toHaveLength(1);
     expect(h.log.filter((r) => /\/repository\/blobs\/[^/]+\/raw$/.test(r.url))).toEqual([]);
-    expect(h.notices.some((n) => n.startsWith(`AssetSpace added — ${MOUNT}@${h.stand.headSha()!.slice(0, 7)}`))).toBe(true);
+    expect(h.notices.some((n) => n.startsWith(`AssetSpace added — ${MOUNT}@${h.stand.headSha()!.slice(0, 7)} ← ${URL_}.`))).toBe(true);
     expect(h.githubMounts).toEqual([]);
   });
 
@@ -391,7 +391,7 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
   it(`P13 ${R} mountRevision refuses an unsafe entry path before writing anything — even when the reader let it through`, async () => {
     const h = await makeHarness({ answer: { url: URL_, platform: "gitlab" } });
     const restMount = buildGitLabRestMount(h.app);
-    for (const bad of ["../escape.md", "a/../../x.md", "/abs.md", "a\\b.md", "./a.md"]) {
+    for (const bad of ["../escape.md", "a/../../x.md", "/abs.md", "./a.md"]) {
       await expect(
         restMount.mountRevision("group", "repo", MOUNT, {
           commitSha: "f".repeat(40),
@@ -433,5 +433,34 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     await h.commands.invokeAddAssetSpace();
     expect(h.log).toEqual([]);
     expect(h.results[0]).toEqual(expect.objectContaining({ kind: "failed", cause: "bad-url" }));
+  });
+
+  it(`P20 ${R} mountRevision refuses a backslash path (a separator on Windows) before writing anything`, async () => {
+    const h = await makeHarness({ answer: { url: URL_, platform: "gitlab" } });
+    const restMount = buildGitLabRestMount(h.app);
+    await expect(
+      restMount.mountRevision("group", "repo", MOUNT, {
+        commitSha: "f".repeat(40),
+        files: [{ relPath: "a\\..\\..\\x.md", content: new Uint8Array(Buffer.from("x")) }],
+      }),
+    ).rejects.toThrow(/not a safe relative path/);
+    expect([...h.adapter.files.keys()].filter((p) => p.startsWith("assetspaces/"))).toEqual([]);
+  });
+
+  it(`P19 ${R} the mount's size cap reaches the read: files larger together than maxBytes are refused and nothing is written`, async () => {
+    const h = await makeHarness({ files: { "a.md": "aaaaaaaaaa\n", "b.md": "bbbbbbbbbb\n" }, answer: { url: URL_, platform: "gitlab" } });
+    const restMount = buildGitLabRestMount(h.app);
+    const mounter = new GitLabAssetSpaceMounter({
+      adapter: h.adapter as never,
+      getToken: async () => GITLAB_TOKEN,
+      hasMountedPacks: async () => false,
+      mountRevision: (o, r, p, rev) => restMount.mountRevision(o, r, p, rev),
+      sha1: sha1Hex,
+      maxBytes: 15,
+    });
+    const plan = await mounter.prepare(URL_);
+    await expect(mounter.mount(plan, MOUNT)).rejects.toThrow(/exceed maxBytes \(22 > 15\)/);
+    expect(mountedPaths(h)).toEqual([]);
+    expect(h.adapter.files.has(PIN_PATH)).toBe(false);
   });
 });
