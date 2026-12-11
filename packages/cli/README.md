@@ -550,7 +550,7 @@ npx @kitelev/exocortex-cli card <target> [--json] [--use-cache] [--show-hidden] 
 
 | Argument / Option  | Default      | Description                                                                                                       |
 | ------------------ | ------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `<target>`         | **required** | Vault-relative path to the asset, or its `exo__Asset_uid` (36 characters)                                         |
+| `<target>`         | **required** | Vault-relative path to the asset (a `.md` file, not a link to a file), or its `exo__Asset_uid` (36 characters)    |
 | `--vault <path>`   | cwd          | Path to Obsidian vault                                                                                            |
 | `--json`           | off          | One JSON document `{asset, properties, body, buttons}` instead of text                                            |
 | `--use-cache`      | off          | Load the triple store from the persistent cache (notes are not changed; the cache file may be rebuilt or updated) |
@@ -564,7 +564,7 @@ What the document holds:
 - **`body`** — `text` (the start of the body after the frontmatter, Markdown as written, never cut inside a character), `length` (the whole body in code points) and `truncated`.
 - **`buttons`** — `groups` (`category`, `title`, `buttons`) of the visible commands, grouped by the plugin's command-panel rule; a button carries `id`, `label`, `cliName` (as in `resolve-inline-buttons`), `destructive` (`apply` refuses it without `--yes`), `confirmMessage`, `needsInput` (its grounding declares input fields, so the plugin opens a form) and `inputFields` (req `fec5d5b6`): the fields of that form, one per property of the input schema of the command's own grounding, in schema order — `name` (the key `apply --input` expects), `type` (`text`, `assetRef`, or the declared type such as `integer` / `date`; `null` if none), `label` (the `title`, otherwise the name), `required`, `defaultValue` (the static prefill as text, or `null`) and `targetClassUid` (the class a reference picker offers, or `null`). `needsInput` is true exactly when `inputFields` is non-empty; the steps of a composite grounding are not read (`apply` still refuses a call missing a required key declared there). `hidden` is empty without `--show-hidden`; with it, the hidden commands in resolver order with their `category` and `reason`.
 
-The button set is the one `resolve-inline-buttons` prints for the same target. One call loads the vault graph once. With `--use-cache` one stderr line names the load mode, and stdout is the same as without the flag. A missing target, a target outside the vault, an unknown uid, a uid declared by two files and an invalid `--body-chars` exit non-zero; with `--json` stdout then holds the error as JSON and no card. The command changes no note (a `--use-cache` run may rebuild or update the cache file). Not in the card: the asset's incoming links, ready-made value options for an input field, running commands (that is `apply`).
+The button set is the one `resolve-inline-buttons` prints for the same target. One call loads the vault graph once. With `--use-cache` one stderr line names the load mode, and stdout is the same as without the flag. A missing target, a folder, a file whose name does not end in `.md`, a symbolic link to a file, any other path the vault walk does not load (a hidden folder, a folder link it does not follow), a target outside the vault, an unknown uid, a uid declared by two files and an invalid `--body-chars` exit non-zero; with `--json` stdout then holds the error as JSON and no card. The command changes no note (a `--use-cache` run may rebuild or update the cache file). Not in the card: the asset's incoming links, ready-made value options for an input field, running commands (that is `apply`).
 
 ### resolve-inline-buttons
 
@@ -583,7 +583,7 @@ npx @kitelev/exocortex-cli resolve-inline-buttons <target> [--json] [--show-hidd
 
 With `--use-cache` one stderr line names the load mode (`⚡ triple cache: hit` / delta / rebuild); the stdout document is the same as without the flag, except that a cache built by `index` also carries the inferred layer (see `apply --use-cache`).
 
-A missing target, a folder and a target outside the vault exit non-zero; with `--json` stdout then holds the error as JSON and no button set. The command changes no note (a `--use-cache` run may rebuild or update the cache file).
+A missing target, a folder, a file whose name does not end in `.md`, a symbolic link to a file, any other path the vault walk does not load (a hidden folder, a folder link it does not follow) and a target outside the vault exit non-zero; with `--json` stdout then holds the error as JSON and no button set. The command changes no note (a `--use-cache` run may rebuild or update the cache file).
 
 ### resolve
 

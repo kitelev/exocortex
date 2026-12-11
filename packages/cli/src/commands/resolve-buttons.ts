@@ -106,7 +106,9 @@ export type ResolveButtonsResult = CommandButtonSet;
  * → NoteToRDFConverter → CommandResolver → PreconditionEvaluator, no mocks).
  *
  * @throws {VaultNotFoundError} when `vaultPath` does not exist.
- * @throws {Error} when the target is missing, is a folder, or resolves outside the vault.
+ * @throws {Error} when the target is missing, is a folder, is not a file the vault
+ *   loader reads (bug 8898e792: not `.md`, a link to a file, behind a folder link the walk
+ *   does not follow), or resolves outside the vault.
  */
 export async function resolveButtons(
   vaultPath: string,
@@ -150,7 +152,7 @@ export async function resolveButtons(
     throw new Error(`Target file not found: ${targetRelative} (not a file)`);
   }
   // Bug 8898e792 — a non-.md file and a link to a file are not assets either.
-  const nonAsset = nonAssetFileReason(resolvedVault, vaultRelative);
+  const nonAsset = nonAssetFileReason(vaultAdapter, resolvedVault, vaultRelative);
   if (nonAsset !== null) {
     throw new Error(`Target file not found: ${targetRelative} (${nonAsset})`);
   }
@@ -239,7 +241,10 @@ export function resolveButtonsCommand(): Command {
         "precondition-eval (Issue #3833). The authoritative button-visibility " +
         "oracle; strictly more complete than `apply --dry-run` (precondition-only).",
     )
-    .argument("<target>", "Vault-relative path to the target asset")
+    .argument(
+      "<target>",
+      "Vault-relative path to the target asset (a .md file, not a link to a file)",
+    )
     .option("--vault <path>", "Path to Obsidian vault", process.cwd())
     .option("--json", "Emit structured JSON instead of human-readable text")
     .option(

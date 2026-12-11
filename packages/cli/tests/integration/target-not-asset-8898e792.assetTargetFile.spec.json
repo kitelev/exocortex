@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for bug 8898e792, SUBJECT packages/cli/src/utils/assetTargetFile.ts — the shared check `card` and `resolve-buttons` run after the folder check: a target FILE the vault loader does not load (name not ending in .md, a symbolic link to a file) is refused as a missing target. Harness: the bug's suite; each refusal case has a -refused and a -contract axis (the --use-cache case also -no-write), plus the control -dir-link-accepted per command. No mutant `lstat → stat`: it makes every link pass exactly as H1 does (same red set, §A147) — H1 stands for both. `tree`/`subject` are placeholders (§A145).",
+  "_doc": "Revert-verify mutants for bug 8898e792, SUBJECT packages/cli/src/utils/assetTargetFile.ts — the shared check `card` and `resolve-buttons` run after the folder check: a target FILE the vault loader does not load is refused as a missing target. Final test: membership in `getAllFiles()` (the walk both load modes use); two cheap reasons first (a link to a file, a name not ending in .md). Harness: the bug's suite — per case -refused, -contract, -code (JSON), -no-write (--use-cache), plus the -dir-link-accepted controls. The cheap reasons fall through to membership, so dropping one only changes the reason (-contract). Not mutated, by decision: `lstat → stat` (same red set as H1), a reworded reason (same set as H2), the `catch` of lstat (reachable only by a deletion race between the caller's existence check and lstat; the membership test refuses that path anyway). `tree`/`subject` are placeholders (§A145).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/utils/assetTargetFile.ts",
   "symlink_node_modules": [
@@ -12,93 +12,125 @@
   "red_re": "● .*› @req:\\S+ ([a-z][a-z-]*): ",
   "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/target-not-asset-8898e792.integration.test.ts 2>&1",
   "mutants": {
-    "H1_link_check_dropped": {
-      "_note": "A link to a file is no longer refused: link-out passes as a .md file (card prints the OUTSIDE file, the bug), link-in prints the linked note under the link's path; the --use-cache run reaches the graph load and writes the cache.",
-      "from": "  if (stats.isSymbolicLink()) {\n    return",
-      "to": "  if (false && stats.isSymbolicLink()) {\n    return",
+    "H1_link_reason_dropped": {
+      "_note": "A link to a file is no longer named as such: link-out / link-in fall through to membership (the walk does not load file links) and are refused with the walk reason — only -contract sees it.",
+      "from": "  if (isLink) {",
+      "to": "  if (false && isLink) {",
       "expect": [
         "card-link-in--json-contract",
-        "card-link-in--json-refused",
         "card-link-out--json-contract",
-        "card-link-out--json-refused",
         "card-link-out--json-use-cache-contract",
-        "card-link-out--json-use-cache-no-write",
-        "card-link-out--json-use-cache-refused",
         "card-link-out--text-contract",
-        "card-link-out--text-refused",
         "rb-link-in--json-contract",
-        "rb-link-in--json-refused",
-        "rb-link-out--json-contract",
-        "rb-link-out--json-refused",
-        "rb-link-out--json-use-cache-contract",
-        "rb-link-out--json-use-cache-no-write",
-        "rb-link-out--json-use-cache-refused",
-        "rb-link-out--text-contract",
-        "rb-link-out--text-refused"
-      ]
-    },
-    "H2_md_check_dropped": {
-      "_note": "Any file name is accepted: x.png, board.canvas, Upper.MD give an empty card / button set again (the bug).",
-      "from": "  if (!vaultRelative.endsWith(\".md\")) {",
-      "to": "  if (false && !vaultRelative.endsWith(\".md\")) {",
-      "expect": [
-        "card-canvas--json-contract",
-        "card-canvas--json-refused",
-        "card-png--json-contract",
-        "card-png--json-refused",
-        "card-png--text-contract",
-        "card-png--text-refused",
-        "card-upper-md--json-contract",
-        "card-upper-md--json-refused",
-        "rb-canvas--json-contract",
-        "rb-canvas--json-refused",
-        "rb-png--json-contract",
-        "rb-png--json-refused",
-        "rb-png--text-contract",
-        "rb-png--text-refused",
-        "rb-upper-md--json-contract",
-        "rb-upper-md--json-refused"
-      ]
-    },
-    "H3_md_check_case_insensitive": {
-      "_note": "`.MD` is accepted — the loader's filter is case-sensitive (`getAllFiles`: endsWith(\".md\")), so Upper.MD is not loaded and would read as an asset with no triples.",
-      "from": "  if (!vaultRelative.endsWith(\".md\")) {",
-      "to": "  if (!vaultRelative.toLowerCase().endsWith(\".md\")) {",
-      "expect": [
-        "card-upper-md--json-contract",
-        "card-upper-md--json-refused",
-        "rb-upper-md--json-contract",
-        "rb-upper-md--json-refused"
-      ]
-    },
-    "H4_boundary_by_real_path": {
-      "_note": "The design the bug first proposed: judge the boundary by real path. It refuses a file behind an outward DIRECTORY link, which the walk follows (req 84520b18) — the controls go red; link-out is refused with another reason, so its -contract axes go red too.",
-      "from": "  if (stats.isSymbolicLink()) {\n    return",
-      "to": "  if (!fs.realpathSync(path.join(vaultRoot, vaultRelative)).startsWith(fs.realpathSync(vaultRoot) + path.sep)) {\n    return \"outside the vault\";\n  }\n  if (stats.isSymbolicLink()) {\n    return",
-      "expect": [
-        "card-dir-link-accepted",
-        "card-link-out--json-contract",
-        "card-link-out--json-use-cache-contract",
-        "card-link-out--text-contract",
-        "rb-dir-link-accepted",
         "rb-link-out--json-contract",
         "rb-link-out--json-use-cache-contract",
         "rb-link-out--text-contract"
       ]
     },
-    "H5_non_md_reason_reworded": {
-      "_note": "Refused, but the reason drifts from the documented text — only the -contract axes of the non-.md cases see it.",
-      "from": "    return \"not a .md file\";",
-      "to": "    return \"unsupported file type\";",
+    "H2_md_reason_dropped": {
+      "_note": "The name check is gone: the non-.md files fall through to membership and are refused with the walk reason — only -contract of the non-.md cases.",
+      "from": "  if (!vaultRelative.endsWith(\".md\")) {",
+      "to": "  if (false && !vaultRelative.endsWith(\".md\")) {",
       "expect": [
         "card-canvas--json-contract",
+        "card-mixed-md--json-contract",
+        "card-no-ext--json-contract",
         "card-png--json-contract",
         "card-png--text-contract",
         "card-upper-md--json-contract",
         "rb-canvas--json-contract",
+        "rb-mixed-md--json-contract",
+        "rb-no-ext--json-contract",
         "rb-png--json-contract",
         "rb-png--text-contract",
         "rb-upper-md--json-contract"
+      ]
+    },
+    "H3_md_check_case_insensitive": {
+      "_note": "`.MD` / `.Md` pass the name check (the walk's filter is case-sensitive): refused by membership with the walk reason — -contract of those two cases only.",
+      "from": "  if (!vaultRelative.endsWith(\".md\")) {",
+      "to": "  if (!vaultRelative.toLowerCase().endsWith(\".md\")) {",
+      "expect": [
+        "card-mixed-md--json-contract",
+        "card-upper-md--json-contract",
+        "rb-mixed-md--json-contract",
+        "rb-upper-md--json-contract"
+      ]
+    },
+    "H4_boundary_by_real_path": {
+      "_note": "The design the bug first proposed: refuse by real path. It refuses a file behind an outward folder link the walk follows (req 84520b18) — the controls go red, with and without the cache; the outward cases are refused with another reason (-contract).",
+      "from": "  if (isLink) {",
+      "to": "  if (!fs.realpathSync(path.join(vaultRoot, vaultRelative)).startsWith(fs.realpathSync(vaultRoot) + path.sep)) {\n    return \"outside the vault\";\n  }\n  if (isLink) {",
+      "expect": [
+        "card-dir-link-accepted",
+        "card-dir-link-accepted-use-cache",
+        "card-hidden-link--json-contract",
+        "card-link-out--json-contract",
+        "card-link-out--json-use-cache-contract",
+        "card-link-out--text-contract",
+        "card-nested-link--json-contract",
+        "card-up-link--json-contract",
+        "card-up-link--json-use-cache-contract",
+        "card-up-link--text-contract",
+        "rb-dir-link-accepted",
+        "rb-dir-link-accepted-use-cache",
+        "rb-hidden-link--json-contract",
+        "rb-link-out--json-contract",
+        "rb-link-out--json-use-cache-contract",
+        "rb-link-out--text-contract",
+        "rb-nested-link--json-contract",
+        "rb-up-link--json-contract",
+        "rb-up-link--json-use-cache-contract",
+        "rb-up-link--text-contract"
+      ]
+    },
+    "H5_membership_dropped": {
+      "_note": "Only the last component is judged (the first version of this fix, review M-1): a path through a folder link the walk does not follow, a hidden folder or an inward folder link is accepted again — card prints a file OUTSIDE the vault through `up/` and `.hid/`; the --use-cache run writes the cache.",
+      "from": "  if (!vault.getAllFiles().some((file) => file.path === vaultRelative)) {",
+      "to": "  if (false && !vault.getAllFiles().some((file) => file.path === vaultRelative)) {",
+      "expect": [
+        "card-hidden-folder--json-code",
+        "card-hidden-folder--json-contract",
+        "card-hidden-folder--json-refused",
+        "card-hidden-link--json-code",
+        "card-hidden-link--json-contract",
+        "card-hidden-link--json-refused",
+        "card-inward-link--json-code",
+        "card-inward-link--json-contract",
+        "card-inward-link--json-refused",
+        "card-nested-link--json-code",
+        "card-nested-link--json-contract",
+        "card-nested-link--json-refused",
+        "card-up-link--json-code",
+        "card-up-link--json-contract",
+        "card-up-link--json-refused",
+        "card-up-link--json-use-cache-code",
+        "card-up-link--json-use-cache-contract",
+        "card-up-link--json-use-cache-no-write",
+        "card-up-link--json-use-cache-refused",
+        "card-up-link--text-contract",
+        "card-up-link--text-refused",
+        "rb-hidden-folder--json-code",
+        "rb-hidden-folder--json-contract",
+        "rb-hidden-folder--json-refused",
+        "rb-hidden-link--json-code",
+        "rb-hidden-link--json-contract",
+        "rb-hidden-link--json-refused",
+        "rb-inward-link--json-code",
+        "rb-inward-link--json-contract",
+        "rb-inward-link--json-refused",
+        "rb-nested-link--json-code",
+        "rb-nested-link--json-contract",
+        "rb-nested-link--json-refused",
+        "rb-up-link--json-code",
+        "rb-up-link--json-contract",
+        "rb-up-link--json-refused",
+        "rb-up-link--json-use-cache-code",
+        "rb-up-link--json-use-cache-contract",
+        "rb-up-link--json-use-cache-no-write",
+        "rb-up-link--json-use-cache-refused",
+        "rb-up-link--text-contract",
+        "rb-up-link--text-refused"
       ]
     }
   }

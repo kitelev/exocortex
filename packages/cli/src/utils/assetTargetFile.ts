@@ -1,39 +1,51 @@
 import * as fs from "fs";
 import * as path from "path";
 
+/** The one capability the check needs from the vault adapter: its walk. */
+export interface WalkedFiles {
+  getAllFiles(): ReadonlyArray<{ path: string }>;
+}
+
 /**
  * Bug 8898e792 — why a FILE named as the target of `card` / `resolve-buttons`
  * is not a vault asset, or `null` when it is one.
  *
- * The answer mirrors the vault loader (`FileSystemVaultAdapter.getAllFiles`),
- * which decides what an asset is:
- * - only names ending in `.md` (case-sensitive, as the loader's filter) are
- *   loaded — `x.png`, `x.canvas`, `x.MD` are not assets;
- * - a symbolic link to a FILE is never followed by the walk (only directory
- *   links leading out of the vault are) — whatever its target, inside the
- *   vault or outside it. Before this check a link to a file outside the vault
- *   passed the lexical boundary test and the command read that outside file.
+ * An asset is a file the vault loader loads, and the loader loads exactly the
+ * paths of `FileSystemVaultAdapter.getAllFiles()` — the full parse walks it,
+ * and the cache (`--use-cache`) walks a `FileSystemVaultAdapter` on the same
+ * root. So the final answer is MEMBERSHIP in that walk, derived rather than
+ * re-stated: it refuses, among others, a path through a folder link the walk
+ * does not follow (a link to an ancestor of the vault, a link below a followed
+ * link, a hidden folder) — there the file read would be outside the vault.
  *
- * `lstat` looks at the last path component only: a target inside a linked
- * folder (an `assetspaces` link the walk follows) is a regular file and stays
- * an asset. Existence and the file/folder kind are judged by the callers
- * before this (a missing path or a folder is refused there).
+ * Two cheap reasons come first, so the common refusals need no walk and say
+ * what is wrong:
+ * - a symbolic link to a file — the walk never follows file links, whatever
+ *   their target (inside the vault or outside it);
+ * - a name not ending in `.md` (case-sensitive, as the walk's filter):
+ *   `x.png`, `board.canvas`, `README`, `Upper.MD`.
+ *
+ * Existence and the file/folder kind are judged by the callers before this.
  */
 export function nonAssetFileReason(
+  vault: WalkedFiles,
   vaultRoot: string,
   vaultRelative: string,
 ): string | null {
-  let stats: fs.Stats;
+  let isLink = false;
   try {
-    stats = fs.lstatSync(path.join(vaultRoot, vaultRelative));
+    isLink = fs.lstatSync(path.join(vaultRoot, vaultRelative)).isSymbolicLink();
   } catch {
-    return null;
+    // Gone since the caller's check: the membership test below refuses it.
   }
-  if (stats.isSymbolicLink()) {
+  if (isLink) {
     return "a symbolic link, not a vault asset file";
   }
   if (!vaultRelative.endsWith(".md")) {
     return "not a .md file";
+  }
+  if (!vault.getAllFiles().some((file) => file.path === vaultRelative)) {
+    return "not a file the vault loader reads";
   }
   return null;
 }

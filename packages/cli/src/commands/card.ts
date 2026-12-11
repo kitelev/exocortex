@@ -319,7 +319,7 @@ function resolveTarget(
     throw new Error(`Target file not found: ${targetArg} (not a file)`);
   }
   // Bug 8898e792 — a non-.md file and a link to a file are not assets either.
-  const nonAsset = nonAssetFileReason(resolvedVault, vaultRelative);
+  const nonAsset = nonAssetFileReason(vaultAdapter, resolvedVault, vaultRelative);
   if (nonAsset !== null) {
     throw new Error(`Target file not found: ${targetArg} (${nonAsset})`);
   }
@@ -570,7 +570,10 @@ export function cardCommand(): Command {
         "service flag, the start of the body, and command buttons grouped by category " +
         "(req 5a88440e). One graph load per call.",
     )
-    .argument("<target>", "Vault-relative path to the asset, or its exo__Asset_uid")
+    .argument(
+      "<target>",
+      "Vault-relative path to the asset (a .md file, not a link to a file), or its exo__Asset_uid",
+    )
     .option("--vault <path>", "Path to Obsidian vault", process.cwd())
     .option("--json", "Emit the card as one JSON document instead of text")
     .option(
