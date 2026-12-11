@@ -1,3 +1,8 @@
+const {
+  esmDependencyTransform,
+  esmDependenciesIgnorePattern,
+} = require('../test-utils/src/jest/esmDependencyTransform.cjs');
+
 module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
@@ -27,9 +32,11 @@ module.exports = {
       statements: 95,
     },
   },
-  // Handle ES modules from node_modules (uuid v13)
-  transformIgnorePatterns: ['node_modules/(?!(uuid)/)'],
+  // ESM-only dependencies (uuid >= 12) are compiled to CommonJS — see the
+  // helper for why a bare `babel-jest` entry does not do it.
+  transformIgnorePatterns: [esmDependenciesIgnorePattern()],
   transform: {
+    ...esmDependencyTransform,
     '^.+\\.ts$': 'ts-jest',
     '^.+\\.(js|mjs)$': 'babel-jest',
   },
