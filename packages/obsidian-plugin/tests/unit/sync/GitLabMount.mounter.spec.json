@@ -51,10 +51,10 @@
       "expect": ["P18"]
     },
     "MA7_host_not_pinned": {
-      "_note": "The first mount of an unpinned device does not pin the host (the next sync refuses the set). P14 also goes red, by mechanism: the check «a pin naming another host appeared during the mount» lives inside pinHost, and this mutant skips the whole call, so the mount that P14 expects to fail succeeds. P21 goes red too (measured after review r1): it asserts the pin written before the failed write.",
+      "_note": "The first mount of an unpinned device does not pin the host (the next sync refuses the set). P14 also goes red, by mechanism: the check «a pin naming another host appeared during the mount» lives inside pinHost, and this mutant skips the whole call, so the mount that P14 expects to fail succeeds. P21 goes red too (measured after review r1): it asserts the pin written before the failed write. P25 goes red too (measured after review r2): the «unreadable pin appeared during the read» check also lives in pinHost.",
       "from": "    if (plan.pinAfter) await this.pinHost(plan.host);",
       "to": "    if (plan.pinAfter && plan.host === \"\u0000\") await this.pinHost(plan.host);",
-      "expect": ["P1", "P2", "P3", "P14", "P21"]
+      "expect": ["P1", "P2", "P3", "P14", "P21", "P25"]
     },
     "MA8_no_backoff": {
       "_note": "Orchestrator's condition: without the backoff a 429 fails the mount instead of being waited out.",
@@ -69,10 +69,10 @@
       "expect": ["P8", "P17"]
     },
     "MA10_gitlab_pin_not_reported": {
-      "_note": "The GitLab pin is not reported: empty pack folders are re-fetched from github.com. P23 goes red too (measured after review r1): without the reported pin the desktop listing falls back to .gitmodules, whose flat folder has no GitLab address.",
+      "_note": "The GitLab pin is not reported: empty pack folders are re-fetched from github.com. P23 goes red too (measured after review r1): without the reported pin the desktop listing falls back to .gitmodules, whose flat folder has no GitLab address. P24 goes red too (measured after review r2): without the reported pin the folder is listed the GitHub way and fetched over.",
       "from": "  return pin !== null && pin !== GITHUB_HOST ? pin : null;",
       "to": "  return pin !== null && pin === \"\u0000\" ? pin : null;",
-      "expect": ["P9", "P23"]
+      "expect": ["P9", "P23", "P24"]
     },
     "MA11_appeared_pin_not_compared": {
       "_note": "A pin naming another host that appeared during the mount is accepted.",
@@ -93,16 +93,28 @@
       "expect": ["P19"]
     },
     "MA14_pin_after_write": {
-      "_note": "The pin goes in after the files (review r1 M3): a mount that fails while writing leaves an unpinned folder, and the retry is refused as «packs but no pin».",
+      "_note": "The pin goes in after the files (review r1 M3): a mount that fails while writing leaves an unpinned folder, and the retry is refused as «packs but no pin». P14 and P25 go red too (measured after review r2): both assert that nothing is written when the pin check fails.",
       "from": "    if (plan.pinAfter) await this.pinHost(plan.host);\n    return this.opts.mountRevision(plan.owner, plan.repo, submodulePath, revision);",
       "to": "    const written = await this.opts.mountRevision(plan.owner, plan.repo, submodulePath, revision);\n    if (plan.pinAfter) await this.pinHost(plan.host);\n    return written;",
-      "expect": ["P21"]
+      "expect": ["P14", "P21", "P25"]
     },
     "MA15_token_before_pin": {
       "_note": "The token is read and checked before the device pin (review r1 L1: «before the secret is read» was held by nothing — every pin axis only counted requests). P6 goes red too (measured): the mutant's refusal text does not name the token setting that P6 asserts.",
       "from": "    const target = parseGitLabMountUrl(url);\n    const pin = await readPin(this.opts.adapter);",
       "to": "    const target = parseGitLabMountUrl(url);\n    if (((await this.opts.getToken()) ?? \"\").length === 0) throw new GitLabMountRefusal(\"auth\", \"no GitLab token\");\n    const pin = await readPin(this.opts.adapter);",
       "expect": ["P6", "P22"]
+    },
+    "MA16_token_read_before_pin": {
+      "_note": "The token is READ before the pin is checked, its emptiness still checked after (review r2 L-e.1) — «before the secret is read» was held only for the check.",
+      "from": "    const target = parseGitLabMountUrl(url);\n    const pin = await readPin(this.opts.adapter);",
+      "to": "    const target = parseGitLabMountUrl(url);\n    void (await this.opts.getToken());\n    const pin = await readPin(this.opts.adapter);",
+      "expect": ["P22"]
+    },
+    "MA17_unreadable_pin_overwritten": {
+      "_note": "A pin that cannot be read and appears during the read is overwritten and the mount goes on (review r2 L-e.2).",
+      "from": "    } catch {\n      throw new Error(\n        `${EXPECTED_HOST_PATH} appeared during the mount and cannot be read",
+      "to": "    } catch {\n      appeared = null;\n      if (appeared !== null) throw new Error(\n        `${EXPECTED_HOST_PATH} appeared during the mount and cannot be read",
+      "expect": ["P25"]
     }
   }
 }

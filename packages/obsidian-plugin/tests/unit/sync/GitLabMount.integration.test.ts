@@ -69,6 +69,7 @@ interface Harness {
   app: App;
   log: RecordedRequest[];
   notices: string[];
+  confirms: string[];
   results: BootstrapResultInfo[];
   githubMounts: string[];
   commands: BootstrapAssetSpaceCommands;
@@ -111,6 +112,7 @@ async function makeHarness(opts: {
   const app = makeApp({ adapter }) as unknown as App;
   const realMount = buildGitLabRestMount(app);
   const notices: string[] = [];
+  const confirms: string[] = [];
   const results: BootstrapResultInfo[] = [];
   const githubMounts: string[] = [];
   const commands = new BootstrapAssetSpaceCommands({
@@ -145,14 +147,17 @@ async function makeHarness(opts: {
       ...(opts.answer.platform === "gitlab" ? { platform: "gitlab" as const } : {}),
     }),
     promptAddAssetSpaceUrl: async () => opts.answer,
-    confirm: async () => opts.confirm ?? true,
+    confirm: async (m: string) => {
+      confirms.push(m);
+      return opts.confirm ?? true;
+    },
     notify: (m) => notices.push(m),
     showResult: (r) => results.push(r),
     getGitLabMount: async () => buildGitLabAssetSpaceMounter({ app }),
     checkGitHubMountHost: () => checkGitHubMountHost(adapter as never),
     pinnedGitLabHost: () => pinnedGitLabHost(adapter as never),
   });
-  return { stand, adapter, app, log, notices, results, githubMounts, commands };
+  return { stand, adapter, app, log, notices, confirms, results, githubMounts, commands };
 }
 
 const fileText = (h: Harness, path: string): string | undefined => {
@@ -432,6 +437,7 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
       expect.objectContaining({ kind: "failed", detail: expect.stringMatching(/appeared during the mount and names gitlab\.other\.test/) }),
     );
     expect(fileText(h, PIN_PATH)).toBe("gitlab.other.test\n");
+    expect(mountedPaths(h)).toEqual([]);
 
     const same = await makeHarness({ answer: { url: URL_, platform: "gitlab" } });
     same.stand.interceptor = (req): StandResponse | undefined => {
@@ -481,6 +487,19 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     await h.commands.invokeAddAssetSpace();
     expect(h.log).toEqual([]);
     expect(h.results[0]).toEqual(expect.objectContaining({ kind: "failed", cause: "bad-url" }));
+
+    const getToken = jest.fn(async () => GITLAB_TOKEN);
+    const mounter = new GitLabAssetSpaceMounter({
+      adapter: h.adapter as never,
+      getToken,
+      hasMountedPacks: async () => false,
+      mountRevision: async () => {
+        throw new Error("no write expected");
+      },
+      sha1: sha1Hex,
+    });
+    await expect(mounter.prepare(URL_)).rejects.toThrow(/expects gitlab\.other\.test/);
+    expect(getToken).not.toHaveBeenCalled();
   });
 
   it(`P23 ${R} on desktop a GitLab-pinned «Set up the engine» re-fetches the empty pack folder found on disk — a flat .gitmodules folder asks nothing`, async () => {
@@ -496,9 +515,47 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     });
     await h.commands.invokeBootstrap();
     expect(h.results).toEqual([{ kind: "fetched", fetched: 1, total: 1 }]);
+    expect(h.confirms).toEqual([expect.stringContaining(`from ${HOST}: group/repo?`)]);
     expect(fileText(h, `${MOUNT}/a.md`)).toBe(asset("u1", "one"));
     expect(h.log.filter((r) => decodeURIComponent(r.url).includes("assetspaces/exo"))).toEqual([]);
     expectGitLabOnly(h.log);
+  });
+
+  it(`P24 ${R} a GitLab-pinned «Set up the engine» never fetches over a pack with content — files one level deeper than the materialised check stay as they are`, async () => {
+    const h = await makeHarness({
+      pin: `${HOST}\n`,
+      answer: { url: "unused" },
+      seed: (a) => {
+        a.mkdirAll(`${MOUNT}/exo`);
+        a.seedFile(`${MOUNT}/exo/a.md`, "local edit\n");
+      },
+    });
+    await h.commands.invokeBootstrap();
+    expect(h.log).toEqual([]);
+    expect(h.githubMounts).toEqual([]);
+    expect(fileText(h, `${MOUNT}/exo/a.md`)).toBe("local edit\n");
+  });
+
+  it(`P25 ${R} a pin that cannot be read and appears during the read stops the mount before any file is written`, async () => {
+    const h = await makeHarness({ answer: { url: URL_, platform: "gitlab" } });
+    h.stand.interceptor = (req): StandResponse | undefined => {
+      if (req.path === "/api/graphql") h.adapter.seedFile(PIN_PATH, "a b c\n");
+      return undefined;
+    };
+    await h.commands.invokeAddAssetSpace();
+    expect(h.results[0]).toEqual(
+      expect.objectContaining({ kind: "failed", detail: expect.stringMatching(/appeared during the mount and cannot be read/) }),
+    );
+    expect(mountedPaths(h)).toEqual([]);
+    expect(fileText(h, PIN_PATH)).toBe("a b c\n");
+  });
+
+  it(`P26 ${R} a pin that cannot be read does not break «Set up the engine» — the command still ends in a bad-url refusal before any request`, async () => {
+    const h = await makeHarness({ pin: "a b c\n", answer: { url: "https://github.com/kitelev/exoas-exo" } });
+    await h.commands.invokeBootstrap();
+    expect(h.log).toEqual([]);
+    expect(h.githubMounts).toEqual([]);
+    expect(h.results[0]).toEqual(expect.objectContaining({ kind: "failed", cause: "bad-url" }));
   });
 
   it(`P20 ${R} mountRevision refuses a backslash path (a separator on Windows) before writing anything`, async () => {

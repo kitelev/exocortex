@@ -592,17 +592,10 @@ export class BootstrapAssetSpaceCommands {
    * content back into the same folder.
    */
   private async fetchTrackedAssetSpaces(): Promise<void> {
-    let entries: Array<{ submodulePath: string; url: string }>;
-    try {
-      entries = await this.listTrackedEntries();
-    } catch (e) {
-      this.d.notify(`Bootstrap: could not list tracked AssetSpaces — ${this.msg(e)}`);
-      return;
-    }
-
     // req de7e45bc п. 8 — a device pinned to a GitLab host re-fetches from THAT
     // host through the GitLab mount: the recorded (or folder-derived) URLs name
-    // github.com, which a single-host GitLab vault never talks to.
+    // github.com, which a single-host GitLab vault never talks to. The pin is
+    // read once and the listing follows it.
     let gitLabHost: string | null = null;
     if (this.d.pinnedGitLabHost !== undefined) {
       try {
@@ -613,11 +606,20 @@ export class BootstrapAssetSpaceCommands {
       }
     }
 
+    let entries: Array<{ submodulePath: string; url: string }>;
+    try {
+      entries = await this.listTrackedEntries(gitLabHost);
+    } catch (e) {
+      this.d.notify(`Bootstrap: could not list tracked AssetSpaces — ${this.msg(e)}`);
+      return;
+    }
+
     const ok = await this.d.confirm(
-      `This vault tracks ${entries.length} AssetSpace(s) but none are materialised ` +
-        (gitLabHost === null
-          ? "(likely cloned without --recurse-submodules). Fetch them now from the recorded URLs?"
-          : `(likely cloned without --recurse-submodules). Fetch them now from ${gitLabHost}?`),
+      gitLabHost === null
+        ? `This vault tracks ${entries.length} AssetSpace(s) but none are materialised ` +
+            "(likely cloned without --recurse-submodules). Fetch them now from the recorded URLs?"
+        : `${entries.length} knowledge pack folder(s) are empty. Fetch them now from ${gitLabHost}: ` +
+            `${entries.map((e) => e.submodulePath.slice(ASSETSPACES_DIR.length + 1)).join(", ")}?`,
     );
     if (!ok) return;
 
@@ -857,13 +859,16 @@ export class BootstrapAssetSpaceCommands {
    * {@link IGitSubmoduleOps} (reads the committed `.gitmodules` of a git vault,
    * Node fs). Throws if neither is wired.
    */
-  private async listTrackedEntries(): Promise<
+  private async listTrackedEntries(gitLabHost?: string | null): Promise<
     Array<{ submodulePath: string; url: string }>
   > {
     // req de7e45bc п. 8 — on a device pinned to a GitLab host the packs are
     // tracked by folder presence on desktop as on mobile: the GitLab mount
     // writes no `.gitmodules`, and `listFolder` is `vault.adapter.list` on both.
-    if (this.d.pinnedGitLabHost !== undefined && (await this.d.pinnedGitLabHost()) !== null) {
+    // Only EMPTY pack folders are listed: a pack with content is never fetched
+    // over (its files may be deeper than the materialised-check looks).
+    const host = gitLabHost !== undefined ? gitLabHost : await this.pinnedHostForListing();
+    if (host !== null) {
       return this.listPackFolders();
     }
     if (this.d.restMount !== undefined) {
@@ -879,16 +884,32 @@ export class BootstrapAssetSpaceCommands {
     );
   }
 
-  /** Every `assetspaces/<group>/<repo>` folder of the vault (folders only). */
+  /** Every EMPTY `assetspaces/<group>/<repo>` folder of the vault (no file, no folder). */
   private async listPackFolders(): Promise<Array<{ submodulePath: string; url: string }>> {
     const out: Array<{ submodulePath: string; url: string }> = [];
     if (!(await this.d.vaultExists(ASSETSPACES_DIR))) return out;
     const groups = await this.d.listFolder(ASSETSPACES_DIR);
     for (const group of groups.folders) {
       const repos = await this.d.listFolder(group);
-      for (const repo of repos.folders) out.push({ submodulePath: repo, url: "" });
+      for (const repo of repos.folders) {
+        const inside = await this.d.listFolder(repo);
+        if (inside.files.length === 0 && inside.folders.length === 0) out.push({ submodulePath: repo, url: "" });
+      }
     }
     return out;
+  }
+
+  /**
+   * The pinned GitLab host for the state detection. A pin that cannot be read
+   * lists the vault as before; the commands refuse it where they read it.
+   */
+  private async pinnedHostForListing(): Promise<string | null> {
+    if (this.d.pinnedGitLabHost === undefined) return null;
+    try {
+      return await this.d.pinnedGitLabHost();
+    } catch {
+      return null;
+    }
   }
 
   private msg(e: unknown): string {
