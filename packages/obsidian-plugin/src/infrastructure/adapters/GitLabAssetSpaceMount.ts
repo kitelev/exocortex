@@ -219,36 +219,32 @@ export class GitLabAssetSpaceMounter {
 
   /**
    * Read the revision `ref` of the planned project and materialise it under
-   * `submodulePath`; pin the host when the plan says so. Every error text is
-   * masked for the token.
+   * `submodulePath`; pin the host when the plan says so.
    */
   async mount(plan: GitLabMountPlan, submodulePath: string, ref = "main"): Promise<RestMountResult> {
-    try {
-      const apiBase = platformApiBase("gitlab", plan.host);
-      const base =
-        this.opts.transportFor?.(apiBase, plan.token) ??
-        gitLabRequestUrlTransport({ apiBase, token: plan.token });
-      const transport = withRateLimitBackoff(base, {
-        budget: createRateLimitBudget(GITLAB_MOUNT_RATE_LIMIT_BUDGET_MS),
-        ...this.opts.backoff,
-      });
-      const remote = new GitLabRemoteRepository({
-        transport,
-        host: plan.host,
-        projectPath: `${plan.owner}/${plan.repo}`,
-        baseURL: apiBase,
-      });
-      const revision = await remote.revisionFiles(ref, {
-        sha1: this.opts.sha1,
-        maxBytes: this.opts.maxBytes ?? GITLAB_MOUNT_MAX_BYTES,
-      });
-      const result = await this.opts.mountRevision(plan.owner, plan.repo, submodulePath, revision);
-      if (plan.pinAfter) await this.pinHost(plan.host);
-      return result;
-    } catch (e) {
-      if (e instanceof GitLabMountRefusal) throw e;
-      throw new Error(redactTokens(e instanceof Error ? e.message : String(e), plan.token));
-    }
+    const apiBase = platformApiBase("gitlab", plan.host);
+    // The transport masks the token in every error it raises (req de7e45bc
+    // п. 5); the provider's own errors never carry it.
+    const base =
+      this.opts.transportFor?.(apiBase, plan.token) ??
+      gitLabRequestUrlTransport({ apiBase, token: plan.token });
+    const transport = withRateLimitBackoff(base, {
+      budget: createRateLimitBudget(GITLAB_MOUNT_RATE_LIMIT_BUDGET_MS),
+      ...this.opts.backoff,
+    });
+    const remote = new GitLabRemoteRepository({
+      transport,
+      host: plan.host,
+      projectPath: `${plan.owner}/${plan.repo}`,
+      baseURL: apiBase,
+    });
+    const revision = await remote.revisionFiles(ref, {
+      sha1: this.opts.sha1,
+      maxBytes: this.opts.maxBytes ?? GITLAB_MOUNT_MAX_BYTES,
+    });
+    const result = await this.opts.mountRevision(plan.owner, plan.repo, submodulePath, revision);
+    if (plan.pinAfter) await this.pinHost(plan.host);
+    return result;
   }
 
   /**

@@ -146,9 +146,8 @@ export interface RevisionFilesOptions {
  * content is read.
  */
 function isSafeRevisionPath(path: string): boolean {
-  if (path.length === 0 || path.startsWith("/") || path.includes("\\") || path.includes("\0")) {
-    return false;
-  }
+  if (path.includes("\\") || path.includes("\0")) return false;
+  // An empty segment also catches the empty path, a leading `/` and `//`.
   return path.split("/").every((seg) => seg.length > 0 && seg !== "." && seg !== "..");
 }
 
@@ -757,7 +756,7 @@ export class GitLabRemoteRepository implements RemoteRepository {
    * decorator, which repeats only the refused request — files already read stay.
    */
   async revisionFiles(ref: string, opts: RevisionFilesOptions): Promise<RemoteArchive> {
-    const commitSha = /^[0-9a-f]{40}$/i.test(ref) ? ref.toLowerCase() : await this.headSha(ref);
+    const commitSha = await this.fullShaOf(ref);
     const label = `${this.host}/${this.projectPath}@${commitSha}`;
     const entries = await this.listTree(commitSha);
     for (const entry of entries) {
@@ -838,16 +837,19 @@ export class GitLabRemoteRepository implements RemoteRepository {
     )?.blobs;
     const nodes = asRecord(blobs)?.nodes;
     if (!Array.isArray(nodes)) return texts;
-    const asked = new Set(paths);
     for (const node of nodes) {
       const rec = asRecord(node);
       const path = rec?.path;
       const text = rec?.rawTextBlob;
-      if (typeof path === "string" && asked.has(path) && typeof text === "string") {
-        texts.set(path, text);
-      }
+      // Looked up by tree path only: a node for a path not asked for is never read.
+      if (typeof path === "string" && typeof text === "string") texts.set(path, text);
     }
     return texts;
+  }
+
+  /** The full SHA of `ref`: a 40-hex ref as given (lower-cased), a branch name through its head. */
+  private async fullShaOf(ref: string): Promise<string> {
+    return /^[0-9a-f]{40}$/i.test(ref) ? ref.toLowerCase() : this.headSha(ref);
   }
 
   /**

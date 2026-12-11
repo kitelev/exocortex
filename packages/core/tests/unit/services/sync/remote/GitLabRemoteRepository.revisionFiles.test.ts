@@ -218,8 +218,17 @@ describe("GitLabRemoteRepository.revisionFiles — files without the archive (re
     expect(rawCalls(stand)).toEqual([]);
   });
 
-  it(`F12 ${REQ} an unsafe tree path is refused before any content is read`, async () => {
-    for (const bad of ["../escape.md", "a/../../b.md", "/abs.md", "a//b.md", "a\\..\\b.md", "./a.md"]) {
+  const UNSAFE_PATHS: Array<[string, string]> = [
+    ["F12", "../escape.md"],
+    ["F16", "a/../../b.md"],
+    ["F17", "/abs.md"],
+    ["F18", "a//b.md"],
+    ["F19", "a\\..\\b.md"],
+    ["F20", "./a.md"],
+    ["F21", "a\u0000b.md"],
+  ];
+  for (const [axis, bad] of UNSAFE_PATHS) {
+    it(`${axis} ${REQ} the unsafe tree path ${JSON.stringify(bad)} is refused before any content is read`, async () => {
       const stand = new FakeGitLabRepo({ "ok.md": "ok\n" });
       stand.interceptor = (req) =>
         req.path.includes("/repository/tree")
@@ -231,8 +240,8 @@ describe("GitLabRemoteRepository.revisionFiles — files without the archive (re
       await expect(provider(stand).revisionFiles("main", { sha1: sha1Hex })).rejects.toThrow(/not a safe relative path/);
       expect(graphqlCalls(stand)).toBe(0);
       expect(rawCalls(stand)).toEqual([]);
-    }
-  });
+    });
+  }
 
   it(`F13 ${REQ} files larger together than maxBytes are refused`, async () => {
     const stand = new FakeGitLabRepo({ "a.md": "aaaaaaaaaa\n", "b.md": "bbbbbbbbbb\n" });
@@ -262,7 +271,7 @@ describe("GitLabRemoteRepository.revisionFiles — files without the archive (re
     );
   });
 
-  it(`F15 ${REQ} a GraphQL answer about another project or a path not asked for is not used — REST reads those files`, async () => {
+  it(`F15 ${REQ} a GraphQL node with a non-string text or for a path not in the tree is not used — REST reads the files`, async () => {
     const stand = new FakeGitLabRepo({ "a.md": "a\n", "b.md": "b\n" });
     stand.interceptor = (req) =>
       req.path === "/api/graphql"

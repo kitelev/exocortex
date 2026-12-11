@@ -267,13 +267,31 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     expect(h.notices.join("\n")).toMatch(/GitLab token/);
   });
 
-  it(`P7 ${R} a github.com address with GitLab hosting, or a subgroup address, is refused before any request`, async () => {
-    for (const url of ["https://github.com/group/repo", "https://api.github.com/group/repo", `https://${HOST}/a/b/c`]) {
+  it(`P7 ${R} a github.com address with GitLab hosting is refused before any request`, async () => {
+    for (const url of ["https://github.com/group/repo", "https://api.github.com/group/repo"]) {
       const h = await makeHarness({ answer: { url, platform: "gitlab" } });
       await h.commands.invokeAddAssetSpace();
       expect(h.log).toEqual([]);
       expect(h.results[0]).toEqual(expect.objectContaining({ kind: "failed", cause: "bad-url" }));
     }
+  });
+
+  it(`P16 ${R} a subgroup address with GitLab hosting is refused before any request`, async () => {
+    const h = await makeHarness({ answer: { url: `https://${HOST}/a/b/c`, platform: "gitlab" } });
+    await h.commands.invokeAddAssetSpace();
+    expect(h.log).toEqual([]);
+    expect(h.results[0]).toEqual(
+      expect.objectContaining({ kind: "failed", cause: "bad-url", detail: expect.stringMatching(/one group, no subgroups/) }),
+    );
+  });
+
+  it(`P18 ${R} a credential typed into the address is masked in the refusal`, async () => {
+    const h = await makeHarness({ answer: { url: `https://oauth2:${GITLAB_TOKEN}@${HOST}/group/repo`, platform: "gitlab" } });
+    await h.commands.invokeAddAssetSpace();
+    expect(h.log).toEqual([]);
+    expect(h.notices.join("\n")).not.toContain(GITLAB_TOKEN);
+    expect(JSON.stringify(h.results)).not.toContain(GITLAB_TOKEN);
+    expect(h.results[0]).toEqual(expect.objectContaining({ kind: "failed", cause: "bad-url" }));
   });
 
   it(`P8 ${R} a GitHub address on a device pinned to a GitLab host is refused before any request; an unpinned device keeps the GitHub path`, async () => {
@@ -290,6 +308,16 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     const githubPin = await makeHarness({ pin: "github.com\n", answer: { url: "https://github.com/me/thing" } });
     await githubPin.commands.invokeBootstrap();
     expect(githubPin.githubMounts).toEqual(["https://github.com/me/thing"]);
+  });
+
+  it(`P17 ${R} «Set up the engine» with a GitHub address on a GitLab-pinned device is refused before any request`, async () => {
+    const h = await makeHarness({ pin: `${HOST}\n`, answer: { url: "https://github.com/me/exo" } });
+    await h.commands.invokeBootstrap();
+    expect(h.githubMounts).toEqual([]);
+    expect(h.log).toEqual([]);
+    expect(h.results[0]).toEqual(
+      expect.objectContaining({ kind: "failed", operation: "bootstrap", cause: "bad-url", detail: expect.stringMatching(/cannot be mounted into it/) }),
+    );
   });
 
   it(`P9 ${R} on a GitLab-pinned device «Set up the engine» re-fetches empty pack folders from that host, never from github.com`, async () => {
@@ -358,5 +386,52 @@ describe("plugin: mounting a GitLab knowledge pack (req de7e45bc п. 8)", () => 
     expect(h.notices.join("\n")).not.toContain(GITLAB_TOKEN);
     expect(h.results[0]).toEqual(expect.objectContaining({ kind: "failed", operation: "add" }));
     expect(JSON.stringify(h.results)).not.toContain(GITLAB_TOKEN);
+  });
+
+  it(`P13 ${R} mountRevision refuses an unsafe entry path before writing anything — even when the reader let it through`, async () => {
+    const h = await makeHarness({ answer: { url: URL_, platform: "gitlab" } });
+    const restMount = buildGitLabRestMount(h.app);
+    for (const bad of ["../escape.md", "a/../../x.md", "/abs.md", "a\\b.md", "./a.md"]) {
+      await expect(
+        restMount.mountRevision("group", "repo", MOUNT, {
+          commitSha: "f".repeat(40),
+          files: [
+            { relPath: "ok.md", content: new Uint8Array(Buffer.from("ok")) },
+            { relPath: bad, content: new Uint8Array(Buffer.from("x")) },
+          ],
+        }),
+      ).rejects.toThrow(/not a safe relative path/);
+    }
+    expect([...h.adapter.files.keys()].filter((p) => p.startsWith("assetspaces/"))).toEqual([]);
+    expect(h.adapter.files.has(`.obsidian/plugins/exocortex/${MOUNT_BASE_STORE_FILENAME}`)).toBe(false);
+  });
+
+  it(`P14 ${R} a pin naming another host that appears during the mount fails the mount; the same host is kept as is`, async () => {
+    const h = await makeHarness({ answer: { url: URL_, platform: "gitlab" } });
+    h.stand.interceptor = (req): StandResponse | undefined => {
+      if (req.path === "/api/graphql") h.adapter.seedFile(PIN_PATH, "gitlab.other.test\n");
+      return undefined;
+    };
+    await h.commands.invokeAddAssetSpace();
+    expect(h.results[0]).toEqual(
+      expect.objectContaining({ kind: "failed", detail: expect.stringMatching(/appeared during the mount and names gitlab\.other\.test/) }),
+    );
+    expect(fileText(h, PIN_PATH)).toBe("gitlab.other.test\n");
+
+    const same = await makeHarness({ answer: { url: URL_, platform: "gitlab" } });
+    same.stand.interceptor = (req): StandResponse | undefined => {
+      if (req.path === "/api/graphql") same.adapter.seedFile(PIN_PATH, `  ${HOST.toUpperCase()}  \n`);
+      return undefined;
+    };
+    await same.commands.invokeAddAssetSpace();
+    expect(same.results).toEqual([]);
+    expect(fileText(same, PIN_PATH)).toBe(`  ${HOST.toUpperCase()}  \n`);
+  });
+
+  it(`P15 ${R} a malformed device pin refuses the mount before any request, as a bad-url refusal`, async () => {
+    const h = await makeHarness({ pin: "a b c\n", answer: { url: URL_, platform: "gitlab" } });
+    await h.commands.invokeAddAssetSpace();
+    expect(h.log).toEqual([]);
+    expect(h.results[0]).toEqual(expect.objectContaining({ kind: "failed", cause: "bad-url" }));
   });
 });
