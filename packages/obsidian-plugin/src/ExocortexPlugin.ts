@@ -151,6 +151,7 @@ import {
   type IAssetSpacePusher,
 } from "./infrastructure/adapters/ProfileCommands";
 import { ProfileApplyManager } from "./infrastructure/adapters/ProfileApplyManager";
+import { waitForMetadataCacheReady } from "./infrastructure/adapters/metadataCacheReady";
 import { PluginLockManager } from "./infrastructure/adapters/PluginLockManager";
 import { VaultProfileResolver } from "./infrastructure/adapters/VaultProfileResolver";
 import { PluginRdfIndexerAdapter } from "./infrastructure/adapters/PluginRdfIndexerAdapter";
@@ -3575,6 +3576,9 @@ export default class ExocortexPlugin extends Plugin {
       // mid-conflict-resolve (the resolver also WRITES disk + remote).
       isSyncBusy: () =>
         syncCommands.isBusy() || quarantineResolverCommands.isBusy(),
+      // bug 195a42b2 — the onload REST resume judges the target profile on a
+      // parsed metadata cache (bounded wait; see waitForMetadataCacheReady).
+      metadataReady: () => waitForMetadataCacheReady(this.app, 120_000),
     });
 
     // Issue #3320 — expose the manager на plugin instance so onload recovery /

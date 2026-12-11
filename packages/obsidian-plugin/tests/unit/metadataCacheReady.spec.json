@@ -1,0 +1,42 @@
+{
+  "_doc": "Revert-verify for waitForMetadataCacheReady (bug 195a42b2, review round 2) — the onload REST resume waits for the metadata cache before judging the target profile. Axes MR-1..MR-3 in metadataCacheReady.test.ts. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/metadataCacheReady.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/metadataCacheReady.test.ts --verbose 2>&1",
+  "red_re": "› (MR-\\d+) ",
+  "mutants": {
+    "W1_no_warm_shortcut": {
+      "_note": "An already-parsed cache still subscribes and waits for a `resolved` event that may never fire again (mid-session enable) — the resume stalls until the timeout.",
+      "from": "  if (cache.initialized === true) return Promise.resolve();",
+      "to": "  void 0;",
+      "expect": ["MR-1"]
+    },
+    "W2_no_timeout": {
+      "_note": "A cache that never reports hangs the resume forever.",
+      "from": "    const timer = setTimeout(done, timeoutMs);",
+      "to": "    const timer = undefined;",
+      "expect": ["MR-3"]
+    },
+    "W3_no_unsubscribe": {
+      "_note": "The `resolved` listener stays registered after the wait — a leak that fires on every later resolve.",
+      "from": "      cache.offref(ref);",
+      "to": "      void ref;",
+      "expect": ["MR-2", "MR-3"]
+    },
+    "W4_resolves_at_once": {
+      "_note": "A cold cache is treated as parsed — the resume judges the profile before it is read.",
+      "from": "    const ref: EventRef = cache.on(\"resolved\", done);",
+      "to": "    const ref: EventRef = cache.on(\"resolved\", done); done();",
+      "expect": ["MR-2", "MR-3"]
+    }
+  }
+}

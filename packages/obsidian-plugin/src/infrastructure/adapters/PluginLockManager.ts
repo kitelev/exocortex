@@ -158,17 +158,6 @@ export class PluginLockManager {
   }
 
   /**
-   * Whether the lock is held RIGHT NOW by a live apply of THIS session (own
-   * pid, not stale). The onload resume (bug 195a42b2) asks this before it
-   * clears a refused resume's `_switchInProgress`: that flag may belong to a
-   * user-triggered apply running concurrently, which clears it itself.
-   */
-  async isHeldByLiveSelf(): Promise<boolean> {
-    const existing = await this.readLock();
-    return existing !== null && existing.pid === this.pid && !this.snapshotIsStale(existing);
-  }
-
-  /**
    * Synchronous staleness probe against the in-memory snapshot OR latest disk
    * read (caller chooses). For most uses, prefer `checkOnPluginLoad()` which
    * does the read + verdict together.

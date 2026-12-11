@@ -361,6 +361,12 @@ interface SetupOptions {
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   restMountFactory?: () => Promise<any>;
+  /**
+   * bug 195a42b2 (review round 2) — simulate the cold metadata cache at
+   * onLayoutReady: the target profile is unreadable until `metadataReady`
+   * (wired only when this is set) resolves.
+   */
+  coldTargetUntilMetadataReady?: boolean;
 }
 
 function setup(opts: SetupOptions) {
@@ -440,18 +446,21 @@ function setup(opts: SetupOptions) {
   // Profile target resolution — production-shape (RFC 01a83de8 Phase 2):
   // profile `_includes` declares AssetSpace UIDs directly (no Ontology→AS
   // translation; that indirection was removed in Phase 3 T3b-cleanup).
-  const resolver = new FakeResolver(
-    new Map<string, ProfileResolution>([
-      [
-        opts.targetUid,
-        {
-          uid: opts.targetUid,
-          includes: opts.targetIncludes,
-          label: "Target Profile",
-        },
-      ],
-    ]),
+  const targetResolution: ProfileResolution = {
+    uid: opts.targetUid,
+    includes: opts.targetIncludes,
+    label: "Target Profile",
+  };
+  const profileMap = new Map<string, ProfileResolution>(
+    opts.coldTargetUntilMetadataReady === true ? [] : [[opts.targetUid, targetResolution]],
   );
+  const resolver = new FakeResolver(profileMap);
+  const metadataReady =
+    opts.coldTargetUntilMetadataReady === true
+      ? async (): Promise<void> => {
+          profileMap.set(opts.targetUid, targetResolution);
+        }
+      : undefined;
   if (opts.sourceUid !== null) {
     resolver.profilesAdd?.(
       opts.sourceUid,
@@ -518,6 +527,7 @@ function setup(opts: SetupOptions) {
       ? /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
         { restMountFactory: opts.restMountFactory as any }
       : {}),
+    ...(metadataReady !== undefined ? { metadataReady } : {}),
   });
   return {
     mgr,
@@ -1934,6 +1944,8 @@ describe("ProfileApplyManager.recoverIncompleteSwitch — the REST resume is ref
     if (facets.includes("flag")) {
       expect(ctx.localDataStore.isSwitchInProgress()).toBe(false);
       expect(ctx.localDataStore.getActiveProfileUid()).toBe("source");
+      // The flag is cleared under the lock, and the lock is released after.
+      expect(await ctx.app.vault.adapter.exists(".exocortex/switch-lock.json")).toBe(false);
     }
     const journal = await readJournalEntries(ctx.app);
     if (facets.includes("journal")) {
@@ -2063,6 +2075,27 @@ describe("ProfileApplyManager.recoverIncompleteSwitch — the REST resume is ref
     expect(ctx.notifyMessages.join("\n")).not.toContain("ghp_AAAA");
   });
 
+  it("RR-10 the cache is still parsing when the resume starts: it waits for the parse and resumes, not refuses", async () => {
+    // Review round 2 (MEDIUM): at onLayoutReady the target profile is not
+    // parsed yet; judged then it reads as empty and the resume is refused
+    // (TS-floor) — closing the window although the next reload would resume.
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [...FLOORS, "ems-uid"],
+      materialized: [...FLOORS, "kpc-uid"],
+      wireRestMount: true,
+      coldTargetUntilMetadataReady: true,
+    });
+    await interrupt(ctx);
+    const result = await ctx.mgr.recoverIncompleteSwitch();
+    expect(result).toEqual({ restored: [], resumed: true, resumedTo: "target" });
+    expect(ctx.restMount.mounted.map((m) => m.submodulePath)).toEqual(["assetspaces/kitelev/exoas-ems"]);
+    expect(ctx.restMount.unmounted).toEqual(["assetspaces/kitelev/exoas-kpc"]);
+    expect(ctx.localDataStore.isSwitchInProgress()).toBe(false);
+    expect(ctx.notifyMessages.some((m) => /not resumed/.test(m))).toBe(false);
+  });
+
   it("RR-6 control: a failure past the mutation gate (a live apply holds the lock) still throws and leaves the flag to its owner", async () => {
     const lockMgrOverride = {
       acquireLock: jest.fn(async () => false),
@@ -2091,13 +2124,12 @@ describe("ProfileApplyManager.recoverIncompleteSwitch — the REST resume is ref
   it("RR-7 control: the no-op resume (disk already at the target) is past the gate — a lock held by another holder still throws and keeps the flag", async () => {
     // Review round 1 (M1): the no-op exit takes the lock and writes settings,
     // so it is past the gate. `isHeldByLiveSelf: false` isolates the gate
-    // position from the live-apply check (RR-8).
+    // position from the lock check of the refusal branch (RR-8).
     const lockMgrOverride = {
       acquireLock: jest.fn(async () => false),
       releaseLock: jest.fn(async () => undefined),
       heartbeat: jest.fn(async () => undefined),
       reclaimIfForeignOrStale: jest.fn(async () => false),
-      isHeldByLiveSelf: jest.fn(async () => false),
     };
     const ctx = setup({
       targetUid: "target",
@@ -2114,6 +2146,43 @@ describe("ProfileApplyManager.recoverIncompleteSwitch — the REST resume is ref
     expect(ctx.notifyMessages.some((m) => /not resumed/.test(m))).toBe(false);
   });
 
+  it("RR-6m control: the mutation itself fails (a mount throws) — past the gate, the lock is free again, still rethrown with no recovery-completed and no refusal notice", async () => {
+    // Pins the gate with the lock FREE at catch time (round 3): RR-6/RR-7 hold
+    // the lock, so the refusal branch's own lock check would rethrow anyway.
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [...FLOORS, "ems-uid"],
+      materialized: [...FLOORS, "kpc-uid"],
+      wireRestMount: true,
+    });
+    ctx.restMount.mount = async () => {
+      throw new Error("tarball download failed");
+    };
+    await interrupt(ctx);
+    await expect(ctx.mgr.recoverIncompleteSwitch()).rejects.toThrow(/tarball download failed/);
+    expect((await readJournalEntries(ctx.app)).some((e) => e.phase === "recovery-completed")).toBe(false);
+    expect(ctx.notifyMessages.some((m) => /not resumed/.test(m))).toBe(false);
+  });
+
+  it("RR-7r control: the no-op resume's re-index fails — past the gate, rethrown, the flag kept for the next reload (base handling)", async () => {
+    const ctx = setup({
+      targetUid: "target",
+      sourceUid: "source",
+      targetIncludes: [...FLOORS, "ems-uid"],
+      materialized: [...FLOORS, "ems-uid"],
+      wireRestMount: true,
+    });
+    ctx.indexer.refresh = async () => {
+      throw new Error("index refresh failed");
+    };
+    await interrupt(ctx);
+    await expect(ctx.mgr.recoverIncompleteSwitch()).rejects.toThrow(/index refresh failed/);
+    expect(ctx.localDataStore.isSwitchInProgress()).toBe(true);
+    expect((await readJournalEntries(ctx.app)).some((e) => e.phase === "recovery-completed")).toBe(false);
+    expect(ctx.notifyMessages.some((m) => /not resumed/.test(m))).toBe(false);
+  });
+
   it("RR-8 a refusal while a live apply of this session holds the lock: the flag that apply owns is not cleared", async () => {
     // Review round 1 (M1): the user started an apply while the onload resume
     // was still planning; the resume is then refused (TS-floor). Clearing the
@@ -2123,7 +2192,6 @@ describe("ProfileApplyManager.recoverIncompleteSwitch — the REST resume is ref
       releaseLock: jest.fn(async () => undefined),
       heartbeat: jest.fn(async () => undefined),
       reclaimIfForeignOrStale: jest.fn(async () => false),
-      isHeldByLiveSelf: jest.fn(async () => true),
     };
     const ctx = setup({
       targetUid: "target",
