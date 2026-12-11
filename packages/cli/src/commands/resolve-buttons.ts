@@ -13,6 +13,7 @@ import {
 import { ErrorHandler, type OutputFormat } from "../utils/ErrorHandler.js";
 import { VaultNotFoundError } from "../utils/errors/index.js";
 import { ExitCodes } from "../utils/ExitCodes.js";
+import { nonAssetFileReason } from "../utils/assetTargetFile.js";
 import { FileSystemVaultAdapter } from "../adapters/FileSystemVaultAdapter.js";
 import { createIsInWrongFolderHostFunction } from "../precondition/createIsInWrongFolderHostFunction.js";
 import { createHasEmptyPropertiesHostFunction } from "../precondition/createHasEmptyPropertiesHostFunction.js";
@@ -147,6 +148,11 @@ export async function resolveButtons(
   const node = vaultAdapter.getAbstractFileByPath(vaultRelative);
   if (node === null || !("basename" in node)) {
     throw new Error(`Target file not found: ${targetRelative} (not a file)`);
+  }
+  // Bug 8898e792 — a non-.md file and a link to a file are not assets either.
+  const nonAsset = nonAssetFileReason(resolvedVault, vaultRelative);
+  if (nonAsset !== null) {
+    throw new Error(`Target file not found: ${targetRelative} (${nonAsset})`);
   }
   const useCache = load.useCache ?? false;
   const loaded = await loadVaultTriples(resolvedVault, {

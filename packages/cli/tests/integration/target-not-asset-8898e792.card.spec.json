@@ -1,0 +1,61 @@
+{
+  "_doc": "Revert-verify mutants for bug 8898e792 (req 5a88440e item 12), SUBJECT packages/cli/src/commands/card.ts: the call of the shared non-asset check, its refusal text, and its place before the graph load. Harness: the bug's suite (the card half reddens; resolve-buttons axes are the other command). `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/card.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "● .*› @req:\\S+ ([a-z][a-z-]*): ",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/target-not-asset-8898e792.integration.test.ts 2>&1",
+  "mutants": {
+    "C1_check_not_called": {
+      "_note": "The shared check is not called: every non-.md and link target is accepted again (the bug); the --use-cache run writes the cache.",
+      "from": "  const nonAsset = nonAssetFileReason(resolvedVault, vaultRelative);",
+      "to": "  const nonAsset: string | null = null;",
+      "expect": [
+        "card-canvas--json-contract",
+        "card-canvas--json-refused",
+        "card-link-in--json-contract",
+        "card-link-in--json-refused",
+        "card-link-out--json-contract",
+        "card-link-out--json-refused",
+        "card-link-out--json-use-cache-contract",
+        "card-link-out--json-use-cache-no-write",
+        "card-link-out--json-use-cache-refused",
+        "card-link-out--text-contract",
+        "card-link-out--text-refused",
+        "card-png--json-contract",
+        "card-png--json-refused",
+        "card-png--text-contract",
+        "card-png--text-refused",
+        "card-upper-md--json-contract",
+        "card-upper-md--json-refused"
+      ]
+    },
+    "C2_refused_with_another_text": {
+      "_note": "Refused, but not as a missing target: without the \"not found\" substring the error code and exit code drift (VALIDATION_FILE_NOT_FOUND / 3). Only the -contract axes see it.",
+      "from": "    throw new Error(`Target file not found: ${targetArg} (${nonAsset})`);",
+      "to": "    throw new Error(`Target is not an asset: ${targetArg} (${nonAsset})`);",
+      "expect": [
+        "card-canvas--json-contract",
+        "card-link-in--json-contract",
+        "card-link-out--json-contract",
+        "card-link-out--json-use-cache-contract",
+        "card-link-out--text-contract",
+        "card-png--json-contract",
+        "card-png--text-contract",
+        "card-upper-md--json-contract"
+      ]
+    },
+    "C3_graph_loaded_before_the_check": {
+      "_note": "The graph is loaded before the check: stdout/stderr unchanged, but the cold --use-cache run has written .exocortex/cache — only -no-write sees it.",
+      "from": "    const vaultRelative = resolveTarget(resolvedVault, vaultAdapter, targetArg);",
+      "to": "    await loadVaultTriples(resolvedVault, { useCache: options.useCache ?? false, vaultAdapter });\n    const vaultRelative = resolveTarget(resolvedVault, vaultAdapter, targetArg);",
+      "expect": ["card-link-out--json-use-cache-no-write"]
+    }
+  }
+}
