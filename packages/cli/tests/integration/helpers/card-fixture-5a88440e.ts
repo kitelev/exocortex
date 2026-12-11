@@ -13,6 +13,9 @@
  *   - buttons: a destructive command with a confirmation text, a command with an input schema,
  *     a command whose input schema has no fields, a command without a category, and a command
  *     hidden by its precondition;
+ *   - req fec5d5b6 (input fields): Log Time's schema has a property of every projected kind,
+ *     Start's schema is not valid JSON, Ping's own grounding is a composite whose step alone
+ *     declares a schema, and the hidden Archive declares a one-field schema;
  *   - a project (a second card) with an unresolvable class reference and no body.
  */
 import * as fs from "fs";
@@ -26,6 +29,7 @@ export const CARD_REQ = "5a88440e-012d-4b71-826a-95953b6f0aa0";
 
 // GroundingType catalog UID (packages/core/src/domain/constants/GroundingTypeUIDs.ts)
 const GT_SERVICE_CALL = "9bf9fc99-ac37-4e51-b9f5-bd920099947c";
+const GT_COMPOSITE = "8f9a57db-3865-4886-92fb-c5ab7f3c3fa3";
 
 export const U = (n: number): string =>
   `5a880000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -60,10 +64,36 @@ interface CommandSpec {
   confirmMessage?: string;
   inputSchema?: string;
   hiddenByAsk?: boolean;
+  /**
+   * req fec5d5b6: the command's own grounding is a composite with no schema; its one step
+   * declares this input schema (the step is NOT read for the card's input fields).
+   */
+  compositeStepSchema?: string;
 }
 
+/**
+ * req fec5d5b6 — the Log Time schema: one property of every projected kind (string → text,
+ * asset-reference → assetRef with a class, integer with a `format` that must not turn it into
+ * assetRef plus a numeric `default` and an `enum` that must not leak, date with `defaultValue`
+ * and no title, no `type` at all, `assetRef` declared directly with a non-string title and a
+ * non-string targetClassUid), three of them required.
+ */
+export const LOG_TIME_SCHEMA = JSON.stringify({
+  type: "object",
+  properties: {
+    minutes: { type: "string", title: "Minutes" },
+    parent: { type: "string", format: "asset-reference", title: "Parent", targetClassUid: CLASS_PROJECT },
+    count: { type: "integer", format: "asset-reference", title: "Count", default: 2, enum: [1, 2, 3] },
+    when: { type: "date", defaultValue: "2026-12-24", description: "the day" },
+    note: { title: "Note" },
+    owner: { type: "assetRef", title: 7, targetClassUid: 5 },
+  },
+  required: ["minutes", "parent", "note"],
+});
+
 export const COMMANDS: CommandSpec[] = [
-  { n: 101, label: "Start", cliName: "start", category: "status", targetClass: "tst__Task", order: 10 },
+  // req fec5d5b6: a schema that is not valid JSON — no fields, needsInput false.
+  { n: 101, label: "Start", cliName: "start", category: "status", targetClass: "tst__Task", order: 10, inputSchema: '{"type":"object","properties":' },
   {
     n: 102,
     label: "Delete Task",
@@ -81,10 +111,18 @@ export const COMMANDS: CommandSpec[] = [
     category: "planning",
     targetClass: "tst__Task",
     order: 30,
-    inputSchema:
-      '{"type":"object","properties":{"minutes":{"type":"string","title":"Minutes"}},"required":["minutes"]}',
+    inputSchema: LOG_TIME_SCHEMA,
   },
-  { n: 104, label: "Ping", cliName: null, category: null, targetClass: "tst__Task", order: 40 },
+  {
+    n: 104,
+    label: "Ping",
+    cliName: null,
+    category: null,
+    targetClass: "tst__Task",
+    order: 40,
+    compositeStepSchema:
+      '{"type":"object","properties":{"stepOnly":{"type":"string","title":"Step only"}},"required":["stepOnly"]}',
+  },
   {
     n: 105,
     label: "Empty Form",
@@ -104,6 +142,7 @@ export const COMMANDS: CommandSpec[] = [
     destructive: true,
     confirmMessage: "Archive?",
     hiddenByAsk: true,
+    inputSchema: '{"type":"object","properties":{"reason":{"type":"string","title":"Reason"}}}',
   },
   { n: 107, label: "Close Project", cliName: "close-project", category: "review", targetClass: "tst__Project", order: 10 },
 ];
@@ -169,9 +208,21 @@ export function buildCardVault(root: string): void {
       `exo__Asset_uid: ${grounding}`,
       `exo__Asset_label: "${c.label} grounding"`,
       `exo__Instance_class: ["[[exocmd__Grounding]]"]`,
-      `exocmd__Grounding_type: "[[${GT_SERVICE_CALL}]]"`,
-      `exocmd__Grounding_serviceId: "noop"`,
     ];
+    if (c.compositeStepSchema !== undefined) {
+      const step = U(c.n + 4000);
+      gLines.push(`exocmd__Grounding_type: "[[${GT_COMPOSITE}]]"`, `exocmd__Grounding_steps:`, `  - "[[${step}]]"`);
+      write(`${step}.md`, fm([
+        `exo__Asset_uid: ${step}`,
+        `exo__Asset_label: "${c.label} step"`,
+        `exo__Instance_class: ["[[exocmd__Grounding]]"]`,
+        `exocmd__Grounding_type: "[[${GT_SERVICE_CALL}]]"`,
+        `exocmd__Grounding_serviceId: "noop"`,
+        `exocmd__Grounding_inputSchema: '${c.compositeStepSchema}'`,
+      ]));
+    } else {
+      gLines.push(`exocmd__Grounding_type: "[[${GT_SERVICE_CALL}]]"`, `exocmd__Grounding_serviceId: "noop"`);
+    }
     if (c.inputSchema !== undefined) gLines.push(`exocmd__Grounding_inputSchema: '${c.inputSchema}'`);
     write(`${grounding}.md`, fm(gLines));
 

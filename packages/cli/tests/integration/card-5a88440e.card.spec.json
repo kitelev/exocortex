@@ -25,10 +25,10 @@
       "expect": ["A1", "A1g", "A1h"]
     },
     "M3_needsInput_always_false": {
-      "_note": "Requirement A1 mutant «needsInput always false».",
-      "from": "        needsInput: Array.isArray(inputSchema) && inputSchema.length > 0,",
+      "_note": "Requirement A1 mutant «needsInput always false». Since req fec5d5b6 the hidden Archive also needs input (A1h); the anchor follows needsInput onto inputFields.",
+      "from": "        needsInput: inputFields.length > 0,",
       "to": "        needsInput: false,",
-      "expect": ["A1", "A1g"]
+      "expect": ["A1", "A1g", "A1h"]
     },
     "M4_body_cut_by_utf16_units": {
       "_note": "Requirement A1 mutant «cut the body by UTF-16 units»: the 🎯 at the boundary is split.",

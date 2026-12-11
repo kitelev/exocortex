@@ -43,6 +43,11 @@ import {
   runCli,
   snapshotNotes,
 } from "./helpers/card-fixture-5a88440e.js";
+import {
+  ARCHIVE_FIELDS,
+  LOG_TIME_FIELDS,
+  type ExpectedInputField,
+} from "./helpers/card-input-fields-fec5d5b6.js";
 
 type Value = { kind: string; text: string; uid: string | null; path: string | null };
 const text = (t: string): Value => ({ kind: "text", text: t, uid: null, path: null });
@@ -59,7 +64,12 @@ const button = (
   n: number,
   label: string,
   cliName: string | null,
-  flags: { destructive?: boolean; confirmMessage?: string; needsInput?: boolean } = {},
+  flags: {
+    destructive?: boolean;
+    confirmMessage?: string;
+    needsInput?: boolean;
+    inputFields?: ExpectedInputField[];
+  } = {},
 ) => ({
   id: U(n),
   label,
@@ -67,6 +77,8 @@ const button = (
   destructive: flags.destructive ?? false,
   confirmMessage: flags.confirmMessage ?? null,
   needsInput: flags.needsInput ?? false,
+  // req fec5d5b6 — every button carries its input fields (`[]` without a schema).
+  inputFields: flags.inputFields ?? [],
 });
 
 /** The first 500 code points of the task body: the 🎯 at index 499 is kept whole. */
@@ -110,7 +122,7 @@ const TASK_PROPERTIES = [
 const TASK_GROUPS = [
   { category: "creation", title: "Create", buttons: [button(105, "Empty Form", "empty-form")] },
   { category: "status", title: "Status", buttons: [button(101, "Start", "start")] },
-  { category: "planning", title: "Planning", buttons: [button(103, "Log Time", "log-time", { needsInput: true })] },
+  { category: "planning", title: "Planning", buttons: [button(103, "Log Time", "log-time", { needsInput: true, inputFields: LOG_TIME_FIELDS })] },
   {
     category: "maintenance",
     title: "Maintenance",
@@ -121,7 +133,12 @@ const TASK_GROUPS = [
 
 const TASK_HIDDEN = [
   {
-    ...button(106, "Archive", "archive", { destructive: true, confirmMessage: "Archive?" }),
+    ...button(106, "Archive", "archive", {
+      destructive: true,
+      confirmMessage: "Archive?",
+      needsInput: true,
+      inputFields: ARCHIVE_FIELDS,
+    }),
     category: "status",
     reason: "precondition-false",
   },

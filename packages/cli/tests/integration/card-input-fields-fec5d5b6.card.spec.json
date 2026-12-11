@@ -1,0 +1,88 @@
+{
+  "_doc": "Revert-verify mutants for req fec5d5b6-8496-4f2a-9ef0-ecf4da75bba6 (CLI `card`: the input fields of a command button), SUBJECT packages/cli/src/commands/card.ts. Harness: card-input-fields-fec5d5b6.integration.test.ts (axes I1-I4). `tree`/`subject` are placeholders (§A145): run on a copy with them set to your checkout. N1-N8 are the mutants the requirement names (I1 x7, I2); N9-N12 lock the remaining guards of `cardInputFields`, the hidden buttons and the text output.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/card.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "● .*› @req:\\S+ (I\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/card-input-fields-fec5d5b6.integration.test.ts 2>&1",
+  "mutants": {
+    "N1_required_always_false": {
+      "_note": "Requirement I1 mutant «required always false».",
+      "from": "      required: f.required === true,",
+      "to": "      required: false,",
+      "expect": ["I1"]
+    },
+    "N2_defaultValue_always_null": {
+      "_note": "Requirement I1 mutant «defaultValue always null».",
+      "from": "      defaultValue: typeof f.defaultValue === \"string\" ? f.defaultValue : null,",
+      "to": "      defaultValue: null,",
+      "expect": ["I1"]
+    },
+    "N3_targetClassUid_always_null": {
+      "_note": "Requirement I1 mutant «targetClassUid always null».",
+      "from": "      targetClassUid: typeof f.targetClassUid === \"string\" ? f.targetClassUid : null,",
+      "to": "      targetClassUid: null,",
+      "expect": ["I1"]
+    },
+    "N4_label_always_the_name": {
+      "_note": "Requirement I1 mutant «label always the name»: Log Time's titles and the hidden Archive's.",
+      "from": "      label: typeof f.label === \"string\" ? f.label : f.name,",
+      "to": "      label: f.name,",
+      "expect": ["I1", "I1h"]
+    },
+    "N5_type_always_text": {
+      "_note": "Requirement I1 mutant «type always text» (Archive's one field is text, so I1h stays green).",
+      "from": "      type: typeof f.type === \"string\" ? f.type : null,",
+      "to": "      type: \"text\",",
+      "expect": ["I1"]
+    },
+    "N6_fields_in_reverse_order": {
+      "_note": "Requirement I1 mutant «fields in reverse order»; the text line lists them reversed too (I4).",
+      "from": "  return fields;\n}",
+      "to": "  return fields.reverse();\n}",
+      "expect": ["I1", "I4"]
+    },
+    "N7_read_the_composite_tree": {
+      "_note": "Requirement I1 mutant «read the fields over the composite tree»: Ping's step-only field appears, needsInput turns true (I2) and the text line names it (I4).",
+      "from": "  const schema: unknown = grounding?.inputSchema;",
+      "to": "  const schema: unknown = grounding?.inputSchema ?? grounding?.steps?.flatMap((s) => s.inputSchema ?? []);",
+      "expect": ["I1c", "I2", "I4"]
+    },
+    "N8_needsInput_whenever_a_schema_is_declared": {
+      "_note": "Requirement I2 mutant «needsInput true whenever a schema is declared»: the empty schema of Empty Form.",
+      "from": "        needsInput: inputFields.length > 0,",
+      "to": "        needsInput: Array.isArray(def?.grounding.inputSchema),",
+      "expect": ["I1m", "I2"]
+    },
+    "N9_non_string_title_stringified": {
+      "_note": "A non-string title falls back to the name, not to its text (owner's title 7).",
+      "from": "      label: typeof f.label === \"string\" ? f.label : f.name,",
+      "to": "      label: String(f.label ?? f.name),",
+      "expect": ["I1"]
+    },
+    "N10_absent_type_left_undefined": {
+      "_note": "A property without a type has type null, not a missing key (note).",
+      "from": "      type: typeof f.type === \"string\" ? f.type : null,",
+      "to": "      type: f.type as string,",
+      "expect": ["I1"]
+    },
+    "N11_hidden_buttons_lose_their_fields": {
+      "_note": "Hidden buttons carry their fields: Archive's are dropped while its needsInput stays true (I2).",
+      "from": "          ...(await toCardButton(b)),\n",
+      "to": "          ...(await toCardButton(b)),\n          inputFields: [],\n",
+      "expect": ["I1h", "I2"]
+    },
+    "N12_text_output_without_field_names": {
+      "_note": "Requirement item 5: the text output names the fields.",
+      "from": "        b.needsInput ? `needs input: ${b.inputFields.map((f) => `${f.name}${f.required ? \"*\" : \"\"}`).join(\", \")}` : null,",
+      "to": "        b.needsInput ? \"needs input\" : null,",
+      "expect": ["I4"]
+    }
+  }
+}
