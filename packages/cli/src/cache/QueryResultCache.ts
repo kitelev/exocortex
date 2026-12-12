@@ -135,9 +135,16 @@ export class QueryResultCache {
     // under the W3C base), so a result computed by the previous CLI answers a
     // different graph — without the version it is served for its whole TTL
     // (CQ1 with the W3C `skos:` prefix keeps returning the old CLI's 0 rows).
+    // ems__Bug 781a45fc: the key also carries EXOCORTEX_SPARQL_SERVICE. With the
+    // switch off, SERVICE inside FILTER/BIND EXISTS evaluates as an error (filter
+    // false, variable unbound) instead of a remote call, so the same text answers
+    // differently; a result computed under one setting must not be served under
+    // the other. Unset keeps the previous key byte for byte.
+    const svc = (process.env.EXOCORTEX_SPARQL_SERVICE ?? "").trim().toLowerCase();
+    const svcPart = svc === "" ? "" : `\nsvc=${svc}`;
     return crypto
       .createHash("sha256")
-      .update(`v${CACHE_FORMAT_VERSION}\n${normalized}`)
+      .update(`v${CACHE_FORMAT_VERSION}\n${normalized}${svcPart}`)
       .digest("hex");
   }
 

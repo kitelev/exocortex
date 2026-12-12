@@ -20,14 +20,14 @@ import { IRI } from "../../../../../src/domain/models/rdf/IRI";
 import { SPARQLParser } from "../../../../../src/infrastructure/sparql/SPARQLParser";
 import { AlgebraTranslator } from "../../../../../src/infrastructure/sparql/algebra/AlgebraTranslator";
 
-const EMPTY_RESULT = { head: { vars: ["s"] }, results: { bindings: [{ s: { type: "uri", value: "http://example.org/r" } }] } };
+const ONE_ROW_RESULT = { head: { vars: ["s"] }, results: { bindings: [{ s: { type: "uri", value: "http://example.org/r" } }] } };
 
 const httpClient = () =>
   jest.fn().mockResolvedValue({
     ok: true,
     status: 200,
     statusText: "OK",
-    json: jest.fn().mockResolvedValue(EMPTY_RESULT),
+    json: jest.fn().mockResolvedValue(ONE_ROW_RESULT),
   } as unknown as Response);
 
 const operation = (silent = false): ServiceOperation => ({
@@ -163,10 +163,49 @@ describe("QueryExecutor — SERVICE switch through parsed queries", () => {
     expect(http).not.toHaveBeenCalled();
   });
 
-  it("Q3 off: SERVICE nested in FILTER EXISTS sends no request", async () => {
+  it("Q3 off: SERVICE nested in FILTER EXISTS sends no request; the filter evaluates as false", async () => {
     process.env[SPARQL_SERVICE_ENV] = "off";
     const http = httpClient();
-    await run(IN_EXISTS, http);
+    const { rows, error } = await run(IN_EXISTS, http);
     expect(http).not.toHaveBeenCalled();
+    expect(error).toBeUndefined();
+    expect(rows).toHaveLength(0);
+  });
+
+  // Every graph-pattern position SERVICE can occupy: with the switch unset each
+  // form reaches the HTTP client (so the "off" half is not vacuous), with "off"
+  // none does. `outcome` pins what the caller observes: a visible refusal, or —
+  // inside an expression — the engine's usual treatment of an evaluation error.
+  const SVC = "SERVICE <http://127.0.0.1:9/sparql> { ?x ?y ?z }";
+  const FORMS: Array<[string, string, "refused" | "empty" | "unbound"]> = [
+    ["OPTIONAL", `SELECT ?s WHERE { ?s ?p ?o OPTIONAL { ${SVC} } }`, "refused"],
+    ["OPTIONAL SILENT", `SELECT ?s WHERE { ?s ?p ?o OPTIONAL { SERVICE SILENT <http://127.0.0.1:9/sparql> { ?x ?y ?z } } }`, "refused"],
+    ["UNION", `SELECT ?s WHERE { { ?s ?p ?o } UNION { ${SVC} } }`, "refused"],
+    ["MINUS", `SELECT ?s WHERE { ?s ?p ?o MINUS { ${SVC} } }`, "refused"],
+    ["subquery", `SELECT ?x WHERE { { SELECT ?x WHERE { ${SVC} } } }`, "refused"],
+    ["FILTER NOT EXISTS", `SELECT ?s WHERE { ?s ?p ?o FILTER NOT EXISTS { ${SVC} } }`, "empty"],
+    ["BIND(EXISTS)", `SELECT ?s ?b WHERE { ?s ?p ?o BIND(EXISTS { ${SVC} } AS ?b) }`, "unbound"],
+  ];
+
+  it.each(FORMS)("Q4 %s: unset reaches the HTTP client, off sends nothing", async (_name, query, outcome) => {
+    delete process.env[SPARQL_SERVICE_ENV];
+    const httpOn = httpClient();
+    await run(query, httpOn);
+    expect(httpOn).toHaveBeenCalled();
+
+    process.env[SPARQL_SERVICE_ENV] = "off";
+    const httpOff = httpClient();
+    const { rows, error } = await run(query, httpOff);
+    expect(httpOff).not.toHaveBeenCalled();
+    if (outcome === "refused") {
+      expect(String(error)).toMatch(/SPARQL SERVICE is disabled/);
+    } else {
+      expect(error).toBeUndefined();
+      if (outcome === "empty") expect(rows).toHaveLength(0);
+      else {
+        expect(rows).toHaveLength(1);
+        expect((rows[0] as { get(v: string): unknown }).get("b")).toBeUndefined();
+      }
+    }
   });
 });

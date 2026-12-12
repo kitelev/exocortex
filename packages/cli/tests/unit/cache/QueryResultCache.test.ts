@@ -52,6 +52,27 @@ describe("QueryResultCache", () => {
       expect(key2).toBe(key1);
       expect(key3).toBe(key1);
     });
+
+    // ems__Bug 781a45fc: a result computed with SERVICE switched off must not be
+    // served to a process where it is on (and back).
+    it("separates keys by EXOCORTEX_SPARQL_SERVICE; unset and empty keep the legacy key", () => {
+      const saved = process.env.EXOCORTEX_SPARQL_SERVICE;
+      const query = "SELECT ?s WHERE { ?s ?p ?o FILTER NOT EXISTS { SERVICE <http://127.0.0.1:9/> { ?s ?p ?o } } }";
+      try {
+        delete process.env.EXOCORTEX_SPARQL_SERVICE;
+        const unset = cache.getCacheKey(query);
+        process.env.EXOCORTEX_SPARQL_SERVICE = "";
+        expect(cache.getCacheKey(query)).toBe(unset);
+        process.env.EXOCORTEX_SPARQL_SERVICE = "off";
+        const off = cache.getCacheKey(query);
+        expect(off).not.toBe(unset);
+        process.env.EXOCORTEX_SPARQL_SERVICE = " OFF ";
+        expect(cache.getCacheKey(query)).toBe(off);
+      } finally {
+        if (saved === undefined) delete process.env.EXOCORTEX_SPARQL_SERVICE;
+        else process.env.EXOCORTEX_SPARQL_SERVICE = saved;
+      }
+    });
   });
 
   describe("get/set with TTL", () => {

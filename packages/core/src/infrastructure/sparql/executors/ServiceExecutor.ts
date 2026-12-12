@@ -83,6 +83,13 @@ export interface ServiceExecutorConfig {
  *
  * Read at execution time, not at import, so one process can be switched by its
  * environment without rebuilding executors.
+ *
+ * What the caller observes: in a graph pattern (top level, OPTIONAL, UNION,
+ * MINUS, subquery) the refusal fails the whole query. Inside an expression
+ * (`FILTER EXISTS`, `FILTER NOT EXISTS`, `BIND(EXISTS …)`) the engine treats it
+ * as any evaluation error: the filter drops the row, the bound variable stays
+ * unbound — no request either way, but no visible error. On Obsidian mobile
+ * there is no `process`, so the switch cannot be set there and SERVICE stays on.
  */
 export const SPARQL_SERVICE_ENV = "EXOCORTEX_SPARQL_SERVICE";
 
