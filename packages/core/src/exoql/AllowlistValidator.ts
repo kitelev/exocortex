@@ -18,19 +18,14 @@
  * it is a security guard for the parser-stage, not a feature gate. It runs
  * regardless of B2 lock state.
  *
- * Walking strategy: depth-first traversal of the parsed sparqljs AST. For
- * SERVICE patterns (which can appear anywhere in WHERE/OPTIONAL/UNION/MINUS
- * groups), we walk the pattern tree recursively. For UPDATE / LOAD we
+ * Walking strategy: SERVICE is searched in the WHOLE parsed sparqljs AST —
+ * graph patterns and expressions alike (EXISTS / NOT EXISTS carry a group
+ * pattern inside an expression). For UPDATE / LOAD we
  * inspect `query.type === "update"` and the per-update `type` discriminator.
  */
 
 import type { SPARQLQuery } from "../infrastructure/sparql/SPARQLParser";
 import { ExoQLForbiddenKeywordError } from "./eval-errors";
-
-interface PatternLike {
-  type?: string;
-  patterns?: PatternLike[];
-}
 
 interface UpdateOpLike {
   type?: string;
@@ -46,8 +41,6 @@ interface QueryWithDataset {
   type?: string;
   queryType?: string;
   from?: DatasetClause;
-  where?: PatternLike[];
-  template?: PatternLike[];
 }
 
 /**
@@ -88,35 +81,39 @@ export function validateExoQLAllowlist(query: SPARQLQuery): void {
     }
   }
 
-  // 3. SERVICE inside WHERE (or any pattern subtree).
-  if (Array.isArray(q.where)) {
-    for (const p of q.where) walkPatternForBannedKeywords(p);
-  }
-
-  // 4. CONSTRUCT template body — patterns can host SERVICE in unusual cases.
-  if (Array.isArray(q.template)) {
-    for (const p of q.template) walkPatternForBannedKeywords(p);
+  // 3. SERVICE anywhere in the query AST. sparqljs hangs graph patterns not
+  // only under `where` / `patterns` but also inside EXPRESSIONS: `FILTER EXISTS`,
+  // `FILTER NOT EXISTS` and `BIND(EXISTS { … })` carry a group pattern in
+  // `expression.args`, and expressions also occur in the projection, HAVING,
+  // ORDER BY and GROUP BY. A walk restricted to `patterns` / `where` let
+  // `FILTER EXISTS { SERVICE <…> { … } }` through to the executor, which sent a
+  // real HTTP request (ems__Bug ba23f576). Walk every object and array instead;
+  // in sparqljs only a SERVICE pattern has `type: "service"` (terms carry
+  // `termType`, not `type`). Verified on sparqljs 3.7.4 by listing every
+  // `type:` the generated parser emits; re-check that list when sparqljs is
+  // upgraded — a new node shape would break the E-axes loudly, a new node
+  // that reuses "service" would show up only on the P-axes (false refusal).
+  if (containsServicePattern(q)) {
+    throw new ExoQLForbiddenKeywordError("SERVICE");
   }
 }
 
-function walkPatternForBannedKeywords(pattern: PatternLike | undefined): void {
-  if (!pattern || typeof pattern !== "object") return;
-
-  if (pattern.type === "service") {
-    throw new ExoQLForbiddenKeywordError("SERVICE");
-  }
-
-  // sparqljs nests subgroups under `patterns` for: group, optional, union,
-  // minus, graph, service (already handled), bind, filter, query (subquery).
-  if (Array.isArray(pattern.patterns)) {
-    for (const child of pattern.patterns) {
-      walkPatternForBannedKeywords(child);
+function containsServicePattern(root: unknown): boolean {
+  const seen = new Set<object>();
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== "object") continue;
+    if (seen.has(node)) continue;
+    seen.add(node);
+    if (Array.isArray(node)) {
+      for (const child of node) stack.push(child);
+      continue;
+    }
+    if ((node as { type?: unknown }).type === "service") return true;
+    for (const value of Object.values(node as Record<string, unknown>)) {
+      if (value && typeof value === "object") stack.push(value);
     }
   }
-
-  // Subqueries hang the inner SELECT under `.query` — recurse into its WHERE.
-  const inner = (pattern as unknown as { where?: PatternLike[] }).where;
-  if (Array.isArray(inner)) {
-    for (const child of inner) walkPatternForBannedKeywords(child);
-  }
+  return false;
 }
