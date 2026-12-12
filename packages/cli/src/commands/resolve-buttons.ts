@@ -11,7 +11,11 @@ import {
   type IClock,
 } from "@kitelev/exocortex-core";
 import { ErrorHandler, type OutputFormat } from "../utils/ErrorHandler.js";
-import { TargetNotFoundError, VaultNotFoundError } from "../utils/errors/index.js";
+import {
+  TargetNotFoundError,
+  TargetOutsideVaultError,
+  VaultNotFoundError,
+} from "../utils/errors/index.js";
 import { ExitCodes } from "../utils/ExitCodes.js";
 import { nonAssetFileReason } from "../utils/assetTargetFile.js";
 import { FileSystemVaultAdapter } from "../adapters/FileSystemVaultAdapter.js";
@@ -106,9 +110,11 @@ export type ResolveButtonsResult = CommandButtonSet;
  * → NoteToRDFConverter → CommandResolver → PreconditionEvaluator, no mocks).
  *
  * @throws {VaultNotFoundError} when `vaultPath` does not exist.
- * @throws {Error} when the target is missing, is a folder, is not a file the vault
- *   loader reads (bug 8898e792: not `.md`, a link to a file, behind a folder link the walk
- *   does not follow), or resolves outside the vault.
+ * @throws {TargetNotFoundError} when the target is missing, is a folder, or is not a
+ *   file the vault loader reads (bug 8898e792: not `.md`, a link to a file, behind a folder
+ *   link the walk does not follow).
+ * @throws {TargetOutsideVaultError} when the target resolves outside the vault.
+ *   Both carry their exit code in the type (bug 71f73c67), not in the path.
  */
 export async function resolveButtons(
   vaultPath: string,
@@ -135,9 +141,7 @@ export async function resolveButtons(
     vaultRelative.startsWith(`..${pathSep}`) ||
     isAbsolute(vaultRelative)
   ) {
-    throw new Error(
-      `Target is outside the vault: ${targetRelative} (vault: ${resolvedVault})`,
-    );
+    throw new TargetOutsideVaultError(targetRelative, resolvedVault);
   }
 
   // Build the triple store from the whole vault (same machinery as `apply`).

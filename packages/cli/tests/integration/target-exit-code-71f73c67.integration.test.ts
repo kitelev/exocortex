@@ -64,30 +64,44 @@ const clean = (s: string): string =>
     )
     .join("\n");
 
+/** `ErrorHandler` prints the stack under `DEBUG` / `NODE_ENV=development`: pinned off per run. */
+const PINNED_ENV = ["EXOCORTEX_DEBUG", "DEBUG", "NODE_ENV"] as const;
+
 async function run(cmd: CommandName, argv: string[]): Promise<CliRun> {
-  const savedDebug = process.env.EXOCORTEX_DEBUG;
-  delete process.env.EXOCORTEX_DEBUG;
+  const saved = PINNED_ENV.map((k) => [k, process.env[k]] as const);
+  for (const k of PINNED_ENV) delete process.env[k];
+  process.env.NODE_ENV = "test";
   try {
     const r = await runCli(FACTORY[cmd], argv);
     return { stdout: clean(r.stdout), stderr: clean(r.stderr), exitCode: r.exitCode };
   } finally {
-    if (savedDebug !== undefined) process.env.EXOCORTEX_DEBUG = savedDebug;
+    for (const [k, v] of saved) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
   }
 }
 
+const TRIGGER_DIRS = ["Modified", "Transitions", "transaction", "concurrent", "plain"];
+
 /**
  * The golden vault plus folders whose NAMES carry the classifier's trigger words:
- *   Modified/, Transitions/, transaction/, concurrent/, plain/ — each holding `x.png`.
+ *   Modified/, Transitions/, transaction/, concurrent/, plain/ — each holding `x.png`,
+ * and the same folders OUTSIDE the vault (next to it), each holding `x.md`, for the
+ * outside-the-vault refusal. `vaultName` lets the vault path itself carry a trigger word.
  */
-function buildVault(): { parent: string; vault: string } {
+function buildVault(vaultName = "vault"): { parent: string; vault: string } {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), "tec-71f7-"));
-  const vault = path.join(parent, "vault");
+  const vault = path.join(parent, vaultName);
   fs.mkdirSync(vault);
   buildGoldenVault(vault);
-  for (const dir of ["Modified", "Transitions", "transaction", "concurrent", "plain"]) {
+  for (const dir of TRIGGER_DIRS) {
     fs.mkdirSync(path.join(vault, dir));
     fs.writeFileSync(path.join(vault, dir, "x.png"), "PNG");
+    fs.mkdirSync(path.join(parent, dir));
+    fs.writeFileSync(path.join(parent, dir, "x.md"), "---\nexo__Asset_label: Outside\n---\n");
   }
+  fs.writeFileSync(path.join(parent, "escape.md"), "---\nexo__Asset_label: Escape\n---\n");
   return { parent, vault };
 }
 
@@ -191,3 +205,194 @@ for (const cmd of ["card", "rb"] as const) {
     }
   });
 }
+
+// ── Bug 71f73c67, review M2: the other refusals of the same two commands whose text carries
+//    user input. Each keeps the code its text gives for a NEUTRAL input.
+
+interface OutsideCase {
+  name: string;
+  target: string;
+  vaultName?: string;
+  form: Form;
+}
+
+const OUTSIDE_SHAPES: Array<Omit<OutsideCase, "form">> = [
+  { name: "outside-modified", target: "../Modified/x.md" },
+  { name: "outside-transitions", target: "../Transitions/x.md" },
+  { name: "outside-transaction", target: "../transaction/x.md" },
+  { name: "outside-vault-path-transaction", target: "../escape.md", vaultName: "transaction-vault" },
+  { name: "control-outside-plain", target: "../plain/x.md" },
+];
+const OUTSIDE: OutsideCase[] = OUTSIDE_SHAPES.flatMap((s) => [
+  { ...s, name: `${s.name}--json`, form: "json" as const },
+  { ...s, name: `${s.name}--text`, form: "text" as const },
+]);
+
+/** The sealed `refusal-target-outside--*` reference, target and vault swapped in. */
+function deriveOutside(c: OutsideCase, vault: string): GoldenRun {
+  const ref = goldens.cases[`refusal-target-outside--${c.form}`];
+  const from = "Target is outside the vault: ../escape.md (vault: <VAULT>)";
+  expect(ref.stdout.includes(from) || ref.stderr.includes(from)).toBe(true);
+  const to = `Target is outside the vault: ${c.target} (vault: ${vault})`;
+  const swap = (s: string): string => s.split(from).join(to);
+  return { stdout: swap(ref.stdout), stderr: swap(ref.stderr), exitCode: ref.exitCode };
+}
+
+const outsideRuns = new Map<string, Promise<{ actual: CliRun; expected: GoldenRun; text: string }>>();
+function outsideRun(cmd: CommandName, c: OutsideCase) {
+  const key = `${cmd}:${c.name}`;
+  let p = outsideRuns.get(key);
+  if (p === undefined) {
+    p = (async () => {
+      const { parent, vault } = buildVault(c.vaultName);
+      try {
+        const actual = await run(cmd, [c.target, "--vault", vault, ...(c.form === "json" ? ["--json"] : [])]);
+        return {
+          actual,
+          expected: deriveOutside(c, vault),
+          text: `Target is outside the vault: ${c.target} (vault: ${vault})`,
+        };
+      } finally {
+        fs.rmSync(parent, { recursive: true, force: true });
+      }
+    })();
+    outsideRuns.set(key, p);
+  }
+  return p;
+}
+
+for (const cmd of ["card", "rb"] as const) {
+  const REQ = cmd === "card" ? REQ_CARD : REQ_RB;
+  const title = cmd === "card" ? "card" : "resolve-buttons";
+
+  describe(`${REQ} ${title}: the outside-the-vault refusal keeps exit 1 whatever the paths say (bug 71f73c67)`, () => {
+    for (const c of OUTSIDE) {
+      const axis = `${cmd}-${c.name}`;
+
+      it(`${REQ} ${axis}-refused: non-zero exit, the refusal is printed`, async () => {
+        const { actual, text } = await outsideRun(cmd, c);
+        expect(actual.exitCode).not.toBe(0);
+        expect(`${actual.stdout}${actual.stderr}`).toContain(text);
+      });
+
+      it(`${REQ} ${axis}-code: exit 1${c.form === "json" ? " and INTERNAL_UNKNOWN" : ""}`, async () => {
+        const { actual } = await outsideRun(cmd, c);
+        expect(actual.exitCode).toBe(1);
+        if (c.form === "json") {
+          const parsed = JSON.parse(actual.stdout) as { error: { code: string; exitCode: number } };
+          expect(parsed.error.code).toBe("INTERNAL_UNKNOWN");
+          expect(parsed.error.exitCode).toBe(1);
+        }
+      });
+
+      it(`${REQ} ${axis}-contract: the printed bytes are the derived reference`, async () => {
+        const { actual, expected } = await outsideRun(cmd, c);
+        expect(actual.stdout).toBe(expected.stdout);
+        expect(actual.stderr).toBe(expected.stderr);
+        expect(actual.exitCode).toBe(expected.exitCode);
+      });
+    }
+  });
+}
+
+interface CardOnlyCase {
+  name: string;
+  /** argv after the vault. */
+  argv: (vault: string) => string[];
+  /** Extra files for the vault (duplicate uids live only in these runs). */
+  seed?: (vault: string) => void;
+  message: string;
+  exit: number;
+  code: string;
+  form: Form;
+}
+
+const DUP_UID = "71f73c67-0000-4000-8000-00000000d001";
+const DUP_UID_CONTROL = "71f73c67-0000-4000-8000-00000000d002";
+const seedDuplicate = (dir: string, uid: string) => (vault: string): void => {
+  const fm = `---\nexo__Asset_uid: ${uid}\nexo__Asset_label: Dup\n---\n`;
+  fs.mkdirSync(path.join(vault, dir), { recursive: true });
+  fs.writeFileSync(path.join(vault, dir, "dup-a.md"), fm);
+  fs.writeFileSync(path.join(vault, dir, "dup-b.md"), fm);
+};
+
+const CARD_SHAPES: Array<Omit<CardOnlyCase, "form">> = [
+  ...(["transition", "modified", "abc"] as const).map((value) => ({
+    name: value === "abc" ? "control-body-chars-abc" : `body-chars-${value}`,
+    argv: (): string[] => ["--body-chars", value],
+    message: `Invalid --body-chars: ${value} (expected an integer ≥ 0)`,
+    exit: 2,
+    code: "VALIDATION_INVALID_ARGUMENTS",
+  })),
+  {
+    name: "duplicate-uid-modified",
+    argv: (): string[] => [],
+    seed: seedDuplicate("Modified", DUP_UID),
+    message: `exo__Asset_uid ${DUP_UID} is declared by 2 files: Modified/dup-a.md, Modified/dup-b.md`,
+    exit: 1,
+    code: "INTERNAL_UNKNOWN",
+  },
+  {
+    name: "control-duplicate-uid-plain",
+    argv: (): string[] => [],
+    seed: seedDuplicate("plain", DUP_UID_CONTROL),
+    message: `exo__Asset_uid ${DUP_UID_CONTROL} is declared by 2 files: plain/dup-a.md, plain/dup-b.md`,
+    exit: 1,
+    code: "INTERNAL_UNKNOWN",
+  },
+];
+const CARD_CASES: CardOnlyCase[] = CARD_SHAPES.flatMap((s) => [
+  { ...s, name: `${s.name}--json`, form: "json" as const },
+  { ...s, name: `${s.name}--text`, form: "text" as const },
+]);
+
+const cardRuns = new Map<string, Promise<CliRun>>();
+function cardRun(c: CardOnlyCase): Promise<CliRun> {
+  let p = cardRuns.get(c.name);
+  if (p === undefined) {
+    p = (async () => {
+      const { parent, vault } = buildVault();
+      try {
+        c.seed?.(vault);
+        const target = c.seed !== undefined
+          ? (c.message.includes(DUP_UID_CONTROL) ? DUP_UID_CONTROL : DUP_UID)
+          : "plain/x.png";
+        return await run("card", [
+          target,
+          "--vault",
+          vault,
+          ...c.argv(vault),
+          ...(c.form === "json" ? ["--json"] : []),
+        ]);
+      } finally {
+        fs.rmSync(parent, { recursive: true, force: true });
+      }
+    })();
+    cardRuns.set(c.name, p);
+  }
+  return p;
+}
+
+describe(`${REQ_CARD} card: --body-chars and a duplicate uid keep their exit code whatever the input says (bug 71f73c67)`, () => {
+  for (const c of CARD_CASES) {
+    const axis = `card-${c.name}`;
+
+    it(`${REQ_CARD} ${axis}-refused: non-zero exit, the refusal is printed`, async () => {
+      const actual = await cardRun(c);
+      expect(actual.exitCode).not.toBe(0);
+      expect(`${actual.stdout}${actual.stderr}`).toContain(c.message);
+    });
+
+    it(`${REQ_CARD} ${axis}-code: exit ${c.exit}${c.form === "json" ? ` and ${c.code}` : ""}`, async () => {
+      const actual = await cardRun(c);
+      expect(actual.exitCode).toBe(c.exit);
+      if (c.form === "json") {
+        const parsed = JSON.parse(actual.stdout) as { error: { code: string; exitCode: number } };
+        expect(parsed.error.code).toBe(c.code);
+        expect(parsed.error.exitCode).toBe(c.exit);
+      } else {
+        expect(actual.stderr).toBe(`❌ Error: ${c.message}\n`);
+      }
+    });
+  }
+});

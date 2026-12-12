@@ -1,0 +1,110 @@
+{
+  "_doc": "Bug 71f73c67 — SUBJECT packages/cli/src/commands/card.ts: each of the three refusals throws the typed error. Reverting one site to the plain Error of origin/main brings the defect back for that site only. `tree`/`subject` are placeholders (§A145). Two typed sites have no mutant, by construction (§A138): the second `--body-chars` refusal (`Number.isSafeInteger`) and `buildCard`'s `Invalid --body-chars: ${bodyChars}` only ever see digits / a number, so no trigger word can reach their text — a plain Error there classifies the same.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "● .*› @req:\\S+ ([A-Za-z0-9-]+)[: ]",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/card.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/target-exit-code-71f73c67.integration.test.ts packages/cli/tests/unit/utils/ErrorHandler.classified-71f73c67.test.ts 2>&1",
+  "mutants": {
+    "K1_missing_plain": {
+      "from": "    throw new TargetNotFoundError(targetArg);",
+      "to": "    throw new Error(`Target file not found: ${targetArg}`);",
+      "expect": [
+        "card-missing-concurrent--json-code",
+        "card-missing-concurrent--json-contract",
+        "card-missing-concurrent--text-code",
+        "card-missing-concurrent--text-contract",
+        "card-missing-modified--json-code",
+        "card-missing-modified--json-contract",
+        "card-missing-modified--text-code",
+        "card-missing-modified--text-contract",
+        "card-missing-transaction--json-code",
+        "card-missing-transaction--json-contract",
+        "card-missing-transaction--text-code",
+        "card-missing-transaction--text-contract",
+        "card-missing-transitions--json-code",
+        "card-missing-transitions--json-contract",
+        "card-missing-transitions--text-code",
+        "card-missing-transitions--text-contract"
+      ]
+    },
+    "K2_folder_plain": {
+      "from": "    throw new TargetNotFoundError(targetArg, \"not a file\");",
+      "to": "    throw new Error(`Target file not found: ${targetArg} (not a file)`);",
+      "expect": [
+        "card-folder-modified--json-code",
+        "card-folder-modified--json-contract",
+        "card-folder-modified--text-code",
+        "card-folder-modified--text-contract",
+        "card-folder-transaction--json-code",
+        "card-folder-transaction--json-contract",
+        "card-folder-transaction--text-code",
+        "card-folder-transaction--text-contract",
+        "card-folder-transitions--json-code",
+        "card-folder-transitions--json-contract",
+        "card-folder-transitions--text-code",
+        "card-folder-transitions--text-contract"
+      ]
+    },
+    "K3_non_asset_plain": {
+      "from": "    throw new TargetNotFoundError(targetArg, nonAsset);",
+      "to": "    throw new Error(`Target file not found: ${targetArg} (${nonAsset})`);",
+      "expect": [
+        "card-non-md-modified--json-code",
+        "card-non-md-modified--json-contract",
+        "card-non-md-modified--text-code",
+        "card-non-md-modified--text-contract",
+        "card-non-md-transitions--json-code",
+        "card-non-md-transitions--json-contract",
+        "card-non-md-transitions--text-code",
+        "card-non-md-transitions--text-contract"
+      ]
+    },
+    "K4_outside_plain": {
+      "from": "    throw new TargetOutsideVaultError(targetArg, resolvedVault);",
+      "to": "    throw new Error(\n      `Target is outside the vault: ${targetArg} (vault: ${resolvedVault})`,\n    );",
+      "expect": [
+        "card-outside-modified--json-code",
+        "card-outside-modified--json-contract",
+        "card-outside-modified--text-code",
+        "card-outside-modified--text-contract",
+        "card-outside-transaction--json-code",
+        "card-outside-transaction--json-contract",
+        "card-outside-transaction--text-code",
+        "card-outside-transaction--text-contract",
+        "card-outside-transitions--json-code",
+        "card-outside-transitions--json-contract",
+        "card-outside-transitions--text-code",
+        "card-outside-transitions--text-contract",
+        "card-outside-vault-path-transaction--json-code",
+        "card-outside-vault-path-transaction--json-contract",
+        "card-outside-vault-path-transaction--text-code",
+        "card-outside-vault-path-transaction--text-contract"
+      ]
+    },
+    "K5_body_chars_plain": {
+      "from": "  if (!/^\\d+$/.test(text)) {\n    throw new InvalidOptionValueError(",
+      "to": "  if (!/^\\d+$/.test(text)) {\n    throw new Error(",
+      "expect": [
+        "card-body-chars-modified--json-code",
+        "card-body-chars-modified--text-code",
+        "card-body-chars-transition--json-code",
+        "card-body-chars-transition--text-code"
+      ]
+    },
+    "K6_duplicate_uid_plain": {
+      "from": "      throw new DuplicateAssetUidError(targetArg, hits);",
+      "to": "      throw new Error(\n        `exo__Asset_uid ${targetArg} is declared by ${hits.length} files: ${[...hits].sort().join(\", \")}`,\n      );",
+      "expect": [
+        "card-duplicate-uid-modified--json-code",
+        "card-duplicate-uid-modified--text-code"
+      ]
+    }
+  }
+}

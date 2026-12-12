@@ -53,17 +53,24 @@ function handle(error: Error, format: "text" | "json"): Handled {
 const jsonCode = (h: Handled): string =>
   (JSON.parse(h.stdout) as { error: { code: string } }).error.code;
 
+/**
+ * `ErrorHandler` prints the stack under `DEBUG` / `NODE_ENV=development`; every axis here
+ * compares rendered output, so both are pinned off for the whole file (review LOW).
+ */
+const savedDebug = process.env.DEBUG;
+const savedEnv = process.env.NODE_ENV;
+beforeEach(() => {
+  delete process.env.DEBUG;
+  process.env.NODE_ENV = "test";
+});
+afterEach(() => {
+  if (savedDebug !== undefined) process.env.DEBUG = savedDebug;
+  else delete process.env.DEBUG;
+  if (savedEnv !== undefined) process.env.NODE_ENV = savedEnv;
+  else delete process.env.NODE_ENV;
+});
+
 describe(`${REQ} plain errors keep the substring classification (bug 71f73c67)`, () => {
-  const savedDebug = process.env.DEBUG;
-  const savedEnv = process.env.NODE_ENV;
-  beforeEach(() => {
-    delete process.env.DEBUG;
-    process.env.NODE_ENV = "test";
-  });
-  afterEach(() => {
-    if (savedDebug !== undefined) process.env.DEBUG = savedDebug;
-    process.env.NODE_ENV = savedEnv;
-  });
 
   const BRANCHES: Array<[string, string, number, string]> = [
     ["K1 transition", "Invalid state transition from Done", 6, "STATE_INVALID_TRANSITION"],

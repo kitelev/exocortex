@@ -15,7 +15,15 @@ import { ErrorCode } from "../../responses/index.js";
  * (`❌ <Name>: …` + guidance + context in text mode, its own recovery hint in
  * JSON). A classified error keeps the plain-error rendering byte for byte — same
  * `❌ Error: <message>` line, same JSON shape and recovery hint — so the only
- * observable change is the exit code / error code that used to depend on the path.
+ * observable change is the exit code / error code that used to depend on the input.
+ * No subclass sets `name`: the stack printed under DEBUG keeps its `Error: …` line.
+ *
+ * ⛔ Each subclass's codes are the ones `classifyMessage` gives its message with a
+ * NEUTRAL input — one carrying none of the classifier's words (`transition`,
+ * `transaction`, `concurrent`, `modified`, `not found`, `ENOENT`, `EACCES`,
+ * `permission denied`, `Invalid`, `outside vault`, `Not a`) — so for such input nothing
+ * changes at all. Input carrying ANY of them now gets the code of the refusal, not of the
+ * word (e.g. `--body-chars "not found"`: 3 before, 2 now).
  */
 export abstract class ClassifiedError extends Error {
   abstract readonly exitCode: ExitCodes;
@@ -38,6 +46,46 @@ export class TargetNotFoundError extends ClassifiedError {
         ? `Target file not found: ${target}`
         : `Target file not found: ${target} (${reason})`,
     );
-    this.name = "TargetNotFoundError";
+  }
+}
+
+/**
+ * The target of `card` / `resolve-buttons` resolves outside the vault. Exit 1 /
+ * `INTERNAL_UNKNOWN` — what this refusal always gave for a neutral path (sealed
+ * reference `refusal-target-outside--*`), now whatever the target or the vault path
+ * says (`../Modified/x.md` exited 8, a vault under `transaction-…/` 7).
+ */
+export class TargetOutsideVaultError extends ClassifiedError {
+  readonly exitCode = ExitCodes.GENERAL_ERROR;
+  readonly errorCode = ErrorCode.INTERNAL_UNKNOWN;
+
+  constructor(target: string, vault: string) {
+    super(`Target is outside the vault: ${target} (vault: ${vault})`);
+  }
+}
+
+/**
+ * An option value is refused (`card --body-chars`). Exit 2 /
+ * `VALIDATION_INVALID_ARGUMENTS` whatever the value is: `--body-chars transition`
+ * exited 6 and `--body-chars modified` 8. The caller passes the whole message.
+ */
+export class InvalidOptionValueError extends ClassifiedError {
+  readonly exitCode = ExitCodes.INVALID_ARGUMENTS;
+  readonly errorCode = ErrorCode.VALIDATION_INVALID_ARGUMENTS;
+}
+
+/**
+ * `card <uid>`: the uid is declared by more than one file. Exit 1 /
+ * `INTERNAL_UNKNOWN` whatever the files are called — a duplicate at
+ * `Modified/a.md` exited 8.
+ */
+export class DuplicateAssetUidError extends ClassifiedError {
+  readonly exitCode = ExitCodes.GENERAL_ERROR;
+  readonly errorCode = ErrorCode.INTERNAL_UNKNOWN;
+
+  constructor(uid: string, paths: string[]) {
+    super(
+      `exo__Asset_uid ${uid} is declared by ${paths.length} files: ${[...paths].sort().join(", ")}`,
+    );
   }
 }
