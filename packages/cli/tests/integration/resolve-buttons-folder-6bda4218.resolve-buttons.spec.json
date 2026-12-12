@@ -48,6 +48,24 @@
       "from": "  const node = vaultAdapter.getAbstractFileByPath(vaultRelative);",
       "to": "  await loadVaultTriples(resolvedVault, { useCache: load.useCache ?? false, vaultAdapter });\n  const node = vaultAdapter.getAbstractFileByPath(vaultRelative);",
       "expect": ["refusal-target-folder--json-use-cache-no-write"]
+    },
+    "M5_both_target_checks_dropped": {
+      "_note": "Bug 8898e792 — since the non-asset check follows the folder check, a folder is refused by either; dropping both (the null branch kept, as in M1) brings the original defect back: a folder target resolves to an empty button set with rc 0, and the --use-cache run reaches the graph load and writes the cache. Pins the -refused / -no-write axes M1 no longer reaches.",
+      "from": "  if (node === null || !(\"basename\" in node)) {\n    throw new Error(`Target file not found: ${targetRelative} (not a file)`);\n  }\n  // Bug 8898e792 — a non-.md file and a link to a file are not assets either.\n  const nonAsset = nonAssetFileReason(vaultAdapter, resolvedVault, vaultRelative);\n  if (nonAsset !== null) {\n    throw new Error(`Target file not found: ${targetRelative} (${nonAsset})`);\n  }",
+      "to": "  if (node === null) {\n    throw new Error(`Target file not found: ${targetRelative} (not a file)`);\n  }",
+      "expect": [
+        "refusal-target-folder--json-contract",
+        "refusal-target-folder--json-refused",
+        "refusal-target-folder--json-use-cache-contract",
+        "refusal-target-folder--json-use-cache-no-write",
+        "refusal-target-folder--json-use-cache-refused",
+        "refusal-target-folder--text-contract",
+        "refusal-target-folder--text-refused",
+        "refusal-target-vault-root--json-contract",
+        "refusal-target-vault-root--json-refused",
+        "refusal-target-vault-root--text-contract",
+        "refusal-target-vault-root--text-refused"
+      ]
     }
   }
 }

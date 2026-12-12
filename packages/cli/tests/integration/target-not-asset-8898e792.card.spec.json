@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for bug 8898e792 (req 5a88440e item 12), SUBJECT packages/cli/src/commands/card.ts: the call of the shared non-asset check, its refusal text, its place before the graph load. Harness: the bug's suite (the card half reddens). `tree`/`subject` are placeholders (§A145).",
+  "_doc": "Revert-verify mutants for bug 8898e792 (req 5a88440e item 12), SUBJECT packages/cli/src/commands/card.ts: the call of the shared non-asset check, its refusal text, its place before the graph load. Harness: the bug's suite (the card half reddens). `tree`/`subject` are placeholders (§A145). The dangling-link axes -refused and -code have no mutant, by construction: three checks in a row refuse that path (existsSync, the folder/kind check — statSync fails → null, and lstat → a link), so no single anchor removes the refusal; C4 removes the first and is seen by -contract (the reason changes).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/card.ts",
   "symlink_node_modules": [
