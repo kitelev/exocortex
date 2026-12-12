@@ -62,6 +62,47 @@ export interface ServiceExecutorConfig {
    * Default: 1000 (1 second)
    */
   retryDelay?: number;
+
+  /**
+   * Refuse every SERVICE operation without sending a request.
+   * Default: read from the environment at execution time — see {@link isServiceDisabledByEnv}.
+   */
+  disabled?: boolean;
+}
+
+/**
+ * Environment switch for federated SPARQL: `EXOCORTEX_SPARQL_SERVICE`.
+ *
+ * Unset or empty — SERVICE works as before. Any other value except
+ * `on` / `1` / `true` / `yes` / `enabled` (case and surrounding spaces ignored)
+ * disables it: a typo fails closed. Processes that run SPARQL written by someone
+ * else (a chat bot's model, a synced vault asset) set `EXOCORTEX_SPARQL_SERVICE=off`
+ * so that no query path — `query`, `run-query`, preconditions evaluated by
+ * `resolve-buttons` / `apply`, SERVICE nested in `EXISTS` — can make the host
+ * send an HTTP request.
+ *
+ * Read at execution time, not at import, so one process can be switched by its
+ * environment without rebuilding executors.
+ *
+ * What the caller observes: in a graph pattern (top level, OPTIONAL, UNION,
+ * MINUS, subquery) the refusal fails the whole query. Inside an expression
+ * (`FILTER EXISTS`, `FILTER NOT EXISTS`, `BIND(EXISTS …)`) the engine treats it
+ * as any evaluation error: the filter drops the row, the bound variable stays
+ * unbound — no request either way, but no visible error. On Obsidian mobile
+ * there is no `process`, so the switch cannot be set there and SERVICE stays on.
+ */
+export const SPARQL_SERVICE_ENV = "EXOCORTEX_SPARQL_SERVICE";
+
+const SERVICE_ENABLED_VALUES = new Set(["on", "1", "true", "yes", "enabled"]);
+
+export function isServiceDisabledByEnv(): boolean {
+  const env = typeof process !== "undefined" ? process.env : undefined;
+  if (!env) return false;
+  const raw = env[SPARQL_SERVICE_ENV];
+  if (raw === undefined) return false;
+  const value = raw.trim().toLowerCase();
+  if (value === "") return false;
+  return !SERVICE_ENABLED_VALUES.has(value);
 }
 
 /**
@@ -97,12 +138,14 @@ export class ServiceExecutor {
   private readonly httpClient: (url: string, options: RequestInit) => Promise<Response>;
   private readonly maxRetries: number;
   private readonly retryDelay: number;
+  private readonly disabled: boolean | undefined;
 
   constructor(config: ServiceExecutorConfig = {}) {
     this.timeout = config.timeout ?? 30000;
     this.httpClient = config.httpClient ?? ((url, options) => fetch(url, options));
     this.maxRetries = config.maxRetries ?? 2;
     this.retryDelay = config.retryDelay ?? 1000;
+    this.disabled = config.disabled;
   }
 
   /**
@@ -119,6 +162,13 @@ export class ServiceExecutor {
     operation: ServiceOperation,
     queryGenerator: (pattern: ServiceOperation["pattern"]) => string
   ): AsyncIterableIterator<SolutionMapping> {
+    // Policy refusal, checked before anything is generated or sent. Not subject to
+    // SILENT: SILENT tolerates a failing endpoint, it does not grant permission.
+    if (this.disabled ?? isServiceDisabledByEnv()) {
+      throw new ServiceExecutorError(
+        `SPARQL SERVICE is disabled in this process (${SPARQL_SERVICE_ENV}); no request was sent`
+      );
+    }
     try {
       // Generate SPARQL query from the inner pattern
       const sparqlQuery = queryGenerator(operation.pattern);
