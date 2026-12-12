@@ -367,7 +367,9 @@ describe("@req:5a88440e-012d-4b71-826a-95953b6f0aa0 card <target>", () => {
     const json = await card("a-folder", "--vault", vault, "--json");
     expect(json.exitCode).not.toBe(0);
     const doc = JSON.parse(json.stdout) as Record<string, unknown>;
-    expect(["asset" in doc, JSON.stringify(doc)]).toEqual([false, expect.stringMatching(/Target file not found/)]);
+    expect(["asset" in doc, JSON.stringify(doc)]).toEqual([false, // bug 8898e792 — the FOLDER refusal itself, not a later refusal of the same path:
+    // since the non-asset check follows it, any refusal would no longer tell them apart.
+    expect.stringMatching(/Target file not found: a-folder \(not a file\)/)]);
     const human = await card("a-folder", "--vault", vault);
     expect([human.exitCode === 0, human.stdout]).toEqual([false, ""]);
   }, 60_000);
