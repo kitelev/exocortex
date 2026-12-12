@@ -1,5 +1,6 @@
 import { ExitCodes } from "./ExitCodes.js";
 import { CLIError } from "./errors/CLIError.js";
+import { ClassifiedError } from "./errors/ClassifiedError.js";
 import {
   ErrorCode,
   ResponseBuilder,
@@ -110,8 +111,14 @@ export class ErrorHandler {
       process.exit(error.exitCode);
     }
 
-    // Backward compatibility: Handle plain Error instances with string matching
-    const { exitCode, errorCode } = ErrorHandler.classifyError(error);
+    // Backward compatibility: Handle plain Error instances with string matching.
+    // Bug 71f73c67 — a ClassifiedError names its own codes: its message embeds
+    // user input (a target path), and the substring classifier would let that
+    // input pick the exit code. It is still RENDERED as a plain error below.
+    const { exitCode, errorCode } =
+      error instanceof ClassifiedError
+        ? { exitCode: error.exitCode, errorCode: error.errorCode }
+        : ErrorHandler.classifyError(error);
 
     if (ErrorHandler.outputFormat === "json") {
       const response = ErrorHandler.buildErrorResponse(

@@ -11,6 +11,13 @@
 
 export { CLIError } from "./CLIError.js";
 export { FileNotFoundError } from "./FileNotFoundError.js";
+export {
+  ClassifiedError,
+  TargetNotFoundError,
+  TargetOutsideVaultError,
+  InvalidOptionValueError,
+  DuplicateAssetUidError,
+} from "./ClassifiedError.js";
 export { InvalidArgumentsError } from "./InvalidArgumentsError.js";
 export { ConcurrentModificationError } from "./ConcurrentModificationError.js";
 export { VaultNotFoundError } from "./VaultNotFoundError.js";

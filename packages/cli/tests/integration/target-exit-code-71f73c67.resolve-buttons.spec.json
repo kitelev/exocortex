@@ -1,0 +1,92 @@
+{
+  "_doc": "Bug 71f73c67 — SUBJECT packages/cli/src/commands/resolve-buttons.ts: each of the three refusals throws the typed error. Reverting one site to the plain Error of origin/main brings the defect back for that site only. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "● .*› @req:\\S+ ([A-Za-z0-9-]+)[: ]",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/resolve-buttons.ts",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/target-exit-code-71f73c67.integration.test.ts packages/cli/tests/unit/utils/ErrorHandler.classified-71f73c67.test.ts 2>&1",
+  "mutants": {
+    "R1_missing_plain": {
+      "from": "    throw new TargetNotFoundError(targetRelative);",
+      "to": "    throw new Error(`Target file not found: ${targetRelative}`);",
+      "expect": [
+        "rb-missing-concurrent--json-code",
+        "rb-missing-concurrent--json-contract",
+        "rb-missing-concurrent--text-code",
+        "rb-missing-concurrent--text-contract",
+        "rb-missing-modified--json-code",
+        "rb-missing-modified--json-contract",
+        "rb-missing-modified--text-code",
+        "rb-missing-modified--text-contract",
+        "rb-missing-transaction--json-code",
+        "rb-missing-transaction--json-contract",
+        "rb-missing-transaction--text-code",
+        "rb-missing-transaction--text-contract",
+        "rb-missing-transitions--json-code",
+        "rb-missing-transitions--json-contract",
+        "rb-missing-transitions--text-code",
+        "rb-missing-transitions--text-contract"
+      ]
+    },
+    "R2_folder_plain": {
+      "from": "    throw new TargetNotFoundError(targetRelative, \"not a file\");",
+      "to": "    throw new Error(`Target file not found: ${targetRelative} (not a file)`);",
+      "expect": [
+        "rb-folder-modified--json-code",
+        "rb-folder-modified--json-contract",
+        "rb-folder-modified--text-code",
+        "rb-folder-modified--text-contract",
+        "rb-folder-transaction--json-code",
+        "rb-folder-transaction--json-contract",
+        "rb-folder-transaction--text-code",
+        "rb-folder-transaction--text-contract",
+        "rb-folder-transitions--json-code",
+        "rb-folder-transitions--json-contract",
+        "rb-folder-transitions--text-code",
+        "rb-folder-transitions--text-contract"
+      ]
+    },
+    "R3_non_asset_plain": {
+      "from": "    throw new TargetNotFoundError(targetRelative, nonAsset);",
+      "to": "    throw new Error(`Target file not found: ${targetRelative} (${nonAsset})`);",
+      "expect": [
+        "rb-non-md-modified--json-code",
+        "rb-non-md-modified--json-contract",
+        "rb-non-md-modified--text-code",
+        "rb-non-md-modified--text-contract",
+        "rb-non-md-transitions--json-code",
+        "rb-non-md-transitions--json-contract",
+        "rb-non-md-transitions--text-code",
+        "rb-non-md-transitions--text-contract"
+      ]
+    },
+    "R4_outside_plain": {
+      "from": "    throw new TargetOutsideVaultError(targetRelative, resolvedVault);",
+      "to": "    throw new Error(\n      `Target is outside the vault: ${targetRelative} (vault: ${resolvedVault})`,\n    );",
+      "expect": [
+        "rb-outside-modified--json-code",
+        "rb-outside-modified--json-contract",
+        "rb-outside-modified--text-code",
+        "rb-outside-modified--text-contract",
+        "rb-outside-transaction--json-code",
+        "rb-outside-transaction--json-contract",
+        "rb-outside-transaction--text-code",
+        "rb-outside-transaction--text-contract",
+        "rb-outside-transitions--json-code",
+        "rb-outside-transitions--json-contract",
+        "rb-outside-transitions--text-code",
+        "rb-outside-transitions--text-contract",
+        "rb-outside-vault-path-transaction--json-code",
+        "rb-outside-vault-path-transaction--json-contract",
+        "rb-outside-vault-path-transaction--text-code",
+        "rb-outside-vault-path-transaction--text-contract"
+      ]
+    }
+  }
+}

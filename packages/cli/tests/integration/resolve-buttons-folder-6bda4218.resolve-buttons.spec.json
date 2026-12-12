@@ -14,8 +14,8 @@
   "mutants": {
     "M1_folder_check_dropped": {
       "_note": "The folder refusal is removed (only a null node is refused). Since bug 8898e792 the folder target is still refused before the graph load — by the non-asset check that follows (`Projects` and the root do not end in .md), with the reason `(not a .md file)` — so only the -contract axes see it: the -refused and -no-write axes stay green. The socket case still refuses via the null branch.",
-      "from": "  if (node === null || !(\"basename\" in node)) {\n    throw new Error(`Target file not found: ${targetRelative} (not a file)`);",
-      "to": "  if (node === null) {\n    throw new Error(`Target file not found: ${targetRelative} (not a file)`);",
+      "from": "  if (node === null || !(\"basename\" in node)) {\n    throw new TargetNotFoundError(targetRelative, \"not a file\");",
+      "to": "  if (node === null) {\n    throw new TargetNotFoundError(targetRelative, \"not a file\");",
       "expect": [
         "refusal-target-folder--json-contract",
         "refusal-target-folder--json-use-cache-contract",
@@ -26,7 +26,7 @@
     },
     "M2_folder_refused_with_another_text": {
       "_note": "Refused, but not as a missing target: the message (and so the JSON error code and exit code) drifts from the missing-target contract. Only the -contract axes see it.",
-      "from": "    throw new Error(`Target file not found: ${targetRelative} (not a file)`);",
+      "from": "    throw new TargetNotFoundError(targetRelative, \"not a file\");",
       "to": "    throw new Error(`Target is a folder: ${targetRelative}`);",
       "expect": [
         "refusal-target-folder--json-contract",
@@ -51,8 +51,8 @@
     },
     "M5_both_target_checks_dropped": {
       "_note": "Bug 8898e792 — since the non-asset check follows the folder check, a folder is refused by either; dropping both (the null branch kept, as in M1) brings the original defect back: a folder target resolves to an empty button set with rc 0, and the --use-cache run reaches the graph load and writes the cache. Pins the -refused / -no-write axes M1 no longer reaches.",
-      "from": "  if (node === null || !(\"basename\" in node)) {\n    throw new Error(`Target file not found: ${targetRelative} (not a file)`);\n  }\n  // Bug 8898e792 — a non-.md file and a link to a file are not assets either.\n  const nonAsset = nonAssetFileReason(vaultAdapter, resolvedVault, vaultRelative);\n  if (nonAsset !== null) {\n    throw new Error(`Target file not found: ${targetRelative} (${nonAsset})`);\n  }",
-      "to": "  if (node === null) {\n    throw new Error(`Target file not found: ${targetRelative} (not a file)`);\n  }",
+      "from": "  if (node === null || !(\"basename\" in node)) {\n    throw new TargetNotFoundError(targetRelative, \"not a file\");\n  }\n  // Bug 8898e792 — a non-.md file and a link to a file are not assets either.\n  const nonAsset = nonAssetFileReason(vaultAdapter, resolvedVault, vaultRelative);\n  if (nonAsset !== null) {\n    throw new TargetNotFoundError(targetRelative, nonAsset);\n  }",
+      "to": "  if (node === null) {\n    throw new TargetNotFoundError(targetRelative, \"not a file\");\n  }",
       "expect": [
         "refusal-target-folder--json-contract",
         "refusal-target-folder--json-refused",

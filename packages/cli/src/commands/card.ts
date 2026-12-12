@@ -20,7 +20,13 @@ import {
   type IFile,
 } from "@kitelev/exocortex-core";
 import { ErrorHandler, type OutputFormat } from "../utils/ErrorHandler.js";
-import { VaultNotFoundError } from "../utils/errors/index.js";
+import {
+  DuplicateAssetUidError,
+  InvalidOptionValueError,
+  TargetNotFoundError,
+  TargetOutsideVaultError,
+  VaultNotFoundError,
+} from "../utils/errors/index.js";
 import { ExitCodes } from "../utils/ExitCodes.js";
 import { nonAssetFileReason } from "../utils/assetTargetFile.js";
 import { FileSystemVaultAdapter } from "../adapters/FileSystemVaultAdapter.js";
@@ -176,13 +182,13 @@ export function parseBodyChars(raw: string | number | undefined): number {
   if (raw === undefined) return DEFAULT_BODY_CHARS;
   const text = String(raw).trim();
   if (!/^\d+$/.test(text)) {
-    throw new Error(
+    throw new InvalidOptionValueError(
       `Invalid --body-chars: ${String(raw)} (expected an integer ≥ 0)`,
     );
   }
   const n = Number(text);
   if (!Number.isSafeInteger(n)) {
-    throw new Error(
+    throw new InvalidOptionValueError(
       `Invalid --body-chars: ${String(raw)} (expected an integer ≥ 0)`,
     );
   }
@@ -292,16 +298,14 @@ function resolveTarget(
       throw new Error(`No asset with exo__Asset_uid ${targetArg} in the vault`);
     }
     if (hits.length > 1) {
-      throw new Error(
-        `exo__Asset_uid ${targetArg} is declared by ${hits.length} files: ${[...hits].sort().join(", ")}`,
-      );
+      throw new DuplicateAssetUidError(targetArg, hits);
     }
     return hits[0];
   }
 
   const targetPath = resolve(resolvedVault, targetArg);
   if (!existsSync(targetPath)) {
-    throw new Error(`Target file not found: ${targetArg}`);
+    throw new TargetNotFoundError(targetArg);
   }
   const vaultRelative = relative(resolvedVault, targetPath);
   if (
@@ -309,19 +313,17 @@ function resolveTarget(
     vaultRelative.startsWith(`..${pathSep}`) ||
     isAbsolute(vaultRelative)
   ) {
-    throw new Error(
-      `Target is outside the vault: ${targetArg} (vault: ${resolvedVault})`,
-    );
+    throw new TargetOutsideVaultError(targetArg, resolvedVault);
   }
   // A folder is not an asset: refused as a missing target (requirement item 12), not an empty card.
   const node = vaultAdapter.getAbstractFileByPath(vaultRelative);
   if (node === null || !("basename" in node)) {
-    throw new Error(`Target file not found: ${targetArg} (not a file)`);
+    throw new TargetNotFoundError(targetArg, "not a file");
   }
   // Bug 8898e792 — a non-.md file and a link to a file are not assets either.
   const nonAsset = nonAssetFileReason(vaultAdapter, resolvedVault, vaultRelative);
   if (nonAsset !== null) {
-    throw new Error(`Target file not found: ${targetArg} (${nonAsset})`);
+    throw new TargetNotFoundError(targetArg, nonAsset);
   }
   return vaultRelative;
 }
@@ -337,7 +339,7 @@ export async function buildCard(
 ): Promise<AssetCard> {
   const bodyChars = options.bodyChars ?? DEFAULT_BODY_CHARS;
   if (!Number.isSafeInteger(bodyChars) || bodyChars < 0) {
-    throw new Error(`Invalid --body-chars: ${bodyChars} (expected an integer ≥ 0)`);
+    throw new InvalidOptionValueError(`Invalid --body-chars: ${bodyChars} (expected an integer ≥ 0)`);
   }
   const resolvedVault = resolve(vaultPath);
   if (!existsSync(resolvedVault)) {

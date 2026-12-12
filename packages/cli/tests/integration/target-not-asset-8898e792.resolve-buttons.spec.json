@@ -70,8 +70,8 @@
       ]
     },
     "C2_refused_with_another_text": {
-      "_note": "Refused, but not as a missing target: without the \"not found\" substring the error code and exit code drift (VALIDATION_FILE_NOT_FOUND / 3) — -contract and -code see it.",
-      "from": "    throw new Error(`Target file not found: ${targetRelative} (${nonAsset})`);",
+      "_note": "Refused, but not as a missing target: a plain Error with another text replaces the typed TargetNotFoundError (bug 71f73c67), so the exit code and error code are classified by the text again and drift from VALIDATION_FILE_NOT_FOUND / 3 — -contract and -code see it.",
+      "from": "    throw new TargetNotFoundError(targetRelative, nonAsset);",
       "to": "    throw new Error(`Target is not an asset: ${targetRelative} (${nonAsset})`);",
       "expect": [
         "rb-canvas--json-code",
