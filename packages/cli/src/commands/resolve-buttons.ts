@@ -11,7 +11,7 @@ import {
   type IClock,
 } from "@kitelev/exocortex-core";
 import { ErrorHandler, type OutputFormat } from "../utils/ErrorHandler.js";
-import { VaultNotFoundError } from "../utils/errors/index.js";
+import { TargetNotFoundError, VaultNotFoundError } from "../utils/errors/index.js";
 import { ExitCodes } from "../utils/ExitCodes.js";
 import { nonAssetFileReason } from "../utils/assetTargetFile.js";
 import { FileSystemVaultAdapter } from "../adapters/FileSystemVaultAdapter.js";
@@ -123,7 +123,7 @@ export async function resolveButtons(
 
   const targetPath = resolve(resolvedVault, targetRelative);
   if (!existsSync(targetPath)) {
-    throw new Error(`Target file not found: ${targetRelative}`);
+    throw new TargetNotFoundError(targetRelative);
   }
   // Issue #3788 parity — canonicalise to a vault-relative path before deriving
   // the subject IRI. The store is keyed by each note's vault-relative
@@ -149,12 +149,12 @@ export async function resolveButtons(
   // before the graph load, so a refusal costs no vault read.
   const node = vaultAdapter.getAbstractFileByPath(vaultRelative);
   if (node === null || !("basename" in node)) {
-    throw new Error(`Target file not found: ${targetRelative} (not a file)`);
+    throw new TargetNotFoundError(targetRelative, "not a file");
   }
   // Bug 8898e792 — a non-.md file and a link to a file are not assets either.
   const nonAsset = nonAssetFileReason(vaultAdapter, resolvedVault, vaultRelative);
   if (nonAsset !== null) {
-    throw new Error(`Target file not found: ${targetRelative} (${nonAsset})`);
+    throw new TargetNotFoundError(targetRelative, nonAsset);
   }
   const useCache = load.useCache ?? false;
   const loaded = await loadVaultTriples(resolvedVault, {

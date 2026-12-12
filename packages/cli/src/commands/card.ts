@@ -20,7 +20,7 @@ import {
   type IFile,
 } from "@kitelev/exocortex-core";
 import { ErrorHandler, type OutputFormat } from "../utils/ErrorHandler.js";
-import { VaultNotFoundError } from "../utils/errors/index.js";
+import { TargetNotFoundError, VaultNotFoundError } from "../utils/errors/index.js";
 import { ExitCodes } from "../utils/ExitCodes.js";
 import { nonAssetFileReason } from "../utils/assetTargetFile.js";
 import { FileSystemVaultAdapter } from "../adapters/FileSystemVaultAdapter.js";
@@ -301,7 +301,7 @@ function resolveTarget(
 
   const targetPath = resolve(resolvedVault, targetArg);
   if (!existsSync(targetPath)) {
-    throw new Error(`Target file not found: ${targetArg}`);
+    throw new TargetNotFoundError(targetArg);
   }
   const vaultRelative = relative(resolvedVault, targetPath);
   if (
@@ -316,12 +316,12 @@ function resolveTarget(
   // A folder is not an asset: refused as a missing target (requirement item 12), not an empty card.
   const node = vaultAdapter.getAbstractFileByPath(vaultRelative);
   if (node === null || !("basename" in node)) {
-    throw new Error(`Target file not found: ${targetArg} (not a file)`);
+    throw new TargetNotFoundError(targetArg, "not a file");
   }
   // Bug 8898e792 — a non-.md file and a link to a file are not assets either.
   const nonAsset = nonAssetFileReason(vaultAdapter, resolvedVault, vaultRelative);
   if (nonAsset !== null) {
-    throw new Error(`Target file not found: ${targetArg} (${nonAsset})`);
+    throw new TargetNotFoundError(targetArg, nonAsset);
   }
   return vaultRelative;
 }
