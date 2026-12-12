@@ -48,6 +48,9 @@ describe("validateExoQLAllowlist — SERVICE inside expressions (ems__Bug ba23f5
     ["E8 EXISTS inside a boolean expression", `SELECT ?s WHERE { ?s ?p ?o FILTER(true || EXISTS { ${SVC} }) }`],
     ["E9 ASK with FILTER EXISTS", `ASK { ?s ?p ?o FILTER EXISTS { ${SVC} } }`],
     ["E10 ORDER BY EXISTS", `SELECT ?s WHERE { ?s ?p ?o } ORDER BY (EXISTS { ${SVC} })`],
+    ["E11 HAVING EXISTS", `SELECT ?s (COUNT(?o) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?s HAVING (EXISTS { ${SVC} })`],
+    ["E12 GROUP BY expression", `SELECT ?g (COUNT(?s) AS ?n) WHERE { ?s ?p ?o } GROUP BY (EXISTS { ${SVC} } AS ?g)`],
+    ["E13 aggregate argument", `SELECT (COUNT(EXISTS { ${SVC} }) AS ?n) WHERE { ?s ?p ?o }`],
   ])("%s is refused with SERVICE", (_name, query) => {
     expect(refusedKeyword(query)).toBe("SERVICE");
   });

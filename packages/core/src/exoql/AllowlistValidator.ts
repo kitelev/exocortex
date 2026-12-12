@@ -89,7 +89,10 @@ export function validateExoQLAllowlist(query: SPARQLQuery): void {
   // `FILTER EXISTS { SERVICE <…> { … } }` through to the executor, which sent a
   // real HTTP request (ems__Bug ba23f576). Walk every object and array instead;
   // in sparqljs only a SERVICE pattern has `type: "service"` (terms carry
-  // `termType`, not `type`).
+  // `termType`, not `type`). Verified on sparqljs 3.7.4 by listing every
+  // `type:` the generated parser emits; re-check that list when sparqljs is
+  // upgraded — a new node shape would break the E-axes loudly, a new node
+  // that reuses "service" would show up only on the P-axes (false refusal).
   if (containsServicePattern(q)) {
     throw new ExoQLForbiddenKeywordError("SERVICE");
   }
