@@ -5,6 +5,16 @@ import { IRI } from "../../../../../src/domain/models/rdf/IRI";
 import { Literal } from "../../../../../src/domain/models/rdf/Literal";
 
 describe("ServiceExecutor", () => {
+  // SERVICE is off by default (req 815a9a13); these cases exercise the enabled path.
+  const savedServiceSwitch = process.env.EXOCORTEX_SPARQL_SERVICE;
+  beforeEach(() => {
+    process.env.EXOCORTEX_SPARQL_SERVICE = "on";
+  });
+  afterEach(() => {
+    if (savedServiceSwitch === undefined) delete process.env.EXOCORTEX_SPARQL_SERVICE;
+    else process.env.EXOCORTEX_SPARQL_SERVICE = savedServiceSwitch;
+  });
+
   // Mock HTTP client for testing
   const createMockHttpClient = (responseData: any, status = 200, statusText = "OK") => {
     return jest.fn().mockResolvedValue({

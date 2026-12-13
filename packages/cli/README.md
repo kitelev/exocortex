@@ -220,6 +220,8 @@ npx @kitelev/exocortex-cli query "SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 10" -
 
 **Built-in templates:** `tasks-by-date`, `tasks-by-status`, `projects-active`, `concepts-by-domain`, `sleep-analysis`.
 
+**Federated `SERVICE` is off by default.** A query with `SERVICE <endpoint> { … }` fails without sending a request unless the process environment sets `EXOCORTEX_SPARQL_SERVICE` to `on`, `1`, `true`, `yes` or `enabled`. Unset, empty and any other value keep it off. The same applies to preconditions evaluated by `resolve-buttons` and `apply`, and to the Obsidian plugin (on mobile there is no environment, so `SERVICE` cannot be enabled there).
+
 **One vault per call.** The query store is built from the AssetSpaces mounted in `--vault` only (a vault is an environment; its profile decides what is mounted). The former `--also <path>` flag was removed in #3646. To query data your working vault does not mount — for example a cold archive AssetSpace — point `--vault` at a vault whose profile mounts it; no separate flag is needed.
 
 **Examples:**

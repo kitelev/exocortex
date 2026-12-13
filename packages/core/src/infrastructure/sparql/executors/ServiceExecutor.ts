@@ -73,13 +73,12 @@ export interface ServiceExecutorConfig {
 /**
  * Environment switch for federated SPARQL: `EXOCORTEX_SPARQL_SERVICE`.
  *
- * Unset or empty — SERVICE works as before. Any other value except
- * `on` / `1` / `true` / `yes` / `enabled` (case and surrounding spaces ignored)
- * disables it: a typo fails closed. Processes that run SPARQL written by someone
- * else (a chat bot's model, a synced vault asset) set `EXOCORTEX_SPARQL_SERVICE=off`
- * so that no query path — `query`, `run-query`, preconditions evaluated by
- * `resolve-buttons` / `apply`, SERVICE nested in `EXISTS` — can make the host
- * send an HTTP request.
+ * SERVICE is OFF by default (req 815a9a13). Only `on` / `1` / `true` / `yes` /
+ * `enabled` (case and surrounding spaces ignored) enable it; unset, empty,
+ * `off`, a typo — every other value — keep it off, so no query path — `query`,
+ * `run-query`, preconditions evaluated by `resolve-buttons` / `apply`, SERVICE
+ * nested in `EXISTS` — can make the host send an HTTP request unless the process
+ * was deliberately switched on.
  *
  * Read at execution time, not at import, so one process can be switched by its
  * environment without rebuilding executors.
@@ -89,7 +88,7 @@ export interface ServiceExecutorConfig {
  * (`FILTER EXISTS`, `FILTER NOT EXISTS`, `BIND(EXISTS …)`) the engine treats it
  * as any evaluation error: the filter drops the row, the bound variable stays
  * unbound — no request either way, but no visible error. On Obsidian mobile
- * there is no `process`, so the switch cannot be set there and SERVICE stays on.
+ * there is no `process`, so the switch cannot be set there and SERVICE stays off.
  */
 export const SPARQL_SERVICE_ENV = "EXOCORTEX_SPARQL_SERVICE";
 
@@ -97,12 +96,9 @@ const SERVICE_ENABLED_VALUES = new Set(["on", "1", "true", "yes", "enabled"]);
 
 export function isServiceDisabledByEnv(): boolean {
   const env = typeof process !== "undefined" ? process.env : undefined;
-  if (!env) return false;
-  const raw = env[SPARQL_SERVICE_ENV];
-  if (raw === undefined) return false;
-  const value = raw.trim().toLowerCase();
-  if (value === "") return false;
-  return !SERVICE_ENABLED_VALUES.has(value);
+  const raw = env?.[SPARQL_SERVICE_ENV];
+  if (raw === undefined) return true;
+  return !SERVICE_ENABLED_VALUES.has(raw.trim().toLowerCase());
 }
 
 /**
@@ -166,7 +162,8 @@ export class ServiceExecutor {
     // SILENT: SILENT tolerates a failing endpoint, it does not grant permission.
     if (this.disabled ?? isServiceDisabledByEnv()) {
       throw new ServiceExecutorError(
-        `SPARQL SERVICE is disabled in this process (${SPARQL_SERVICE_ENV}); no request was sent`
+        `SPARQL SERVICE is disabled in this process (${SPARQL_SERVICE_ENV}); no request was sent. ` +
+          `Set ${SPARQL_SERVICE_ENV}=on to enable federated queries`
       );
     }
     try {
