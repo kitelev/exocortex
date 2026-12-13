@@ -9,6 +9,8 @@ import {
 } from "../mcp/McpServer.js";
 import { createGroupKillingCliRunner, createSelfCliRunner, killRunningGroups, type CliRunner } from "../mcp/cliRunner.js";
 import { createMcpHttpHandler, listenOnSocket } from "../mcp/httpTransport.js";
+import { createOAuthRouter, OAuthServer, parsePublicUrl } from "../mcp/oauth/authServer.js";
+import { AuthStore, ensureStateDir } from "../mcp/oauth/authState.js";
 import { existsSync, readdirSync, statSync } from "fs";
 import { join, resolve } from "path";
 import type { Server } from "http";
@@ -19,16 +21,27 @@ interface McpCommandOptions {
   socket?: string;
   vault?: string;
   callTimeout?: string;
+  publicUrl?: string;
+  authState?: string;
 }
 
 /** Default time budget of one read tool call, in seconds (the connector allows 240). */
 export const DEFAULT_CALL_TIMEOUT_SECONDS = 200;
 
+/** Settings of the HTTP mode after validation. */
+export interface HttpModeSettings {
+  socket: string;
+  vault: string;
+  timeoutMs: number;
+  publicUrl: string;
+  authState: string;
+}
+
 /**
  * Parse the options of the HTTP mode; throws with a readable message on a
- * missing socket or vault, or a malformed timeout.
+ * missing socket, vault, public URL or auth state, or a malformed timeout.
  */
-export function httpModeSettings(options: McpCommandOptions): { socket: string; vault: string; timeoutMs: number } {
+export function httpModeSettings(options: McpCommandOptions): HttpModeSettings {
   if (options.socket === undefined || options.socket.trim() === "") {
     throw new Error("--http requires --socket <path>");
   }
@@ -43,7 +56,14 @@ export function httpModeSettings(options: McpCommandOptions): { socket: string; 
   if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) {
     throw new Error("--call-timeout must be an integer number of seconds from 1 to 3600");
   }
-  return { socket: resolve(options.socket), vault, timeoutMs: seconds * 1000 };
+  if (options.publicUrl === undefined || options.publicUrl.trim() === "") {
+    throw new Error("--http requires --public-url <url>: the address clients reach the server at (req 4153eb29)");
+  }
+  const publicUrl = parsePublicUrl(options.publicUrl);
+  if (options.authState === undefined || options.authState.trim() === "") {
+    throw new Error("--http requires --auth-state <dir>: the owner-only directory of the OAuth state (req 4153eb29)");
+  }
+  return { socket: resolve(options.socket), vault, timeoutMs: seconds * 1000, publicUrl, authState: resolve(options.authState) };
 }
 
 /**
@@ -141,21 +161,25 @@ export interface HttpModeProcess {
 /**
  * Start the read-only HTTP mode (req 91151e0c): refuse a vault with symbolic
  * links, narrow the umask so the graph cache the CLI writes is owner-only,
- * listen on the socket, and on SIGTERM/SIGINT/SIGHUP kill every running
+ * open the OAuth state (req 4153eb29: `/mcp` answers only requests with a
+ * valid access token, the OAuth endpoints share the socket, any other path is
+ * 404), listen on the socket, and on SIGTERM/SIGINT/SIGHUP kill every running
  * process group, close the server (which removes the socket) and exit; on any
  * other exit the running groups are killed too. The symbolic-link check runs at
  * start only: links added later (only a local user can add them; the pull job
  * writes files) are not seen.
  */
 export async function startHttpMode(
-  settings: { socket: string; vault: string },
-  deps: { version: string; makeRunner: (running: Set<number>) => CliRunner; proc: HttpModeProcess },
+  settings: { socket: string; vault: string; publicUrl: string; authState: string },
+  deps: { version: string; makeRunner: (running: Set<number>) => CliRunner; proc: HttpModeProcess; now?: () => number },
 ): Promise<Server> {
   const links = findSymlinks(settings.vault);
   if (links.length > 0) {
     throw new Error(`the vault holds symbolic links (${links.join(", ")}); the read-only HTTP mode serves only a vault without them`);
   }
   deps.proc.umask(0o077);
+  const store = new AuthStore(ensureStateDir(settings.authState), deps.now);
+  const oauth = new OAuthServer({ publicUrl: settings.publicUrl, store, now: deps.now });
   const running = new Set<number>();
   const server = new McpServer({
     runCli: deps.makeRunner(running),
@@ -165,7 +189,7 @@ export async function startHttpMode(
       log: (entry) => deps.proc.stderr.write(JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n"),
     },
   });
-  const listening = await listenOnSocket(createMcpHttpHandler(server), settings.socket);
+  const listening = await listenOnSocket(createOAuthRouter(createMcpHttpHandler(server), oauth), settings.socket);
   const shutdown = (): void => {
     killRunningGroups(running);
     // Closing a unix-socket server removes the socket file at once (libuv unlinks it on close).
@@ -178,7 +202,7 @@ export async function startHttpMode(
   // `exit` fires on every way out a handler can see, an uncaught exception
   // included: no run outlives the server (only SIGKILL cannot be caught).
   deps.proc.once("exit", () => killRunningGroups(running));
-  deps.proc.stderr.write(`exocortex mcp: read-only HTTP on ${settings.socket}, vault ${settings.vault}\n`);
+  deps.proc.stderr.write(`exocortex mcp: read-only HTTP on ${settings.socket}, vault ${settings.vault}, resource ${oauth.resource}\n`);
   return listening;
 }
 
@@ -206,6 +230,8 @@ export function mcpCommand(version?: string): Command {
     )
     .option("--socket <path>", "Unix socket path of the HTTP mode (created owner-only; a stale socket file is replaced)")
     .option("--vault <path>", "Vault of the HTTP mode, fixed at start (tools do not accept a vault argument)")
+    .option("--public-url <url>", "Public base URL of the HTTP mode (https origin); the protected resource is <url>/mcp (req 4153eb29)")
+    .option("--auth-state <dir>", "Owner-only directory (0700) of the OAuth state of the HTTP mode; see `exocortex mcp-auth`")
     .option(
       "--call-timeout <seconds>",
       `Time budget of one tool call in the HTTP mode; on expiry the process group is killed (default ${DEFAULT_CALL_TIMEOUT_SECONDS})`,

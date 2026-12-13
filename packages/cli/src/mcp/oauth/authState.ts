@@ -1,0 +1,427 @@
+/**
+ * Persistent state of the OAuth server of `exocortex mcp --http` (req 4153eb29).
+ *
+ * The state lives in an owner-only directory (`--auth-state`, mode 0700; every
+ * file 0600, written atomically: a temp file in the same directory, then a
+ * rename). Each operation reads its file fresh and writes it back before
+ * returning, and every operation is synchronous, so two requests of the server
+ * never interleave inside one read-modify-write.
+ *
+ * Two processes use the directory: the server and the administration commands
+ * (`exocortex mcp-auth`). They never write the same file — the commands own
+ * `totp.json`, `enrolment.json` and `revocation.json`; the server owns the
+ * rest — so a command cannot be overwritten by a request in flight. The
+ * journal is appended by both (one short line per write).
+ *
+ * Tokens are stored only as SHA-256 hashes; a lookup compares every stored
+ * hash in constant time.
+ */
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "fs";
+import { join, resolve } from "path";
+import type { JsonWebKey } from "crypto";
+import { randomBytes } from "crypto";
+import { base32Decode, base32Encode, constantTimeEqual, randomToken, tokenHash, verifyTotp } from "./crypto.js";
+import type { RegisteredPasskey } from "./webauthn.js";
+
+/** Lifetime of an access token. */
+export const ACCESS_TOKEN_TTL_MS = 15 * 60_000;
+/** Lifetime of a refresh token; each rotation issues a new one with a full lifetime. */
+export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60_000;
+/** Registered clients kept at once; registration beyond is refused. */
+export const MAX_CLIENTS = 50;
+/** Lifetime of a passkey enrolment link. */
+export const ENROLMENT_TTL_MS = 10 * 60_000;
+
+export const STATE_FILES = {
+  clients: "clients.json",
+  tokens: "tokens.json",
+  totp: "totp.json",
+  totpUsed: "totp-used.json",
+  passkeys: "passkeys.json",
+  enrolment: "enrolment.json",
+  enrolmentUsed: "enrolment-used.json",
+  revocation: "revocation.json",
+  journal: "journal.jsonl",
+} as const;
+
+/**
+ * Make `dir` the state directory: created with mode 0700 when missing; an
+ * existing one must be a real directory owned by this user and closed to
+ * group and others (it is not ours to chmod).
+ */
+export function ensureStateDir(dir: string): string {
+  const path = resolve(dir);
+  if (!existsSync(path)) {
+    mkdirSync(path, { recursive: true, mode: 0o700 });
+    chmodSync(path, 0o700);
+  }
+  const stats = lstatSync(path);
+  if (!stats.isDirectory()) throw new Error(`--auth-state ${path} is not a directory`);
+  if (typeof process.getuid === "function" && stats.uid !== process.getuid()) {
+    throw new Error(`--auth-state ${path} belongs to another user`);
+  }
+  if ((stats.mode & 0o077) !== 0) {
+    throw new Error(`--auth-state ${path} is open to group or others; run chmod 700 on it`);
+  }
+  return path;
+}
+
+function readJson<T>(dir: string, name: string): T | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(dir, name), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  // A broken file is an error, never an empty state: an empty token store would
+  // silently drop revocations, an empty revocation marker would revive tokens.
+  return JSON.parse(text) as T;
+}
+
+/** Write JSON atomically with mode 0600. */
+export function writeJsonAtomic(dir: string, name: string, value: unknown): void {
+  const temp = join(dir, `.${name}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+  try {
+    writeFileSync(temp, JSON.stringify(value, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+    renameSync(temp, join(dir, name));
+  } catch (error) {
+    try {
+      unlinkSync(temp);
+    } catch {
+      // Nothing to clean.
+    }
+    throw error;
+  }
+}
+
+/** One journal line: never a token, code, secret or challenge. */
+export interface JournalEntry {
+  event: "register" | "login" | "token" | "refresh" | "revoke" | "enrol";
+  method: string | null;
+  client: string | null;
+  outcome: string;
+}
+
+export interface ClientRecord {
+  redirectUris: string[];
+  name: string | null;
+  createdAt: number;
+}
+
+interface FamilyRecord {
+  client: string;
+  resource: string;
+  createdAt: number;
+  revoked: boolean;
+}
+
+interface RefreshRecord {
+  family: string;
+  issuedAt: number;
+  expiresAt: number;
+  rotated: boolean;
+}
+
+interface AccessRecord {
+  family: string;
+  issuedAt: number;
+  expiresAt: number;
+  resource: string;
+}
+
+interface TokenFile {
+  families: Record<string, FamilyRecord>;
+  refresh: Record<string, RefreshRecord>;
+  access: Record<string, AccessRecord>;
+}
+
+export interface IssuedTokens {
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+  family: string;
+}
+
+export type RefreshOutcome =
+  | { ok: true; tokens: IssuedTokens; client: string }
+  | { ok: false; error: "invalid_grant" | "invalid_target"; reused: boolean; client: string | null };
+
+export interface StoredPasskey extends RegisteredPasskey {
+  createdAt: number;
+}
+
+export interface FamilySummary {
+  family: string;
+  client: string;
+  clientName: string | null;
+  createdAt: string;
+  lastIssuedAt: string;
+  active: boolean;
+}
+
+/** Find the record whose key equals `hash`, comparing every key in constant time. */
+function findByHash<T>(records: Record<string, T>, hash: string): [string, T] | undefined {
+  let found: [string, T] | undefined;
+  for (const [key, record] of Object.entries(records)) {
+    if (constantTimeEqual(key, hash) && found === undefined) found = [key, record];
+  }
+  return found;
+}
+
+export class AuthStore {
+  readonly dir: string;
+  private readonly now: () => number;
+
+  constructor(dir: string, now: () => number = Date.now) {
+    this.dir = dir;
+    this.now = now;
+  }
+
+  journal(entry: JournalEntry): void {
+    const line = JSON.stringify({ ts: new Date(this.now()).toISOString(), event: entry.event, method: entry.method, client: entry.client, outcome: entry.outcome });
+    appendFileSync(join(this.dir, STATE_FILES.journal), line + "\n", { mode: 0o600 });
+  }
+
+  // ---------------------------------------------------------------- clients
+
+  private readClients(): Record<string, ClientRecord> {
+    return readJson<{ clients: Record<string, ClientRecord> }>(this.dir, STATE_FILES.clients)?.clients ?? {};
+  }
+
+  /** Register a public client; `null` when the client cap is reached. */
+  registerClient(redirectUris: string[], name: string | null): { clientId: string; createdAt: number } | null {
+    const clients = this.readClients();
+    if (Object.keys(clients).length >= MAX_CLIENTS) return null;
+    const clientId = randomToken(16);
+    const createdAt = this.now();
+    clients[clientId] = { redirectUris, name, createdAt };
+    writeJsonAtomic(this.dir, STATE_FILES.clients, { clients });
+    return { clientId, createdAt };
+  }
+
+  getClient(clientId: string): ClientRecord | undefined {
+    const clients = this.readClients();
+    return Object.prototype.hasOwnProperty.call(clients, clientId) ? clients[clientId] : undefined;
+  }
+
+  // ---------------------------------------------------------------- tokens
+
+  /** Tokens issued at or before this moment are revoked (set by `mcp-auth revoke-all`). */
+  revokedBefore(): number {
+    return readJson<{ revokedBefore?: number }>(this.dir, STATE_FILES.revocation)?.revokedBefore ?? -1;
+  }
+
+  /** Revoke every token issued so far; returns the moment. */
+  revokeAll(): number {
+    const moment = this.now();
+    writeJsonAtomic(this.dir, STATE_FILES.revocation, { revokedBefore: moment });
+    this.journal({ event: "revoke", method: "all", client: null, outcome: "ok" });
+    return moment;
+  }
+
+  private readTokens(): TokenFile {
+    const file = readJson<TokenFile>(this.dir, STATE_FILES.tokens);
+    return { families: file?.families ?? {}, refresh: file?.refresh ?? {}, access: file?.access ?? {} };
+  }
+
+  private writeTokens(state: TokenFile): void {
+    const now = this.now();
+    for (const [key, record] of Object.entries(state.access)) {
+      if (record.expiresAt <= now) delete state.access[key];
+    }
+    for (const [key, record] of Object.entries(state.refresh)) {
+      if (record.expiresAt <= now) delete state.refresh[key];
+    }
+    const live = new Set([...Object.values(state.access), ...Object.values(state.refresh)].map((record) => record.family));
+    for (const family of Object.keys(state.families)) {
+      if (!live.has(family)) delete state.families[family];
+    }
+    writeJsonAtomic(this.dir, STATE_FILES.tokens, state);
+  }
+
+  private addPair(state: TokenFile, family: string, resource: string): IssuedTokens {
+    const now = this.now();
+    const accessToken = randomToken(32);
+    const refreshToken = randomToken(32);
+    state.access[tokenHash(accessToken)] = { family, issuedAt: now, expiresAt: now + ACCESS_TOKEN_TTL_MS, resource };
+    state.refresh[tokenHash(refreshToken)] = { family, issuedAt: now, expiresAt: now + REFRESH_TOKEN_TTL_MS, rotated: false };
+    return { accessToken, refreshToken, expiresIn: Math.floor(ACCESS_TOKEN_TTL_MS / 1000), family };
+  }
+
+  /** Issue an access and a refresh token of a new family. */
+  issueTokens(clientId: string, resource: string): IssuedTokens {
+    const state = this.readTokens();
+    const family = randomToken(12);
+    state.families[family] = { client: clientId, resource, createdAt: this.now(), revoked: false };
+    const tokens = this.addPair(state, family, resource);
+    this.writeTokens(state);
+    return tokens;
+  }
+
+  /** The client an access token was issued to, when it is valid for `resource`; `null` otherwise. */
+  verifyAccess(token: string, resource: string): { client: string } | null {
+    const state = this.readTokens();
+    const found = findByHash(state.access, tokenHash(token));
+    if (found === undefined) return null;
+    const record = found[1];
+    const family = state.families[record.family];
+    if (family === undefined || family.revoked) return null;
+    if (record.expiresAt <= this.now()) return null;
+    if (record.issuedAt <= this.revokedBefore()) return null;
+    if (record.resource !== resource) return null;
+    return { client: family.client };
+  }
+
+  /**
+   * Rotate a refresh token: the old one is spent, a new access and refresh
+   * token of the same family are issued. A spent refresh token presented again
+   * revokes the whole family.
+   */
+  refresh(token: string, clientId: string, resource: string, requested: string | undefined): RefreshOutcome {
+    const state = this.readTokens();
+    const found = findByHash(state.refresh, tokenHash(token));
+    if (found === undefined) return { ok: false, error: "invalid_grant", reused: false, client: null };
+    const record = found[1];
+    const family = state.families[record.family];
+    if (family === undefined || family.revoked) return { ok: false, error: "invalid_grant", reused: false, client: family?.client ?? null };
+    if (record.rotated) {
+      family.revoked = true;
+      this.writeTokens(state);
+      return { ok: false, error: "invalid_grant", reused: true, client: family.client };
+    }
+    if (record.expiresAt <= this.now()) {
+      return { ok: false, error: "invalid_grant", reused: false, client: family.client };
+    }
+    if (record.issuedAt <= this.revokedBefore()) {
+      return { ok: false, error: "invalid_grant", reused: false, client: family.client };
+    }
+    if (family.client !== clientId) {
+      return { ok: false, error: "invalid_grant", reused: false, client: family.client };
+    }
+    if (family.resource !== resource) {
+      return { ok: false, error: "invalid_grant", reused: false, client: family.client };
+    }
+    if (requested !== undefined && requested !== resource) {
+      return { ok: false, error: "invalid_target", reused: false, client: family.client };
+    }
+    record.rotated = true;
+    const tokens = this.addPair(state, found[1].family, resource);
+    this.writeTokens(state);
+    return { ok: true, tokens, client: family.client };
+  }
+
+  /** Revoke one family (a reused authorization code). */
+  revokeFamily(family: string): void {
+    const state = this.readTokens();
+    const record = state.families[family];
+    if (record === undefined) return;
+    record.revoked = true;
+    this.writeTokens(state);
+  }
+
+  /** Token families for `mcp-auth tokens`. */
+  listFamilies(): FamilySummary[] {
+    const state = this.readTokens();
+    const clients = this.readClients();
+    const revokedBefore = this.revokedBefore();
+    const now = this.now();
+    return Object.entries(state.families).map(([family, record]) => {
+      const issued = [...Object.values(state.access), ...Object.values(state.refresh)].filter((token) => token.family === family);
+      const lastIssuedAt = Math.max(record.createdAt, ...issued.map((token) => token.issuedAt));
+      const active =
+        !record.revoked &&
+        Object.values(state.refresh).some((token) => token.family === family && !token.rotated && token.expiresAt > now && token.issuedAt > revokedBefore);
+      return {
+        family,
+        client: record.client,
+        clientName: clients[record.client]?.name ?? null,
+        createdAt: new Date(record.createdAt).toISOString(),
+        lastIssuedAt: new Date(lastIssuedAt).toISOString(),
+        active,
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------- TOTP
+
+  hasTotp(): boolean {
+    return readJson(this.dir, STATE_FILES.totp) !== undefined;
+  }
+
+  /** Create the TOTP secret (base32); refuses to replace one unless `force`. */
+  createTotpSecret(force: boolean): string {
+    if (!force && this.hasTotp()) throw new Error("a TOTP secret already exists; pass --force to replace it");
+    const secret = base32Encode(randomBytes(20));
+    writeJsonAtomic(this.dir, STATE_FILES.totp, { secret, id: randomToken(8), createdAt: new Date(this.now()).toISOString() });
+    this.journal({ event: "enrol", method: "totp", client: null, outcome: "ok" });
+    return secret;
+  }
+
+  /** Check a TOTP code; a code (and any older one) is accepted once. */
+  checkTotp(code: string): boolean {
+    const totp = readJson<{ secret: string; id: string }>(this.dir, STATE_FILES.totp);
+    if (totp === undefined) return false;
+    const used = readJson<{ id: string; lastStep: number }>(this.dir, STATE_FILES.totpUsed);
+    const lastStep = used !== undefined && used.id === totp.id ? used.lastStep : -1;
+    const step = verifyTotp(base32Decode(totp.secret), code, this.now(), lastStep);
+    if (step === null) return false;
+    writeJsonAtomic(this.dir, STATE_FILES.totpUsed, { id: totp.id, lastStep: step });
+    return true;
+  }
+
+  // ---------------------------------------------------------------- passkeys
+
+  listPasskeys(): StoredPasskey[] {
+    return readJson<{ passkeys: StoredPasskey[] }>(this.dir, STATE_FILES.passkeys)?.passkeys ?? [];
+  }
+
+  addPasskey(passkey: RegisteredPasskey): void {
+    const passkeys = this.listPasskeys().filter((existing) => existing.id !== passkey.id);
+    passkeys.push({ id: passkey.id, jwk: passkey.jwk as JsonWebKey, signCount: passkey.signCount, createdAt: this.now() });
+    writeJsonAtomic(this.dir, STATE_FILES.passkeys, { passkeys });
+  }
+
+  updateSignCount(id: string, signCount: number): void {
+    const passkeys = this.listPasskeys();
+    const passkey = passkeys.find((existing) => existing.id === id);
+    if (passkey === undefined) return;
+    passkey.signCount = signCount;
+    writeJsonAtomic(this.dir, STATE_FILES.passkeys, { passkeys });
+  }
+
+  // ---------------------------------------------------------------- enrolment
+
+  /** Create a one-time passkey enrolment token (replaces any earlier link). */
+  createEnrolment(): { token: string; expiresAt: number } {
+    const token = randomToken(32);
+    const expiresAt = this.now() + ENROLMENT_TTL_MS;
+    writeJsonAtomic(this.dir, STATE_FILES.enrolment, { tokenHash: tokenHash(token), expiresAt });
+    return { token, expiresAt };
+  }
+
+  /** The hash of a valid, unexpired, unused enrolment token; `null` otherwise. */
+  checkEnrolment(token: string): string | null {
+    const enrolment = readJson<{ tokenHash: string; expiresAt: number }>(this.dir, STATE_FILES.enrolment);
+    if (enrolment === undefined) return null;
+    if (!constantTimeEqual(tokenHash(token), enrolment.tokenHash)) return null;
+    if (enrolment.expiresAt <= this.now()) return null;
+    const used = readJson<{ tokenHash: string }>(this.dir, STATE_FILES.enrolmentUsed);
+    if (used !== undefined && used.tokenHash === enrolment.tokenHash) return null;
+    return enrolment.tokenHash;
+  }
+
+  consumeEnrolment(hash: string): void {
+    writeJsonAtomic(this.dir, STATE_FILES.enrolmentUsed, { tokenHash: hash });
+  }
+}

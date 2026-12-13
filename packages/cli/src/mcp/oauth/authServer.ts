@@ -1,0 +1,903 @@
+/**
+ * OAuth 2.1 authorisation of `exocortex mcp --http` (req 4153eb29; the MCP
+ * endpoint itself is req 91151e0c).
+ *
+ * The authorisation server lives in the same process, on the public base URL
+ * given at start; the protected resource is `<public-url>/mcp`. Requests are
+ * routed by path:
+ *
+ * - `/mcp` — the MCP endpoint. Without a valid access token for this resource
+ *   it answers 401 with `WWW-Authenticate: Bearer resource_metadata=…` before
+ *   reading the body, so the CLI is never run for it.
+ * - `/.well-known/oauth-protected-resource` (also with the `/mcp` suffix the
+ *   connector tries first) and `/.well-known/oauth-authorization-server`.
+ * - `/register` — dynamic client registration (RFC 7591), public clients only,
+ *   redirect URIs limited to Claude's callback and http loopback.
+ * - `/authorize` (+ `/authorize/totp`, `/authorize/passkey`) — PKCE S256,
+ *   login by passkey (WebAuthn, user verification) or TOTP, attempt limits.
+ * - `/token` — code exchange and refresh rotation.
+ * - `/enrol` (+ `/enrol/options`) — passkey enrolment, only with a one-time
+ *   link created by `exocortex mcp-auth passkey-link`.
+ * - anything else — 404.
+ *
+ * Authorisation codes and pending logins live in memory (minutes); tokens,
+ * clients, the TOTP secret and passkeys live in the {@link AuthStore}.
+ */
+import type { IncomingMessage, ServerResponse } from "http";
+import { AuthStore, type JournalEntry } from "./authState.js";
+import { base64url, constantTimeEqual, isPkceVerifier, pkceChallenge, randomToken, tokenHash } from "./crypto.js";
+import { verifyAssertion, verifyRegistration } from "./webauthn.js";
+import { randomBytes } from "crypto";
+
+/** The only hosted callback the connector uses. */
+export const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
+/** Lifetime of an authorisation code. */
+export const CODE_TTL_MS = 5 * 60_000;
+/** Lifetime of a pending login (the page between /authorize and the code). */
+export const AUTHORIZATION_TTL_MS = 10 * 60_000;
+/** Failed logins allowed within one authorisation; then it is dropped. */
+export const MAX_FAILURES_PER_AUTHORIZATION = 5;
+/** Failed logins and enrolments allowed in the window, across all authorisations. */
+export const GLOBAL_FAILURE_LIMIT = 10;
+export const GLOBAL_FAILURE_WINDOW_MS = 60 * 60_000;
+/** Pending logins kept at once; the oldest is dropped beyond. */
+export const MAX_PENDING_AUTHORIZATIONS = 100;
+/** Body limit of the form and JSON endpoints. */
+export const MAX_FORM_BYTES = 16 * 1024;
+/** Redirect URIs one client may register. */
+export const MAX_REDIRECT_URIS = 5;
+
+/**
+ * Validate the public base URL: https (or http on a loopback host, for local
+ * use), an origin without path, query, fragment or credentials. Returns the origin.
+ */
+export function parsePublicUrl(text: string): string {
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new Error("--public-url must be an absolute URL such as https://host.example");
+  }
+  const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+    throw new Error("--public-url must use https (http only on localhost or 127.0.0.1)");
+  }
+  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "" || url.pathname !== "/") {
+    throw new Error("--public-url must be an origin without a path, query, fragment or credentials");
+  }
+  return url.origin;
+}
+
+/** Whether `uri` may be registered: Claude's callback, or http on localhost / 127.0.0.1 with any port. */
+export function isAllowedRedirectUri(uri: string): boolean {
+  if (uri === CLAUDE_CALLBACK) return true;
+  let url: URL;
+  try {
+    url = new URL(uri);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "http:") return false;
+  if (url.hostname !== "localhost" && url.hostname !== "127.0.0.1") return false;
+  return url.username === "" && url.password === "" && url.hash === "";
+}
+
+/** Whether a requested redirect URI matches a registered one; for loopback the port is not compared. */
+export function redirectUriMatches(registered: string, requested: string): boolean {
+  if (registered === CLAUDE_CALLBACK || requested === CLAUDE_CALLBACK) return registered === requested;
+  let left: URL;
+  let right: URL;
+  try {
+    left = new URL(registered);
+    right = new URL(requested);
+  } catch {
+    return false;
+  }
+  if (!isAllowedRedirectUri(requested)) return false;
+  return left.protocol === right.protocol && left.hostname === right.hostname && left.pathname === right.pathname && left.search === right.search;
+}
+
+interface PendingAuthorization {
+  clientId: string;
+  redirectUri: string;
+  state: string | null;
+  codeChallenge: string;
+  createdAt: number;
+  failures: number;
+  /** WebAuthn challenge of this login. */
+  challenge: string;
+}
+
+interface CodeRecord {
+  clientId: string;
+  redirectUri: string;
+  codeChallenge: string;
+  issuedAt: number;
+  expiresAt: number;
+  used: boolean;
+  family: string | null;
+}
+
+export interface OAuthServerOptions {
+  publicUrl: string;
+  store: AuthStore;
+  now?: () => number;
+}
+
+function htmlEscape(text: string): string {
+  return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+}
+
+/** JSON for a `<script type="application/json">` block: `<` is escaped so it cannot close the element. */
+function scriptJson(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, "\\u003c");
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+  const text = JSON.stringify(body);
+  res.writeHead(status, {
+    "Content-Type": "application/json",
+    "Content-Length": String(Buffer.byteLength(text)),
+    "Cache-Control": "no-store",
+    ...headers,
+  });
+  res.end(text);
+}
+
+function readSmallBody(req: IncomingMessage, limit: number): Promise<Buffer | null> {
+  return new Promise((resolvePromise, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let settled = false;
+    const onData = (chunk: Buffer): void => {
+      size += chunk.length;
+      if (size > limit) {
+        settled = true;
+        req.off("data", onData);
+        req.pause();
+        resolvePromise(null);
+        return;
+      }
+      chunks.push(chunk);
+    };
+    req.on("data", onData);
+    req.on("end", () => {
+      if (!settled) resolvePromise(Buffer.concat(chunks));
+    });
+    req.on("error", (error) => {
+      if (!settled) reject(error);
+    });
+  });
+}
+
+const BASE_STYLE =
+  "body{font-family:-apple-system,system-ui,sans-serif;max-width:28rem;margin:3rem auto;padding:0 1rem;line-height:1.4}" +
+  "button,input{font-size:1.1rem;padding:.6rem;width:100%;box-sizing:border-box;margin:.4rem 0}" +
+  ".err{color:#b00020}.muted{color:#666;font-size:.9rem}";
+
+export class OAuthServer {
+  readonly issuer: string;
+  readonly resource: string;
+  readonly resourceMetadataUrl: string;
+  readonly rpId: string;
+  private readonly store: AuthStore;
+  private readonly now: () => number;
+  private readonly pending = new Map<string, PendingAuthorization>();
+  private readonly codes = new Map<string, CodeRecord>();
+  private readonly enrolChallenges = new Map<string, { challenge: string; expiresAt: number }>();
+  private failures: number[] = [];
+
+  constructor(options: OAuthServerOptions) {
+    this.issuer = parsePublicUrl(options.publicUrl);
+    this.resource = `${this.issuer}/mcp`;
+    this.resourceMetadataUrl = `${this.issuer}/.well-known/oauth-protected-resource`;
+    this.rpId = new URL(this.issuer).hostname;
+    this.store = options.store;
+    this.now = options.now ?? Date.now;
+  }
+
+  private journal(entry: JournalEntry): void {
+    try {
+      this.store.journal(entry);
+    } catch {
+      // The journal must not turn a login into a failure.
+    }
+  }
+
+  // ------------------------------------------------------------ protected resource
+
+  /**
+   * Check the bearer token of an MCP request. On failure the 401 is sent here,
+   * before anything reads the body, and the connection is closed after it.
+   */
+  checkBearer(req: IncomingMessage, res: ServerResponse): boolean {
+    const header = req.headers.authorization;
+    const match = typeof header === "string" ? /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/.exec(header) : null;
+    let valid = false;
+    if (match !== null) {
+      try {
+        valid = this.store.verifyAccess(match[1], this.resource) !== null;
+      } catch {
+        valid = false;
+      }
+    }
+    if (valid) return true;
+    const challenge =
+      header === undefined
+        ? `Bearer resource_metadata="${this.resourceMetadataUrl}"`
+        : `Bearer error="invalid_token", resource_metadata="${this.resourceMetadataUrl}"`;
+    res.once("finish", () => req.destroy());
+    sendJson(res, 401, { error: "invalid_token", error_description: "A valid access token for this resource is required" }, {
+      "WWW-Authenticate": challenge,
+      Connection: "close",
+    });
+    return false;
+  }
+
+  // ------------------------------------------------------------ routing
+
+  /** Serve an OAuth endpoint; `false` when the path is not one of them. */
+  async handle(path: string, query: string, req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+    const route = ROUTES[path];
+    if (route === undefined) return false;
+    if (!route.methods.includes(req.method ?? "")) {
+      req.resume();
+      res.writeHead(405, { Allow: route.methods.join(", "), "Content-Length": "0" });
+      res.end();
+      return true;
+    }
+    try {
+      await route.serve(this, req, res, query);
+    } catch (error) {
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: "server_error", error_description: error instanceof Error ? error.message : String(error) });
+      } else {
+        res.end();
+      }
+    }
+    return true;
+  }
+
+  // ------------------------------------------------------------ discovery
+
+  protectedResourceMetadata(): Record<string, unknown> {
+    return {
+      resource: this.resource,
+      authorization_servers: [this.issuer],
+      bearer_methods_supported: ["header"],
+      resource_name: "Exocortex (read-only)",
+    };
+  }
+
+  authorizationServerMetadata(): Record<string, unknown> {
+    return {
+      issuer: this.issuer,
+      authorization_endpoint: `${this.issuer}/authorize`,
+      token_endpoint: `${this.issuer}/token`,
+      registration_endpoint: `${this.issuer}/register`,
+      response_types_supported: ["code"],
+      grant_types_supported: ["authorization_code", "refresh_token"],
+      code_challenge_methods_supported: ["S256"],
+      token_endpoint_auth_methods_supported: ["none"],
+    };
+  }
+
+  // ------------------------------------------------------------ registration
+
+  async register(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await this.readJson(req, res);
+    if (body === undefined) return;
+    const refuse = (error: string, description: string): void => {
+      this.journal({ event: "register", method: null, client: null, outcome: "refused" });
+      sendJson(res, 400, { error, error_description: description });
+    };
+    const uris = (body as { redirect_uris?: unknown }).redirect_uris;
+    if (!Array.isArray(uris) || uris.length === 0 || uris.length > MAX_REDIRECT_URIS || uris.some((uri) => typeof uri !== "string")) {
+      refuse("invalid_redirect_uri", "redirect_uris must list 1 to 5 URIs");
+      return;
+    }
+    const redirectUris = uris as string[];
+    if (!redirectUris.every((uri) => isAllowedRedirectUri(uri))) {
+      refuse("invalid_redirect_uri", `only ${CLAUDE_CALLBACK} and http loopback URIs on localhost or 127.0.0.1 are accepted`);
+      return;
+    }
+    const grantTypes = (body as { grant_types?: unknown }).grant_types;
+    if (grantTypes !== undefined && (!Array.isArray(grantTypes) || grantTypes.some((type) => type !== "authorization_code" && type !== "refresh_token"))) {
+      refuse("invalid_client_metadata", "grant_types may hold only authorization_code and refresh_token");
+      return;
+    }
+    const responseTypes = (body as { response_types?: unknown }).response_types;
+    if (responseTypes !== undefined && (!Array.isArray(responseTypes) || responseTypes.some((type) => type !== "code"))) {
+      refuse("invalid_client_metadata", "response_types may hold only code");
+      return;
+    }
+    const rawName = (body as { client_name?: unknown }).client_name;
+    const name = typeof rawName === "string" ? rawName.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 100) : null;
+    const registered = this.store.registerClient(redirectUris, name);
+    if (registered === null) {
+      refuse("invalid_client_metadata", "the client limit is reached");
+      return;
+    }
+    this.journal({ event: "register", method: null, client: registered.clientId, outcome: "ok" });
+    // A requested client authentication method is replaced: every client here is public.
+    sendJson(res, 201, {
+      client_id: registered.clientId,
+      client_id_issued_at: Math.floor(registered.createdAt / 1000),
+      redirect_uris: redirectUris,
+      token_endpoint_auth_method: "none",
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      ...(name === null ? {} : { client_name: name }),
+    });
+  }
+
+  // ------------------------------------------------------------ authorisation
+
+  private globallyLimited(): boolean {
+    const since = this.now() - GLOBAL_FAILURE_WINDOW_MS;
+    this.failures = this.failures.filter((moment) => moment > since);
+    return this.failures.length >= GLOBAL_FAILURE_LIMIT;
+  }
+
+  private countFailure(): void {
+    this.failures.push(this.now());
+  }
+
+  private prune(): void {
+    const now = this.now();
+    for (const [id, pending] of this.pending) {
+      if (pending.createdAt + AUTHORIZATION_TTL_MS <= now) this.pending.delete(id);
+    }
+    for (const [hash, code] of this.codes) {
+      if (code.expiresAt <= now) this.codes.delete(hash);
+    }
+    for (const [hash, enrol] of this.enrolChallenges) {
+      if (enrol.expiresAt <= now) this.enrolChallenges.delete(hash);
+    }
+  }
+
+  private sendPage(res: ServerResponse, status: number, title: string, body: string, nonce: string, script = ""): void {
+    const html =
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+      `<title>${htmlEscape(title)}</title><style nonce="${nonce}">${BASE_STYLE}</style></head><body>${body}` +
+      (script === "" ? "" : `<script nonce="${nonce}">${script}</script>`) +
+      `</body></html>`;
+    res.writeHead(status, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Length": String(Buffer.byteLength(html)),
+      "Cache-Control": "no-store",
+      "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`,
+      "X-Frame-Options": "DENY",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    });
+    res.end(html);
+  }
+
+  private errorPage(res: ServerResponse, status: number, message: string): void {
+    this.sendPage(res, status, "Sign-in", `<h1>Sign-in</h1><p class="err">${htmlEscape(message)}</p>`, randomToken(16));
+  }
+
+  private redirectWith(res: ServerResponse, redirectUri: string, params: Record<string, string | null>): void {
+    const url = new URL(redirectUri);
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== null) url.searchParams.set(key, value);
+    }
+    res.writeHead(302, { Location: url.toString(), "Cache-Control": "no-store", "Content-Length": "0" });
+    res.end();
+  }
+
+  async authorize(req: IncomingMessage, res: ServerResponse, query: string): Promise<void> {
+    req.resume();
+    this.prune();
+    const params = new URLSearchParams(query);
+    const clientId = params.get("client_id") ?? "";
+    const client = clientId === "" ? undefined : this.store.getClient(clientId);
+    if (client === undefined) {
+      this.errorPage(res, 400, "Unknown client.");
+      return;
+    }
+    const redirectUri = params.get("redirect_uri") ?? "";
+    if (!client.redirectUris.some((registered) => redirectUriMatches(registered, redirectUri))) {
+      // Never redirect to an address the client did not register.
+      this.errorPage(res, 400, "The redirect URI is not registered for this client.");
+      return;
+    }
+    const state = params.get("state");
+    if (params.get("response_type") !== "code") {
+      this.redirectWith(res, redirectUri, { error: "unsupported_response_type", state });
+      return;
+    }
+    const codeChallenge = params.get("code_challenge") ?? "";
+    if (params.get("code_challenge_method") !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(codeChallenge)) {
+      this.redirectWith(res, redirectUri, { error: "invalid_request", error_description: "PKCE with S256 is required", state });
+      return;
+    }
+    const resource = params.get("resource");
+    if (resource !== null && resource !== this.resource) {
+      this.redirectWith(res, redirectUri, { error: "invalid_target", state });
+      return;
+    }
+    while (this.pending.size >= MAX_PENDING_AUTHORIZATIONS) {
+      const oldest = this.pending.keys().next().value as string;
+      this.pending.delete(oldest);
+    }
+    const txn = randomToken(24);
+    const pending: PendingAuthorization = {
+      clientId,
+      redirectUri,
+      state,
+      codeChallenge,
+      createdAt: this.now(),
+      failures: 0,
+      challenge: randomToken(32),
+    };
+    this.pending.set(txn, pending);
+    this.loginPage(res, 200, txn, pending, client.name, null);
+  }
+
+  private loginPage(res: ServerResponse, status: number, txn: string, pending: PendingAuthorization, clientName: string | null, error: string | null): void {
+    const nonce = randomToken(16);
+    const passkeys = this.store.listPasskeys();
+    const hasTotp = this.store.hasTotp();
+    const target = new URL(pending.redirectUri);
+    const parts = [
+      `<h1>Sign in to Exocortex</h1>`,
+      `<p class="muted">${htmlEscape(clientName ?? "A client")} asks for read-only access; you will return to ${htmlEscape(target.host)}.</p>`,
+      error === null ? "" : `<p class="err">${htmlEscape(error)}</p>`,
+    ];
+    if (passkeys.length > 0) {
+      parts.push(`<button id="passkey" type="button">Sign in with a passkey</button><p class="err" id="msg"></p>`);
+    }
+    if (hasTotp) {
+      parts.push(
+        `<form method="post" action="/authorize/totp"><input type="hidden" name="txn" value="${htmlEscape(txn)}">` +
+          `<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="6-digit code" required>` +
+          `<button type="submit">Sign in with a code</button></form>`,
+      );
+    }
+    if (passkeys.length === 0 && !hasTotp) {
+      parts.push(`<p class="err">No sign-in method is enrolled. Run exocortex mcp-auth totp-enrol or passkey-link.</p>`);
+    }
+    const script =
+      passkeys.length === 0
+        ? ""
+        : `const cfg=${scriptJson({ txn, challenge: pending.challenge, rpId: this.rpId, ids: passkeys.map((passkey) => passkey.id) })};` +
+          PASSKEY_LOGIN_SCRIPT;
+    this.sendPage(res, status, "Sign in to Exocortex", parts.join(""), nonce, script);
+  }
+
+  private takePending(txn: string): PendingAuthorization | undefined {
+    this.prune();
+    return txn === "" ? undefined : this.pending.get(txn);
+  }
+
+  private issueCode(txn: string, pending: PendingAuthorization): string {
+    this.pending.delete(txn);
+    const code = randomToken(32);
+    const now = this.now();
+    this.codes.set(tokenHash(code), {
+      clientId: pending.clientId,
+      redirectUri: pending.redirectUri,
+      codeChallenge: pending.codeChallenge,
+      issuedAt: now,
+      expiresAt: now + CODE_TTL_MS,
+      used: false,
+      family: null,
+    });
+    const url = new URL(pending.redirectUri);
+    url.searchParams.set("code", code);
+    if (pending.state !== null) url.searchParams.set("state", pending.state);
+    return url.toString();
+  }
+
+  /** Record a failed login; `true` when the authorisation is now dropped. */
+  private loginFailed(txn: string, pending: PendingAuthorization, method: string): boolean {
+    this.countFailure();
+    pending.failures += 1;
+    this.journal({ event: "login", method, client: pending.clientId, outcome: "fail" });
+    if (pending.failures >= MAX_FAILURES_PER_AUTHORIZATION) {
+      this.pending.delete(txn);
+      return true;
+    }
+    return false;
+  }
+
+  async loginTotp(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const form = await this.readForm(req, res);
+    if (form === undefined) return;
+    const txn = form.get("txn") ?? "";
+    const pending = this.takePending(txn);
+    if (pending === undefined) {
+      this.errorPage(res, 400, "This sign-in has expired; start again from your client.");
+      return;
+    }
+    if (this.globallyLimited()) {
+      this.journal({ event: "login", method: "totp", client: pending.clientId, outcome: "limited" });
+      this.errorPage(res, 429, "Too many failed sign-ins; try again later.");
+      return;
+    }
+    if (this.store.checkTotp(form.get("code") ?? "")) {
+      this.journal({ event: "login", method: "totp", client: pending.clientId, outcome: "ok" });
+      const location = this.issueCode(txn, pending);
+      res.writeHead(302, { Location: location, "Cache-Control": "no-store", "Content-Length": "0" });
+      res.end();
+      return;
+    }
+    if (this.loginFailed(txn, pending, "totp")) {
+      this.errorPage(res, 429, "Too many failed attempts; start again from your client.");
+      return;
+    }
+    const client = this.store.getClient(pending.clientId);
+    this.loginPage(res, 401, txn, pending, client?.name ?? null, "Wrong or already used code.");
+  }
+
+  async loginPasskey(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await this.readJson(req, res);
+    if (body === undefined) return;
+    const input = body as { txn?: unknown; id?: unknown; clientDataJSON?: unknown; authenticatorData?: unknown; signature?: unknown };
+    const txn = typeof input.txn === "string" ? input.txn : "";
+    const pending = this.takePending(txn);
+    if (pending === undefined) {
+      sendJson(res, 400, { error: "This sign-in has expired; start again from your client." });
+      return;
+    }
+    if (this.globallyLimited()) {
+      this.journal({ event: "login", method: "passkey", client: pending.clientId, outcome: "limited" });
+      sendJson(res, 429, { error: "Too many failed sign-ins; try again later." });
+      return;
+    }
+    const passkey = this.store.listPasskeys().find((candidate) => candidate.id === input.id);
+    let signCount: number | null = null;
+    if (passkey !== undefined && typeof input.clientDataJSON === "string" && typeof input.authenticatorData === "string" && typeof input.signature === "string") {
+      try {
+        signCount = verifyAssertion(
+          { clientDataJSON: input.clientDataJSON, authenticatorData: input.authenticatorData, signature: input.signature },
+          passkey,
+          { challenge: pending.challenge, origin: this.issuer, rpId: this.rpId },
+        );
+      } catch {
+        signCount = null;
+      }
+    }
+    if (passkey === undefined || signCount === null) {
+      const dropped = this.loginFailed(txn, pending, "passkey");
+      sendJson(res, dropped ? 429 : 401, { error: dropped ? "Too many failed attempts; start again from your client." : "The passkey was not accepted." });
+      return;
+    }
+    this.store.updateSignCount(passkey.id, signCount);
+    this.journal({ event: "login", method: "passkey", client: pending.clientId, outcome: "ok" });
+    sendJson(res, 200, { redirect: this.issueCode(txn, pending) });
+  }
+
+  // ------------------------------------------------------------ token endpoint
+
+  private tokenError(res: ServerResponse, status: number, error: string, description: string): void {
+    sendJson(res, status, { error, error_description: description }, { Pragma: "no-cache" });
+  }
+
+  private findCode(code: string): CodeRecord | undefined {
+    const hash = tokenHash(code);
+    let found: CodeRecord | undefined;
+    for (const [key, record] of this.codes) {
+      if (constantTimeEqual(key, hash) && found === undefined) found = record;
+    }
+    return found;
+  }
+
+  async token(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const contentType = req.headers["content-type"] ?? "";
+    if (!/^application\/x-www-form-urlencoded\b/i.test(contentType)) {
+      req.resume();
+      this.tokenError(res, 400, "invalid_request", "the token endpoint takes application/x-www-form-urlencoded");
+      return;
+    }
+    const body = await readSmallBody(req, MAX_FORM_BYTES);
+    if (body === null) {
+      res.once("finish", () => req.destroy());
+      this.tokenError(res, 413, "invalid_request", "request too large");
+      return;
+    }
+    const params = new URLSearchParams(body.toString("utf8"));
+    for (const key of new Set(params.keys())) {
+      if (params.getAll(key).length > 1) {
+        this.tokenError(res, 400, "invalid_request", `parameter ${key} is repeated`);
+        return;
+      }
+    }
+    const requested = params.get("resource") ?? undefined;
+    const grantType = params.get("grant_type");
+    if (grantType === "authorization_code") {
+      this.exchangeCode(res, params, requested);
+    } else if (grantType === "refresh_token") {
+      this.refresh(res, params, requested);
+    } else {
+      this.tokenError(res, 400, "unsupported_grant_type", "only authorization_code and refresh_token are supported");
+    }
+  }
+
+  private sendTokens(res: ServerResponse, tokens: { accessToken: string; refreshToken: string; expiresIn: number }): void {
+    sendJson(
+      res,
+      200,
+      { access_token: tokens.accessToken, token_type: "Bearer", expires_in: tokens.expiresIn, refresh_token: tokens.refreshToken },
+      { Pragma: "no-cache" },
+    );
+  }
+
+  private exchangeCode(res: ServerResponse, params: URLSearchParams, requested: string | undefined): void {
+    const code = params.get("code") ?? "";
+    const redirectUri = params.get("redirect_uri") ?? "";
+    const clientId = params.get("client_id") ?? "";
+    const verifier = params.get("code_verifier") ?? "";
+    if (code === "" || redirectUri === "" || clientId === "" || verifier === "") {
+      this.tokenError(res, 400, "invalid_request", "code, redirect_uri, client_id and code_verifier are required");
+      return;
+    }
+    const record = this.findCode(code);
+    const fail = (reason: string, outcome = "fail"): void => {
+      this.journal({ event: "token", method: "authorization_code", client: record?.clientId ?? null, outcome });
+      this.tokenError(res, 400, "invalid_grant", reason);
+    };
+    if (record === undefined) {
+      fail("unknown authorization code");
+      return;
+    }
+    if (record.used) {
+      // A code presented twice: whatever it bought is revoked.
+      if (record.family !== null) this.store.revokeFamily(record.family);
+      fail("authorization code already used", "reuse");
+      return;
+    }
+    record.used = true;
+    if (record.expiresAt <= this.now()) {
+      fail("authorization code expired");
+      return;
+    }
+    if (record.issuedAt <= this.store.revokedBefore()) {
+      fail("authorization code revoked");
+      return;
+    }
+    if (record.clientId !== clientId) {
+      fail("authorization code was issued to another client");
+      return;
+    }
+    if (record.redirectUri !== redirectUri) {
+      fail("redirect_uri does not match the authorization request");
+      return;
+    }
+    if (!isPkceVerifier(verifier) || !constantTimeEqual(pkceChallenge(verifier), record.codeChallenge)) {
+      fail("code_verifier does not match the code challenge");
+      return;
+    }
+    if (requested !== undefined && requested !== this.resource) {
+      this.journal({ event: "token", method: "authorization_code", client: record.clientId, outcome: "fail" });
+      this.tokenError(res, 400, "invalid_target", "the resource is not served here");
+      return;
+    }
+    const tokens = this.store.issueTokens(record.clientId, this.resource);
+    record.family = tokens.family;
+    this.journal({ event: "token", method: "authorization_code", client: record.clientId, outcome: "ok" });
+    this.sendTokens(res, tokens);
+  }
+
+  private refresh(res: ServerResponse, params: URLSearchParams, requested: string | undefined): void {
+    const token = params.get("refresh_token") ?? "";
+    const clientId = params.get("client_id") ?? "";
+    if (token === "" || clientId === "") {
+      this.tokenError(res, 400, "invalid_request", "refresh_token and client_id are required");
+      return;
+    }
+    const outcome = this.store.refresh(token, clientId, this.resource, requested);
+    if (!outcome.ok) {
+      this.journal({ event: "refresh", method: "refresh_token", client: outcome.client, outcome: outcome.reused ? "reuse" : "fail" });
+      this.tokenError(res, 400, outcome.error, outcome.reused ? "refresh token already used; the session is revoked" : "invalid refresh token");
+      return;
+    }
+    this.journal({ event: "refresh", method: "refresh_token", client: outcome.client, outcome: "ok" });
+    this.sendTokens(res, outcome.tokens);
+  }
+
+  // ------------------------------------------------------------ passkey enrolment
+
+  enrolPage(req: IncomingMessage, res: ServerResponse): void {
+    req.resume();
+    const body =
+      `<h1>Add a passkey</h1><p class="muted">This one-time page comes from <code>exocortex mcp-auth passkey-link</code>.</p>` +
+      `<button id="enrol" type="button">Create a passkey</button><p id="msg"></p>`;
+    this.sendPage(res, 200, "Add a passkey", body, randomToken(16), PASSKEY_ENROL_SCRIPT);
+  }
+
+  private enrolToken(body: unknown): string | null {
+    const token = (body as { t?: unknown }).t;
+    if (typeof token !== "string" || token === "") return null;
+    return this.store.checkEnrolment(token);
+  }
+
+  async enrolOptions(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await this.readJson(req, res);
+    if (body === undefined) return;
+    this.prune();
+    if (this.globallyLimited()) {
+      sendJson(res, 429, { error: "Too many failed attempts; try again later." });
+      return;
+    }
+    const hash = this.enrolToken(body);
+    if (hash === null) {
+      this.countFailure();
+      this.journal({ event: "enrol", method: "passkey", client: null, outcome: "fail" });
+      sendJson(res, 403, { error: "This enrolment link is invalid, used or expired." });
+      return;
+    }
+    const challenge = randomToken(32);
+    this.enrolChallenges.set(hash, { challenge, expiresAt: this.now() + AUTHORIZATION_TTL_MS });
+    sendJson(res, 200, {
+      challenge,
+      rp: { id: this.rpId, name: "Exocortex" },
+      user: { id: base64url(randomBytes(16)), name: "exocortex", displayName: "Exocortex owner" },
+    });
+  }
+
+  async enrol(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const body = await this.readJson(req, res);
+    if (body === undefined) return;
+    this.prune();
+    if (this.globallyLimited()) {
+      sendJson(res, 429, { error: "Too many failed attempts; try again later." });
+      return;
+    }
+    const hash = this.enrolToken(body);
+    const issued = hash === null ? undefined : this.enrolChallenges.get(hash);
+    const input = body as { clientDataJSON?: unknown; attestationObject?: unknown };
+    let passkey = null;
+    if (hash !== null && issued !== undefined && typeof input.clientDataJSON === "string" && typeof input.attestationObject === "string") {
+      try {
+        passkey = verifyRegistration(
+          { clientDataJSON: input.clientDataJSON, attestationObject: input.attestationObject },
+          { challenge: issued.challenge, origin: this.issuer, rpId: this.rpId },
+        );
+      } catch {
+        passkey = null;
+      }
+    }
+    if (hash === null || passkey === null) {
+      this.countFailure();
+      this.journal({ event: "enrol", method: "passkey", client: null, outcome: "fail" });
+      sendJson(res, hash === null ? 403 : 400, { error: "The passkey was not enrolled." });
+      return;
+    }
+    this.store.addPasskey(passkey);
+    this.store.consumeEnrolment(hash);
+    this.enrolChallenges.delete(hash);
+    this.journal({ event: "enrol", method: "passkey", client: null, outcome: "ok" });
+    sendJson(res, 200, { ok: true });
+  }
+
+  // ------------------------------------------------------------ bodies
+
+  private async readJson(req: IncomingMessage, res: ServerResponse): Promise<unknown> {
+    const body = await readSmallBody(req, MAX_FORM_BYTES);
+    if (body === null) {
+      res.once("finish", () => req.destroy());
+      sendJson(res, 413, { error: "invalid_request", error_description: "request too large" }, { Connection: "close" });
+      return undefined;
+    }
+    try {
+      const parsed: unknown = JSON.parse(body.toString("utf8"));
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    } catch {
+      // Answered below.
+    }
+    sendJson(res, 400, { error: "invalid_request", error_description: "a JSON object is expected" });
+    return undefined;
+  }
+
+  private async readForm(req: IncomingMessage, res: ServerResponse): Promise<URLSearchParams | undefined> {
+    const body = await readSmallBody(req, MAX_FORM_BYTES);
+    if (body === null) {
+      res.once("finish", () => req.destroy());
+      this.errorPage(res, 413, "Request too large.");
+      return undefined;
+    }
+    return new URLSearchParams(body.toString("utf8"));
+  }
+}
+
+interface Route {
+  methods: string[];
+  serve: (server: OAuthServer, req: IncomingMessage, res: ServerResponse, query: string) => Promise<void> | void;
+}
+
+const ROUTES: Record<string, Route> = {
+  "/.well-known/oauth-protected-resource": {
+    methods: ["GET"],
+    serve: (server, req, res) => {
+      req.resume();
+      sendJson(res, 200, server.protectedResourceMetadata());
+    },
+  },
+  "/.well-known/oauth-protected-resource/mcp": {
+    methods: ["GET"],
+    serve: (server, req, res) => {
+      req.resume();
+      sendJson(res, 200, server.protectedResourceMetadata());
+    },
+  },
+  "/.well-known/oauth-authorization-server": {
+    methods: ["GET"],
+    serve: (server, req, res) => {
+      req.resume();
+      sendJson(res, 200, server.authorizationServerMetadata());
+    },
+  },
+  "/register": { methods: ["POST"], serve: (server, req, res) => server.register(req, res) },
+  "/authorize": { methods: ["GET"], serve: (server, req, res, query) => server.authorize(req, res, query) },
+  "/authorize/totp": { methods: ["POST"], serve: (server, req, res) => server.loginTotp(req, res) },
+  "/authorize/passkey": { methods: ["POST"], serve: (server, req, res) => server.loginPasskey(req, res) },
+  "/token": { methods: ["POST"], serve: (server, req, res) => server.token(req, res) },
+  "/enrol": {
+    methods: ["GET", "POST"],
+    serve: (server, req, res) => (req.method === "GET" ? server.enrolPage(req, res) : server.enrol(req, res)),
+  },
+  "/enrol/options": { methods: ["POST"], serve: (server, req, res) => server.enrolOptions(req, res) },
+};
+
+/**
+ * Route a request of the HTTP mode: `/mcp` to the MCP handler behind the bearer
+ * check, the OAuth endpoints to `oauth`, anything else to 404.
+ */
+export function createOAuthRouter(
+  mcpHandler: (req: IncomingMessage, res: ServerResponse) => Promise<void>,
+  oauth: OAuthServer,
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  return async (req, res) => {
+    const raw = req.url ?? "";
+    const queryAt = raw.indexOf("?");
+    const path = queryAt === -1 ? raw : raw.slice(0, queryAt);
+    const query = queryAt === -1 ? "" : raw.slice(queryAt + 1);
+    if (path === "/mcp") {
+      if (!oauth.checkBearer(req, res)) return;
+      await mcpHandler(req, res);
+      return;
+    }
+    if (await oauth.handle(path, query, req, res)) return;
+    req.resume();
+    sendJson(res, 404, { error: "not_found" });
+  };
+}
+
+/** Browser side of the passkey login: get an assertion and post it. */
+const PASSKEY_LOGIN_SCRIPT = `
+const b64u=(b)=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
+const unb64u=(s)=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((s.length+3)%4)),(c)=>c.charCodeAt(0));
+const msg=(t)=>{document.getElementById('msg').textContent=t;};
+document.getElementById('passkey').addEventListener('click',async()=>{
+  try{
+    const cred=await navigator.credentials.get({publicKey:{challenge:unb64u(cfg.challenge),rpId:cfg.rpId,
+      allowCredentials:cfg.ids.map((id)=>({type:'public-key',id:unb64u(id)})),userVerification:'required',timeout:120000}});
+    const r=await fetch('/authorize/passkey',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({txn:cfg.txn,id:cred.id,
+      clientDataJSON:b64u(cred.response.clientDataJSON),authenticatorData:b64u(cred.response.authenticatorData),signature:b64u(cred.response.signature)})});
+    const out=await r.json();
+    if(out.redirect){location.href=out.redirect;}else{msg(out.error||'The passkey was not accepted.');}
+  }catch(e){msg(String(e));}
+});`;
+
+/** Browser side of the passkey enrolment: the one-time token rides in the URL fragment, never in a request line. */
+const PASSKEY_ENROL_SCRIPT = `
+const b64u=(b)=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
+const unb64u=(s)=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((s.length+3)%4)),(c)=>c.charCodeAt(0));
+const msg=(t)=>{document.getElementById('msg').textContent=t;};
+const t=new URLSearchParams(location.hash.slice(1)).get('t')||'';
+const post=(p,b)=>fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then((r)=>r.json().then((j)=>({ok:r.ok,j})));
+document.getElementById('enrol').addEventListener('click',async()=>{
+  try{
+    const o=await post('/enrol/options',{t});
+    if(!o.ok){msg(o.j.error);return;}
+    const cred=await navigator.credentials.create({publicKey:{challenge:unb64u(o.j.challenge),rp:o.j.rp,
+      user:{id:unb64u(o.j.user.id),name:o.j.user.name,displayName:o.j.user.displayName},
+      pubKeyCredParams:[{type:'public-key',alg:-7}],authenticatorSelection:{userVerification:'required',residentKey:'preferred'},
+      attestation:'none',timeout:120000}});
+    const r=await post('/enrol',{t,clientDataJSON:b64u(cred.response.clientDataJSON),attestationObject:b64u(cred.response.attestationObject)});
+    msg(r.ok?'Passkey added. You can close this page.':r.j.error);
+  }catch(e){msg(String(e));}
+});`;
