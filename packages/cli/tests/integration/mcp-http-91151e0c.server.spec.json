@@ -1,0 +1,66 @@
+{
+  "_doc": "Revert-verify mutants for req 91151e0c (read-only `mcp --http`, phase F1b of RFC b321630d): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (H\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/McpServer.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-http-91151e0c.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "S1_old_protocol": {
+      "from": "            protocolVersion: this.deps.readOnly ? READ_ONLY_PROTOCOL_VERSION : MCP_PROTOCOL_VERSION,",
+      "to": "            protocolVersion: MCP_PROTOCOL_VERSION,",
+      "expect": [
+        "H1"
+      ],
+      "_note": "HTTP mode reports the stdio protocol revision."
+    },
+    "S2_write_tools_listed": {
+      "from": "          result: { tools: this.deps.readOnly ? READ_TOOLS : MCP_TOOLS },",
+      "to": "          result: { tools: MCP_TOOLS },",
+      "expect": [
+        "H11"
+      ],
+      "_note": "tools/list offers the write tools."
+    },
+    "S3_uncapped": {
+      "from": "    return record(textResult(capAnswer(run.stdout)), \"ok\");",
+      "to": "    return record(textResult(run.stdout), \"ok\");",
+      "expect": [
+        "H19"
+      ],
+      "_note": "the CLI output is returned raw, without the envelope and the cap (H19). H24 only checks answerChars > 0 and the outcome, which a raw answer also satisfies."
+    },
+    "S4_refusal_logged_ok": {
+      "from": "      return record(textResult(call.refusal, true), \"refused\");",
+      "to": "      return record(textResult(call.refusal, true), \"ok\");",
+      "expect": [
+        "H24"
+      ],
+      "_note": "a refusal is journalled as ok."
+    },
+    "S5_signal_dropped": {
+      "from": "    const run = await this.deps.runCli(call.argv, { signal });",
+      "to": "    const run = await this.deps.runCli(call.argv);",
+      "expect": [
+        "H28"
+      ],
+      "_note": "the cancel signal never reaches the runner."
+    },
+    "S6_journal_echoes_name": {
+      "from": "    const tool = isReadToolName(params.name) ? params.name : \"<unknown>\";",
+      "to": "    const tool = String(params.name);",
+      "expect": [
+        "H24",
+        "H31"
+      ],
+      "_note": "the journal records any client-supplied tool name (review round 1, MEDIUM)."
+    }
+  }
+}

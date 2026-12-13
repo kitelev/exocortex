@@ -1,0 +1,180 @@
+{
+  "_doc": "Revert-verify mutants for req 91151e0c (read-only `mcp --http`, phase F1b of RFC b321630d): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (H\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/httpTransport.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-http-91151e0c.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "T1_get_not_405": {
+      "from": "    if (req.method !== \"POST\") {",
+      "to": "    if (req.method === \"PATCH\") {",
+      "expect": [
+        "H3"
+      ],
+      "_note": "GET reaches the body path: an empty body is a parse error 400, not 405."
+    },
+    "T2_header_unchecked": {
+      "from": "    if (header !== undefined && (Array.isArray(header) || !SUPPORTED_PROTOCOL_VERSIONS.has(header))) {",
+      "to": "    if (false) {",
+      "expect": [
+        "H6"
+      ],
+      "_note": "an unsupported protocol header is served."
+    },
+    "T3_body_unlimited": {
+      "from": "      if (size > limit) {",
+      "to": "      if (size > limit * 1000) {",
+      "expect": [
+        "H34",
+        "H4"
+      ],
+      "_note": "the oversized body is read and the call runs (H4); H34's oversized body that never ends gets no 413 before the client finishes, so H34 reddens too."
+    },
+    "T4_parse_error_200": {
+      "from": "      sendJson(res, 400, errorBody(JSON_RPC_PARSE_ERROR, \"Parse error: invalid JSON\"));",
+      "to": "      sendJson(res, 200, errorBody(JSON_RPC_PARSE_ERROR, \"Parse error: invalid JSON\"));",
+      "expect": [
+        "H5"
+      ],
+      "_note": "invalid JSON is answered 200."
+    },
+    "T5_batch_allowed": {
+      "from": "    if (Array.isArray(message)) {",
+      "to": "    if (false) {",
+      "expect": [
+        "H8"
+      ],
+      "_note": "a batch is refused only as an object without a method, with another message (H8 checks the batch message)."
+    },
+    "T6_client_response_handled": {
+      "from": "      if (isClientResponse) {",
+      "to": "      if (false) {",
+      "expect": [
+        "H2"
+      ],
+      "_note": "a client response is handed to the server: invalid request, 200 with a body."
+    },
+    "T7_limit_off_by_one": {
+      "from": "      if (callsInFlight >= maxConcurrentCalls) {",
+      "to": "      if (callsInFlight > maxConcurrentCalls) {",
+      "expect": [
+        "H21"
+      ],
+      "_note": "a third call runs."
+    },
+    "T8_slot_not_freed": {
+      "from": "      if (isToolCall) callsInFlight--;",
+      "to": "",
+      "expect": [
+        "H21",
+        "H28"
+      ],
+      "_note": "a finished call keeps its slot: the fourth call of H21 is refused, and in H28 (one slot) the call after the cancelled one gets 429 and never starts."
+    },
+    "T9_every_request_counted": {
+      "from": "    const isToolCall = decoded !== null && typeof decoded === \"object\" && decoded.method === \"tools/call\";",
+      "to": "    const isToolCall = decoded !== null && typeof decoded === \"object\";",
+      "expect": [
+        "H21"
+      ],
+      "_note": "a ping is refused while two calls run."
+    },
+    "T10_stale_socket_kept": {
+      "from": "  unlinkSync(socketPath);\n",
+      "to": "",
+      "expect": [
+        "H9"
+      ],
+      "_note": "the stale socket blocks the bind (EADDRINUSE)."
+    },
+    "T11_regular_file_deleted": {
+      "from": "  if (!stats.isSocket()) {",
+      "to": "  if (false) {",
+      "expect": [
+        "H10"
+      ],
+      "_note": "a regular file at the socket path is deleted."
+    },
+    "T12_socket_world_open": {
+      "from": "    const previousUmask = process.umask(0o177);",
+      "to": "    const previousUmask = process.umask(0o000);",
+      "expect": [
+        "H9"
+      ],
+      "_note": "the socket is created with wider rights than owner-only."
+    },
+    "T13_disconnect_not_cancelled": {
+      "from": "      if (!res.writableFinished) cancel.abort();",
+      "to": "",
+      "expect": [
+        "H28"
+      ],
+      "_note": "a client that goes away leaves its run going and its slot taken (review round 1, HIGH)."
+    },
+    "T14_missing_method_accepted": {
+      "from": "      if (typeof decoded.method !== \"string\") {",
+      "to": "      if (false) {",
+      "expect": [
+        "H32"
+      ],
+      "_note": "{} reaches the server and is answered 202 as a notification."
+    },
+    "T15_bad_id_accepted": {
+      "from": "      if (decoded.id !== undefined && decoded.id !== null && typeof decoded.id !== \"string\" && typeof decoded.id !== \"number\") {",
+      "to": "      if (false) {",
+      "expect": [
+        "H32"
+      ],
+      "_note": "an object or boolean id is served."
+    },
+    "T16_live_socket_taken": {
+      "from": "  if (await socketIsLive(socketPath)) {",
+      "to": "  if (false) {",
+      "expect": [
+        "H33"
+      ],
+      "_note": "a socket another server listens on is unlinked and taken over."
+    },
+    "T17_body_read_to_end": {
+      "from": "        req.pause();\n        resolvePromise(null);",
+      "to": "        req.pause();",
+      "expect": [
+        "H34",
+        "H4"
+      ],
+      "_note": "an oversized body never resolves the reader: no 413 is sent."
+    },
+    "T18_no_request_timeout": {
+      "from": "  server.requestTimeout = REQUEST_TIMEOUT_MS;\n",
+      "to": "",
+      "expect": [
+        "H34"
+      ],
+      "_note": "a slow body can hold the connection for the Node default."
+    },
+    "T19_no_headers_timeout": {
+      "from": "  server.headersTimeout = HEADERS_TIMEOUT_MS;\n",
+      "to": "",
+      "expect": [
+        "H34"
+      ],
+      "_note": "slow headers can hold the connection for the Node default."
+    },
+    "T20_unlimited_connections": {
+      "from": "  server.maxConnections = MAX_CONNECTIONS;\n",
+      "to": "",
+      "expect": [
+        "H34"
+      ],
+      "_note": "connections are not bounded."
+    }
+  }
+}

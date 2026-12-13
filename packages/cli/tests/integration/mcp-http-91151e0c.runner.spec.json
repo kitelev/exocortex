@@ -1,0 +1,76 @@
+{
+  "_doc": "Revert-verify mutants for req 91151e0c (read-only `mcp --http`, phase F1b of RFC b321630d): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (H\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/cliRunner.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-http-91151e0c.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "K1_child_not_detached": {
+      "from": "        detached: true,",
+      "to": "        detached: false,",
+      "expect": [
+        "H22",
+        "H28",
+        "H29"
+      ],
+      "_note": "no own process group: every group kill fails — the timeout (H22), the client going away (H28) and SIGTERM (H29) leave the run alive."
+    },
+    "K2_only_child_killed": {
+      "from": "          process.kill(-child.pid, \"SIGKILL\");",
+      "to": "          process.kill(child.pid, \"SIGKILL\");",
+      "expect": [
+        "H22",
+        "H28"
+      ],
+      "_note": "the group kill of the runner kills only the child: the grandchild survives the timeout (H22) and the client going away (H28). SIGTERM goes through killRunningGroups, which still kills the group (H29 stays green)."
+    },
+    "K3_service_inherited": {
+      "from": "      delete env[SPARQL_SERVICE_ENV];\n",
+      "to": "",
+      "expect": [
+        "H23"
+      ],
+      "_note": "the child inherits EXOCORTEX_SPARQL_SERVICE."
+    },
+    "K4_output_unbounded": {
+      "from": "        if (outBytes > maxBuffer) {",
+      "to": "        if (false) {",
+      "expect": [
+        "H27"
+      ],
+      "_note": "an output over the buffer passes."
+    },
+    "K5_abort_ignored": {
+      "from": "      runOptions?.signal?.addEventListener(\"abort\", onAbort, { once: true });",
+      "to": "",
+      "expect": [
+        "H28"
+      ],
+      "_note": "aborting the call does not kill the run."
+    },
+    "K6_pre_aborted_runs": {
+      "from": "      if (runOptions?.signal?.aborted) {",
+      "to": "      if (false) {",
+      "expect": [
+        "H28"
+      ],
+      "_note": "a call aborted before it starts still runs (until the 60 s timeout, past the test timeout)."
+    },
+    "K7_group_not_registered": {
+      "from": "      if (child.pid !== undefined) options.running?.add(child.pid);",
+      "to": "",
+      "expect": [
+        "H29"
+      ],
+      "_note": "the server does not know the running group, so SIGTERM leaves it alive (review round 1, HIGH)."
+    }
+  }
+}

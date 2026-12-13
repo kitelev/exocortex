@@ -7,10 +7,43 @@ import {
   type JsonRpcMessage,
   type JsonRpcResponse,
 } from "../mcp/McpServer.js";
-import { createSelfCliRunner } from "../mcp/cliRunner.js";
+import { createGroupKillingCliRunner, createSelfCliRunner, killRunningGroups, type CliRunner } from "../mcp/cliRunner.js";
+import { createMcpHttpHandler, listenOnSocket } from "../mcp/httpTransport.js";
+import { existsSync, readdirSync, statSync } from "fs";
+import { join, resolve } from "path";
+import type { Server } from "http";
 
 interface McpCommandOptions {
   entry?: string;
+  http?: boolean;
+  socket?: string;
+  vault?: string;
+  callTimeout?: string;
+}
+
+/** Default time budget of one read tool call, in seconds (the connector allows 240). */
+export const DEFAULT_CALL_TIMEOUT_SECONDS = 200;
+
+/**
+ * Parse the options of the HTTP mode; throws with a readable message on a
+ * missing socket or vault, or a malformed timeout.
+ */
+export function httpModeSettings(options: McpCommandOptions): { socket: string; vault: string; timeoutMs: number } {
+  if (options.socket === undefined || options.socket.trim() === "") {
+    throw new Error("--http requires --socket <path>");
+  }
+  if (options.vault === undefined || options.vault.trim() === "") {
+    throw new Error("--http requires --vault <path>: the vault is fixed when the server starts");
+  }
+  const vault = resolve(options.vault);
+  if (!existsSync(vault) || !statSync(vault).isDirectory()) {
+    throw new Error(`--vault ${vault} is not a directory`);
+  }
+  const seconds = options.callTimeout === undefined ? DEFAULT_CALL_TIMEOUT_SECONDS : Number(options.callTimeout);
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) {
+    throw new Error("--call-timeout must be an integer number of seconds from 1 to 3600");
+  }
+  return { socket: resolve(options.socket), vault, timeoutMs: seconds * 1000 };
 }
 
 /**
@@ -75,6 +108,81 @@ export async function runStdioServer(
 }
 
 /**
+ * Relative paths of symbolic links under `vault` (up to `limit`). The HTTP mode
+ * refuses such a vault: the CLI follows links when it lists files, so a link
+ * would let `asset_card` by uid and SPARQL read files outside the vault.
+ */
+export function findSymlinks(vault: string, limit = 5): string[] {
+  const found: string[] = [];
+  const pending = [""];
+  while (pending.length > 0 && found.length < limit) {
+    const relative = pending.pop() as string;
+    for (const entry of readdirSync(join(vault, relative), { withFileTypes: true })) {
+      const child = relative === "" ? entry.name : `${relative}/${entry.name}`;
+      if (entry.isSymbolicLink()) {
+        found.push(child);
+        if (found.length >= limit) break;
+      } else if (entry.isDirectory()) {
+        pending.push(child);
+      }
+    }
+  }
+  return found;
+}
+
+/** What {@link startHttpMode} needs from the process (a fake in tests). */
+export interface HttpModeProcess {
+  once(event: "SIGTERM" | "SIGINT" | "SIGHUP" | "exit", listener: () => void): unknown;
+  exit(code: number): void;
+  umask(mask: number): number;
+  stderr: { write(text: string): unknown };
+}
+
+/**
+ * Start the read-only HTTP mode (req 91151e0c): refuse a vault with symbolic
+ * links, narrow the umask so the graph cache the CLI writes is owner-only,
+ * listen on the socket, and on SIGTERM/SIGINT/SIGHUP kill every running
+ * process group, close the server (which removes the socket) and exit; on any
+ * other exit the running groups are killed too. The symbolic-link check runs at
+ * start only: links added later (only a local user can add them; the pull job
+ * writes files) are not seen.
+ */
+export async function startHttpMode(
+  settings: { socket: string; vault: string },
+  deps: { version: string; makeRunner: (running: Set<number>) => CliRunner; proc: HttpModeProcess },
+): Promise<Server> {
+  const links = findSymlinks(settings.vault);
+  if (links.length > 0) {
+    throw new Error(`the vault holds symbolic links (${links.join(", ")}); the read-only HTTP mode serves only a vault without them`);
+  }
+  deps.proc.umask(0o077);
+  const running = new Set<number>();
+  const server = new McpServer({
+    runCli: deps.makeRunner(running),
+    version: deps.version,
+    readOnly: {
+      vault: settings.vault,
+      log: (entry) => deps.proc.stderr.write(JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n"),
+    },
+  });
+  const listening = await listenOnSocket(createMcpHttpHandler(server), settings.socket);
+  const shutdown = (): void => {
+    killRunningGroups(running);
+    // Closing a unix-socket server removes the socket file at once (libuv unlinks it on close).
+    listening.close();
+    deps.proc.exit(0);
+  };
+  deps.proc.once("SIGTERM", shutdown);
+  deps.proc.once("SIGINT", shutdown);
+  deps.proc.once("SIGHUP", shutdown);
+  // `exit` fires on every way out a handler can see, an uncaught exception
+  // included: no run outlives the server (only SIGKILL cannot be caught).
+  deps.proc.once("exit", () => killRunningGroups(running));
+  deps.proc.stderr.write(`exocortex mcp: read-only HTTP on ${settings.socket}, vault ${settings.vault}\n`);
+  return listening;
+}
+
+/**
  * `exocortex mcp` — MCP (Model Context Protocol) stdio server exposing the
  * Exocortex asset-creation tools (project 38800c80 W6, req 264ccef6).
  *
@@ -86,14 +194,38 @@ export async function runStdioServer(
 export function mcpCommand(version?: string): Command {
   return new Command("mcp")
     .description(
-      "Run an MCP (Model Context Protocol) stdio server exposing create_asset / create_effort tools backed by this CLI",
+      "Run an MCP (Model Context Protocol) stdio server exposing create_asset / create_effort tools backed by this CLI; with --http, a read-only HTTP server on a unix socket",
     )
     .option(
       "--entry <path>",
       "Path to the CLI entry script the tools invoke (defaults to this process's script)",
     )
+    .option(
+      "--http",
+      "Serve a READ-ONLY tool set over Streamable HTTP on a unix socket instead of stdio (req 91151e0c)",
+    )
+    .option("--socket <path>", "Unix socket path of the HTTP mode (created owner-only; a stale socket file is replaced)")
+    .option("--vault <path>", "Vault of the HTTP mode, fixed at start (tools do not accept a vault argument)")
+    .option(
+      "--call-timeout <seconds>",
+      `Time budget of one tool call in the HTTP mode; on expiry the process group is killed (default ${DEFAULT_CALL_TIMEOUT_SECONDS})`,
+    )
     .action(async (options: McpCommandOptions) => {
       const entryPath = options.entry ?? process.argv[1];
+      if (options.http) {
+        try {
+          const settings = httpModeSettings(options);
+          await startHttpMode(settings, {
+            version: version ?? "unknown",
+            makeRunner: (running) => createGroupKillingCliRunner(entryPath, { timeoutMs: settings.timeoutMs, running }),
+            proc: process,
+          });
+        } catch (error) {
+          process.stderr.write(`exocortex mcp: ${error instanceof Error ? error.message : String(error)}\n`);
+          process.exit(2);
+        }
+        return;
+      }
       const server = new McpServer({
         runCli: createSelfCliRunner(entryPath),
         version: version ?? "unknown",
