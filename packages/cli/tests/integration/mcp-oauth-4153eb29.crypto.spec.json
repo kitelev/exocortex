@@ -1,0 +1,89 @@
+{
+  "_doc": "Revert-verify mutants for req 4153eb29 (OAuth of `mcp --http`, phase F1c of RFC b321630d), the TOTP and PKCE helpers (crypto.ts): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (O\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/oauth/crypto.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-oauth-4153eb29.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "C1_totp_window_wide": {
+      "from": "export const TOTP_WINDOW = 1;",
+      "to": "export const TOTP_WINDOW = 2;",
+      "expect": ["O27"],
+      "_note": "a code two steps away is accepted."
+    },
+    "C2_totp_window_none": {
+      "from": "export const TOTP_WINDOW = 1;",
+      "to": "export const TOTP_WINDOW = 0;",
+      "expect": ["O26"],
+      "_note": "a code of the previous or next step is refused."
+    },
+    "C3_totp_replay": {
+      "from": "    if (equal && step > lastUsedStep && matched === null) matched = step;",
+      "to": "    if (equal && step > lastUsedStep - Number.MAX_SAFE_INTEGER && matched === null) matched = step;",
+      "expect": ["O25"],
+      "_note": "a used TOTP code is accepted again."
+    },
+    "C5_totp_any_code": {
+      "from": "    const equal = constantTimeEqual(hotp(secret, step), code);",
+      "to": "    const equal = hotp(secret, step).length === code.length;",
+      "expect": [
+        "O24",
+        "O25",
+        "O27",
+        "O28",
+        "O29",
+        "O29b",
+        "O30",
+        "O72",
+        "O74b",
+        "O78b",
+        "O79",
+        "O79b",
+        "O79c",
+        "O79d",
+        "O93"
+      ],
+      "_note": "any 6-digit code is accepted as a TOTP code: every axis that needs a refused TOTP code is red (a wrong, reused, too old or replaced code is accepted; the failure limits are never reached; O72 misses the login fail line)."
+    },
+    "C4_pkce_plain": {
+      "from": "  return base64url(sha256(verifier));",
+      "to": "  return verifier;",
+      "expect": [
+        "O45",
+        "O46",
+        "O52",
+        "O56",
+        "O57",
+        "O58",
+        "O59",
+        "O60",
+        "O61",
+        "O62",
+        "O63",
+        "O64",
+        "O65",
+        "O67",
+        "O68",
+        "O72",
+        "O76",
+        "O16b",
+        "O86",
+        "O96",
+        "O97",
+        "O97b",
+        "O98",
+        "O99",
+        "O100"
+      ],
+      "_note": "PKCE compares the verifier with the challenge as is (method plain): no code exchange succeeds any more, because the client's S256 challenge never equals its plain verifier. Every axis that starts from an exchanged token is red; O47-O51 and O53 expect a refused exchange anyway and stay green (O52 is red: the PKCE refusal comes before the resource check, so the error is invalid_grant, not invalid_target). Round 3/4 axes: every code exchange fails, so these axes get no tokens."
+    }
+  }
+}

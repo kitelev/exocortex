@@ -30,6 +30,7 @@ import { exosyncParityCommand } from "./commands/exosync-parity.js";
 import { exosyncCommand } from "./commands/exosync-sync.js";
 import { cacheCommand } from "./commands/cache.js";
 import { mcpCommand } from "./commands/mcp.js";
+import { mcpAuthCommand } from "./commands/mcp-auth.js";
 
 // Version injected at build time by esbuild (see esbuild.config.mjs)
 declare const __CLI_VERSION__: string;
@@ -139,6 +140,10 @@ export function createProgram(version?: string): Command {
   // this CLI with an argument VECTOR, so agent-supplied labels, bodies and
   // property values are never reinterpreted by a shell.
   program.addCommand(mcpCommand(version ?? __CLI_VERSION__));
+
+  // Req 4153eb29 — administration of the OAuth state of `mcp --http`
+  // (TOTP and passkey enrolment, token list, revoke-all): local commands only.
+  program.addCommand(mcpAuthCommand());
 
   return program;
 }

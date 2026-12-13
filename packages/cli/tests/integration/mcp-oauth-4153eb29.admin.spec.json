@@ -1,0 +1,63 @@
+{
+  "_doc": "Revert-verify mutants for req 4153eb29 (OAuth of `mcp --http`, phase F1c of RFC b321630d), the administration commands (mcp-auth.ts): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (O\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/mcp-auth.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-oauth-4153eb29.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "D1_link_in_query": {
+      "from": "  io.out(`${origin}/enrol#t=${token}\\n`);",
+      "to": "  io.out(`${origin}/enrol?t=${token}\\n`);",
+      "expect": [
+        "O29b",
+        "O29c",
+        "O78b",
+        "O79b",
+        "O93",
+        "O31",
+        "O32",
+        "O33",
+        "O34",
+        "O35",
+        "O36",
+        "O37",
+        "O38",
+        "O39",
+        "O39b",
+        "O40",
+        "O41",
+        "O41b",
+        "O42",
+        "O43",
+        "O44",
+        "O68",
+        "O72",
+        "O73",
+        "O75",
+        "O94d",
+        "O95"
+      ],
+      "_note": "the enrolment token rides in the query, which reaches request lines and logs. O75 checks the link itself; every other red axis enrols a passkey through the test helper that reads the token from the link's fragment, so it finds no token. Round 3/4 axes: both enrol a passkey first."
+    },
+    "D3_unlock_noop": {
+      "from": "  store.unlockTotp();\n",
+      "to": "",
+      "expect": ["O79c", "O79e"],
+      "_note": "totp-unlock prints its message and changes nothing."
+    },
+    "D2_public_url_unvalidated": {
+      "from": "  const origin = parsePublicUrl(options.publicUrl);",
+      "to": "  const origin = options.publicUrl.trim() === \"\" ? parsePublicUrl(options.publicUrl) : options.publicUrl;",
+      "expect": ["O75b"],
+      "_note": "passkey-link prints a link on any public URL."
+    }
+  }
+}

@@ -1,0 +1,407 @@
+{
+  "_doc": "Revert-verify mutants for req 4153eb29 (OAuth of `mcp --http`, phase F1c of RFC b321630d), the OAuth server and router (authServer.ts): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (O\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/oauth/authServer.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-oauth-4153eb29.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "S1_public_url_any_scheme": {
+      "from": "  if (url.protocol !== \"https:\" && !(url.protocol === \"http:\" && loopback)) {",
+      "to": "  if (false) {",
+      "expect": ["O75b", "O77"],
+      "_note": "a public URL on plain http off loopback is accepted."
+    },
+    "S2_public_url_path_kept": {
+      "from": "  if (url.username !== \"\" || url.password !== \"\" || url.search !== \"\" || url.hash !== \"\" || url.pathname !== \"/\") {",
+      "to": "  if (false) {",
+      "expect": ["O75b", "O77b"],
+      "_note": "a public URL with a path, query, fragment or credentials is accepted."
+    },
+    "S3_redirect_claude_prefix": {
+      "from": "  if (uri === CLAUDE_CALLBACK) return true;",
+      "to": "  if (uri.startsWith(\"https://claude.ai\")) return true;",
+      "expect": ["O14"],
+      "_note": "any claude.ai address counts as Claude's callback."
+    },
+    "S4_redirect_any_scheme": {
+      "from": "  if (url.protocol !== \"http:\") return false;",
+      "to": "  if (false) return false;",
+      "expect": ["O12"],
+      "_note": "a loopback redirect URI over https or ftp is registered."
+    },
+    "S5_redirect_any_host": {
+      "from": "  if (url.hostname !== \"localhost\" && url.hostname !== \"127.0.0.1\") return false;",
+      "to": "  if (false) return false;",
+      "expect": ["O11"],
+      "_note": "a redirect URI on any host is registered."
+    },
+    "S6_redirect_credentials": {
+      "from": "  return url.username === \"\" && url.password === \"\" && !uri.includes(\"#\");",
+      "to": "  return true;",
+      "expect": ["O13", "O13b"],
+      "_note": "a loopback redirect URI with credentials or a fragment is registered."
+    },
+    "S54_redirect_fragment": {
+      "from": "!uri.includes(\"#\")",
+      "to": "url.hash === \"\"",
+      "expect": ["O13b"],
+      "_note": "an empty fragment (a bare #) is not seen: WHATWG URL reports it as no hash (review round 1, LOW)."
+    },
+    "S7_redirect_port_compared": {
+      "from": "left.hostname === right.hostname && left.pathname",
+      "to": "left.host === right.host && left.pathname",
+      "expect": ["O18"],
+      "_note": "the port of a loopback redirect URI is compared: the connector's ephemeral port no longer matches."
+    },
+    "S8_redirect_path_ignored": {
+      "from": " && left.pathname === right.pathname",
+      "to": "",
+      "expect": ["O19"],
+      "_note": "another path on the same loopback host matches."
+    },
+    "S9_bearer_no_header": {
+      "from": "    if (valid) return true;",
+      "to": "    if (valid || header === undefined) return true;",
+      "expect": ["O1", "O88"],
+      "_note": "a request without Authorization reaches the MCP handler (O88: it is then invited to send its body)."
+    },
+    "S52_bearer_case": {
+      "from": "+=*)$/i.exec(header)",
+      "to": "+=*)$/.exec(header)",
+      "expect": ["O89"],
+      "_note": "the bearer scheme is matched case-sensitively (review round 1, LOW)."
+    },
+    "S53_continue_skipped": {
+      "from": "      if (wantsContinue) res.writeContinue();\n",
+      "to": "",
+      "expect": ["O88b"],
+      "_note": "an authorised request announcing 100-continue is never invited to send its body."
+    },
+    "S10_bearer_any_token": {
+      "from": "      valid = this.store.verifyAccess(match?.[1] ?? \"\", this.resource) !== null;",
+      "to": "      valid = this.store !== undefined;",
+      "expect": ["O2", "O3", "O4", "O5", "O47", "O58", "O63", "O1", "O88"],
+      "_note": "any bearer token is accepted (O5: the MCP handler then waits for the body the client never finishes; O47, O58 and O63 expect revoked tokens to be refused). Since every request is verified (CodeQL js/user-controlled-bypass fix), a request with no Authorization header also passes: O1 (no token → 401) and O88 (no 100 Continue before the bearer check) turn red too."
+    },
+    "S12_path_prefix": {
+      "from": "    if (path === \"/mcp\") {",
+      "to": "    if (path.startsWith(\"/mcp\")) {",
+      "expect": ["O6"],
+      "_note": "every path starting with /mcp is the MCP endpoint."
+    },
+    "S13_prm_resource": {
+      "from": "      resource: this.resource,\n      authorization_servers",
+      "to": "      resource: this.issuer,\n      authorization_servers",
+      "expect": ["O7", "O8"],
+      "_note": "the protected-resource metadata name the origin instead of <public-url>/mcp."
+    },
+    "S14_prm_suffix_route": {
+      "from": "  \"/.well-known/oauth-protected-resource/mcp\": {",
+      "to": "  \"/.well-known/oauth-protected-resource/mcp-\": {",
+      "expect": ["O8"],
+      "_note": "the metadata are missing at the path the connector tries first."
+    },
+    "S15_asm_plain": {
+      "from": "      code_challenge_methods_supported: [\"S256\"],",
+      "to": "      code_challenge_methods_supported: [\"S256\", \"plain\"],",
+      "expect": ["O9"],
+      "_note": "the metadata advertise the plain PKCE method."
+    },
+    "S16_dcr_secret_method": {
+      "from": "      token_endpoint_auth_method: \"none\",",
+      "to": "      token_endpoint_auth_method: String((body as { token_endpoint_auth_method?: unknown }).token_endpoint_auth_method ?? \"none\"),",
+      "expect": ["O10"],
+      "_note": "a client is registered with the secret-based method it asked for."
+    },
+    "S17_dcr_some_uri": {
+      "from": "    if (!redirectUris.every((uri) => isAllowedRedirectUri(uri))) {",
+      "to": "    if (!redirectUris.some((uri) => isAllowedRedirectUri(uri))) {",
+      "expect": ["O15"],
+      "_note": "one allowed URI lets the whole list in."
+    },
+    "S18_authorize_redirect_unchecked": {
+      "from": "    if (!client.redirectUris.some((registered) => redirectUriMatches(registered, redirectUri))) {",
+      "to": "    if (false) {",
+      "expect": ["O17", "O19"],
+      "_note": "an unregistered redirect URI gets the login page."
+    },
+    "S19_response_type": {
+      "from": "    if (params.get(\"response_type\") !== \"code\") {",
+      "to": "    if (false) {",
+      "expect": ["O21"],
+      "_note": "a response type other than code is accepted."
+    },
+    "S20_pkce_optional": {
+      "from": "    if (params.get(\"code_challenge_method\") !== \"S256\" || !/^[A-Za-z0-9_-]{43}$/.test(codeChallenge)) {",
+      "to": "    if (false) {",
+      "expect": ["O20"],
+      "_note": "an authorization without a PKCE S256 challenge opens the login."
+    },
+    "S21_authorize_resource": {
+      "from": "    if (resource !== null && resource !== this.resource) {",
+      "to": "    if (false) {",
+      "expect": ["O22"],
+      "_note": "an authorization for another resource opens the login."
+    },
+    "S22_state_dropped": {
+      "from": "    if (pending.state !== null) url.searchParams.set(\"state\", pending.state);\n",
+      "to": "",
+      "expect": ["O23", "O31"],
+      "_note": "the state does not come back with the code."
+    },
+    "S26_signcount_not_saved": {
+      "from": "    this.store.updateSignCount(passkey.id, signCount);\n",
+      "to": "",
+      "expect": ["O31", "O39"],
+      "_note": "the signature counter is not stored, so a cloned authenticator is not caught."
+    },
+    "S27_code_reuse_unchecked": {
+      "from": "    if (record.used) {",
+      "to": "    if (false) {",
+      "expect": ["O46", "O47", "O97", "O97b"],
+      "_note": "a code is exchanged again. Round 3/4 axes: O97/O97b present the used code again and expect 400."
+    },
+    "S28_code_reuse_keeps_tokens": {
+      "from": "      if (record.family !== null) this.store.revokeFamily(record.family);\n",
+      "to": "",
+      "expect": ["O47"],
+      "_note": "a reused code leaves the tokens it bought valid."
+    },
+    "S29_code_expiry": {
+      "from": "    if (record.expiresAt <= this.now()) {",
+      "to": "    if (false) {",
+      "expect": ["O51"],
+      "_note": "a code never expires."
+    },
+    "S30_code_revoke_all": {
+      "from": "    if (record.issuedAt <= this.store.revokedBefore()) {",
+      "to": "    if (false) {",
+      "expect": ["O53"],
+      "_note": "a code issued before revoke-all still buys tokens."
+    },
+    "S31_code_client": {
+      "from": "    if (record.clientId !== clientId) {",
+      "to": "    if (false) {",
+      "expect": ["O50"],
+      "_note": "a code is exchanged by another client."
+    },
+    "S32_code_redirect": {
+      "from": "    if (record.redirectUri !== redirectUri) {",
+      "to": "    if (false) {",
+      "expect": ["O49"],
+      "_note": "a code is exchanged with another redirect URI."
+    },
+    "S33_pkce_unchecked": {
+      "from": "    if (!isPkceVerifier(verifier) || !constantTimeEqual(pkceChallenge(verifier), record.codeChallenge)) {",
+      "to": "    if (false) {",
+      "expect": ["O48"],
+      "_note": "the PKCE verifier is not checked."
+    },
+    "S34_token_resource": {
+      "from": "    if (requested !== undefined && requested !== this.resource) {",
+      "to": "    if (false) {",
+      "expect": ["O52"],
+      "_note": "a code is exchanged for another resource."
+    },
+    "S35_token_any_body": {
+      "from": "    if (!/^application\\/x-www-form-urlencoded\\b/i.test(contentType)) {",
+      "to": "    if (false) {",
+      "expect": ["O54"],
+      "_note": "a JSON body reaches the grant dispatch."
+    },
+    "S36_token_repeated_params": {
+      "from": "      if (params.getAll(key).length > 1) {",
+      "to": "      if (false) {",
+      "expect": ["O55"],
+      "_note": "a repeated parameter is accepted."
+    },
+    "S37_enrol_not_consumed": {
+      "from": "    this.store.consumeEnrolment(hash);\n",
+      "to": "",
+      "expect": ["O41", "O41b"],
+      "_note": "an enrolment link is not spent."
+    },
+    "S39_passkey_cut_off_globally": {
+      "from": "    const passkey = this.store.listPasskeys().find((candidate) => candidate.id === input.id);",
+      "to": "    if (this.store.totpLimit() !== \"ok\") {\n      sendJson(res, 429, { error: \"limited\" });\n      return;\n    }\n    const passkey = this.store.listPasskeys().find((candidate) => candidate.id === input.id);",
+      "expect": ["O29b", "O79b", "O93"],
+      "_note": "the TOTP limits also lock the passkey login out (O93: the inserted check reads the broken TOTP record and fails the sign-in)."
+    },
+    "S40_passkey_failures_counted": {
+      "from": "    if (method === \"totp\") this.store.recordTotpFailure();",
+      "to": "    this.store.recordTotpFailure();",
+      "expect": ["O29c"],
+      "_note": "failed passkey logins count towards the TOTP limits."
+    },
+    "S42_enrol_cut_off": {
+      "from": "    const challenge = randomToken(32);\n    this.enrolChallenges.set(",
+      "to": "    if (this.store.totpLimit() !== \"ok\") {\n      sendJson(res, 429, { error: \"limited\" });\n      return;\n    }\n    const challenge = randomToken(32);\n    this.enrolChallenges.set(",
+      "expect": ["O78b"],
+      "_note": "the way out (a fresh passkey) is closed while TOTP is cut off (review round 1, HIGH)."
+    },
+    "S47_name_unescaped": {
+      "from": "  return text.replace(/[&<>\"']/g, (char) => `&#${char.charCodeAt(0)};`);",
+      "to": "  return text;",
+      "expect": ["O83"],
+      "_note": "a client name with markup reaches the login page as markup (review round 1, MEDIUM)."
+    },
+    "S48_no_form_action": {
+      "from": "form-action 'self'${formTarget === \"\" ? \"\" : ` ${formTarget}`}; ",
+      "to": "",
+      "expect": ["O83b"],
+      "_note": "the login page lets a form post anywhere."
+    },
+    "S49_body_unlimited": {
+      "from": "      if (size > limit) {",
+      "to": "      if (false) {",
+      "expect": ["O84"],
+      "_note": "the form and JSON endpoints read bodies of any size."
+    },
+    "S50_error_details": {
+      "from": "sendJson(res, 500, { error: \"server_error\", error_description: \"internal error\" });",
+      "to": "sendJson(res, 500, { error: \"server_error\", error_description: error instanceof Error ? error.message : String(error) });",
+      "expect": ["O86"],
+      "_note": "an internal error answers with its message, the state path included (review round 1, LOW)."
+    },
+    "S23_per_auth_unlimited": {
+      "from": "    if ((this.signInFailures.get(nonce)?.count ?? 0) >= MAX_FAILURES_PER_AUTHORIZATION) return undefined;",
+      "to": "    if ((this.signInFailures.get(nonce)?.count ?? 0) < 0) return undefined;",
+      "expect": ["O28", "O95"],
+      "_note": "a sign-in is never dropped after failures. Round 3/4 axes: O95 expects the first sign-in dropped after 5 failures before the cap loop."
+    },
+    "S46_pending_no_expiry": {
+      "from": "    if (createdAt + AUTHORIZATION_TTL_MS <= this.now()) return undefined;",
+      "to": "    if (createdAt < 0) return undefined;",
+      "expect": ["O81"],
+      "_note": "a sign-in handle never expires."
+    },
+    "S58_handle_unsealed": {
+      "from": "    if (!constantTimeEqual(txn.slice(dot + 1), this.mac(`txn:${payload}`))) return undefined;",
+      "to": "    if (txn.slice(dot + 1) === \"\") return undefined;",
+      "expect": ["O91"],
+      "_note": "the seal of a sign-in handle is not checked: anyone can forge one, e.g. change its redirect URI (review round 2, the stateless handle)."
+    },
+    "S59_handle_reusable": {
+      "from": "    if (this.completedSignIns.has(nonce)) return undefined;",
+      "to": "    if (nonce === \"\") return undefined;",
+      "expect": ["O92"],
+      "_note": "a sign-in handle issues more than one code."
+    },
+    "S60_streak_error_breaks_login": {
+      "from": "    try {\n      this.store.clearTotpFailures();\n    } catch (error) {\n      this.onError(`clearing the TOTP failures: ${error instanceof Error ? error.message : String(error)}`);\n    }",
+      "to": "    this.store.clearTotpFailures();",
+      "expect": ["O93"],
+      "_note": "a broken TOTP failure record turns a verified passkey sign-in into a 500 (review round 2, LOW)."
+    },
+    "S43_totp_success_keeps_streak": {
+      "from": "      this.endTotpStreak();\n      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\" });",
+      "to": "      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\" });",
+      "expect": ["O79d"],
+      "_note": "a successful TOTP login does not end the streak of failures."
+    },
+    "S44_passkey_success_keeps_streak": {
+      "from": "    this.endTotpStreak();\n    this.journal({ event: \"login\", method: \"passkey\"",
+      "to": "    this.journal({ event: \"login\", method: \"passkey\"",
+      "expect": ["O79b", "O93"],
+      "_note": "a passkey login does not end the TOTP lock (O93 expects the broken record to be reported while clearing it)."
+    },
+    "S41_enrol_counts_totp": {
+      "from": "      this.journal({ event: \"enrol\", method: \"passkey\", client: null, outcome: \"fail\", noise: true });\n      sendJson(res, 403, { error: \"This enrolment link is invalid, used or expired.\" });",
+      "to": "      this.store.recordTotpFailure();\n      this.journal({ event: \"enrol\", method: \"passkey\", client: null, outcome: \"fail\", noise: true });\n      sendJson(res, 403, { error: \"This enrolment link is invalid, used or expired.\" });",
+      "expect": ["O78"],
+      "_note": "wrong enrolment tokens count towards the TOTP limits: anyone can cut TOTP off without a client (review round 1, HIGH)."
+    },
+    "S51_unknown_txn_silent": {
+      "from": "      this.journal({ event: \"login\", method: \"totp\", client: null, outcome: \"fail\", noise: true });\n",
+      "to": "",
+      "expect": ["O87"],
+      "_note": "a TOTP login on an unknown sign-in leaves no journal line (review round 1, LOW)."
+    },
+    "S55_unknown_passkey_silent": {
+      "from": "      this.journal({ event: \"login\", method: \"passkey\", client: null, outcome: \"fail\", noise: true });\n",
+      "to": "",
+      "expect": ["O87b"],
+      "_note": "a passkey login on an unknown sign-in leaves no journal line (review round 2, LOW)."
+    },
+    "S56_incomplete_refresh_silent": {
+      "from": "      this.journal({ event: \"refresh\", method: \"refresh_token\", client: clientId === \"\" ? null : clientId, outcome: \"fail\", noise: true });\n",
+      "to": "",
+      "expect": ["O87c"],
+      "_note": "an incomplete refresh request leaves no journal line (review round 2, LOW)."
+    },
+    "S57_oauth_no_continue": {
+      "from": "    if (String(req.headers.expect ?? \"\").toLowerCase() === \"100-continue\") res.writeContinue();\n",
+      "to": "",
+      "expect": ["O88c"],
+      "_note": "OAuth endpoints never answer 100 Continue (review round 2, LOW)."
+    },
+    "S67_registration_security": {
+      "from": "    this.journal({ event: \"register\", method: null, client: registered.clientId, outcome: \"ok\", noise: true });",
+      "to": "    this.journal({ event: \"register\", method: null, client: registered.clientId, outcome: \"ok\" });",
+      "expect": ["O72", "O94", "O69", "O73", "O82"],
+      "_note": "a registration goes to the security journal: anyone can flood it (review round 2, MEDIUM; round 3, LOW). Round 3/4 axes: with no registration noise the noise journal is never created or rotated (O69 mode, O73 read, O82 rotation)."
+    },
+    "S68_reuse_through_first_failure": {
+      "from": "      const noise = outcome.family === null || (!outcome.reused && !this.firstFailure(`${outcome.family}:${outcome.error}:${presenter}`));",
+      "to": "      const noise = outcome.family === null || !this.firstFailure(outcome.family);",
+      "expect": ["O99", "O100"],
+      "_note": "a reuse is journaled only when it is the first failure on its family: an earlier failure sends the theft signal to noise (review round 4, LOW)."
+    },
+    "S69_failure_key_per_family": {
+      "from": "!this.firstFailure(`${outcome.family}:${outcome.error}:${presenter}`)",
+      "to": "!this.firstFailure(outcome.family)",
+      "expect": ["O100"],
+      "_note": "the first-failure rule is keyed by family alone: the owner's harmless failure hides a stranger's attempt (review round 4, LOW)."
+    },
+    "S61_code_reuse_always_security": {
+      "from": "      if (record.reuseReported) {",
+      "to": "      if (false) {",
+      "expect": ["O97"],
+      "_note": "every presentation of a used code is a security line: a holder of a used code rotates the security journal away (review round 3, MEDIUM)."
+    },
+    "S62_refresh_failure_always_security": {
+      "from": "      const noise = outcome.family === null || (!outcome.reused && !this.firstFailure(`${outcome.family}:${outcome.error}:${presenter}`));",
+      "to": "      const noise = outcome.family === null;",
+      "expect": ["O96", "O98"],
+      "_note": "every failed refresh on a known family is a security line: a holder of a dead refresh token rotates the reuse evidence away (review round 3, MEDIUM)."
+    },
+    "S63_failed_sign_ins_unbounded": {
+      "from": "      if (this.signInFailures.size >= MAX_TRACKED_FAILED_SIGN_INS) this.signInFailures.delete(this.signInFailures.keys().next().value as string);\n",
+      "to": "",
+      "expect": ["O95"],
+      "_note": "the table of failed sign-ins grows without a bound (review round 3, LOW)."
+    },
+    "S64_unknown_code_security": {
+      "from": "noise: record === undefined });",
+      "to": "noise: false });",
+      "expect": ["O94b"],
+      "_note": "an unknown authorization code goes to the security journal (review round 3, LOW)."
+    },
+    "S65_failed_passkey_security": {
+      "from": "outcome: \"fail\", noise: method !== \"totp\" });",
+      "to": "outcome: \"fail\", noise: false });",
+      "expect": ["O94d"],
+      "_note": "a failed passkey assertion goes to the security journal (review round 3, LOW)."
+    },
+    "S66_unknown_refresh_security": {
+      "from": "      const noise = outcome.family === null || (",
+      "to": "      const noise = (outcome.family === null && false) || (",
+      "expect": ["O94c"],
+      "_note": "an unknown refresh token goes to the security journal (review round 3, LOW)."
+    },
+    "S38_journal_leaks_totp": {
+      "from": "      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\" });",
+      "to": "      this.journal({ event: \"login\", method: \"totp\", client: `${pending.clientId}:${form.get(\"code\") ?? \"\"}`, outcome: \"ok\" });",
+      "expect": ["O73"],
+      "_note": "the journal line of a TOTP login carries the code."
+    }
+  }
+}

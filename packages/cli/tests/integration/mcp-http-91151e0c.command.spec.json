@@ -16,99 +16,98 @@
     "M1_socket_optional": {
       "from": "  if (options.socket === undefined || options.socket.trim() === \"\") {",
       "to": "  if (false) {",
-      "expect": [
-        "H25"
-      ],
+      "expect": ["H25"],
       "_note": "the HTTP mode starts without a socket."
     },
     "M2_vault_optional": {
       "from": "  if (options.vault === undefined || options.vault.trim() === \"\") {",
       "to": "  if (false) {",
-      "expect": [
-        "H25"
-      ],
+      "expect": ["H25"],
       "_note": "the HTTP mode starts without a vault."
     },
     "M3_vault_not_checked": {
       "from": "  if (!existsSync(vault) || !statSync(vault).isDirectory()) {",
       "to": "  if (false) {",
-      "expect": [
-        "H25"
-      ],
+      "expect": ["H25"],
       "_note": "a missing vault directory is accepted."
     },
     "M4_timeout_unbounded": {
       "from": "  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) {",
       "to": "  if (!Number.isInteger(seconds)) {",
-      "expect": [
-        "H25"
-      ],
+      "expect": ["H25"],
       "_note": "a zero timeout is accepted."
     },
     "M5_symlink_vault_served": {
       "from": "  if (links.length > 0) {",
       "to": "  if (false) {",
-      "expect": [
-        "H30"
-      ],
+      "expect": ["H30"],
       "_note": "a vault with symbolic links is served: uid and SPARQL reads follow them out of the vault (review round 1, MEDIUM)."
     },
     "M6_umask_kept": {
       "from": "  deps.proc.umask(0o077);\n",
       "to": "",
-      "expect": [
-        "H29"
-      ],
+      "expect": ["H29"],
       "_note": "the graph cache the CLI writes keeps the inherited umask."
     },
     "M7_groups_not_killed": {
       "from": "    killRunningGroups(running);\n",
       "to": "",
-      "expect": [
-        "H29"
-      ],
+      "expect": ["H29"],
       "_note": "SIGTERM leaves running groups as orphans."
     },
     "M9_no_sigterm": {
       "from": "  deps.proc.once(\"SIGTERM\", shutdown);\n",
       "to": "",
-      "expect": [
-        "H29"
-      ],
+      "expect": ["H29"],
       "_note": "SIGTERM is not handled."
     },
     "M10_no_sigint": {
       "from": "  deps.proc.once(\"SIGINT\", shutdown);\n",
       "to": "",
-      "expect": [
-        "H29"
-      ],
+      "expect": ["H29"],
       "_note": "SIGINT is not handled."
     },
     "M8_server_not_closed": {
       "from": "    listening.close();\n",
       "to": "",
-      "expect": [
-        "H29"
-      ],
+      "expect": ["H29"],
       "_note": "the server is not closed on SIGTERM: the socket file stays and the server keeps listening."
     },
     "M11_no_sighup": {
       "from": "  deps.proc.once(\"SIGHUP\", shutdown);\n",
       "to": "",
-      "expect": [
-        "H29"
-      ],
+      "expect": ["H29"],
       "_note": "SIGHUP is not handled: the runs outlive the server (review round 2)."
     },
     "M12_exit_not_handled": {
       "from": "  deps.proc.once(\"exit\", () => killRunningGroups(running));\n",
       "to": "",
-      "expect": [
-        "H29",
-        "H35"
-      ],
+      "expect": ["H29", "H35"],
       "_note": "an exit the signal handlers do not see (an uncaught exception) leaves the runs alive (review round 2)."
+    },
+    "M13_public_url_blank": {
+      "from": "  if (options.publicUrl === undefined || options.publicUrl.trim() === \"\") {",
+      "to": "  if (options.publicUrl === undefined || (options.publicUrl.trim() === \"\" && options.publicUrl === undefined)) {",
+      "expect": ["H36"],
+      "_note": "a blank --public-url is not refused with the start message (req 4153eb29)."
+    },
+    "M14_auth_state_blank": {
+      "from": "  if (options.authState === undefined || options.authState.trim() === \"\") {",
+      "to": "  if (options.authState === undefined || (options.authState.trim() === \"\" && options.authState === undefined)) {",
+      "expect": ["H37"],
+      "_note": "a blank --auth-state starts the server on the current directory (req 4153eb29)."
+    },
+    "M15_state_dir_unchecked": {
+      "from": "  const store = new AuthStore(ensureStateDir(settings.authState), deps.now);",
+      "to": "  const store = new AuthStore(settings.authState.length < 0 ? ensureStateDir(settings.authState) : settings.authState, deps.now);",
+      "expect": ["H29", "H35", "H38", "H39"],
+      "_note": "the auth state directory is neither created nor checked (req 4153eb29): a wide-open one is used, a missing one breaks every token issue."
+    },
+    "M16_router_unwired": {
+      "from": "createOAuthRouter(createMcpHttpHandler(server), oauth)",
+      "to": "oauth.resource === \"\" ? createOAuthRouter(createMcpHttpHandler(server), oauth) : createMcpHttpHandler(server)",
+      "expect": ["H39"],
+      "_note": "the MCP handler serves every path without a token (req 4153eb29)."
     }
   }
 }

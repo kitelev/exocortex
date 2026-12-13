@@ -1,0 +1,312 @@
+{
+  "_doc": "Revert-verify mutants for req 4153eb29 (OAuth of `mcp --http`, phase F1c of RFC b321630d), the OAuth state store (authState.ts): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (O\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/oauth/authState.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-oauth-4153eb29.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "A1_dir_mode_unchecked": {
+      "from": "  if ((stats.mode & 0o077) !== 0) {",
+      "to": "  if (false) {",
+      "expect": ["O70"],
+      "_note": "a state directory open to group or others is used."
+    },
+    "A2_dir_symlink_followed": {
+      "from": "  if (!stats.isDirectory()) throw",
+      "to": "  if (!stats.isDirectory() && !stats.isSymbolicLink()) throw",
+      "expect": ["O71"],
+      "_note": "a symbolic link as the state directory passes the type check (the mode check then refuses it with another message)."
+    },
+    "A3_file_mode_644": {
+      "from": "+ \"\\n\", { mode: 0o600, flag: \"wx\" }",
+      "to": "+ \"\\n\", { mode: 0o644, flag: \"wx\" }",
+      "expect": ["O68", "O79e"],
+      "_note": "state files are readable by group and others (O79e checks the mode of totp-unlock.json)."
+    },
+    "A4_journal_mode_644": {
+      "from": "    const fd = openSync(path, \"a+\", 0o600);",
+      "to": "    const fd = openSync(path, \"a+\", 0o644);",
+      "expect": ["O69"],
+      "_note": "the journal is readable by group and others (the first open creates the file)."
+    },
+    "A5_journal_empty": {
+      "from": "      writeFileSync(fd, line + \"\\n\");",
+      "to": "      writeFileSync(fd, line.slice(0, 0));",
+      "expect": [
+        "O29",
+        "O72",
+        "O79",
+        "O79e",
+        "O82b",
+        "O87",
+        "O87b",
+        "O87c",
+        "O94",
+        "O94b",
+        "O94c",
+        "O94d",
+        "O96",
+        "O97",
+        "O98",
+        "O99",
+        "O100"
+      ],
+      "_note": "nothing is journaled, in either journal. Round 3/4 axes: the round-3/4 axes read the journals too."
+    },
+    "A6_client_cap": {
+      "from": "    if (Object.keys(clients).length >= MAX_CLIENTS) {",
+      "to": "    if (Object.keys(clients).length < 0) {",
+      "expect": ["O16", "O16b", "O16c"],
+      "_note": "registrations are unlimited."
+    },
+    "A29_evict_client_with_tokens": {
+      "from": "        .filter(([id]) => !withTokens.has(id))",
+      "to": "        .filter(([id]) => id !== \"\")",
+      "expect": ["O16b"],
+      "_note": "at the cap the oldest client gives way even when it holds tokens."
+    },
+    "A30_no_lockout": {
+      "from": "    if (failures.length >= TOTP_LOCKOUT_FAILURES) return \"locked\";",
+      "to": "    if (failures.length < 0) return \"locked\";",
+      "expect": ["O79", "O79b", "O79c"],
+      "_note": "a streak of failed TOTP codes never locks TOTP: a guesser has 10 tries an hour forever (review round 1, MEDIUM)."
+    },
+    "A31_no_hourly_limit": {
+      "from": "    if (failures.filter((moment) => moment > since).length >= TOTP_HOURLY_LIMIT) return \"hourly\";",
+      "to": "    if (failures.filter((moment) => moment > since).length < 0) return \"hourly\";",
+      "expect": ["O29", "O29b", "O30", "O78b"],
+      "_note": "failed TOTP codes are not limited per hour."
+    },
+    "A32_hourly_window_never_ends": {
+      "from": "    const since = this.now() - TOTP_HOURLY_WINDOW_MS;",
+      "to": "    const since = this.now() - Number.MAX_SAFE_INTEGER;",
+      "expect": ["O30", "O79", "O79b", "O79c", "O79d"],
+      "_note": "the hourly window never lets old failures go."
+    },
+    "A33_failures_not_written": {
+      "from": "    writeJsonAtomic(this.dir, STATE_FILES.totpFailures, { failures: failures.slice(-100) });\n",
+      "to": "",
+      "expect": ["O29", "O29b", "O30", "O78b", "O79", "O79b", "O79c"],
+      "_note": "failed TOTP codes are not recorded on disk (a restart would give a guesser a fresh budget)."
+    },
+    "A34_unlock_ignored": {
+      "from": "    return failures.filter((moment) => moment > unlockedAt);",
+      "to": "    return failures.filter((moment) => moment > unlockedAt - Number.MAX_SAFE_INTEGER);",
+      "expect": ["O79c"],
+      "_note": "totp-unlock does not lift the lock."
+    },
+    "A35_journal_unbounded": {
+      "from": "      if (fstatSync(fd).size > MAX_JOURNAL_BYTES) {",
+      "to": "      if (fd < 0) {",
+      "expect": ["O82", "O101"],
+      "_note": "the journal grows without a bound (review round 1, MEDIUM). O101 expects the failing rotation to throw; with no rotation there is nothing to fail."
+    },
+    "A36_lock_ignored": {
+      "from": "    if (await socketIsLive(path)) throw new Error(",
+      "to": "    if (path === \"\") throw new Error(",
+      "expect": ["O85", "O85b"],
+      "_note": "a second server takes over the lock of a live one (review round 1, LOW)."
+    },
+    "A39_revoke_rewrites": {
+      "from": "    if (record === undefined || record.revoked) return;",
+      "to": "    if (record === undefined) return;",
+      "expect": ["O97b"],
+      "_note": "revoking an already revoked family rewrites tokens.json on every presentation of a used code (review round 3, MEDIUM)."
+    },
+    "A40_lock_path_unchecked": {
+      "from": "  if (Buffer.byteLength(path) > MAX_LOCK_PATH_BYTES) {",
+      "to": "  if (path === \"\") {",
+      "expect": ["O85e"],
+      "_note": "a lock path too long for a unix socket fails later with a bare listen EINVAL (review round 3, LOW)."
+    },
+    "A41_failed_rotation_leaves_copy": {
+      "from": "            unlinkSync(temp);\n",
+      "to": "",
+      "expect": ["O101"],
+      "_note": "a rotation that keeps failing (the .1 path is a directory, EACCES) leaves a full copy of the journal behind on every call: unauthenticated noise fills the disk (review round 6, LOW)."
+    },
+    "A37_young_client_evicted": {
+      "from": "        .filter(([, client]) => client.createdAt + CLIENT_EVICTION_MIN_AGE_MS <= this.now())",
+      "to": "        .filter(([, client]) => client.createdAt >= 0)",
+      "expect": ["O16c"],
+      "_note": "a client younger than an hour, mid its first sign-in, is pushed out by a stranger's registrations (review round 2, LOW)."
+    },
+    "A38_noise_in_security_journal": {
+      "from": "entry.noise === true ? STATE_FILES.journalNoise : STATE_FILES.journal",
+      "to": "entry.noise === true ? STATE_FILES.journal : STATE_FILES.journal",
+      "expect": [
+        "O29",
+        "O69",
+        "O72",
+        "O73",
+        "O79",
+        "O82",
+        "O82b",
+        "O87",
+        "O87b",
+        "O87c",
+        "O94",
+        "O94b",
+        "O94c",
+        "O94d",
+        "O96",
+        "O97",
+        "O98"
+      ],
+      "_note": "noise goes to the security journal: a flood rotates the security events away (review round 2, MEDIUM); every axis that reads the noise journal finds none. Round 3/4 axes: the round-3 axes count the security journal."
+    },
+    "A7_access_raw_key": {
+      "from": "    state.access[tokenHash(accessToken)] = {",
+      "to": "    state.access[accessToken] = {",
+      "expect": ["O3", "O6", "O45", "O56", "O67", "O88b", "O89"],
+      "_note": "access tokens are stored as they are; lookups by hash then fail too, so every axis that is served with a valid token is red."
+    },
+    "A8_refresh_raw_key": {
+      "from": "    state.refresh[tokenHash(refreshToken)] = {",
+      "to": "    state.refresh[refreshToken] = {",
+      "expect": [
+        "O56",
+        "O57",
+        "O60",
+        "O61",
+        "O64",
+        "O65",
+        "O67",
+        "O72",
+        "O96",
+        "O98",
+        "O99",
+        "O100"
+      ],
+      "_note": "refresh tokens are stored as they are; lookups by hash then fail too: every refresh grant is invalid_grant (O65 expects invalid_target and gets invalid_grant; O72 misses the refresh ok and reuse lines). Round 3/4 axes: these axes refresh a real token."
+    },
+    "A9_access_no_expiry": {
+      "from": "    if (record.expiresAt <= this.now()) return null;",
+      "to": "    if (record.expiresAt < 0) return null;",
+      "expect": ["O3"],
+      "_note": "an access token never expires."
+    },
+    "A10_access_revoke_all": {
+      "from": "    if (record.issuedAt <= this.revokedBefore()) return null;",
+      "to": "    if (record.issuedAt < 0) return null;",
+      "expect": ["O63"],
+      "_note": "revoke-all leaves access tokens valid."
+    },
+    "A11_access_any_resource": {
+      "from": "    if (record.resource !== resource) return null;",
+      "to": "    if (resource === undefined) return null;",
+      "expect": ["O4"],
+      "_note": "a token for another resource is accepted."
+    },
+    "A12_access_revoked_family": {
+      "from": "    if (family === undefined || family.revoked) return null;",
+      "to": "    if (family === undefined) return null;",
+      "expect": ["O47", "O58"],
+      "_note": "an access token of a revoked family is accepted."
+    },
+    "A13_refresh_revoked_family": {
+      "from": "    if (family === undefined || family.revoked) return { ok: false, error: \"invalid_grant\", reused: false, client: family?.client ?? null, family: record.family };",
+      "to": "    if (family === undefined) return { ok: false, error: \"invalid_grant\", reused: false, client: null, family: null };",
+      "expect": ["O59", "O96"],
+      "_note": "a refresh token of a revoked family still rotates. Round 3/4 axes: O96 presents the token of a revoked family again."
+    },
+    "A14_reuse_undetected": {
+      "from": "    if (record.rotated) {",
+      "to": "    if (false) {",
+      "expect": ["O57", "O58", "O59", "O72", "O96", "O99"],
+      "_note": "a spent refresh token rotates again and the family is not revoked (O72: no refresh reuse line in the journal). Round 3/4 axes: both expect a reuse line."
+    },
+    "A15_reuse_keeps_family": {
+      "from": "      family.revoked = true;\n",
+      "to": "",
+      "expect": ["O58", "O59", "O96"],
+      "_note": "a reused refresh token is refused but its family stays valid. Round 3/4 axes: a family that survives a reuse is reused again on every presentation (a security line each)."
+    },
+    "A16_not_marked_spent": {
+      "from": "    record.rotated = true;\n",
+      "to": "",
+      "expect": ["O57", "O58", "O59", "O60", "O72", "O96", "O99"],
+      "_note": "a refresh token is not spent by rotation (O72: no refresh reuse line in the journal). Round 3/4 axes: both expect the second presentation to be a reuse."
+    },
+    "A17_refresh_no_expiry": {
+      "from": "    if (record.expiresAt <= this.now()) {",
+      "to": "    if (false) {",
+      "expect": ["O62"],
+      "_note": "a refresh token never expires."
+    },
+    "A18_refresh_revoke_all": {
+      "from": "    if (record.issuedAt <= this.revokedBefore()) {",
+      "to": "    if (false) {",
+      "expect": ["O64"],
+      "_note": "revoke-all leaves refresh tokens valid."
+    },
+    "A19_refresh_any_client": {
+      "from": "    if (family.client !== clientId) {",
+      "to": "    if (false) {",
+      "expect": ["O61", "O98", "O99", "O100"],
+      "_note": "a refresh token is rotated by another client. Round 3/4 axes: these axes present a live token with another client and expect 400."
+    },
+    "A20_refresh_family_resource": {
+      "from": "    if (family.resource !== resource) {",
+      "to": "    if (false) {",
+      "expect": ["O66"],
+      "_note": "a refresh token issued for another resource is rotated."
+    },
+    "A21_refresh_requested_resource": {
+      "from": "    if (requested !== undefined && requested !== resource) {",
+      "to": "    if (false) {",
+      "expect": ["O65", "O100"],
+      "_note": "a refresh grant for another resource is accepted. Round 3/4 axes: O100's owner failure is a refresh with another resource."
+    },
+    "A22_totp_replace_without_force": {
+      "from": "    if (!force && this.hasTotp()) throw",
+      "to": "    if (!force && this.hasTotp() && force) throw",
+      "expect": ["O74"],
+      "_note": "the TOTP secret is replaced without --force."
+    },
+    "A23_totp_replay_kept": {
+      "from": "    const lastStep = used !== undefined && used.id === totp.id ? used.lastStep : -1;",
+      "to": "    const lastStep = used !== undefined ? used.lastStep : -1;",
+      "expect": ["O74b"],
+      "_note": "a replaced secret inherits the replay record of the old one."
+    },
+    "A24_enrol_reusable": {
+      "from": "    if (used !== undefined && used.tokenHash === enrolment.tokenHash) return null;",
+      "to": "    if (used !== undefined && used.tokenHash === enrolment.tokenHash && used === undefined) return null;",
+      "expect": ["O41"],
+      "_note": "an enrolment link works more than once."
+    },
+    "A25_enrol_no_expiry": {
+      "from": "    if (enrolment.expiresAt <= this.now()) return null;",
+      "to": "    if (enrolment.expiresAt < 0) return null;",
+      "expect": ["O42"],
+      "_note": "an enrolment link never expires."
+    },
+    "A26_enrol_any_token": {
+      "from": "    if (!constantTimeEqual(tokenHash(token), enrolment.tokenHash)) return null;",
+      "to": "    if (token === undefined && !constantTimeEqual(tokenHash(token), enrolment.tokenHash)) return null;",
+      "expect": ["O43"],
+      "_note": "any token opens the enrolment."
+    },
+    "A27_list_ignores_revoke_all": {
+      "from": "token.issuedAt > revokedBefore",
+      "to": "token.issuedAt > revokedBefore - Number.MAX_SAFE_INTEGER",
+      "expect": ["O76"],
+      "_note": "tokens lists revoked families as active."
+    },
+    "A28_revoke_all_noop": {
+      "from": "    writeJsonAtomic(this.dir, STATE_FILES.revocation, { revokedBefore: moment });\n",
+      "to": "",
+      "expect": ["O53", "O63", "O64", "O76"],
+      "_note": "revoke-all writes nothing."
+    }
+  }
+}

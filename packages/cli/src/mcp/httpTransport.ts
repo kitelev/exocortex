@@ -247,6 +247,11 @@ export async function listenOnSocket(
   const server = createServer((req, res) => {
     void handler(req, res);
   });
+  // `Expect: 100-continue` is answered by the handler, not by Node before it: an
+  // unauthorised request must not be invited to send its body (req 4153eb29).
+  server.on("checkContinue", (req, res) => {
+    void handler(req, res);
+  });
   server.requestTimeout = REQUEST_TIMEOUT_MS;
   server.headersTimeout = HEADERS_TIMEOUT_MS;
   server.maxConnections = MAX_CONNECTIONS;

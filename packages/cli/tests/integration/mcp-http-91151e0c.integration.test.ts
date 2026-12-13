@@ -9,7 +9,7 @@
  *
  * Axis ids come first in every title (the mutant driver keys on them).
  */
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync, symlinkSync, statSync, readFileSync, existsSync } from "fs";
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, symlinkSync, statSync, readFileSync, existsSync, chmodSync } from "fs";
 import { join } from "path";
 import { request, type Server } from "http";
 import { spawn } from "child_process";
@@ -22,6 +22,16 @@ import { request as rawRequest } from "http";
 import { MAX_ANSWER_CHARS, capAnswer } from "../../src/mcp/answerCap.js";
 import { READ_TOOLS, DEFAULT_MAX_ROWS } from "../../src/mcp/readTools.js";
 import { httpModeSettings, startHttpMode } from "../../src/commands/mcp.js";
+import { AuthStore } from "../../src/mcp/oauth/authState.js";
+
+/** Public URL and protected resource of the HTTP mode in these axes (req 4153eb29 put OAuth in front of /mcp). */
+const PUBLIC_URL = "https://mcp.example.test";
+const RESOURCE = `${PUBLIC_URL}/mcp`;
+
+/** An access token for the server started on `authState`, issued straight into its store. */
+function bearer(authState: string): Record<string, string> {
+  return { Authorization: `Bearer ${new AuthStore(authState).issueTokens("test-client", RESOURCE).accessToken}` };
+}
 
 const REQ = "91151e0c-61ca-4c96-90d5-cdd9c24a40d3";
 void REQ;
@@ -553,7 +563,13 @@ describe("exocortex mcp --http — child environment and journal", () => {
     expect(() => httpModeSettings({ socket: "/tmp/x.sock" })).toThrow(/--vault/);
     expect(() => httpModeSettings({ socket: "/tmp/x.sock", vault: join(root, "missing") })).toThrow(/not a directory/);
     expect(() => httpModeSettings({ socket: "/tmp/x.sock", vault, callTimeout: "0" })).toThrow(/--call-timeout/);
-    expect(httpModeSettings({ socket: "/tmp/x.sock", vault })).toEqual({ socket: "/tmp/x.sock", vault, timeoutMs: 200_000 });
+    expect(httpModeSettings({ socket: "/tmp/x.sock", vault, publicUrl: PUBLIC_URL, authState: "/tmp/auth" })).toEqual({
+      socket: "/tmp/x.sock",
+      vault,
+      timeoutMs: 200_000,
+      publicUrl: PUBLIC_URL,
+      authState: "/tmp/auth",
+    });
     expect(existsSync(vault)).toBe(true);
   });
 });
@@ -634,6 +650,7 @@ describe("exocortex mcp --http — review round 1", () => {
     mkdirSync(cleanVault);
     const { script, pidFile } = slowScript(dir);
     const socket = join(dir, "mcp.sock");
+    const authState = join(dir, "auth");
     const proc = Object.assign(new EventEmitter(), {
       exitCodes: [] as number[],
       masks: [] as number[],
@@ -647,12 +664,12 @@ describe("exocortex mcp --http — review round 1", () => {
       stderr: { write: () => true },
     });
     const listening = await startHttpMode(
-      { socket, vault: cleanVault },
+      { socket, vault: cleanVault, publicUrl: PUBLIC_URL, authState },
       { version: "t", makeRunner: (running) => createGroupKillingCliRunner(script, { timeoutMs: 60_000, running }), proc },
     );
     expect(proc.masks).toEqual([0o077]);
     expect(["SIGTERM", "SIGINT", "SIGHUP", "exit"].map((event) => proc.listenerCount(event))).toEqual([1, 1, 1, 1]);
-    const pending = http(socket, "POST", rpc(1, "tools/call", { name: "search", arguments: { text: "a" } })).catch(() => null);
+    const pending = http(socket, "POST", rpc(1, "tools/call", { name: "search", arguments: { text: "a" } }), bearer(authState)).catch(() => null);
     await waitFor(() => existsSync(pidFile));
     const grandchild = Number(readFileSync(pidFile, "utf8"));
     proc.emit("SIGTERM");
@@ -667,7 +684,10 @@ describe("exocortex mcp --http — review round 1", () => {
   it(`H30 @req:91151e0c-61ca-4c96-90d5-cdd9c24a40d3 a vault holding a symbolic link is refused at start`, async () => {
     const proc = Object.assign(new EventEmitter(), { exit() {}, umask: () => 0o022, stderr: { write: () => true } });
     await expect(
-      startHttpMode({ socket: join(mkdtempSync(join(root, "sl-")), "s.sock"), vault }, { version: "t", makeRunner: () => async () => ({ stdout: "", stderr: "", exitCode: 0 }), proc }),
+      startHttpMode(
+        { socket: join(mkdtempSync(join(root, "sl-")), "s.sock"), vault, publicUrl: PUBLIC_URL, authState: join(root, "sl-auth") },
+        { version: "t", makeRunner: () => async () => ({ stdout: "", stderr: "", exitCode: 0 }), proc },
+      ),
     ).rejects.toThrow(/symbolic links \(.*escape/);
   });
 
@@ -739,13 +759,14 @@ describe("exocortex mcp --http — review round 2", () => {
     mkdirSync(cleanVault);
     const { script, pidFile } = slowScript(dir);
     const socket = join(dir, "mcp.sock");
+    const authState = join(dir, "auth");
     const proc = Object.assign(new EventEmitter(), { exit() {}, umask: () => 0o022, stderr: { write: () => true } });
     const listening = await startHttpMode(
-      { socket, vault: cleanVault },
+      { socket, vault: cleanVault, publicUrl: PUBLIC_URL, authState },
       { version: "t", makeRunner: (running) => createGroupKillingCliRunner(script, { timeoutMs: 60_000, running }), proc },
     );
     try {
-      const pending = http(socket, "POST", rpc(1, "tools/call", { name: "search", arguments: { text: "a" } })).catch(() => null);
+      const pending = http(socket, "POST", rpc(1, "tools/call", { name: "search", arguments: { text: "a" } }), bearer(authState)).catch(() => null);
       await waitFor(() => existsSync(pidFile));
       const grandchild = Number(readFileSync(pidFile, "utf8"));
       proc.emit("exit");
@@ -755,4 +776,89 @@ describe("exocortex mcp --http — review round 2", () => {
       await new Promise<void>((done) => listening.close(() => done()));
     }
   }, 20_000);
+});
+
+/** An HTTP request on any path of the socket. */
+function httpAt(socketPath: string, method: string, path: string, body?: string, headers: Record<string, string> = {}): Promise<HttpAnswer> {
+  return new Promise((resolvePromise, reject) => {
+    const req = request({ socketPath, path, method, headers: { "Content-Type": "application/json", ...headers } }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      res.on("end", () => resolvePromise({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
+    });
+    req.on("error", reject);
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
+}
+
+describe("exocortex mcp --http — the MCP endpoint is /mcp behind OAuth (req 4153eb29)", () => {
+  it(`H36 @req:91151e0c-61ca-4c96-90d5-cdd9c24a40d3 the HTTP mode does not start without --public-url`, () => {
+    expect(() => httpModeSettings({ socket: "/tmp/x.sock", vault, authState: "/tmp/auth" })).toThrow(/^--http requires --public-url/);
+    expect(() => httpModeSettings({ socket: "/tmp/x.sock", vault, publicUrl: " ", authState: "/tmp/auth" })).toThrow(/^--http requires --public-url/);
+  });
+
+  it(`H37 @req:91151e0c-61ca-4c96-90d5-cdd9c24a40d3 the HTTP mode does not start without --auth-state`, () => {
+    expect(() => httpModeSettings({ socket: "/tmp/x.sock", vault, publicUrl: PUBLIC_URL })).toThrow(/^--http requires --auth-state/);
+    expect(() => httpModeSettings({ socket: "/tmp/x.sock", vault, publicUrl: PUBLIC_URL, authState: "" })).toThrow(/^--http requires --auth-state/);
+  });
+
+  it(`H38 @req:91151e0c-61ca-4c96-90d5-cdd9c24a40d3 an auth state directory open to group or others is refused at start`, async () => {
+    const dir = mkdtempSync(join(root, "wide-"));
+    const cleanVault = join(dir, "vault");
+    mkdirSync(cleanVault);
+    const authState = join(dir, "auth");
+    mkdirSync(authState, { mode: 0o755 });
+    chmodSync(authState, 0o755);
+    const proc = Object.assign(new EventEmitter(), { exit() {}, umask: () => 0o022, stderr: { write: () => true } });
+    await expect(
+      startHttpMode(
+        { socket: join(dir, "s.sock"), vault: cleanVault, publicUrl: PUBLIC_URL, authState },
+        { version: "t", makeRunner: () => async () => ({ stdout: "", stderr: "", exitCode: 0 }), proc },
+      ),
+    ).rejects.toThrow(/open to group or others/);
+    expect(existsSync(join(dir, "s.sock"))).toBe(false);
+  });
+
+  it(`H39 @req:91151e0c-61ca-4c96-90d5-cdd9c24a40d3 /mcp without a valid token is 401 with resource_metadata and runs nothing; a token is served; other paths are 404`, async () => {
+    const dir = mkdtempSync(join(root, "wire-"));
+    const cleanVault = join(dir, "vault");
+    mkdirSync(cleanVault);
+    const socket = join(dir, "mcp.sock");
+    const authState = join(dir, "auth");
+    const calls: string[][] = [];
+    const proc = Object.assign(new EventEmitter(), { exit() {}, umask: () => 0o022, stderr: { write: () => true } });
+    const listening = await startHttpMode(
+      { socket, vault: cleanVault, publicUrl: PUBLIC_URL, authState },
+      {
+        version: "t",
+        makeRunner: () => async (args) => {
+          calls.push([...args]);
+          return { stdout: "{}", stderr: "", exitCode: 0 };
+        },
+        proc,
+      },
+    );
+    try {
+      const call = rpc(1, "tools/call", { name: "search", arguments: { text: "a" } });
+      for (const headers of [{}, { Authorization: "Bearer not-a-token" }] as Record<string, string>[]) {
+        const refused = await httpAt(socket, "POST", "/mcp", call, headers);
+        expect(refused.status).toBe(401);
+        expect(String(refused.headers["www-authenticate"])).toContain(`resource_metadata="${PUBLIC_URL}/.well-known/oauth-protected-resource"`);
+      }
+      expect((await httpAt(socket, "POST", "/mcp", "{not json", { Authorization: "Bearer wrong" })).status).toBe(401);
+      expect(calls).toHaveLength(0);
+      const served = await httpAt(socket, "POST", "/mcp", call, bearer(authState));
+      expect(served.status).toBe(200);
+      expect(calls).toHaveLength(1);
+      for (const path of ["/", "/mcp/", "/MCP", "/mcpx", "/x/mcp"]) {
+        expect((await httpAt(socket, "POST", path, call, bearer(authState))).status).toBe(404);
+      }
+      expect(calls).toHaveLength(1);
+      const metadata = await httpAt(socket, "GET", "/.well-known/oauth-protected-resource");
+      expect(JSON.parse(metadata.body).resource).toBe(RESOURCE);
+    } finally {
+      await new Promise<void>((done) => listening.close(() => done()));
+    }
+  });
 });
