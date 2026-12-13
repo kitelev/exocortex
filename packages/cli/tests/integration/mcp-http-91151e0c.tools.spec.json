@@ -1,0 +1,212 @@
+{
+  "_doc": "Revert-verify mutants for req 91151e0c (read-only `mcp --http`, phase F1b of RFC b321630d): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (H\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/readTools.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-http-91151e0c.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "R1_unknown_tool_passes": {
+      "from": "  if (typeof name !== \"string\" || !TOOL_NAMES.has(name)) {",
+      "to": "  if (typeof name !== \"string\") {",
+      "expect": [
+        "H12"
+      ],
+      "_note": "a write tool is not named unknown: with a vault argument it is refused as a fixed vault, so H12's /Unknown tool/ fails. H24's unknown tool `nope` has no arguments and is still refused by the default branch of the switch, so H24 stays green."
+    },
+    "R2_vault_accepted": {
+      "from": "  if (Object.prototype.hasOwnProperty.call(args, \"vault\")) {",
+      "to": "  if (false) {",
+      "expect": [
+        "H13"
+      ],
+      "_note": "a vault argument is refused only as an unknown argument, not as a fixed vault."
+    },
+    "R3_unknown_keys_accepted": {
+      "from": "  if (unknown.length > 0) {",
+      "to": "  if (false) {",
+      "expect": [
+        "H26"
+      ],
+      "_note": "an unknown argument is ignored."
+    },
+    "R4_dash_accepted": {
+      "from": "  if (strings(args).some((value) => value.startsWith(\"-\"))) {",
+      "to": "  if (false) {",
+      "expect": [
+        "H15"
+      ],
+      "_note": "flag-shaped values run."
+    },
+    "R5_param_keys_unchecked": {
+      "from": "      out.push(key);\n",
+      "to": "",
+      "expect": [
+        "H15"
+      ],
+      "_note": "a param name starting with - is refused by the name check, with another message."
+    },
+    "R6_positional_before_vault": {
+      "from": "  const tail = (positional: string[]): string[] => [\"--vault\", vault, \"--\", ...positional];",
+      "to": "  const tail = (positional: string[]): string[] => [...positional, \"--vault\", vault];",
+      "expect": [
+        "H14",
+        "H17"
+      ],
+      "_note": "the positional value is no longer after -- (H14). H17 reads the LAST argv element as the search query text; with the mutant the last element is the vault path, so H17 reddens too."
+    },
+    "R7_absolute_accepted": {
+      "from": "  if (isAbsolute(relative) || relative.startsWith(\"\\\\\")) {",
+      "to": "  if (false) {",
+      "expect": [
+        "H16"
+      ],
+      "_note": "an absolute path is refused only as an empty segment, with another message."
+    },
+    "R8_empty_segment": {
+      "from": "segment === \"\" || segment === \".\"",
+      "to": "segment === \".\"",
+      "expect": [
+        "H16"
+      ],
+      "_note": "notes//a.md runs."
+    },
+    "R9_dot_segment": {
+      "from": "segment === \".\" || segment === \"..\"",
+      "to": "segment === \"..\"",
+      "expect": [
+        "H16"
+      ],
+      "_note": "notes/./a.md runs."
+    },
+    "R10_dotdot_segment": {
+      "from": "segment === \".\" || segment === \"..\")",
+      "to": "segment === \".\")",
+      "expect": [
+        "H16"
+      ],
+      "_note": "notes/../notes/a.md runs."
+    },
+    "R11_outside_accepted": {
+      "from": "  if (realTarget !== realVault && !realTarget.startsWith(realVault + sep)) {",
+      "to": "  if (false) {",
+      "expect": [
+        "H16"
+      ],
+      "_note": "symlinks out of the vault run."
+    },
+    "R12_sibling_prefix": {
+      "from": "!realTarget.startsWith(realVault + sep)",
+      "to": "!realTarget.startsWith(realVault)",
+      "expect": [
+        "H16"
+      ],
+      "_note": "a sibling directory sharing the vault's name prefix counts as inside."
+    },
+    "R13_quote_unescaped": {
+      "from": "    .replace(/\"/g, '\\\\\"')\n",
+      "to": "",
+      "expect": [
+        "H17"
+      ],
+      "_note": "a quote ends the SPARQL literal."
+    },
+    "R14_backslash_unescaped": {
+      "from": "    .replace(/\\\\/g, \"\\\\\\\\\")\n",
+      "to": "",
+      "expect": [
+        "H17"
+      ],
+      "_note": "a backslash is not doubled."
+    },
+    "R15_newline_unescaped": {
+      "from": "    .replace(/\\n/g, \"\\\\n\")\n",
+      "to": "",
+      "expect": [
+        "H17"
+      ],
+      "_note": "a newline is not escaped."
+    },
+    "R16_cr_unescaped": {
+      "from": "    .replace(/\\r/g, \"\\\\r\")\n",
+      "to": "",
+      "expect": [
+        "H17"
+      ],
+      "_note": "a carriage return is not escaped."
+    },
+    "R17_tab_unescaped": {
+      "from": "    .replace(/\\t/g, \"\\\\t\");",
+      "to": "    ;",
+      "expect": [
+        "H17"
+      ],
+      "_note": "a tab is not escaped."
+    },
+    "R18_rows_from_zero": {
+      "from": "integerIn(args.maxRows, 1, MAX_MAX_ROWS)",
+      "to": "integerIn(args.maxRows, 0, MAX_MAX_ROWS)",
+      "expect": [
+        "H17"
+      ],
+      "_note": "maxRows 0 runs."
+    },
+    "R19_rows_not_integer": {
+      "from": "typeof value === \"number\" && Number.isInteger(value) && value >= min",
+      "to": "typeof value === \"number\" && value >= min",
+      "expect": [
+        "H17",
+        "H26"
+      ],
+      "_note": "maxRows 1.5 and bodyChars 2.5 run."
+    },
+    "R20_rows_unbounded": {
+      "from": "value >= min && value <= max ? value : null",
+      "to": "value >= min ? value : null",
+      "expect": [
+        "H17",
+        "H26"
+      ],
+      "_note": "maxRows 2001 and bodyChars 100001 run."
+    },
+    "R21_rows_any_type": {
+      "from": "  return typeof value === \"number\" && Number.isInteger(value)",
+      "to": "  return Number.isInteger(Number(value))",
+      "expect": [
+        "H17"
+      ],
+      "_note": "maxRows \"10\" (a string) runs."
+    },
+    "R22_param_name_unchecked": {
+      "from": "          if (!PARAM_NAME.test(key) || typeof value !== \"string\") {",
+      "to": "          if (typeof value !== \"string\") {",
+      "expect": [
+        "H26"
+      ],
+      "_note": "a param name with a space runs."
+    },
+    "R23_param_value_unchecked": {
+      "from": "          if (!PARAM_NAME.test(key) || typeof value !== \"string\") {",
+      "to": "          if (!PARAM_NAME.test(key)) {",
+      "expect": [
+        "H26"
+      ],
+      "_note": "a numeric param value runs."
+    },
+    "R24_search_not_read_only": {
+      "from": "argv: [\"query\", \"--read-only\", \"--max-rows\", String(maxRows), \"--output\", \"json\", \"--use-cache\", ...tail([buildSearchQuery(text)])]",
+      "to": "argv: [\"query\", \"--max-rows\", String(maxRows), \"--output\", \"json\", \"--use-cache\", ...tail([buildSearchQuery(text)])]",
+      "expect": [
+        "H17"
+      ],
+      "_note": "search runs plain query."
+    }
+  }
+}

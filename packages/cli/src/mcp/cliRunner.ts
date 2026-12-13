@@ -1,4 +1,4 @@
-import { execFile } from "child_process";
+import { execFile, spawn } from "child_process";
 
 /**
  * Result of one wrapped `exocortex-cli` invocation.
@@ -60,5 +60,96 @@ export function createSelfCliRunner(entryPath: string): CliRunner {
           resolvePromise({ stdout, stderr, exitCode });
         },
       );
+    });
+}
+
+/** Exit code a run reports when it was killed for exceeding its time budget. */
+export const TIMED_OUT_EXIT_CODE = 124;
+
+/** Environment variable that would enable SPARQL SERVICE in the child (never inherited). */
+export const SPARQL_SERVICE_ENV = "EXOCORTEX_SPARQL_SERVICE";
+
+export interface GroupKillingRunnerOptions {
+  /** Time budget of one run; on expiry the whole process group is killed. */
+  timeoutMs: number;
+  /** Output ceiling per stream; beyond it the group is killed and the run fails. */
+  maxBufferBytes?: number;
+  /** Environment of the server; the child gets a copy without {@link SPARQL_SERVICE_ENV}. */
+  env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * Build a {@link CliRunner} for the read-only HTTP mode (req 91151e0c).
+ *
+ * Like {@link createSelfCliRunner} it passes an argument vector with no shell,
+ * but the child runs in its OWN process group: on timeout (or an oversized
+ * output) the server kills the whole group, so no grandchild outlives the call.
+ * The child never inherits the switch that would enable SPARQL SERVICE.
+ */
+export function createGroupKillingCliRunner(entryPath: string, options: GroupKillingRunnerOptions): CliRunner {
+  const maxBuffer = options.maxBufferBytes ?? MAX_BUFFER_BYTES;
+  return (args) =>
+    new Promise<CliRunResult>((resolvePromise) => {
+      const env: NodeJS.ProcessEnv = { ...(options.env ?? process.env) };
+      delete env[SPARQL_SERVICE_ENV];
+
+      const child = spawn(process.execPath, [entryPath, ...args], {
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        env,
+      });
+
+      const out: Buffer[] = [];
+      const err: Buffer[] = [];
+      let outBytes = 0;
+      let errBytes = 0;
+      let failure: { exitCode: number; message: string } | null = null;
+      let settled = false;
+
+      const killGroup = (): void => {
+        if (child.pid === undefined) return;
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          // The group is already gone.
+        }
+      };
+
+      const timer = setTimeout(() => {
+        failure = { exitCode: TIMED_OUT_EXIT_CODE, message: `timed out after ${Math.round(options.timeoutMs / 1000)} s; the process group was killed` };
+        killGroup();
+      }, options.timeoutMs);
+
+      child.stdout?.on("data", (chunk: Buffer) => {
+        outBytes += chunk.length;
+        if (outBytes > maxBuffer) {
+          failure ??= { exitCode: 1, message: "output exceeded the buffer limit; the process group was killed" };
+          killGroup();
+          return;
+        }
+        out.push(chunk);
+      });
+      child.stderr?.on("data", (chunk: Buffer) => {
+        errBytes += chunk.length;
+        if (errBytes <= maxBuffer) err.push(chunk);
+      });
+
+      const finish = (code: number | null): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const stderr = Buffer.concat(err).toString("utf8");
+        if (failure !== null) {
+          resolvePromise({ stdout: "", stderr: failure.message, exitCode: failure.exitCode });
+          return;
+        }
+        resolvePromise({ stdout: Buffer.concat(out).toString("utf8"), stderr, exitCode: typeof code === "number" ? code : 1 });
+      };
+
+      child.on("error", (error) => {
+        failure ??= { exitCode: 1, message: `failed to start the CLI: ${error.message}` };
+        finish(1);
+      });
+      child.on("close", (code) => finish(code));
     });
 }

@@ -1,0 +1,67 @@
+{
+  "_doc": "Revert-verify mutants for req 91151e0c (read-only `mcp --http`, phase F1b of RFC b321630d): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (H\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/answerCap.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-http-91151e0c.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "C1_never_capped": {
+      "from": "  if (wholeText.length <= limit) {",
+      "to": "  if (true) {",
+      "expect": [
+        "H19",
+        "H20"
+      ],
+      "_note": "long answers are returned whole."
+    },
+    "C2_rows_not_marked": {
+      "from": "      const build = (n: number): AnswerEnvelope => ({ data: withArrayPrefix(data, target.path, n), truncated: true });",
+      "to": "      const build = (n: number): AnswerEnvelope => ({ data: withArrayPrefix(data, target.path, n), truncated: false });",
+      "expect": [
+        "H19",
+        "H20"
+      ],
+      "_note": "a row-cut answer says truncated: false."
+    },
+    "C3_all_rows_dropped": {
+      "from": "        return serialise(build(keep));",
+      "to": "        return serialise(build(0));",
+      "expect": [
+        "H19"
+      ],
+      "_note": "every row is dropped, not only the overflow."
+    },
+    "C4_lines_cut_mid_line": {
+      "from": "  if (keep > 0) {\n    return build(keep);",
+      "to": "  if (false) {\n    return build(keep);",
+      "expect": [
+        "H20"
+      ],
+      "_note": "long text is cut inside a line."
+    },
+    "C5_no_object_fallback": {
+      "from": "    return serialise(capText(JSON.stringify(data, null, 2), limit));\n",
+      "to": "",
+      "expect": [
+        "H20"
+      ],
+      "_note": "a document without rows reaches the text path as an object and throws."
+    },
+    "C6_prefix_lines_not_skipped": {
+      "from": "    if (head.startsWith(\"{\") || head.startsWith(\"[\")) {",
+      "to": "    if (index === 0 && (head.startsWith(\"{\") || head.startsWith(\"[\"))) {",
+      "expect": [
+        "H20"
+      ],
+      "_note": "progress lines before the JSON turn the answer into text."
+    }
+  }
+}

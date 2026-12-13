@@ -7,6 +7,8 @@ import {
   type CreateAssetInput,
   type CreateEffortInput,
 } from "./tools.js";
+import { READ_TOOLS, READ_ONLY_PROTOCOL_VERSION, buildReadToolCall } from "./readTools.js";
+import { capAnswer } from "./answerCap.js";
 
 /**
  * MCP revision this server speaks. The handshake echoes it back so a client can
@@ -46,6 +48,24 @@ export interface McpServerDeps {
   runCli: CliRunner;
   /** CLI version, reported in the `initialize` handshake. */
   version: string;
+  /**
+   * Read-only mode of `mcp --http` (req 91151e0c): the read tool set on the
+   * vault fixed at start, answers capped by {@link capAnswer}. Absent — the
+   * stdio write tools of req 264ccef6.
+   */
+  readOnly?: {
+    vault: string;
+    /** One journal line per tool call; never receives argument values. */
+    log?: (entry: ReadCallLogEntry) => void;
+  };
+}
+
+/** What the journal records about one read tool call — no argument values. */
+export interface ReadCallLogEntry {
+  tool: string;
+  durationMs: number;
+  answerChars: number;
+  outcome: "ok" | "refused" | "cli-error";
 }
 
 function textResult(text: string, isError = false): McpToolResult {
@@ -159,7 +179,7 @@ export class McpServer {
           jsonrpc: "2.0",
           id: responseId,
           result: {
-            protocolVersion: MCP_PROTOCOL_VERSION,
+            protocolVersion: this.deps.readOnly ? READ_ONLY_PROTOCOL_VERSION : MCP_PROTOCOL_VERSION,
             capabilities: { tools: {} },
             serverInfo: { name: "exocortex", version: this.deps.version },
           },
@@ -169,13 +189,19 @@ export class McpServer {
         return { jsonrpc: "2.0", id: responseId, result: {} };
 
       case "tools/list":
-        return { jsonrpc: "2.0", id: responseId, result: { tools: MCP_TOOLS } };
+        return {
+          jsonrpc: "2.0",
+          id: responseId,
+          result: { tools: this.deps.readOnly ? READ_TOOLS : MCP_TOOLS },
+        };
 
       case "tools/call":
         return {
           jsonrpc: "2.0",
           id: responseId,
-          result: await this.callTool(message.params ?? {}),
+          result: this.deps.readOnly
+            ? await this.callReadTool(message.params ?? {}, this.deps.readOnly)
+            : await this.callTool(message.params ?? {}),
         };
 
       default:
@@ -188,6 +214,39 @@ export class McpServer {
           },
         };
     }
+  }
+
+  /**
+   * Dispatch a `tools/call` in the read-only mode (req 91151e0c): refusals run
+   * nothing; a CLI answer is wrapped into a capped `{data, truncated}` document.
+   */
+  private async callReadTool(
+    params: Record<string, unknown>,
+    readOnly: NonNullable<McpServerDeps["readOnly"]>,
+  ): Promise<McpToolResult> {
+    const started = Date.now();
+    const tool = typeof params.name === "string" ? params.name : String(params.name);
+    const record = (result: McpToolResult, outcome: ReadCallLogEntry["outcome"]): McpToolResult => {
+      readOnly.log?.({
+        tool,
+        durationMs: Date.now() - started,
+        answerChars: result.content[0]?.text.length ?? 0,
+        outcome,
+      });
+      return result;
+    };
+
+    const call = buildReadToolCall(params.name, params.arguments, readOnly.vault);
+    if ("refusal" in call) {
+      return record(textResult(call.refusal, true), "refused");
+    }
+
+    const run = await this.deps.runCli(call.argv);
+    if (run.exitCode !== 0) {
+      const detail = run.stderr.trim() || run.stdout.trim() || "(no diagnostic output)";
+      return record(textResult(capAnswer(`exocortex-cli exited ${run.exitCode}\n${detail}`), true), "cli-error");
+    }
+    return record(textResult(capAnswer(run.stdout)), "ok");
   }
 
   /**

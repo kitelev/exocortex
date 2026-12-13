@@ -1,0 +1,49 @@
+{
+  "_doc": "Revert-verify mutants for req 91151e0c (read-only `mcp --http`, phase F1b of RFC b321630d): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (H\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/mcp.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-http-91151e0c.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "M1_socket_optional": {
+      "from": "  if (options.socket === undefined || options.socket.trim() === \"\") {",
+      "to": "  if (false) {",
+      "expect": [
+        "H25"
+      ],
+      "_note": "the HTTP mode starts without a socket."
+    },
+    "M2_vault_optional": {
+      "from": "  if (options.vault === undefined || options.vault.trim() === \"\") {",
+      "to": "  if (false) {",
+      "expect": [
+        "H25"
+      ],
+      "_note": "the HTTP mode starts without a vault."
+    },
+    "M3_vault_not_checked": {
+      "from": "  if (!existsSync(vault) || !statSync(vault).isDirectory()) {",
+      "to": "  if (false) {",
+      "expect": [
+        "H25"
+      ],
+      "_note": "a missing vault directory is accepted."
+    },
+    "M4_timeout_unbounded": {
+      "from": "  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) {",
+      "to": "  if (!Number.isInteger(seconds)) {",
+      "expect": [
+        "H25"
+      ],
+      "_note": "a zero timeout is accepted."
+    }
+  }
+}
