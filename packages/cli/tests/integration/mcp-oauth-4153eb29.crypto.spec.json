@@ -107,9 +107,13 @@
         "O124",
         "O125",
         "O126",
-        "O127"
+        "O127",
+        "O128",
+        "O129",
+        "O130",
+        "O131"
       ],
-      "_note": "PKCE compares the verifier with the challenge as is (method plain): no code exchange succeeds any more, because the client's S256 challenge never equals its plain verifier. Every axis that starts from an exchanged token is red; O47-O51 and O53 expect a refused exchange anyway and stay green (O52 is red: the PKCE refusal comes before the resource check, so the error is invalid_grant, not invalid_target). Round 3/4 axes: every code exchange fails, so these axes get no tokens. Refresh replay window (F1d): also O102, O103, O104, O105, O106, O107, O108, O109, O110, O111, O112, O113, O114, O115, O116, O117, O118 — every replay-window axis gets its tokens through a code exchange with PKCE S256. Review round 1 of the window: also O119, O120, O121, O122, O123, O124, O125, O126, O127 — every replay-window axis gets its tokens through a code exchange with PKCE S256."
+      "_note": "PKCE compares the verifier with the challenge as is (method plain): no code exchange succeeds any more, because the client's S256 challenge never equals its plain verifier. Every axis that starts from an exchanged token is red; O47-O51 and O53 expect a refused exchange anyway and stay green (O52 is red: the PKCE refusal comes before the resource check, so the error is invalid_grant, not invalid_target). Round 3/4 axes: every code exchange fails, so these axes get no tokens. Refresh replay window (F1d): also O102, O103, O104, O105, O106, O107, O108, O109, O110, O111, O112, O113, O114, O115, O116, O117, O118 — every replay-window axis gets its tokens through a code exchange with PKCE S256. Review round 1 of the window: also O119, O120, O121, O122, O123, O124, O125, O126, O127 — every replay-window axis gets its tokens through a code exchange with PKCE S256. Review round 2 of the window: also O128, O129, O130, O131 — every replay-window axis gets its tokens through a code exchange with PKCE S256."
     }
   }
 }

@@ -190,9 +190,10 @@
         "O120",
         "O121",
         "O123",
-        "O125"
+        "O125",
+        "O131"
       ],
-      "_note": "access tokens are stored as they are; lookups by hash then fail too, so every axis that is served with a valid token is red. Refresh replay window (F1d): also O102, O104, O107, O108, O110, O113, O114, O116 — the replay-window axes are served with access tokens issued by refresh. Review round 1 of the window: also O120, O121, O123, O125 — these axes are served with access tokens issued by refresh."
+      "_note": "access tokens are stored as they are; lookups by hash then fail too, so every axis that is served with a valid token is red. Refresh replay window (F1d): also O102, O104, O107, O108, O110, O113, O114, O116 — the replay-window axes are served with access tokens issued by refresh. Review round 1 of the window: also O120, O121, O123, O125 — these axes are served with access tokens issued by refresh. Review round 2 of the window: also O131 — O131 uses the access token of the last pair issued by refresh."
     },
     "A8_refresh_raw_key": {
       "from": "    state.refresh[refreshKey] = {",
@@ -230,9 +231,11 @@
         "O123",
         "O124",
         "O125",
-        "O127"
+        "O127",
+        "O128",
+        "O131"
       ],
-      "_note": "refresh tokens are stored as they are; lookups by hash then fail too: every refresh grant is invalid_grant (O65 expects invalid_target and gets invalid_grant; O72 misses the refresh ok and reuse lines). Round 3/4 axes: these axes refresh a real token. Refresh replay window (F1d): also O102, O103, O104, O105, O107, O108, O109, O110, O112, O113, O114, O116, O117, O118 — the replay-window axes present refresh tokens, so every refresh grant is invalid_grant. Review round 1 of the window: also O119, O120, O121, O123, O124, O125, O127 — these axes present refresh tokens, so every refresh grant is invalid_grant."
+      "_note": "refresh tokens are stored as they are; lookups by hash then fail too: every refresh grant is invalid_grant (O65 expects invalid_target and gets invalid_grant; O72 misses the refresh ok and reuse lines). Round 3/4 axes: these axes refresh a real token. Refresh replay window (F1d): also O102, O103, O104, O105, O107, O108, O109, O110, O112, O113, O114, O116, O117, O118 — the replay-window axes present refresh tokens, so every refresh grant is invalid_grant. Review round 1 of the window: also O119, O120, O121, O123, O124, O125, O127 — these axes present refresh tokens, so every refresh grant is invalid_grant. Review round 2 of the window: also O128, O131 — O128 and O131 present refresh tokens, so every refresh grant is invalid_grant."
     },
     "A9_access_no_expiry": {
       "from": "    if (record.expiresAt <= this.now()) return null;",
@@ -264,9 +267,12 @@
         "O109",
         "O111",
         "O119",
-        "O122"
+        "O122",
+        "O129",
+        "O130",
+        "O131"
       ],
-      "_note": "an access token of a revoked family is accepted. Refresh replay window (F1d): also O105, O106, O107, O109, O111 — the replay-window axes that end in a revoked family expect its newest access token to be refused (O105-O107, O109, O111). Review round 1 of the window: also O119, O122 — O119 and O122 expect the newest access token of the revoked family to be refused."
+      "_note": "an access token of a revoked family is accepted. Refresh replay window (F1d): also O105, O106, O107, O109, O111 — the replay-window axes that end in a revoked family expect its newest access token to be refused (O105-O107, O109, O111). Review round 1 of the window: also O119, O122 — O119 and O122 expect the newest access token of the revoked family to be refused. Review round 2 of the window: also O129, O130, O131 — O129-O131 expect the newest access token of the revoked family to be refused."
     },
     "A13_refresh_revoked_family": {
       "from": "    if (family === undefined || family.revoked) return { ok: false, error: \"invalid_grant\", reused: false, client: family?.client ?? null, family: record.family };",
@@ -291,9 +297,12 @@
         "O111",
         "O115",
         "O119",
-        "O122"
+        "O122",
+        "O129",
+        "O130",
+        "O131"
       ],
-      "_note": "a spent refresh token rotates again and the family is not revoked (O72: no refresh reuse line in the journal). Round 3/4 axes: both expect a reuse line. Refresh replay window (F1d): also O105, O106, O107, O109, O111, O115 — the axes where a repeat past the window, after a used successor or of a superseded or older-state token must revoke the family. Review round 1 of the window: also O119, O122 — a refreshed sibling presented (O119) and another client's repeat (O122) must revoke the family."
+      "_note": "a spent refresh token rotates again and the family is not revoked (O72: no refresh reuse line in the journal). Round 3/4 axes: both expect a reuse line. Refresh replay window (F1d): also O105, O106, O107, O109, O111, O115 — the axes where a repeat past the window, after a used successor or of a superseded or older-state token must revoke the family. Review round 1 of the window: also O119, O122 — a refreshed sibling presented (O119) and another client's repeat (O122) must revoke the family. Review round 2 of the window: also O129, O130, O131 — a capped token repeated past the window, by another client or after a used pair must revoke the family (O129-O131)."
     },
     "A15_reuse_keeps_family": {
       "from": "      family.revoked = true;\n",
@@ -309,9 +318,12 @@
         "O111",
         "O115",
         "O119",
-        "O122"
+        "O122",
+        "O129",
+        "O130",
+        "O131"
       ],
-      "_note": "a reused refresh token is refused but its family stays valid. Round 3/4 axes: a family that survives a reuse is reused again on every presentation (a security line each). Refresh replay window (F1d): also O105, O106, O107, O109, O111, O115 — the same axes as A14: the family must be revoked, not only the presentation refused. Review round 1 of the window: also O119, O122 — a refreshed sibling presented (O119) and another client's repeat (O122) must revoke the family."
+      "_note": "a reused refresh token is refused but its family stays valid. Round 3/4 axes: a family that survives a reuse is reused again on every presentation (a security line each). Refresh replay window (F1d): also O105, O106, O107, O109, O111, O115 — the same axes as A14: the family must be revoked, not only the presentation refused. Review round 1 of the window: also O119, O122 — a refreshed sibling presented (O119) and another client's repeat (O122) must revoke the family. Review round 2 of the window: also O129, O130, O131 — a capped token repeated past the window, by another client or after a used pair must revoke the family (O129-O131)."
     },
     "A16_not_marked_spent": {
       "from": "    record.rotated = true;\n",
@@ -337,9 +349,12 @@
         "O122",
         "O125",
         "O126",
-        "O127"
+        "O127",
+        "O129",
+        "O130",
+        "O131"
       ],
-      "_note": "a refresh token is not spent by rotation (O72: no refresh reuse line in the journal). Round 3/4 axes: both expect the second presentation to be a reuse. Refresh replay window (F1d): also O103, O105, O106, O107, O111, O112, O113, O114, O115 — a token not marked rotated has no window and its children no rotated parent: replay, revocation and stored-state axes. Review round 1 of the window: also O119, O122, O125, O126, O127 — a token not marked rotated has no window and no counted children: the refreshed-sibling, other-client and cap axes."
+      "_note": "a refresh token is not spent by rotation (O72: no refresh reuse line in the journal). Round 3/4 axes: both expect the second presentation to be a reuse. Refresh replay window (F1d): also O103, O105, O106, O107, O111, O112, O113, O114, O115 — a token not marked rotated has no window and its children no rotated parent: replay, revocation and stored-state axes. Review round 1 of the window: also O119, O122, O125, O126, O127 — a token not marked rotated has no window and no counted children: the refreshed-sibling, other-client and cap axes. Review round 2 of the window: also O129, O130, O131 — a token not marked rotated is not a reuse when repeated after the cap (O129-O131)."
     },
     "A17_refresh_no_expiry": {
       "from": "    if (record.expiresAt <= this.now()) {",
@@ -430,14 +445,16 @@
         "O123",
         "O124",
         "O125",
-        "O127"
+        "O127",
+        "O128",
+        "O131"
       ],
       "_note": "the replay window is gone: every repeat of a rotated token revokes the family (the behaviour before this change)."
     },
     "A43_replay_ignores_used_successor": {
       "from": " && !children.some(([, child]) => child.used === true);",
       "to": ";",
-      "expect": ["O106", "O107"],
+      "expect": ["O106", "O107", "O131"],
       "_note": "a repeat inside the window gets a pair even after a token issued for it was used."
     },
     "A44_replay_window_endless": {
@@ -454,14 +471,15 @@
         "O108",
         "O109",
         "O110",
-        "O115"
+        "O115",
+        "O129"
       ],
       "_note": "the replay window never closes."
     },
     "A45_access_use_not_marked": {
       "from": "        pair.used = true;\n",
       "to": "",
-      "expect": ["O107", "O110", "O113", "O114"],
+      "expect": ["O107", "O110", "O113", "O114", "O131"],
       "_note": "an accepted access token does not mark its pair used. Its twin — marked in memory but not written — is the same mutant: every call reads the state from disk, so an unwritten mark is no mark."
     },
     "A47_supersession_off": {
@@ -507,7 +525,8 @@
         "O105",
         "O108",
         "O109",
-        "O110"
+        "O110",
+        "O129"
       ],
       "_note": "a repeat at exactly 60 s is still a replay."
     },
@@ -553,7 +572,9 @@
         "O123",
         "O124",
         "O125",
-        "O127"
+        "O127",
+        "O128",
+        "O131"
       ],
       "_note": "a rotation records no time: no window ever opens."
     },
@@ -572,14 +593,24 @@
         "O123",
         "O125",
         "O126",
-        "O127"
+        "O127",
+        "O131"
       ],
       "_note": "issued pairs do not name the token they were issued for: the use of a successor is not seen."
     },
     "A59_access_not_linked": {
       "from": "resource, refresh: refreshKey };",
       "to": "resource };",
-      "expect": ["O107", "O108", "O110", "O113", "O114", "O119", "O123"],
+      "expect": [
+        "O107",
+        "O108",
+        "O110",
+        "O113",
+        "O114",
+        "O119",
+        "O123",
+        "O131"
+      ],
       "_note": "an access token does not name its refresh token: its use is not seen."
     },
     "A60_refreshed_sibling_ignored": {
@@ -597,13 +628,13 @@
     "A62_window_from_issue": {
       "from": "this.now() - record.rotatedAt < REFRESH_REPLAY_WINDOW_MS;",
       "to": "this.now() - record.issuedAt < REFRESH_REPLAY_WINDOW_MS;",
-      "expect": ["O120", "O121", "O123"],
+      "expect": ["O120", "O121", "O123", "O128"],
       "_note": "the window counts from the token's issue, not its rotation: in use a token is rotated minutes after its issue, so the window is always closed (review round 1, MU1)."
     },
     "A63_superseded_rotated_too": {
       "from": "    if (record.parent === undefined || record.rotated) return false;",
       "to": "    if (record.parent === undefined) return false;",
-      "expect": ["O121"],
+      "expect": ["O121", "O128"],
       "_note": "a rotated token counts as superseded by itself: a repeat of any token but the first of its family revokes the family (review round 1, MU16)."
     },
     "A64_window_before_refreshed_sibling": {
@@ -615,7 +646,7 @@
     "A65_replay_any_client": {
       "from": "record.rotated && family.client === clientId && this.inReplayWindow(record)",
       "to": "record.rotated && this.inReplayWindow(record)",
-      "expect": ["O122"],
+      "expect": ["O122", "O130"],
       "_note": "a rotated token presented inside the window by another client is no longer a reuse."
     },
     "A66_no_replay_cap": {
@@ -633,7 +664,7 @@
     "A68_replay_cap_one_less": {
       "from": "children.length >= REFRESH_REPLAY_MAX_PAIRS",
       "to": "children.length >= REFRESH_REPLAY_MAX_PAIRS - 1",
-      "expect": ["O124", "O125", "O127"],
+      "expect": ["O124", "O125", "O127", "O131"],
       "_note": "the cap stops one pair short."
     },
     "A69_pruned_parent_keeps_pairs": {
@@ -641,6 +672,36 @@
       "to": "    if (parent === undefined || this.inReplayWindow(parent)) return false;",
       "expect": ["O123"],
       "_note": "once the spent token itself is pruned, its pairs are never superseded (review round 1, MU19)."
+    },
+    "A70_cap_counts_family": {
+      "from": "children.length >= REFRESH_REPLAY_MAX_PAIRS",
+      "to": "Object.values(state.refresh).filter((stored) => stored.family === record.family).length >= REFRESH_REPLAY_MAX_PAIRS",
+      "expect": ["O124", "O125", "O127", "O128", "O131"],
+      "_note": "the cap counts every refresh token of the family: after about ten rotations no repeat is a replay any more (review round 2, N13)."
+    },
+    "A71_cap_without_replay": {
+      "from": "    if (replay && children.length >= REFRESH_REPLAY_MAX_PAIRS) {",
+      "to": "    if (record.rotated && children.length >= REFRESH_REPLAY_MAX_PAIRS) {",
+      "expect": ["O129", "O130", "O131"],
+      "_note": "the cap is checked without the replay conditions: a capped token repeated past the window, by another client or after a used pair is refused without revoking the family (review round 2, N3)."
+    },
+    "A72_cap_any_client": {
+      "from": "    if (replay && children.length >= REFRESH_REPLAY_MAX_PAIRS) {",
+      "to": "    if (record.rotated && this.inReplayWindow(record) && !children.some(([, child]) => child.used === true) && children.length >= REFRESH_REPLAY_MAX_PAIRS) {",
+      "expect": ["O130"],
+      "_note": "the cap ignores the client: another client's repeat of a capped token is refused without revoking the family (review round 2, N15)."
+    },
+    "A73_cap_used_pair": {
+      "from": "    if (replay && children.length >= REFRESH_REPLAY_MAX_PAIRS) {",
+      "to": "    if (record.rotated && family.client === clientId && this.inReplayWindow(record) && children.length >= REFRESH_REPLAY_MAX_PAIRS) {",
+      "expect": ["O131"],
+      "_note": "the cap ignores a used pair: a repeat after one of the pairs was used is refused without revoking the family (review round 2, N16)."
+    },
+    "A74_cap_any_time": {
+      "from": "    if (replay && children.length >= REFRESH_REPLAY_MAX_PAIRS) {",
+      "to": "    if (record.rotated && family.client === clientId && !children.some(([, child]) => child.used === true) && children.length >= REFRESH_REPLAY_MAX_PAIRS) {",
+      "expect": ["O129"],
+      "_note": "the cap ignores the window: a capped token repeated past the window is refused without revoking the family."
     }
   }
 }
