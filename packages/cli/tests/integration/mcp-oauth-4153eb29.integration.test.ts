@@ -1955,4 +1955,15 @@ describe("mcp --http OAuth — the security journal records changes, not present
       expect(journal(s).filter((entry) => entry.event === "refresh" && entry.outcome === "fail").map((entry) => entry.client)).toEqual([first.clientId, first.clientId]);
     });
   });
+
+  it(`O101 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a journal rotation that fails leaves no copy behind`, async () => {
+    await withStand(async (s) => {
+      const path = join(s.dir, STATE_FILES.journalNoise);
+      writeFileSync(path, "x".repeat(MAX_JOURNAL_BYTES + 1), { mode: 0o600 });
+      mkdirSync(`${path}.1`);
+      for (let i = 0; i < 3; i++) expect(() => s.store.journal({ event: "register", method: null, client: null, outcome: "refused", noise: true })).toThrow();
+      expect(readdirSync(s.dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+      expect(statSync(path).size).toBe(MAX_JOURNAL_BYTES + 1);
+    });
+  });
 });

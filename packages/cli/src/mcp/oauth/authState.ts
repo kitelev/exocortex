@@ -21,6 +21,7 @@ import {
   closeSync,
   existsSync,
   fstatSync,
+  ftruncateSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -280,20 +281,31 @@ export class AuthStore {
   journal(entry: JournalEntry): void {
     const line = JSON.stringify({ ts: new Date(this.now()).toISOString(), event: entry.event, method: entry.method, client: entry.client, outcome: entry.outcome });
     const path = join(this.dir, entry.noise === true ? STATE_FILES.journalNoise : STATE_FILES.journal);
-    // Each journal is bounded: one older generation is kept. The size is read
-    // from the open descriptor, not from the path, so there is no check-then-use gap.
-    let fd = openSync(path, "a", 0o600);
+    // Each journal is bounded: one older generation is kept. Everything after
+    // the size check goes through the open descriptor (no check-then-use on the
+    // path): the full journal is copied to `<name>.1` atomically, then emptied.
+    const fd = openSync(path, "a+", 0o600);
     try {
       if (fstatSync(fd).size > MAX_JOURNAL_BYTES) {
-        closeSync(fd);
-        fd = -1;
-        renameSync(path, `${path}.1`);
-        fd = openSync(path, "a", 0o600);
+        const temp = `${path}.1.${randomToken(6)}.tmp`;
+        try {
+          writeFileSync(temp, readFileSync(fd), { mode: 0o600, flag: "wx" });
+          renameSync(temp, `${path}.1`);
+        } catch (error) {
+          // A rotation that keeps failing must not leave a full copy behind on every call.
+          try {
+            unlinkSync(temp);
+          } catch {
+            // nothing was created
+          }
+          throw error;
+        }
+        ftruncateSync(fd, 0);
       }
       // writeFileSync on a descriptor loops until the whole line is written.
       writeFileSync(fd, line + "\n");
     } finally {
-      if (fd !== -1) closeSync(fd);
+      closeSync(fd);
     }
   }
 

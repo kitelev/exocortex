@@ -32,8 +32,8 @@
       "_note": "state files are readable by group and others (O79e checks the mode of totp-unlock.json)."
     },
     "A4_journal_mode_644": {
-      "from": "    let fd = openSync(path, \"a\", 0o600);",
-      "to": "    let fd = openSync(path, \"a\", 0o644);",
+      "from": "    const fd = openSync(path, \"a+\", 0o600);",
+      "to": "    const fd = openSync(path, \"a+\", 0o644);",
       "expect": ["O69"],
       "_note": "the journal is readable by group and others (the first open creates the file)."
     },
@@ -106,8 +106,8 @@
     "A35_journal_unbounded": {
       "from": "      if (fstatSync(fd).size > MAX_JOURNAL_BYTES) {",
       "to": "      if (fd < 0) {",
-      "expect": ["O82"],
-      "_note": "the journal grows without a bound (review round 1, MEDIUM)."
+      "expect": ["O82", "O101"],
+      "_note": "the journal grows without a bound (review round 1, MEDIUM). O101 expects the failing rotation to throw; with no rotation there is nothing to fail."
     },
     "A36_lock_ignored": {
       "from": "    if (await socketIsLive(path)) throw new Error(",
@@ -126,6 +126,12 @@
       "to": "  if (path === \"\") {",
       "expect": ["O85e"],
       "_note": "a lock path too long for a unix socket fails later with a bare listen EINVAL (review round 3, LOW)."
+    },
+    "A41_failed_rotation_leaves_copy": {
+      "from": "            unlinkSync(temp);\n",
+      "to": "",
+      "expect": ["O101"],
+      "_note": "a rotation that keeps failing (the .1 path is a directory, EACCES) leaves a full copy of the journal behind on every call: unauthenticated noise fills the disk (review round 6, LOW)."
     },
     "A37_young_client_evicted": {
       "from": "        .filter(([, client]) => client.createdAt + CLIENT_EVICTION_MIN_AGE_MS <= this.now())",
