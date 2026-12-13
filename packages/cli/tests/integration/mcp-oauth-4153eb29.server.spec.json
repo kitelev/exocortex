@@ -86,10 +86,10 @@
       "_note": "an authorised request announcing 100-continue is never invited to send its body."
     },
     "S10_bearer_any_token": {
-      "from": "        valid = this.store.verifyAccess(match[1], this.resource) !== null;",
-      "to": "        valid = this.store !== undefined;",
-      "expect": ["O2", "O3", "O4", "O5", "O47", "O58", "O63"],
-      "_note": "any bearer token is accepted (O5: the MCP handler then waits for the body the client never finishes; O47, O58 and O63 expect revoked tokens to be refused)."
+      "from": "      valid = this.store.verifyAccess(match?.[1] ?? \"\", this.resource) !== null;",
+      "to": "      valid = this.store !== undefined;",
+      "expect": ["O2", "O3", "O4", "O5", "O47", "O58", "O63", "O1", "O88"],
+      "_note": "any bearer token is accepted (O5: the MCP handler then waits for the body the client never finishes; O47, O58 and O63 expect revoked tokens to be refused). Since every request is verified (CodeQL js/user-controlled-bypass fix), a request with no Authorization header also passes: O1 (no token → 401) and O88 (no 100 Continue before the bearer check) turn red too."
     },
     "S12_path_prefix": {
       "from": "    if (path === \"/mcp\") {",

@@ -225,13 +225,13 @@ export class OAuthServer {
   checkBearer(req: IncomingMessage, res: ServerResponse): boolean {
     const header = req.headers.authorization;
     const match = typeof header === "string" ? /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/i.exec(header) : null;
+    // Every request is verified, a missing or malformed header as the empty
+    // token (no stored hash matches it): no request-controlled branch skips the check.
     let valid = false;
-    if (match !== null) {
-      try {
-        valid = this.store.verifyAccess(match[1], this.resource) !== null;
-      } catch {
-        valid = false;
-      }
+    try {
+      valid = this.store.verifyAccess(match?.[1] ?? "", this.resource) !== null;
+    } catch {
+      valid = false;
     }
     if (valid) return true;
     const challenge =

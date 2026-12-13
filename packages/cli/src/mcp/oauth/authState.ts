@@ -17,14 +17,15 @@
  * hash in constant time.
  */
 import {
-  appendFileSync,
   chmodSync,
+  closeSync,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from "fs";
@@ -279,15 +280,21 @@ export class AuthStore {
   journal(entry: JournalEntry): void {
     const line = JSON.stringify({ ts: new Date(this.now()).toISOString(), event: entry.event, method: entry.method, client: entry.client, outcome: entry.outcome });
     const path = join(this.dir, entry.noise === true ? STATE_FILES.journalNoise : STATE_FILES.journal);
-    let size = 0;
+    // Each journal is bounded: one older generation is kept. The size is read
+    // from the open descriptor, not from the path, so there is no check-then-use gap.
+    let fd = openSync(path, "a", 0o600);
     try {
-      size = statSync(path).size;
-    } catch {
-      size = 0;
+      if (fstatSync(fd).size > MAX_JOURNAL_BYTES) {
+        closeSync(fd);
+        fd = -1;
+        renameSync(path, `${path}.1`);
+        fd = openSync(path, "a", 0o600);
+      }
+      // writeFileSync on a descriptor loops until the whole line is written.
+      writeFileSync(fd, line + "\n");
+    } finally {
+      if (fd !== -1) closeSync(fd);
     }
-    // Each journal is bounded: one older generation is kept.
-    if (size > MAX_JOURNAL_BYTES) renameSync(path, `${path}.1`);
-    appendFileSync(path, line + "\n", { mode: 0o600 });
   }
 
   // ---------------------------------------------------------------- clients

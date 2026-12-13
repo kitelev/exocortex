@@ -32,14 +32,14 @@
       "_note": "state files are readable by group and others (O79e checks the mode of totp-unlock.json)."
     },
     "A4_journal_mode_644": {
-      "from": "line + \"\\n\", { mode: 0o600 }",
-      "to": "line + \"\\n\", { mode: 0o644 }",
+      "from": "    let fd = openSync(path, \"a\", 0o600);",
+      "to": "    let fd = openSync(path, \"a\", 0o644);",
       "expect": ["O69"],
-      "_note": "the journal is readable by group and others."
+      "_note": "the journal is readable by group and others (the first open creates the file)."
     },
     "A5_journal_empty": {
-      "from": "    appendFileSync(path, line + \"\\n\"",
-      "to": "    appendFileSync(path, line.slice(0, 0)",
+      "from": "      writeFileSync(fd, line + \"\\n\");",
+      "to": "      writeFileSync(fd, line.slice(0, 0));",
       "expect": [
         "O29",
         "O72",
@@ -104,8 +104,8 @@
       "_note": "totp-unlock does not lift the lock."
     },
     "A35_journal_unbounded": {
-      "from": "    if (size > MAX_JOURNAL_BYTES) renameSync(path, `${path}.1`);\n",
-      "to": "",
+      "from": "      if (fstatSync(fd).size > MAX_JOURNAL_BYTES) {",
+      "to": "      if (fd < 0) {",
       "expect": ["O82"],
       "_note": "the journal grows without a bound (review round 1, MEDIUM)."
     },
