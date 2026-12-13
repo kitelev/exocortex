@@ -40,13 +40,13 @@
     "A5_journal_empty": {
       "from": "    appendFileSync(path, line + \"\\n\"",
       "to": "    appendFileSync(path, line.slice(0, 0)",
-      "expect": ["O29", "O72", "O79", "O79e", "O87"],
-      "_note": "nothing is journaled."
+      "expect": ["O29", "O72", "O79", "O79e", "O82b", "O87", "O87b", "O87c"],
+      "_note": "nothing is journaled, in either journal."
     },
     "A6_client_cap": {
       "from": "    if (Object.keys(clients).length >= MAX_CLIENTS) {",
       "to": "    if (Object.keys(clients).length < 0) {",
-      "expect": ["O16", "O16b"],
+      "expect": ["O16", "O16b", "O16c"],
       "_note": "registrations are unlimited."
     },
     "A29_evict_client_with_tokens": {
@@ -92,10 +92,33 @@
       "_note": "the journal grows without a bound (review round 1, MEDIUM)."
     },
     "A36_lock_ignored": {
-      "from": "    if (Number.isInteger(holder) && holder > 0 && holder !== process.pid && pidAlive(holder)) {",
-      "to": "    if (false) {",
+      "from": "    if (await socketIsLive(path)) throw new Error(",
+      "to": "    if (path === \"\") throw new Error(",
       "expect": ["O85", "O85b"],
-      "_note": "a second server takes over the state of a live one (review round 1, LOW)."
+      "_note": "a second server takes over the lock of a live one (review round 1, LOW)."
+    },
+    "A37_young_client_evicted": {
+      "from": "        .filter(([, client]) => client.createdAt + CLIENT_EVICTION_MIN_AGE_MS <= this.now())",
+      "to": "        .filter(([, client]) => client.createdAt >= 0)",
+      "expect": ["O16c"],
+      "_note": "a client younger than an hour, mid its first sign-in, is pushed out by a stranger's registrations (review round 2, LOW)."
+    },
+    "A38_noise_in_security_journal": {
+      "from": "entry.noise === true ? STATE_FILES.journalNoise : STATE_FILES.journal",
+      "to": "entry.noise === true ? STATE_FILES.journal : STATE_FILES.journal",
+      "expect": [
+        "O29",
+        "O69",
+        "O72",
+        "O73",
+        "O79",
+        "O82",
+        "O82b",
+        "O87",
+        "O87b",
+        "O87c"
+      ],
+      "_note": "noise goes to the security journal: a flood rotates the security events away (review round 2, MEDIUM); every axis that reads the noise journal finds none."
     },
     "A7_access_raw_key": {
       "from": "    state.access[tokenHash(accessToken)] = {",

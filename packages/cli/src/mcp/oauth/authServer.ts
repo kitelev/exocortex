@@ -20,14 +20,16 @@
  *   link created by `exocortex mcp-auth passkey-link`.
  * - anything else — 404.
  *
- * Authorisation codes and pending logins live in memory (minutes); tokens,
+ * A sign-in in progress is stateless: its handle (`txn`) is sealed with an HMAC
+ * key of this process, so a flood of authorisations has no table to fill.
+ * Authorisation codes, used sign-ins and failure counts live in memory (minutes); tokens,
  * clients, the TOTP secret and passkeys live in the {@link AuthStore}.
  */
 import type { IncomingMessage, ServerResponse } from "http";
 import { AuthStore, type JournalEntry } from "./authState.js";
-import { base64url, constantTimeEqual, isPkceVerifier, pkceChallenge, randomToken, tokenHash } from "./crypto.js";
+import { base64url, constantTimeEqual, fromBase64url, isPkceVerifier, pkceChallenge, randomToken, tokenHash } from "./crypto.js";
 import { verifyAssertion, verifyRegistration } from "./webauthn.js";
-import { randomBytes } from "crypto";
+import { createHmac, randomBytes } from "crypto";
 
 /** The only hosted callback the connector uses. */
 export const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
@@ -37,8 +39,8 @@ export const CODE_TTL_MS = 5 * 60_000;
 export const AUTHORIZATION_TTL_MS = 10 * 60_000;
 /** Failed logins allowed within one authorisation; then it is dropped. */
 export const MAX_FAILURES_PER_AUTHORIZATION = 5;
-/** Pending logins kept at once; beyond, a new authorisation is refused (an earlier one is never dropped). */
-export const MAX_PENDING_AUTHORIZATIONS = 100;
+/** Sign-ins whose failures are tracked at once; the oldest entry gives way (it only gives back a few passkey tries, which cannot be guessed). */
+export const MAX_TRACKED_FAILED_SIGN_INS = 1000;
 /** Body limit of the form and JSON endpoints. */
 export const MAX_FORM_BYTES = 16 * 1024;
 /** Redirect URIs one client may register. */
@@ -94,14 +96,15 @@ export function redirectUriMatches(registered: string, requested: string): boole
   return left.protocol === right.protocol && left.hostname === right.hostname && left.pathname === right.pathname && left.search === right.search;
 }
 
+/** A sign-in in progress, carried by its sealed handle (`txn`), not stored. */
 interface PendingAuthorization {
+  nonce: string;
   clientId: string;
   redirectUri: string;
   state: string | null;
   codeChallenge: string;
   createdAt: number;
-  failures: number;
-  /** WebAuthn challenge of this login. */
+  /** WebAuthn challenge of this sign-in, derived from its nonce. */
   challenge: string;
 }
 
@@ -182,7 +185,12 @@ export class OAuthServer {
   private readonly store: AuthStore;
   private readonly now: () => number;
   private readonly onError: (message: string) => void;
-  private readonly pending = new Map<string, PendingAuthorization>();
+  /** Key that seals sign-in handles; a restart drops the sign-ins in progress. */
+  private readonly signInKey = randomBytes(32);
+  /** Sign-ins that issued a code (a handle is used once). Only successful logins add here. */
+  private readonly completedSignIns = new Map<string, number>();
+  /** Failed attempts per sign-in, capped at {@link MAX_TRACKED_FAILED_SIGN_INS}. */
+  private readonly signInFailures = new Map<string, { count: number; expiresAt: number }>();
   private readonly codes = new Map<string, CodeRecord>();
   private readonly enrolChallenges = new Map<string, { challenge: string; expiresAt: number }>();
 
@@ -290,7 +298,7 @@ export class OAuthServer {
     const body = await this.readJson(req, res);
     if (body === undefined) return;
     const refuse = (error: string, description: string): void => {
-      this.journal({ event: "register", method: null, client: null, outcome: "refused" });
+      this.journal({ event: "register", method: null, client: null, outcome: "refused", noise: true });
       sendJson(res, 400, { error, error_description: description });
     };
     const uris = (body as { redirect_uris?: unknown }).redirect_uris;
@@ -320,7 +328,7 @@ export class OAuthServer {
       refuse("invalid_client_metadata", "the client limit is reached");
       return;
     }
-    this.journal({ event: "register", method: null, client: registered.clientId, outcome: "ok" });
+    this.journal({ event: "register", method: null, client: registered.clientId, outcome: "ok", noise: true });
     // A requested client authentication method is replaced: every client here is public.
     sendJson(res, 201, {
       client_id: registered.clientId,
@@ -337,8 +345,11 @@ export class OAuthServer {
 
   private prune(): void {
     const now = this.now();
-    for (const [id, pending] of this.pending) {
-      if (pending.createdAt + AUTHORIZATION_TTL_MS <= now) this.pending.delete(id);
+    for (const [nonce, expiresAt] of this.completedSignIns) {
+      if (expiresAt <= now) this.completedSignIns.delete(nonce);
+    }
+    for (const [nonce, failures] of this.signInFailures) {
+      if (failures.expiresAt <= now) this.signInFailures.delete(nonce);
     }
     for (const [hash, code] of this.codes) {
       if (code.expiresAt <= now) this.codes.delete(hash);
@@ -411,23 +422,43 @@ export class OAuthServer {
       this.redirectWith(res, redirectUri, { error: "invalid_target", state });
       return;
     }
-    if (this.pending.size >= MAX_PENDING_AUTHORIZATIONS) {
-      // A flood of authorisations must not push out the owner's sign-in in progress.
-      this.errorPage(res, 503, "Too many sign-ins in progress; try again in a few minutes.");
-      return;
-    }
-    const txn = randomToken(24);
-    const pending: PendingAuthorization = {
-      clientId,
-      redirectUri,
-      state,
-      codeChallenge,
-      createdAt: this.now(),
-      failures: 0,
-      challenge: randomToken(32),
-    };
-    this.pending.set(txn, pending);
+    const nonce = randomToken(16);
+    const createdAt = this.now();
+    const txn = this.sealSignIn([nonce, clientId, redirectUri, state, codeChallenge, createdAt]);
+    const pending: PendingAuthorization = { nonce, clientId, redirectUri, state, codeChallenge, createdAt, challenge: this.mac(`challenge:${nonce}`) };
     this.loginPage(res, 200, txn, pending, client.name, null);
+  }
+
+  private mac(text: string): string {
+    return base64url(createHmac("sha256", this.signInKey).update(text).digest());
+  }
+
+  private sealSignIn(fields: [string, string, string, string | null, string, number]): string {
+    const payload = base64url(Buffer.from(JSON.stringify(fields), "utf8"));
+    return `${payload}.${this.mac(payload)}`;
+  }
+
+  /** The sign-in a handle carries, when its seal holds, it has not expired, issued no code yet and is not dropped. */
+  private openSignIn(txn: string): PendingAuthorization | undefined {
+    this.prune();
+    const dot = txn.indexOf(".");
+    if (dot <= 0) return undefined;
+    const payload = txn.slice(0, dot);
+    if (!constantTimeEqual(txn.slice(dot + 1), this.mac(payload))) return undefined;
+    let fields: unknown;
+    try {
+      fields = JSON.parse((fromBase64url(payload) ?? Buffer.alloc(0)).toString("utf8"));
+    } catch {
+      return undefined;
+    }
+    if (!Array.isArray(fields) || fields.length !== 6) return undefined;
+    const [nonce, clientId, redirectUri, state, codeChallenge, createdAt] = fields as unknown[];
+    if (typeof nonce !== "string" || typeof clientId !== "string" || typeof redirectUri !== "string") return undefined;
+    if ((state !== null && typeof state !== "string") || typeof codeChallenge !== "string" || typeof createdAt !== "number") return undefined;
+    if (createdAt + AUTHORIZATION_TTL_MS <= this.now()) return undefined;
+    if (this.completedSignIns.has(nonce)) return undefined;
+    if ((this.signInFailures.get(nonce)?.count ?? 0) >= MAX_FAILURES_PER_AUTHORIZATION) return undefined;
+    return { nonce, clientId, redirectUri, state, codeChallenge, createdAt, challenge: this.mac(`challenge:${nonce}`) };
   }
 
   private loginPage(res: ServerResponse, status: number, txn: string, pending: PendingAuthorization, clientName: string | null, error: string | null): void {
@@ -462,12 +493,12 @@ export class OAuthServer {
   }
 
   private takePending(txn: string): PendingAuthorization | undefined {
-    this.prune();
-    return txn === "" ? undefined : this.pending.get(txn);
+    return txn === "" ? undefined : this.openSignIn(txn);
   }
 
-  private issueCode(txn: string, pending: PendingAuthorization): string {
-    this.pending.delete(txn);
+  private issueCode(pending: PendingAuthorization): string {
+    this.completedSignIns.set(pending.nonce, pending.createdAt + AUTHORIZATION_TTL_MS);
+    this.signInFailures.delete(pending.nonce);
     const code = randomToken(32);
     const now = this.now();
     this.codes.set(tokenHash(code), {
@@ -485,16 +516,31 @@ export class OAuthServer {
     return url.toString();
   }
 
-  /** Record a failed login; `true` when the authorisation is now dropped. Only TOTP failures count globally. */
-  private loginFailed(txn: string, pending: PendingAuthorization, method: string): boolean {
+  /**
+   * Record a failed login; `true` when the sign-in is now dropped. Only TOTP
+   * failures count towards the TOTP limits, and only they go to the security
+   * journal (they are bounded by those limits); a failed passkey is noise.
+   */
+  private loginFailed(pending: PendingAuthorization, method: string): boolean {
     if (method === "totp") this.store.recordTotpFailure();
-    pending.failures += 1;
-    this.journal({ event: "login", method, client: pending.clientId, outcome: "fail" });
-    if (pending.failures >= MAX_FAILURES_PER_AUTHORIZATION) {
-      this.pending.delete(txn);
-      return true;
+    let failures = this.signInFailures.get(pending.nonce);
+    if (failures === undefined) {
+      if (this.signInFailures.size >= MAX_TRACKED_FAILED_SIGN_INS) this.signInFailures.delete(this.signInFailures.keys().next().value as string);
+      failures = { count: 0, expiresAt: pending.createdAt + AUTHORIZATION_TTL_MS };
+      this.signInFailures.set(pending.nonce, failures);
     }
-    return false;
+    failures.count += 1;
+    this.journal({ event: "login", method, client: pending.clientId, outcome: "fail", noise: method !== "totp" });
+    return failures.count >= MAX_FAILURES_PER_AUTHORIZATION;
+  }
+
+  /** End the TOTP failure streak after a successful login; a broken record must not undo the login. */
+  private endTotpStreak(): void {
+    try {
+      this.store.clearTotpFailures();
+    } catch (error) {
+      this.onError(`clearing the TOTP failures: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   async loginTotp(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -503,13 +549,13 @@ export class OAuthServer {
     const txn = form.get("txn") ?? "";
     const pending = this.takePending(txn);
     if (pending === undefined) {
-      this.journal({ event: "login", method: "totp", client: null, outcome: "fail" });
+      this.journal({ event: "login", method: "totp", client: null, outcome: "fail", noise: true });
       this.errorPage(res, 400, "This sign-in has expired; start again from your client.");
       return;
     }
     const limit = this.store.totpLimit();
     if (limit !== "ok") {
-      this.journal({ event: "login", method: "totp", client: pending.clientId, outcome: limit === "locked" ? "locked" : "limited" });
+      this.journal({ event: "login", method: "totp", client: pending.clientId, outcome: limit === "locked" ? "locked" : "limited", noise: true });
       this.errorPage(
         res,
         429,
@@ -520,14 +566,14 @@ export class OAuthServer {
       return;
     }
     if (this.store.checkTotp(form.get("code") ?? "")) {
-      this.store.clearTotpFailures();
+      this.endTotpStreak();
       this.journal({ event: "login", method: "totp", client: pending.clientId, outcome: "ok" });
-      const location = this.issueCode(txn, pending);
+      const location = this.issueCode(pending);
       res.writeHead(302, { Location: location, "Cache-Control": "no-store", "Content-Length": "0" });
       res.end();
       return;
     }
-    if (this.loginFailed(txn, pending, "totp")) {
+    if (this.loginFailed(pending, "totp")) {
       this.errorPage(res, 429, "Too many failed attempts; start again from your client.");
       return;
     }
@@ -542,7 +588,7 @@ export class OAuthServer {
     const txn = typeof input.txn === "string" ? input.txn : "";
     const pending = this.takePending(txn);
     if (pending === undefined) {
-      this.journal({ event: "login", method: "passkey", client: null, outcome: "fail" });
+      this.journal({ event: "login", method: "passkey", client: null, outcome: "fail", noise: true });
       sendJson(res, 400, { error: "This sign-in has expired; start again from your client." });
       return;
     }
@@ -562,14 +608,14 @@ export class OAuthServer {
       }
     }
     if (passkey === undefined || signCount === null) {
-      const dropped = this.loginFailed(txn, pending, "passkey");
+      const dropped = this.loginFailed(pending, "passkey");
       sendJson(res, dropped ? 429 : 401, { error: dropped ? "Too many failed attempts; start again from your client." : "The passkey was not accepted." });
       return;
     }
     this.store.updateSignCount(passkey.id, signCount);
-    this.store.clearTotpFailures();
+    this.endTotpStreak();
     this.journal({ event: "login", method: "passkey", client: pending.clientId, outcome: "ok" });
-    sendJson(res, 200, { redirect: this.issueCode(txn, pending) });
+    sendJson(res, 200, { redirect: this.issueCode(pending) });
   }
 
   // ------------------------------------------------------------ token endpoint
@@ -633,13 +679,14 @@ export class OAuthServer {
     const clientId = params.get("client_id") ?? "";
     const verifier = params.get("code_verifier") ?? "";
     if (code === "" || redirectUri === "" || clientId === "" || verifier === "") {
-      this.journal({ event: "token", method: "authorization_code", client: clientId === "" ? null : clientId, outcome: "fail" });
+      this.journal({ event: "token", method: "authorization_code", client: clientId === "" ? null : clientId, outcome: "fail", noise: true });
       this.tokenError(res, 400, "invalid_request", "code, redirect_uri, client_id and code_verifier are required");
       return;
     }
     const record = this.findCode(code);
     const fail = (reason: string, outcome = "fail"): void => {
-      this.journal({ event: "token", method: "authorization_code", client: record?.clientId ?? null, outcome });
+      // An unknown code is anyone's noise; a failure on a real code is a security event.
+      this.journal({ event: "token", method: "authorization_code", client: record?.clientId ?? null, outcome, noise: record === undefined });
       this.tokenError(res, 400, "invalid_grant", reason);
     };
     if (record === undefined) {
@@ -688,13 +735,13 @@ export class OAuthServer {
     const token = params.get("refresh_token") ?? "";
     const clientId = params.get("client_id") ?? "";
     if (token === "" || clientId === "") {
-      this.journal({ event: "refresh", method: "refresh_token", client: clientId === "" ? null : clientId, outcome: "fail" });
+      this.journal({ event: "refresh", method: "refresh_token", client: clientId === "" ? null : clientId, outcome: "fail", noise: true });
       this.tokenError(res, 400, "invalid_request", "refresh_token and client_id are required");
       return;
     }
     const outcome = this.store.refresh(token, clientId, this.resource, requested);
     if (!outcome.ok) {
-      this.journal({ event: "refresh", method: "refresh_token", client: outcome.client, outcome: outcome.reused ? "reuse" : "fail" });
+      this.journal({ event: "refresh", method: "refresh_token", client: outcome.client, outcome: outcome.reused ? "reuse" : "fail", noise: outcome.client === null });
       this.tokenError(res, 400, outcome.error, outcome.reused ? "refresh token already used; the session is revoked" : "invalid refresh token");
       return;
     }
@@ -725,7 +772,7 @@ export class OAuthServer {
     // A wrong link token is not a TOTP guess: it never counts towards the TOTP limits (the token is 256-bit).
     const hash = this.enrolToken(body);
     if (hash === null) {
-      this.journal({ event: "enrol", method: "passkey", client: null, outcome: "fail" });
+      this.journal({ event: "enrol", method: "passkey", client: null, outcome: "fail", noise: true });
       sendJson(res, 403, { error: "This enrolment link is invalid, used or expired." });
       return;
     }
@@ -757,7 +804,7 @@ export class OAuthServer {
       }
     }
     if (hash === null || passkey === null) {
-      this.journal({ event: "enrol", method: "passkey", client: null, outcome: "fail" });
+      this.journal({ event: "enrol", method: "passkey", client: null, outcome: "fail", noise: true });
       sendJson(res, hash === null ? 403 : 400, { error: "The passkey was not enrolled." });
       return;
     }

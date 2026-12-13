@@ -48,7 +48,8 @@
         "O79",
         "O79b",
         "O79c",
-        "O79d"
+        "O79d",
+        "O93"
       ],
       "_note": "any 6-digit code is accepted as a TOTP code: every axis that needs a refused TOTP code is red (a wrong, reused, too old or replaced code is accepted; the failure limits are never reached; O72 misses the login fail line)."
     },

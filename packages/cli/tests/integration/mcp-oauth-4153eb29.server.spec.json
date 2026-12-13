@@ -157,12 +157,6 @@
       "expect": ["O23", "O31"],
       "_note": "the state does not come back with the code."
     },
-    "S23_per_auth_unlimited": {
-      "from": "    if (pending.failures >= MAX_FAILURES_PER_AUTHORIZATION) {",
-      "to": "    if (false) {",
-      "expect": ["O28"],
-      "_note": "an authorization is never dropped after failures."
-    },
     "S26_signcount_not_saved": {
       "from": "    this.store.updateSignCount(passkey.id, signCount);\n",
       "to": "",
@@ -238,8 +232,8 @@
     "S39_passkey_cut_off_globally": {
       "from": "    const passkey = this.store.listPasskeys().find((candidate) => candidate.id === input.id);",
       "to": "    if (this.store.totpLimit() !== \"ok\") {\n      sendJson(res, 429, { error: \"limited\" });\n      return;\n    }\n    const passkey = this.store.listPasskeys().find((candidate) => candidate.id === input.id);",
-      "expect": ["O29b", "O79b"],
-      "_note": "the TOTP limits also lock the passkey login out."
+      "expect": ["O29b", "O79b", "O93"],
+      "_note": "the TOTP limits also lock the passkey login out (O93: the inserted check reads the broken TOTP record and fails the sign-in)."
     },
     "S40_passkey_failures_counted": {
       "from": "    if (method === \"totp\") this.store.recordTotpFailure();",
@@ -247,41 +241,11 @@
       "expect": ["O29c"],
       "_note": "failed passkey logins count towards the TOTP limits."
     },
-    "S41_enrol_counts_totp": {
-      "from": "      this.journal({ event: \"enrol\", method: \"passkey\", client: null, outcome: \"fail\" });\n      sendJson(res, 403, { error: \"This enrolment link is invalid, used or expired.\" });",
-      "to": "      this.store.recordTotpFailure();\n      this.journal({ event: \"enrol\", method: \"passkey\", client: null, outcome: \"fail\" });\n      sendJson(res, 403, { error: \"This enrolment link is invalid, used or expired.\" });",
-      "expect": ["O78"],
-      "_note": "wrong enrolment tokens count towards the TOTP limits: anyone can cut TOTP off without a client (review round 1, HIGH)."
-    },
     "S42_enrol_cut_off": {
       "from": "    const challenge = randomToken(32);\n    this.enrolChallenges.set(",
       "to": "    if (this.store.totpLimit() !== \"ok\") {\n      sendJson(res, 429, { error: \"limited\" });\n      return;\n    }\n    const challenge = randomToken(32);\n    this.enrolChallenges.set(",
       "expect": ["O78b"],
       "_note": "the way out (a fresh passkey) is closed while TOTP is cut off (review round 1, HIGH)."
-    },
-    "S43_totp_success_keeps_streak": {
-      "from": "      this.store.clearTotpFailures();\n      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\" });",
-      "to": "      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\" });",
-      "expect": ["O79d"],
-      "_note": "a successful TOTP login does not end the streak of failures."
-    },
-    "S44_passkey_success_keeps_streak": {
-      "from": "    this.store.clearTotpFailures();\n    this.journal({ event: \"login\", method: \"passkey\"",
-      "to": "    this.journal({ event: \"login\", method: \"passkey\"",
-      "expect": ["O79b"],
-      "_note": "a passkey login does not end the TOTP lock."
-    },
-    "S45_pending_evicted": {
-      "from": "    if (this.pending.size >= MAX_PENDING_AUTHORIZATIONS) {",
-      "to": "    while (this.pending.size >= MAX_PENDING_AUTHORIZATIONS) this.pending.delete(this.pending.keys().next().value as string);\n    if (this.pending.size >= MAX_PENDING_AUTHORIZATIONS) {",
-      "expect": ["O80"],
-      "_note": "a flood of authorizations pushes the owner's sign-in in progress out (review round 1, MEDIUM)."
-    },
-    "S46_pending_no_expiry": {
-      "from": "      if (pending.createdAt + AUTHORIZATION_TTL_MS <= now) this.pending.delete(id);\n",
-      "to": "",
-      "expect": ["O81"],
-      "_note": "a sign-in page never expires."
     },
     "S47_name_unescaped": {
       "from": "  return text.replace(/[&<>\"']/g, (char) => `&#${char.charCodeAt(0)};`);",
@@ -307,11 +271,77 @@
       "expect": ["O86"],
       "_note": "an internal error answers with its message, the state path included (review round 1, LOW)."
     },
+    "S23_per_auth_unlimited": {
+      "from": "    if ((this.signInFailures.get(nonce)?.count ?? 0) >= MAX_FAILURES_PER_AUTHORIZATION) return undefined;",
+      "to": "    if ((this.signInFailures.get(nonce)?.count ?? 0) < 0) return undefined;",
+      "expect": ["O28"],
+      "_note": "a sign-in is never dropped after failures."
+    },
+    "S46_pending_no_expiry": {
+      "from": "    if (createdAt + AUTHORIZATION_TTL_MS <= this.now()) return undefined;",
+      "to": "    if (createdAt < 0) return undefined;",
+      "expect": ["O81"],
+      "_note": "a sign-in handle never expires."
+    },
+    "S58_handle_unsealed": {
+      "from": "    if (!constantTimeEqual(txn.slice(dot + 1), this.mac(payload))) return undefined;",
+      "to": "    if (txn.slice(dot + 1) === \"\") return undefined;",
+      "expect": ["O91"],
+      "_note": "the seal of a sign-in handle is not checked: anyone can forge one, e.g. change its redirect URI (review round 2, the stateless handle)."
+    },
+    "S59_handle_reusable": {
+      "from": "    if (this.completedSignIns.has(nonce)) return undefined;",
+      "to": "    if (nonce === \"\") return undefined;",
+      "expect": ["O92"],
+      "_note": "a sign-in handle issues more than one code."
+    },
+    "S60_streak_error_breaks_login": {
+      "from": "    try {\n      this.store.clearTotpFailures();\n    } catch (error) {\n      this.onError(`clearing the TOTP failures: ${error instanceof Error ? error.message : String(error)}`);\n    }",
+      "to": "    this.store.clearTotpFailures();",
+      "expect": ["O93"],
+      "_note": "a broken TOTP failure record turns a verified passkey sign-in into a 500 (review round 2, LOW)."
+    },
+    "S43_totp_success_keeps_streak": {
+      "from": "      this.endTotpStreak();\n      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\" });",
+      "to": "      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\" });",
+      "expect": ["O79d"],
+      "_note": "a successful TOTP login does not end the streak of failures."
+    },
+    "S44_passkey_success_keeps_streak": {
+      "from": "    this.endTotpStreak();\n    this.journal({ event: \"login\", method: \"passkey\"",
+      "to": "    this.journal({ event: \"login\", method: \"passkey\"",
+      "expect": ["O79b", "O93"],
+      "_note": "a passkey login does not end the TOTP lock (O93 expects the broken record to be reported while clearing it)."
+    },
+    "S41_enrol_counts_totp": {
+      "from": "      this.journal({ event: \"enrol\", method: \"passkey\", client: null, outcome: \"fail\", noise: true });\n      sendJson(res, 403, { error: \"This enrolment link is invalid, used or expired.\" });",
+      "to": "      this.store.recordTotpFailure();\n      this.journal({ event: \"enrol\", method: \"passkey\", client: null, outcome: \"fail\", noise: true });\n      sendJson(res, 403, { error: \"This enrolment link is invalid, used or expired.\" });",
+      "expect": ["O78"],
+      "_note": "wrong enrolment tokens count towards the TOTP limits: anyone can cut TOTP off without a client (review round 1, HIGH)."
+    },
     "S51_unknown_txn_silent": {
-      "from": "      this.journal({ event: \"login\", method: \"totp\", client: null, outcome: \"fail\" });\n",
+      "from": "      this.journal({ event: \"login\", method: \"totp\", client: null, outcome: \"fail\", noise: true });\n",
       "to": "",
       "expect": ["O87"],
-      "_note": "a login on an unknown sign-in leaves no journal line (review round 1, LOW)."
+      "_note": "a TOTP login on an unknown sign-in leaves no journal line (review round 1, LOW)."
+    },
+    "S55_unknown_passkey_silent": {
+      "from": "      this.journal({ event: \"login\", method: \"passkey\", client: null, outcome: \"fail\", noise: true });\n",
+      "to": "",
+      "expect": ["O87b"],
+      "_note": "a passkey login on an unknown sign-in leaves no journal line (review round 2, LOW)."
+    },
+    "S56_incomplete_refresh_silent": {
+      "from": "      this.journal({ event: \"refresh\", method: \"refresh_token\", client: clientId === \"\" ? null : clientId, outcome: \"fail\", noise: true });\n",
+      "to": "",
+      "expect": ["O87c"],
+      "_note": "an incomplete refresh request leaves no journal line (review round 2, LOW)."
+    },
+    "S57_oauth_no_continue": {
+      "from": "    if (String(req.headers.expect ?? \"\").toLowerCase() === \"100-continue\") res.writeContinue();\n",
+      "to": "",
+      "expect": ["O88c"],
+      "_note": "OAuth endpoints never answer 100 Continue (review round 2, LOW)."
     },
     "S38_journal_leaks_totp": {
       "from": "      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\" });",

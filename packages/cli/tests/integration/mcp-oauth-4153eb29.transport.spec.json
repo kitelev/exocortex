@@ -16,8 +16,8 @@
     "T1_continue_by_node": {
       "from": "  server.on(\"checkContinue\", (req, res) => {\n    void handler(req, res);\n  });\n",
       "to": "",
-      "expect": ["O88", "O88b"],
-      "_note": "Node answers 100 Continue before the bearer check: an unauthorised request is invited to send its body (review round 1, LOW); an authorised one then gets 100 Continue twice (Node's and the router's), so O88b sees no 200 as its second line."
+      "expect": ["O88", "O88b", "O88c"],
+      "_note": "Node answers 100 Continue before the bearer check: an unauthorised request is invited to send its body (review round 1, LOW); an authorised one then gets 100 Continue twice (Node's and the router's), so O88b and O88c see a second 100 where they expect the final status."
     }
   }
 }

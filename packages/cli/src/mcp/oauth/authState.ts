@@ -29,6 +29,7 @@ import {
   writeFileSync,
 } from "fs";
 import { join, resolve } from "path";
+import { connect, createServer, type Server } from "net";
 import type { JsonWebKey } from "crypto";
 import { randomBytes } from "crypto";
 import { base32Decode, base32Encode, constantTimeEqual, randomToken, tokenHash, verifyTotp } from "./crypto.js";
@@ -52,8 +53,10 @@ export const TOTP_HOURLY_WINDOW_MS = 60 * 60_000;
  * guesses of a 6-digit code (±1 step) between two logins of the owner.
  */
 export const TOTP_LOCKOUT_FAILURES = 20;
-/** The journal is rotated to `journal.jsonl.1` beyond this size. */
+/** Each journal is rotated to `<name>.1` beyond this size. */
 export const MAX_JOURNAL_BYTES = 1024 * 1024;
+/** A client younger than this is never evicted at the cap (a connector in the middle of its first sign-in). */
+export const CLIENT_EVICTION_MIN_AGE_MS = 60 * 60_000;
 
 export const STATE_FILES = {
   clients: "clients.json",
@@ -65,6 +68,7 @@ export const STATE_FILES = {
   enrolmentUsed: "enrolment-used.json",
   revocation: "revocation.json",
   journal: "journal.jsonl",
+  journalNoise: "journal-noise.jsonl",
   totpFailures: "totp-failures.json",
   totpUnlock: "totp-unlock.json",
   serverLock: "server.lock",
@@ -121,48 +125,69 @@ export function writeJsonAtomic(dir: string, name: string, value: unknown): void
   }
 }
 
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
+/** Whether a server answers on the unix socket at `path`. */
+function socketIsLive(path: string): Promise<boolean> {
+  return new Promise((resolvePromise) => {
+    const probe = connect(path);
+    probe.once("connect", () => {
+      probe.destroy();
+      resolvePromise(true);
+    });
+    probe.once("error", () => resolvePromise(false));
+  });
+}
+
+function listenOwnerOnly(path: string): Promise<Server> {
+  return new Promise((resolvePromise, reject) => {
+    const server = createServer((socket) => socket.destroy());
+    const previousUmask = process.umask(0o177);
+    server.once("error", (error) => {
+      process.umask(previousUmask);
+      reject(error);
+    });
+    server.listen(path, () => {
+      process.umask(previousUmask);
+      server.unref();
+      resolvePromise(server);
+    });
+  });
 }
 
 /**
- * Take the server lock of the state directory: two servers on one state would
- * overwrite each other's token writes (a revocation could be lost). A lock left
- * by a dead process is taken over. Returns the release function.
+ * Take the server lock of the state directory: a unix socket the server keeps
+ * listening on. Two servers on one state would overwrite each other's token
+ * writes (a revocation could be lost). The operating system closes the socket
+ * when the process dies, so a lock left by a crash is seen as stale (nothing
+ * answers) and taken over; a reused pid cannot fake a live holder. Returns the
+ * release function (closing the socket removes its file).
  */
-export function acquireServerLock(dir: string): () => void {
+export async function acquireServerLock(dir: string): Promise<() => void> {
   const path = join(dir, STATE_FILES.serverLock);
-  const mine = String(process.pid);
+  let server: Server;
   try {
-    writeFileSync(path, mine, { mode: 0o600, flag: "wx" });
+    server = await listenOwnerOnly(path);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    const holder = Number(readFileSync(path, "utf8").trim());
-    if (Number.isInteger(holder) && holder > 0 && holder !== process.pid && pidAlive(holder)) {
-      throw new Error(`another server (pid ${holder}) uses the auth state ${dir}`);
-    }
-    writeJsonAtomic(dir, STATE_FILES.serverLock, process.pid);
+    if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+    if (await socketIsLive(path)) throw new Error(`another server uses the auth state ${dir}`);
+    unlinkSync(path);
+    server = await listenOwnerOnly(path);
   }
   return () => {
-    try {
-      if (readFileSync(path, "utf8").trim() === mine) unlinkSync(path);
-    } catch {
-      // Already gone.
-    }
+    server.close();
   };
 }
 
-/** One journal line: never a token, code, secret or challenge. */
+/**
+ * One journal line: never a token, code, secret or challenge. A `noise` entry —
+ * what an unauthenticated request can produce without limit — goes to its own
+ * journal, so a flood cannot rotate the security events away.
+ */
 export interface JournalEntry {
   event: "register" | "login" | "token" | "refresh" | "revoke" | "enrol";
   method: string | null;
   client: string | null;
   outcome: string;
+  noise?: boolean;
 }
 
 export interface ClientRecord {
@@ -242,14 +267,14 @@ export class AuthStore {
 
   journal(entry: JournalEntry): void {
     const line = JSON.stringify({ ts: new Date(this.now()).toISOString(), event: entry.event, method: entry.method, client: entry.client, outcome: entry.outcome });
-    const path = join(this.dir, STATE_FILES.journal);
+    const path = join(this.dir, entry.noise === true ? STATE_FILES.journalNoise : STATE_FILES.journal);
     let size = 0;
     try {
       size = statSync(path).size;
     } catch {
       size = 0;
     }
-    // Unauthenticated requests are journaled too, so the journal is bounded: one older generation is kept.
+    // Each journal is bounded: one older generation is kept.
     if (size > MAX_JOURNAL_BYTES) renameSync(path, `${path}.1`);
     appendFileSync(path, line + "\n", { mode: 0o600 });
   }
@@ -262,8 +287,9 @@ export class AuthStore {
 
   /**
    * Register a public client. At the cap, the oldest client that never got a
-   * token gives way (registration is open, so a flood must not lock the owner's
-   * connector out for good); `null` only when every client holds tokens.
+   * token and is older than an hour gives way (registration is open, so a flood
+   * must not lock the owner's connector out for good, nor push out a connector
+   * in the middle of its first sign-in); `null` when no client qualifies.
    */
   registerClient(redirectUris: string[], name: string | null): { clientId: string; createdAt: number } | null {
     const clients = this.readClients();
@@ -271,6 +297,7 @@ export class AuthStore {
       const withTokens = new Set(Object.values(this.readTokens().families).map((family) => family.client));
       const idle = Object.entries(clients)
         .filter(([id]) => !withTokens.has(id))
+        .filter(([, client]) => client.createdAt + CLIENT_EVICTION_MIN_AGE_MS <= this.now())
         .sort((left, right) => left[1].createdAt - right[1].createdAt);
       if (idle.length === 0) return null;
       delete clients[idle[0][0]];

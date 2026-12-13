@@ -179,7 +179,7 @@ export async function startHttpMode(
   }
   deps.proc.umask(0o077);
   const store = new AuthStore(ensureStateDir(settings.authState), deps.now);
-  const releaseLock = acquireServerLock(store.dir);
+  const releaseLock = await acquireServerLock(store.dir);
   const oauth = new OAuthServer({ publicUrl: settings.publicUrl, store, now: deps.now });
   const running = new Set<number>();
   const server = new McpServer({
@@ -190,7 +190,10 @@ export async function startHttpMode(
       log: (entry) => deps.proc.stderr.write(JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n"),
     },
   });
-  const listening = await listenOnSocket(createOAuthRouter(createMcpHttpHandler(server), oauth), settings.socket);
+  const listening = await listenOnSocket(createOAuthRouter(createMcpHttpHandler(server), oauth), settings.socket).catch((error: unknown) => {
+    releaseLock();
+    throw error;
+  });
   const shutdown = (): void => {
     releaseLock();
     killRunningGroups(running);
@@ -203,7 +206,7 @@ export async function startHttpMode(
   deps.proc.once("SIGHUP", shutdown);
   // `exit` fires on every way out a handler can see, an uncaught exception
   // included: no run outlives the server (only SIGKILL cannot be caught).
-  // The lock is not released here: a lock left by a dead process is taken over at the next start.
+  // The lock is not released here: the system closes its socket when the process dies, and the next start takes it over.
   deps.proc.once("exit", () => killRunningGroups(running));
   deps.proc.stderr.write(`exocortex mcp: read-only HTTP on ${settings.socket}, vault ${settings.vault}, resource ${oauth.resource}\n`);
   if (store.listPasskeys().length === 0) {

@@ -18,7 +18,7 @@ import { mkdtempSync, rmSync, readFileSync, statSync, mkdirSync, symlinkSync, ch
 import { join } from "path";
 import { request } from "http";
 import { connect } from "net";
-import { spawn, spawnSync } from "child_process";
+import { spawnSync } from "child_process";
 import { EventEmitter } from "events";
 import { createHash, generateKeyPairSync, randomBytes, sign, type JsonWebKey } from "crypto";
 
@@ -33,13 +33,13 @@ import {
   CODE_TTL_MS,
   MAX_FAILURES_PER_AUTHORIZATION,
   MAX_FORM_BYTES,
-  MAX_PENDING_AUTHORIZATIONS,
 } from "../../src/mcp/oauth/authServer.js";
 import {
   AuthStore,
   acquireServerLock,
   ensureStateDir,
   ACCESS_TOKEN_TTL_MS,
+  CLIENT_EVICTION_MIN_AGE_MS,
   REFRESH_TOKEN_TTL_MS,
   ENROLMENT_TTL_MS,
   MAX_CLIENTS,
@@ -361,8 +361,8 @@ async function passkeyLogin(s: Stand, authenticator: Authenticator, clientId: st
   return postJson(s, "/authorize/passkey", { txn: cfg.txn, ...authenticator.assertion(cfg.challenge, options) });
 }
 
-function journal(s: Stand): Array<Record<string, unknown>> {
-  const path = join(s.dir, STATE_FILES.journal);
+function journal(s: Stand, name: string = STATE_FILES.journal): Array<Record<string, unknown>> {
+  const path = join(s.dir, name);
   if (!existsSync(path)) return [];
   return readFileSync(path, "utf8")
     .split("\n")
@@ -549,16 +549,17 @@ describe("mcp --http OAuth — only Claude's callback and loopback clients can r
     });
   });
 
-  it(`O16 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the number of registered clients stays capped: a registration at the cap still succeeds`, async () => {
+  it(`O16 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the number of registered clients stays capped: a registration at the cap replaces an idle client`, async () => {
     await withStand(async (s) => {
       for (let i = 0; i < MAX_CLIENTS; i++) await register(s);
+      s.clock.t += CLIENT_EVICTION_MIN_AGE_MS;
       expect((await postJson(s, "/register", { redirect_uris: [CLAUDE_CALLBACK] })).status).toBe(201);
       const stored = JSON.parse(readFileSync(join(s.dir, STATE_FILES.clients), "utf8")) as { clients: Record<string, unknown> };
       expect(Object.keys(stored.clients)).toHaveLength(MAX_CLIENTS);
     });
   });
 
-  it(`O16b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c at the cap the oldest client without tokens gives way; a client with tokens is kept`, async () => {
+  it(`O16b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c at the cap the oldest idle client gives way; a client with tokens is kept`, async () => {
     await withStand(async (s) => {
       const owner = await tokensFor(s);
       s.clock.t += 1;
@@ -567,10 +568,22 @@ describe("mcp --http OAuth — only Claude's callback and loopback clients can r
         s.clock.t += 1;
         await register(s);
       }
-      s.clock.t += 1;
+      s.clock.t += CLIENT_EVICTION_MIN_AGE_MS;
       await register(s);
       expect(s.store.getClient(owner.clientId)).toBeDefined();
       expect(s.store.getClient(idle)).toBeUndefined();
+    });
+  });
+
+  it(`O16c @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a client younger than an hour is never pushed out: at a cap of young clients registration is refused`, async () => {
+    await withStand(async (s) => {
+      const first = await register(s);
+      for (let i = 1; i < MAX_CLIENTS; i++) await register(s);
+      s.clock.t += CLIENT_EVICTION_MIN_AGE_MS - 1;
+      const answer = await postJson(s, "/register", { redirect_uris: [CLAUDE_CALLBACK] });
+      expect(answer.status).toBe(400);
+      expect(json(answer).error).toBe("invalid_client_metadata");
+      expect(s.store.getClient(first)).toBeDefined();
     });
   });
 });
@@ -721,7 +734,7 @@ describe("mcp --http OAuth — login by TOTP", () => {
       const answer = await loginTotp(s, txnOf(await authorize(s, clientId)), totp(s));
       expect(answer.status).toBe(429);
       expect(answer.headers.location).toBeUndefined();
-      expect(journal(s).some((entry) => entry.event === "login" && entry.outcome === "limited")).toBe(true);
+      expect(journal(s, STATE_FILES.journalNoise).some((entry) => entry.event === "login" && entry.outcome === "limited")).toBe(true);
     });
   });
 
@@ -1190,6 +1203,7 @@ describe("mcp --http OAuth — the state on disk", () => {
     await withStand(async (s) => {
       await register(s);
       expect(statSync(join(s.dir, STATE_FILES.journal)).mode & 0o777).toBe(0o600);
+      expect(statSync(join(s.dir, STATE_FILES.journalNoise)).mode & 0o777).toBe(0o600);
     });
   });
 
@@ -1222,11 +1236,12 @@ describe("mcp --http OAuth — the journal holds no secrets", () => {
       expect((await enrol(s, new Authenticator())).status).toBe(200);
       revokeAll({ authState: s.dir }, s.io);
       const entries = journal(s);
-      for (const entry of entries) expect(Object.keys(entry).sort()).toEqual(["client", "event", "method", "outcome", "ts"]);
+      const noise = journal(s, STATE_FILES.journalNoise);
+      for (const entry of [...entries, ...noise]) expect(Object.keys(entry).sort()).toEqual(["client", "event", "method", "outcome", "ts"]);
+      expect(noise.map((entry) => `${String(entry.event)}/${String(entry.outcome)}`)).toContain("register/ok");
       const seen = entries.map((entry) => `${String(entry.event)}/${String(entry.method)}/${String(entry.outcome)}`);
       for (const expected of [
         "enrol/totp/ok",
-        "register/null/ok",
         "login/totp/ok",
         "token/authorization_code/ok",
         "refresh/refresh_token/ok",
@@ -1253,7 +1268,7 @@ describe("mcp --http OAuth — the journal holds no secrets", () => {
       const rotated = json(await refreshGrant(s, String(issued.refresh_token), clientId));
       const t = enrolmentToken(s);
       expect((await enrol(s, new Authenticator(), {}, t)).status).toBe(200);
-      const text = readFileSync(join(s.dir, STATE_FILES.journal), "utf8");
+      const text = readFileSync(join(s.dir, STATE_FILES.journal), "utf8") + readFileSync(join(s.dir, STATE_FILES.journalNoise), "utf8");
       const secret = (JSON.parse(readFileSync(join(s.dir, STATE_FILES.totp), "utf8")) as { secret: string }).secret;
       for (const value of [
         String(issued.access_token),
@@ -1398,7 +1413,7 @@ describe("mcp --http OAuth — limits an attacker cannot turn against the owner"
       const answer = await loginTotp(s, txnOf(await authorize(s, clientId)), totp(s));
       expect(answer.status).toBe(429);
       expect(answer.body).toContain("totp-unlock");
-      expect(journal(s).some((entry) => entry.event === "login" && entry.outcome === "locked")).toBe(true);
+      expect(journal(s, STATE_FILES.journalNoise).some((entry) => entry.event === "login" && entry.outcome === "locked")).toBe(true);
       expect(new AuthStore(s.dir, () => s.clock.t).totpLimit()).toBe("locked");
     });
   });
@@ -1447,16 +1462,6 @@ describe("mcp --http OAuth — limits an attacker cannot turn against the owner"
     });
   });
 
-  it(`O80 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a flood of authorizations does not push out a sign-in in progress; the next one is refused 503`, async () => {
-    await withStand(async (s) => {
-      const clientId = await register(s);
-      const first = txnOf(await authorize(s, clientId));
-      for (let i = 1; i < MAX_PENDING_AUTHORIZATIONS; i++) expect((await authorize(s, clientId)).status).toBe(200);
-      expect((await authorize(s, clientId)).status).toBe(503);
-      expect((await loginTotp(s, first, totp(s))).status).toBe(302);
-    });
-  });
-
   it(`O81 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a sign-in page expires after ten minutes`, async () => {
     await withStand(async (s) => {
       const clientId = await register(s);
@@ -1468,12 +1473,22 @@ describe("mcp --http OAuth — limits an attacker cannot turn against the owner"
     });
   });
 
-  it(`O82 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the journal is rotated past its size limit`, async () => {
+  it(`O82 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a journal is rotated past 1 MiB`, async () => {
     await withStand(async (s) => {
-      writeFileSync(join(s.dir, STATE_FILES.journal), "x".repeat(MAX_JOURNAL_BYTES + 1), { mode: 0o600 });
+      expect(MAX_JOURNAL_BYTES).toBe(1024 * 1024);
+      writeFileSync(join(s.dir, STATE_FILES.journalNoise), "x".repeat(1024 * 1024 + 1), { mode: 0o600 });
       await register(s);
-      expect(statSync(join(s.dir, `${STATE_FILES.journal}.1`)).size).toBe(MAX_JOURNAL_BYTES + 1);
-      expect(statSync(join(s.dir, STATE_FILES.journal)).size).toBeLessThan(1000);
+      expect(statSync(join(s.dir, `${STATE_FILES.journalNoise}.1`)).size).toBe(1024 * 1024 + 1);
+      expect(statSync(join(s.dir, STATE_FILES.journalNoise)).size).toBeLessThan(1000);
+    });
+  });
+
+  it(`O82b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a flood of unauthenticated noise does not rotate the security events away`, async () => {
+    await withStand(async (s) => {
+      const clientId = await register(s);
+      expect((await loginTotp(s, txnOf(await authorize(s, clientId)), totp(s))).status).toBe(302);
+      for (let i = 0; i < 3 * Math.ceil((1024 * 1024) / 90); i++) s.store.journal({ event: "register", method: null, client: null, outcome: "refused", noise: true });
+      expect(journal(s).some((entry) => entry.event === "login" && entry.outcome === "ok")).toBe(true);
     });
   });
 });
@@ -1536,13 +1551,27 @@ describe("mcp --http OAuth — the login page and the endpoints' edges", () => {
     });
   });
 
-  it(`O87 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a login on an unknown sign-in and an incomplete token request are journaled`, async () => {
+  it(`O87 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a TOTP login on an unknown sign-in is journaled (as noise)`, async () => {
     await withStand(async (s) => {
       expect((await loginTotp(s, "no-such-sign-in", "123456")).status).toBe(400);
+      expect(journal(s, STATE_FILES.journalNoise).map((entry) => `${String(entry.event)}/${String(entry.method)}/${String(entry.client)}/${String(entry.outcome)}`)).toContain("login/totp/null/fail");
+    });
+  });
+
+  it(`O87b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a passkey login on an unknown sign-in is journaled (as noise)`, async () => {
+    await withStand(async (s) => {
+      expect((await postJson(s, "/authorize/passkey", { txn: "no-such-sign-in" })).status).toBe(400);
+      expect(journal(s, STATE_FILES.journalNoise).map((entry) => `${String(entry.event)}/${String(entry.method)}/${String(entry.client)}/${String(entry.outcome)}`)).toContain("login/passkey/null/fail");
+    });
+  });
+
+  it(`O87c @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c incomplete token and refresh requests are journaled (as noise)`, async () => {
+    await withStand(async (s) => {
       expect((await postForm(s, "/token", { grant_type: "authorization_code", client_id: "c" })).status).toBe(400);
-      const seen = journal(s).map((entry) => `${String(entry.event)}/${String(entry.method)}/${String(entry.client)}/${String(entry.outcome)}`);
-      expect(seen).toContain("login/totp/null/fail");
+      expect((await postForm(s, "/token", { grant_type: "refresh_token", client_id: "d" })).status).toBe(400);
+      const seen = journal(s, STATE_FILES.journalNoise).map((entry) => `${String(entry.event)}/${String(entry.method)}/${String(entry.client)}/${String(entry.outcome)}`);
       expect(seen).toContain("token/authorization_code/c/fail");
+      expect(seen).toContain("refresh/refresh_token/d/fail");
     });
   });
 
@@ -1615,62 +1644,165 @@ function fakeProc(): EventEmitter & { exit: () => void; umask: () => number; std
   return Object.assign(new EventEmitter(), { exit() {}, umask: () => 0o022, stderr });
 }
 
+/** Wait until `predicate` holds (a closed socket is unlinked asynchronously). */
+async function until(predicate: () => boolean, ms = 3000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!predicate()) {
+    if (Date.now() > end) throw new Error("until: timed out");
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 10));
+  }
+}
+
+function freshStart(): { base: string; vaultDir: string; authState: string; socket: string } {
+  const base = mkdtempSync(join(root, "st-"));
+  const vaultDir = join(base, "vault");
+  mkdirSync(vaultDir);
+  return { base, vaultDir, authState: ensureStateDir(join(base, "auth")), socket: join(base, "s.sock") };
+}
+
+function startOn(where: { vaultDir: string; authState: string; socket: string }, proc = fakeProc()) {
+  return startHttpMode(
+    { socket: where.socket, vault: where.vaultDir, publicUrl: PUBLIC_URL, authState: where.authState },
+    { version: "t", makeRunner: () => async () => ({ stdout: "", stderr: "", exitCode: 0 }), proc },
+  );
+}
+
 describe("mcp --http OAuth — the start of the server", () => {
-  it(`O85 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the server lock refuses a live holder and takes over a dead one`, () => {
+  it(`O85 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the server lock refuses a live holder and takes over a crashed one`, async () => {
     const dir = ensureStateDir(join(mkdtempSync(join(root, "lk-")), "auth"));
-    const live = spawn("sleep", ["30"], { stdio: "ignore" });
-    try {
-      writeFileSync(join(dir, STATE_FILES.serverLock), String(live.pid), { mode: 0o600 });
-      expect(() => acquireServerLock(dir)).toThrow(/another server/);
-    } finally {
-      live.kill("SIGKILL");
-    }
-    const dead = spawnSync("true").pid;
-    writeFileSync(join(dir, STATE_FILES.serverLock), String(dead), { mode: 0o600 });
-    const release = acquireServerLock(dir);
-    expect(readFileSync(join(dir, STATE_FILES.serverLock), "utf8").trim()).toBe(String(process.pid));
+    const lock = join(dir, STATE_FILES.serverLock);
+    const release = await acquireServerLock(dir);
+    await expect(acquireServerLock(dir)).rejects.toThrow(/another server/);
     release();
-    expect(existsSync(join(dir, STATE_FILES.serverLock))).toBe(false);
+    await until(() => !existsSync(lock));
+    // A holder that dies without closing leaves its socket file behind.
+    spawnSync(process.execPath, ["-e", `require("net").createServer().listen(${JSON.stringify(lock)}, () => process.kill(process.pid, "SIGKILL"))`]);
+    expect(existsSync(lock)).toBe(true);
+    const again = await acquireServerLock(dir);
+    expect(statSync(lock).isSocket()).toBe(true);
+    again();
   });
 
   it(`O85b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a second server on the same auth state does not start`, async () => {
-    const base = mkdtempSync(join(root, "ls-"));
-    const vaultDir = join(base, "vault");
-    mkdirSync(vaultDir);
-    const authState = ensureStateDir(join(base, "auth"));
-    const live = spawn("sleep", ["30"], { stdio: "ignore" });
+    const where = freshStart();
+    const release = await acquireServerLock(where.authState);
     try {
-      writeFileSync(join(authState, STATE_FILES.serverLock), String(live.pid), { mode: 0o600 });
-      await expect(
-        startHttpMode(
-          { socket: join(base, "s.sock"), vault: vaultDir, publicUrl: PUBLIC_URL, authState },
-          { version: "t", makeRunner: () => async () => ({ stdout: "", stderr: "", exitCode: 0 }), proc: fakeProc() },
-        ),
-      ).rejects.toThrow(/another server/);
-      expect(existsSync(join(base, "s.sock"))).toBe(false);
+      await expect(startOn(where)).rejects.toThrow(/another server/);
+      expect(existsSync(where.socket)).toBe(false);
     } finally {
-      live.kill("SIGKILL");
+      release();
     }
   });
 
+  it(`O85c @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a start that fails after taking the lock gives it back`, async () => {
+    const where = freshStart();
+    const occupant = await listenOnSocket(async (_req, res) => void res.end(), where.socket);
+    try {
+      await expect(startOn(where)).rejects.toThrow(/another server is listening/);
+      await until(() => !existsSync(join(where.authState, STATE_FILES.serverLock)));
+      (await acquireServerLock(where.authState))();
+    } finally {
+      await new Promise<void>((done) => occupant.close(() => done()));
+    }
+  });
+
+  it(`O85d @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a server stopped by SIGTERM gives the lock back`, async () => {
+    const where = freshStart();
+    const proc = fakeProc();
+    await startOn(where, proc);
+    proc.emit("SIGTERM");
+    await until(() => !existsSync(join(where.authState, STATE_FILES.serverLock)));
+    (await acquireServerLock(where.authState))();
+  });
+
   it(`O90 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the start warns when no passkey is enrolled, and only then`, async () => {
-    const base = mkdtempSync(join(root, "wn-"));
-    const vaultDir = join(base, "vault");
-    mkdirSync(vaultDir);
-    const authState = ensureStateDir(join(base, "auth"));
+    const where = freshStart();
     const start = async (): Promise<string> => {
       const proc = fakeProc();
-      const listening = await startHttpMode(
-        { socket: join(base, "s.sock"), vault: vaultDir, publicUrl: PUBLIC_URL, authState },
-        { version: "t", makeRunner: () => async () => ({ stdout: "", stderr: "", exitCode: 0 }), proc },
-      );
-      await new Promise<void>((done) => listening.close(() => done()));
-      proc.emit("exit");
+      await startOn(where, proc);
+      proc.emit("SIGTERM");
+      await until(() => !existsSync(join(where.authState, STATE_FILES.serverLock)) && !existsSync(where.socket));
       return proc.stderr.text;
     };
     expect(await start()).toContain("no passkey is enrolled");
-    new AuthStore(authState).addPasskey({ id: "p1", jwk: { kty: "EC" }, signCount: 0 });
+    new AuthStore(where.authState).addPasskey({ id: "p1", jwk: { kty: "EC" }, signCount: 0 });
     expect(await start()).not.toContain("no passkey is enrolled");
   });
 });
 
+// ================================================================== review round 2
+
+describe("mcp --http OAuth — a sign-in in progress is a sealed handle", () => {
+  it(`O91 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a forged or altered sign-in handle is refused`, async () => {
+    await withStand(async (s) => {
+      const clientId = await register(s, [CLAUDE_CALLBACK, LOOPBACK]);
+      const txn = txnOf(await authorize(s, clientId));
+      const [payload, seal] = txn.split(".");
+      const fields = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as unknown[];
+      fields[2] = "http://localhost:4444/callback";
+      const altered = `${Buffer.from(JSON.stringify(fields)).toString("base64url")}.${seal}`;
+      for (const forged of [altered, `${payload}.${seal.slice(0, -2)}AA`, "x.y", payload]) {
+        const answer = await loginTotp(s, forged, totp(s));
+        expect(answer.status).toBe(400);
+        expect(answer.headers.location).toBeUndefined();
+      }
+      expect((await loginTotp(s, txn, totp(s))).status).toBe(302);
+    });
+  });
+
+  it(`O92 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a sign-in handle issues one code only`, async () => {
+    await withStand(async (s) => {
+      const clientId = await register(s);
+      const txn = txnOf(await authorize(s, clientId));
+      expect((await loginTotp(s, txn, totp(s))).status).toBe(302);
+      s.clock.t += 30_000;
+      const again = await loginTotp(s, txn, totp(s));
+      expect(again.status).toBe(400);
+      expect(again.headers.location).toBeUndefined();
+    });
+  });
+
+  it(`O93 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a broken TOTP failure record does not undo a passkey sign-in`, async () => {
+    await withStand(async (s) => {
+      const authenticator = new Authenticator();
+      expect((await enrol(s, authenticator)).status).toBe(200);
+      const clientId = await register(s);
+      await failTotp(s, clientId, 1);
+      writeFileSync(join(s.dir, STATE_FILES.totpFailures), "{broken", { mode: 0o600 });
+      expect((await passkeyLogin(s, authenticator, clientId)).status).toBe(200);
+      expect(s.errors.join("\n")).toContain("TOTP failures");
+    });
+  });
+
+  it(`O88c @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c an OAuth endpoint answers Expect: 100-continue`, async () => {
+    await withStand(async (s) => {
+      const lines = await new Promise<string[]>((resolvePromise, reject) => {
+        const client = connect(s.socket);
+        const body = "grant_type=refresh_token&refresh_token=x&client_id=y";
+        let text = "";
+        let sent = false;
+        const timer = setTimeout(() => {
+          client.destroy();
+          resolvePromise(text.split("\r\n").filter((line) => line.startsWith("HTTP/1.1")));
+        }, 1500);
+        client.on("data", (chunk) => {
+          text += chunk.toString("utf8");
+          if (!sent && text.includes("HTTP/1.1 100")) {
+            sent = true;
+            client.write(body);
+          }
+        });
+        client.on("error", reject);
+        client.on("close", () => {
+          clearTimeout(timer);
+          resolvePromise(text.split("\r\n").filter((line) => line.startsWith("HTTP/1.1")));
+        });
+        client.write(
+          ["POST /token HTTP/1.1", "Host: x", "Content-Type: application/x-www-form-urlencoded", `Content-Length: ${body.length}`, "Expect: 100-continue", "Connection: close"].join("\r\n") +
+            "\r\n\r\n",
+        );
+      });
+      expect(lines.slice(0, 2)).toEqual(["HTTP/1.1 100 Continue", "HTTP/1.1 400 Bad Request"]);
+    });
+  });
+});

@@ -14,10 +14,22 @@
   "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-oauth-4153eb29.integration.test.ts --verbose 2>&1",
   "mutants": {
     "P1_no_lock": {
-      "from": "  const releaseLock = acquireServerLock(store.dir);",
-      "to": "  const releaseLock = store.dir === \"\" ? acquireServerLock(store.dir) : (): void => undefined;",
+      "from": "  const releaseLock = await acquireServerLock(store.dir);",
+      "to": "  const releaseLock = store.dir === \"\" ? await acquireServerLock(store.dir) : (): void => undefined;",
       "expect": ["O85b"],
       "_note": "the server starts without taking the lock of its state."
+    },
+    "P3_failed_start_keeps_lock": {
+      "from": "    releaseLock();\n    throw error;",
+      "to": "    throw error;",
+      "expect": ["O85c"],
+      "_note": "a start that fails after taking the lock keeps it, so the next start is refused (review round 2, MEDIUM)."
+    },
+    "P4_shutdown_keeps_lock": {
+      "from": "    releaseLock();\n    killRunningGroups(running);",
+      "to": "    killRunningGroups(running);",
+      "expect": ["O85d", "O90"],
+      "_note": "SIGTERM leaves the lock taken (O90 restarts on the same state)."
     },
     "P2_no_warning": {
       "from": "  if (store.listPasskeys().length === 0) {",
