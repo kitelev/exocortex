@@ -417,16 +417,20 @@ export class AuthStore {
   }
 
   /**
-   * Whether a refresh token is superseded: it was issued for a token that got
-   * several, the replay window of that token is over, the token itself is unused,
-   * and another one is in use or newer. Of the pairs issued for one token only
-   * one unused pair outlives the window.
+   * Whether a refresh token is superseded by another pair issued for the same
+   * token. Inside that token's replay window nothing is. Past it: once the
+   * refresh of one pair has been presented, every other pair is; before that,
+   * an unused pair is when another one is in use or newer. So past the window at
+   * most one unused pair is valid, and two branches of one family last only
+   * until one of them is refreshed.
    */
   private superseded(state: TokenFile, key: string, record: RefreshRecord): boolean {
-    if (record.parent === undefined || record.used === true) return false;
+    if (record.parent === undefined || record.rotated) return false;
     const parent = state.refresh[record.parent];
     if (parent !== undefined && this.inReplayWindow(parent)) return false;
     const siblings = this.childrenOf(state, record.parent);
+    if (siblings.some(([, sibling]) => sibling.rotated)) return true;
+    if (record.used === true) return false;
     if (siblings.some(([, sibling]) => sibling.used === true)) return true;
     return siblings[siblings.length - 1]?.[0] !== key;
   }

@@ -1309,6 +1309,23 @@ describe("mcp --http OAuth — refresh replay window", () => {
     });
   });
 
+  it(`O113 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c past the window, two pairs in use both work until one is refreshed; then the other stops`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      const [a, b] = await Promise.all([refreshGrant(s, first.refresh, first.clientId), refreshGrant(s, first.refresh, first.clientId)]);
+      const pa = json(a);
+      const pb = json(b);
+      expect((await mcpCall(s, String(pa.access_token))).status).toBe(200);
+      expect((await mcpCall(s, String(pb.access_token))).status).toBe(200);
+      s.clock.t += REFRESH_REPLAY_WINDOW_MS;
+      expect((await mcpCall(s, String(pa.access_token))).status).toBe(200);
+      expect((await mcpCall(s, String(pb.access_token))).status).toBe(200);
+      const next = json(await refreshGrant(s, String(pb.refresh_token), first.clientId));
+      expect((await mcpCall(s, String(pa.access_token))).status).toBe(401);
+      expect((await mcpCall(s, String(next.access_token))).status).toBe(200);
+    });
+  });
+
   it(`O111 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a rotated token from older state, without a rotation time, has no window`, async () => {
     await withStand(async (s) => {
       const first = await tokensFor(s);
