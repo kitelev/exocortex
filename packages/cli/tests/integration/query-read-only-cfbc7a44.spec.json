@@ -1,0 +1,88 @@
+{
+  "_doc": "Revert-verify mutants for the WIRING of `query --read-only` / `--max-rows` in sparql-query.ts (req cfbc7a44, phase F1a of RFC b321630d) and the ASK branch of single `query` (bug 3254ccba). Each mutant reddens exactly `expect` (self-made loop over the same harness, 2026-12-13, control 0). `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (O\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/sparql-query.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/query-read-only-cfbc7a44.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "W1_judge_not_called": {
+      "from": "if (readOnly !== null) readOnly.assertReadOnlyQuery(ast);",
+      "to": "",
+      "expect": [
+        "O3a",
+        "O3b",
+        "O3c",
+        "O3d",
+        "O3e",
+        "O3f",
+        "O3g",
+        "O3h"
+      ],
+      "_note": "the form is never judged: every refused form runs (O3a–O3h)."
+    },
+    "W2_cache_not_bypassed": {
+      "from": "options.cache !== false && options.readOnly !== true;",
+      "to": "options.cache !== false;",
+      "expect": [
+        "O5",
+        "O6",
+        "O7",
+        "O8"
+      ],
+      "_note": "the result cache is read and written in read-only mode (O5). The cached answer of O1's SELECT is returned before the row budget is applied, so O6–O8 see the whole uncut answer without `limited` — the bypass carries the budget as well."
+    },
+    "W3_argument_read_as_file": {
+      "from": "readOnly !== null ? { text: queryArg, sourceFile: undefined } : loadQuery(queryArg)",
+      "to": "loadQuery(queryArg)",
+      "expect": [
+        "O4"
+      ],
+      "_note": "a path argument is read as a query file (O4)."
+    },
+    "W4_rows_not_cut": {
+      "from": "readOnly.cutRows(executed.results, maxRows) : null",
+      "to": "{ rows: executed.results, limited: false } : null",
+      "expect": [
+        "O10",
+        "O6",
+        "O8"
+      ],
+      "_note": "the N+1-th row is printed and never marked (O6, O8, O10)."
+    },
+    "W5_ask_not_answered": {
+      "from": "if (askExecutor.isAskQuery(algebra)) {",
+      "to": "if (false) {",
+      "expect": [
+        "O2"
+      ],
+      "_note": "ASK falls through to executeAll: «Unknown operation type: ask» (O2 — bug 3254ccba)."
+    },
+    "W6_max_rows_without_read_only": {
+      "from": "options.maxRows !== undefined && readOnly === null",
+      "to": "false",
+      "expect": [
+        "O9a"
+      ],
+      "_note": "--max-rows is accepted without --read-only (O9a)."
+    },
+    "W7_clashes_allowed": {
+      "from": "if (roClash.length !== 0) {",
+      "to": "if (false) {",
+      "expect": [
+        "O9b",
+        "O9c",
+        "O9d",
+        "O9e"
+      ],
+      "_note": "--batch, --prune-report, --prune-oracle, --dry-run are no longer refused with --read-only (O9b–O9e)."
+    }
+  }
+}

@@ -72,6 +72,13 @@ export interface SparqlQueryOptions {
    * answer. Loading is unchanged (the full graph is loaded); the query is not executed.
    */
   pruneReport?: boolean;
+  /**
+   * req cfbc7a44: answer only SELECT and ASK (refusal before execution), read the
+   * argument as query text only, bypass the query result cache.
+   */
+  readOnly?: boolean;
+  /** req cfbc7a44: with --read-only — cap a SELECT at N rows and report `limited`. */
+  maxRows?: string;
 }
 
 /** Default TTL for query result cache in seconds */
@@ -353,6 +360,11 @@ export function sparqlQueryCommand(): Command {
       "--prune-report",
       "Print the predicates the query needs (P'), the full-load reasons and the share of loaded triples instead of the answer (RFC 308a52c3); loading is unchanged, the query is not executed",
     )
+    .option(
+      "--read-only",
+      "Answer only SELECT and ASK (CONSTRUCT, DESCRIBE, UPDATE, LOAD, FROM, SERVICE refused before execution); the argument is query text, never a file; the query result cache is bypassed (req cfbc7a44)",
+    )
+    .option("--max-rows <n>", "With --read-only: cap a SELECT at N rows; the JSON answer carries limited: true when more matched (req cfbc7a44)")
     .action(async (queryArg: string | undefined, options: SparqlQueryOptions) => {
       const outputFormat = (options.output || "text") as OutputFormat;
       ErrorHandler.setFormat(outputFormat);
@@ -388,7 +400,38 @@ export function sparqlQueryCommand(): Command {
 
         // Parse cache TTL
         const cacheTtlSeconds = parseCacheTtl(options.cacheTtl);
-        const useQueryResultCache = options.cache !== false;
+        // req cfbc7a44: --read-only never reads nor writes the result cache — a cached
+        // answer would be returned before the query form is judged.
+        const useQueryResultCache = options.cache !== false && options.readOnly !== true;
+
+        // req cfbc7a44 — the read-only mode: flags that do not fit it are refused before
+        // anything is loaded; the module is loaded lazily, only in this mode.
+        const readOnly = options.readOnly === true ? await import("./query-read-only.js") : null;
+        if (options.maxRows !== undefined && readOnly === null) {
+          throw new InvalidArgumentsError(
+            "--max-rows requires --read-only.",
+            'exocortex query --read-only --max-rows 100 "SELECT ?s WHERE { ?s ?p ?o }" --vault <path>',
+          );
+        }
+        if (readOnly !== null) {
+          const roClash = (
+            [
+              ["--batch", options.batch !== undefined],
+              ["--prune-report", options.pruneReport === true],
+              ["--prune-oracle", options.pruneOracle === true],
+              ["--dry-run", options.dryRun === true],
+            ] as const
+          )
+            .filter(([, on]) => on)
+            .map(([flag]) => flag);
+          if (roClash.length !== 0) {
+            throw new InvalidArgumentsError(
+              `--read-only cannot be combined with ${roClash.join(", ")}.`,
+              'exocortex query --read-only [--max-rows N] "SELECT ?s WHERE { ?s ?p ?o }" --vault <path>',
+            );
+          }
+        }
+        const maxRows = readOnly !== null && options.maxRows !== undefined ? readOnly.parseMaxRows(options.maxRows) : undefined;
 
         // Ticket 8ada0615 — batch mode. Flags that shape a SINGLE query or a
         // human-readable report are refused before anything is loaded.
@@ -471,7 +514,8 @@ export function sparqlQueryCommand(): Command {
             console.log();
           }
         } else if (queryArg) {
-          const loaded = loadQuery(queryArg);
+          // req cfbc7a44: in --read-only the argument is query text, never a path to read.
+          const loaded = readOnly !== null ? { text: queryArg, sourceFile: undefined } : loadQuery(queryArg);
           queryString = loaded.text;
           querySourceFile = loaded.sourceFile;
         } else {
@@ -717,6 +761,9 @@ export function sparqlQueryCommand(): Command {
 
         const ast = parser.parse(queryString);
 
+        // req cfbc7a44 — judged after the pipeline, before anything is executed.
+        if (readOnly !== null) readOnly.assertReadOnlyQuery(ast);
+
         // Ticket c7a94d8e (RFC 308a52c3 Д4) — the --stats line of predicate pruning, text mode
         // only (the statistics block is text-only). One point for all three branches: the
         // UPDATE branch below returns before the algebra is built.
@@ -813,7 +860,40 @@ export function sparqlQueryCommand(): Command {
 
         // Execute based on query type (one dispatch for `query` and `query --batch`)
         progressIndicator?.start();
-        const executed = await executeAlgebra(tripleStore, algebra, timeoutMs, execStartTime);
+        // Bug 3254ccba: ASK is answered here, before the shared dispatch. `executeAlgebra`
+        // (also used by `query --batch` and the prune oracle) has no ASK branch, and the
+        // executor's `executeAll` throws «Unknown operation type: ask». `--batch` keeps
+        // refusing ASK; only the single `query` path gains it. The answer is never cached.
+        const askExecutor = new ExoQLQueryExecutor(tripleStore);
+        if (askExecutor.isAskQuery(algebra)) {
+          const answer = await executeWithTimeout(askExecutor.executeAsk(algebra), timeoutMs, execStartTime);
+          const execDuration = Date.now() - execStartTime;
+          progressIndicator?.stop();
+          if (outputFormat === "json") {
+            const response = ResponseBuilder.success(
+              { query: queryString, kind: "ask" as const, result: answer },
+              {
+                durationMs: Date.now() - startTime,
+                loadDurationMs: loadDuration,
+                execDurationMs: execDuration,
+                triplesScanned: triples.length,
+                cacheHit,
+                queryResultCacheHit: false,
+                ...loaderMeta,
+              },
+            );
+            console.log(JSON.stringify(response, null, 2));
+          } else {
+            console.log(String(answer));
+          }
+          return;
+        }
+        const executed = await executeAlgebra(
+          tripleStore,
+          readOnly !== null && maxRows !== undefined ? readOnly.limitAlgebra(algebra, maxRows) : algebra,
+          timeoutMs,
+          execStartTime,
+        );
         if (executed.kind === "construct") {
           // CONSTRUCT query - returns triples
           const resultTriples = executed.triples;
@@ -880,7 +960,9 @@ export function sparqlQueryCommand(): Command {
           }
         } else {
           // SELECT query - returns solution mappings
-          const results = executed.results;
+          // req cfbc7a44: with --max-rows the query ran with a limit of N+1; cut to N.
+          const cut = readOnly !== null && maxRows !== undefined ? readOnly.cutRows(executed.results, maxRows) : null;
+          const results = cut !== null ? cut.rows : executed.results;
           const execDuration = Date.now() - execStartTime;
           progressIndicator?.stop();
           const totalDuration = Date.now() - startTime;
@@ -903,6 +985,7 @@ export function sparqlQueryCommand(): Command {
               query: queryString,
               count: results.length,
               bindings,
+              ...(cut !== null ? { limited: cut.limited } : {}),
             };
             const response = ResponseBuilder.success(queryResult, {
               durationMs: totalDuration,
@@ -923,6 +1006,9 @@ export function sparqlQueryCommand(): Command {
               formatSelectResults(results, options.format);
             } else {
               console.log("No results found.");
+            }
+            if (cut !== null && cut.limited) {
+              console.log(`\n⚠️  Output limited to ${maxRows} row(s) by --max-rows; more rows matched.`);
             }
 
             if (options.stats) {

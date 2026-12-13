@@ -1,0 +1,56 @@
+{
+  "_doc": "Revert-verify mutants for the module of `query --read-only` (req cfbc7a44): the form check, the allowlist, the row budget and the parsing of --max-rows. Each mutant reddens exactly `expect` (self-made loop over the same harness, 2026-12-13, control 0). `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (O\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/query-read-only.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/query-read-only-cfbc7a44.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "R1_limit_is_n": {
+      "from": "limit: maxRows + 1,",
+      "to": "limit: maxRows,",
+      "expect": [
+        "O10",
+        "O6",
+        "O8"
+      ],
+      "_note": "the store answers N rows, so the N+1-th is never seen: limited stays false (O6, O8, O10)."
+    },
+    "R2_form_not_checked": {
+      "from": "if (!READ_ONLY_FORMS.has(form)) {",
+      "to": "if (false) {",
+      "expect": [
+        "O3a",
+        "O3b"
+      ],
+      "_note": "CONSTRUCT and DESCRIBE run (O3a, O3b); UPDATE forms are still refused by the allowlist."
+    },
+    "R3_allowlist_skipped": {
+      "from": "    validateExoQLAllowlist(ast);\n",
+      "to": "",
+      "expect": [
+        "O3e",
+        "O3f",
+        "O3g",
+        "O3h"
+      ],
+      "_note": "LOAD is refused only as UPDATE by the form check (message differs, O3e); FROM and SERVICE in a SELECT run (O3f–O3h). INSERT/DELETE DATA keep the same message through the form check (O3c, O3d stay green)."
+    },
+    "R4_max_rows_parse_loose": {
+      "from": "/^[1-9][0-9]{0,6}$/",
+      "to": "/^-?[0-9]+$/",
+      "expect": [
+        "O9f",
+        "O9g"
+      ],
+      "_note": "0 and -1 are accepted (O9f, O9g)."
+    }
+  }
+}
