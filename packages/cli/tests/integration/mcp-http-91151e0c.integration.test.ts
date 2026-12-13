@@ -15,11 +15,13 @@ import { request, type Server } from "http";
 import { spawn } from "child_process";
 
 import { McpServer, type JsonRpcResponse, type McpToolResult, type ReadCallLogEntry } from "../../src/mcp/McpServer.js";
-import { createGroupKillingCliRunner, TIMED_OUT_EXIT_CODE, type CliRunResult } from "../../src/mcp/cliRunner.js";
-import { createMcpHttpHandler, listenOnSocket } from "../../src/mcp/httpTransport.js";
+import { createGroupKillingCliRunner, TIMED_OUT_EXIT_CODE, ABORTED_EXIT_CODE, type CliRunResult } from "../../src/mcp/cliRunner.js";
+import { createMcpHttpHandler, listenOnSocket, REQUEST_TIMEOUT_MS, HEADERS_TIMEOUT_MS, MAX_CONNECTIONS } from "../../src/mcp/httpTransport.js";
+import { EventEmitter } from "events";
+import { request as rawRequest } from "http";
 import { MAX_ANSWER_CHARS, capAnswer } from "../../src/mcp/answerCap.js";
 import { READ_TOOLS, DEFAULT_MAX_ROWS } from "../../src/mcp/readTools.js";
-import { httpModeSettings } from "../../src/commands/mcp.js";
+import { httpModeSettings, startHttpMode } from "../../src/commands/mcp.js";
 
 const REQ = "91151e0c-61ca-4c96-90d5-cdd9c24a40d3";
 void REQ;
@@ -44,7 +46,23 @@ beforeAll(() => {
   symlinkSync(join(`${vault}-other`, "x.md"), join(vault, "notes", "sibling.md"));
 });
 
+/**
+ * Pid files of the stand-in CLI scripts. A mutant that breaks the group kill
+ * leaves their processes running; afterAll kills whatever is still alive.
+ */
+const reapLater: string[] = [];
+
 afterAll(() => {
+  for (const file of reapLater) {
+    if (!existsSync(file)) continue;
+    for (const pid of readFileSync(file, "utf8").split(/\s+/).filter(Boolean).map(Number)) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
+  }
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -192,6 +210,7 @@ describe("exocortex mcp --http — Streamable HTTP transport", () => {
     await withHttp(server, async (socket) => {
       const answer = await http(socket, "POST", `[${rpc(1, "tools/call", { name: "search", arguments: { text: "a" } })}]`);
       expect(answer.status).toBe(400);
+      expect(JSON.parse(answer.body).error.message).toMatch(/batches are not supported/);
     });
     expect(recorded.calls).toHaveLength(0);
   });
@@ -462,9 +481,11 @@ describe("exocortex mcp --http — load is bounded", () => {
         'const { spawn } = require("child_process");',
         'const g = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
         `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));`,
+        `require("fs").writeFileSync(${JSON.stringify(pidFile + ".self")}, String(process.pid));`,
         "setInterval(() => {}, 1000);",
       ].join("\n"),
     );
+    reapLater.push(pidFile, pidFile + ".self");
     const runner = createGroupKillingCliRunner(script, { timeoutMs: 700 });
     const result = await runner(["query"]);
     expect(result.exitCode).toBe(TIMED_OUT_EXIT_CODE);
@@ -518,7 +539,7 @@ describe("exocortex mcp --http — child environment and journal", () => {
     expect(recorded.log.map((entry) => [entry.tool, entry.outcome])).toEqual([
       ["sparql_query", "ok"],
       ["get_body", "refused"],
-      ["nope", "refused"],
+      ["<unknown>", "refused"],
     ]);
     for (const entry of recorded.log) {
       expect(Object.keys(entry).sort()).toEqual(["answerChars", "durationMs", "outcome", "tool"]);
@@ -534,5 +555,179 @@ describe("exocortex mcp --http — child environment and journal", () => {
     expect(() => httpModeSettings({ socket: "/tmp/x.sock", vault, callTimeout: "0" })).toThrow(/--call-timeout/);
     expect(httpModeSettings({ socket: "/tmp/x.sock", vault })).toEqual({ socket: "/tmp/x.sock", vault, timeoutMs: 200_000 });
     expect(existsSync(vault)).toBe(true);
+  });
+});
+
+/** A CLI stand-in that spawns a grandchild, records its pid, and then runs until killed. */
+function slowScript(dir: string): { script: string; pidFile: string } {
+  const pidFile = join(dir, "grandchild.pid");
+  const script = join(dir, "slow.cjs");
+  writeFileSync(
+    script,
+    [
+      'const { spawn } = require("child_process");',
+      'const g = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });',
+      `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));`,
+      `require("fs").appendFileSync(${JSON.stringify(pidFile + ".all")}, process.pid + " " + g.pid + "\\n");`,
+      "setInterval(() => {}, 1000);",
+    ].join("\n"),
+  );
+  reapLater.push(pidFile + ".all");
+  return { script, pidFile };
+}
+
+async function waitFor(predicate: () => boolean, ms = 5000): Promise<void> {
+  const until = Date.now() + ms;
+  while (!predicate()) {
+    if (Date.now() > until) throw new Error("waitFor: timed out");
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe("exocortex mcp --http — review round 1", () => {
+  it(`H28 @req:91151e0c-61ca-4c96-90d5-cdd9c24a40d3 a client that goes away cancels its call: the process group is killed and the slot frees at once`, async () => {
+    const dir = mkdtempSync(join(root, "dc-"));
+    const { script, pidFile } = slowScript(dir);
+    const runner = createGroupKillingCliRunner(script, { timeoutMs: 60_000 });
+    const { server } = readServer({}, runner);
+    await withHttp(
+      server,
+      async (socket) => {
+        const start = (id: number) => {
+          const req = rawRequest({ socketPath: socket, path: "/mcp", method: "POST", headers: { "Content-Type": "application/json" } });
+          req.on("error", () => undefined);
+          req.end(rpc(id, "tools/call", { name: "search", arguments: { text: "a" } }));
+          return req;
+        };
+        // The only slot is taken; the client goes away; the group dies.
+        const first = start(1);
+        await waitFor(() => existsSync(pidFile));
+        const grandchild = Number(readFileSync(pidFile, "utf8"));
+        first.destroy();
+        await waitFor(() => !alive(grandchild));
+        rmSync(pidFile);
+        // The slot is free again: the next call runs (it is not refused 429).
+        const second = start(2);
+        await waitFor(() => existsSync(pidFile));
+        const secondGrandchild = Number(readFileSync(pidFile, "utf8"));
+        second.destroy();
+        await waitFor(() => !alive(secondGrandchild));
+      },
+      { maxConcurrentCalls: 1 },
+    );
+    const lone = await createGroupKillingCliRunner(script, { timeoutMs: 60_000 })(["x"], { signal: AbortSignal.abort() });
+    expect(lone.exitCode).toBe(ABORTED_EXIT_CODE);
+  }, 20_000);
+
+  it(`H29 @req:91151e0c-61ca-4c96-90d5-cdd9c24a40d3 SIGTERM kills every running process group, closes the server, removes the socket; the umask is owner-only`, async () => {
+    const dir = mkdtempSync(join(root, "sd-"));
+    const cleanVault = join(dir, "vault");
+    mkdirSync(cleanVault);
+    const { script, pidFile } = slowScript(dir);
+    const socket = join(dir, "mcp.sock");
+    const proc = Object.assign(new EventEmitter(), {
+      exitCodes: [] as number[],
+      masks: [] as number[],
+      exit(code: number) {
+        this.exitCodes.push(code);
+      },
+      umask(mask: number) {
+        this.masks.push(mask);
+        return 0o022;
+      },
+      stderr: { write: () => true },
+    });
+    const listening = await startHttpMode(
+      { socket, vault: cleanVault },
+      { version: "t", makeRunner: (running) => createGroupKillingCliRunner(script, { timeoutMs: 60_000, running }), proc },
+    );
+    expect(proc.masks).toEqual([0o077]);
+    expect([proc.listenerCount("SIGTERM"), proc.listenerCount("SIGINT")]).toEqual([1, 1]);
+    const pending = http(socket, "POST", rpc(1, "tools/call", { name: "search", arguments: { text: "a" } })).catch(() => null);
+    await waitFor(() => existsSync(pidFile));
+    const grandchild = Number(readFileSync(pidFile, "utf8"));
+    proc.emit("SIGTERM");
+    // Checked at once: a real exit(0) comes before server.close() would remove the file.
+    expect(existsSync(socket)).toBe(false);
+    await waitFor(() => !alive(grandchild));
+    expect(proc.exitCodes).toEqual([0]);
+    await pending;
+    expect(listening.listening).toBe(false);
+  }, 20_000);
+
+  it(`H30 @req:91151e0c-61ca-4c96-90d5-cdd9c24a40d3 a vault holding a symbolic link is refused at start`, async () => {
+    const proc = Object.assign(new EventEmitter(), { exit() {}, umask: () => 0o022, stderr: { write: () => true } });
+    await expect(
+      startHttpMode({ socket: join(mkdtempSync(join(root, "sl-")), "s.sock"), vault }, { version: "t", makeRunner: () => async () => ({ stdout: "", stderr: "", exitCode: 0 }), proc }),
+    ).rejects.toThrow(/symbolic links \(.*escape/);
+  });
+
+  it(`H31 @req:91151e0c-61ca-4c96-90d5-cdd9c24a40d3 refusals are capped and the journal names only known tools`, async () => {
+    const { server, recorded } = readServer();
+    const big = "x".repeat(200_000);
+    const byName = await callTool(server, big, {});
+    expect(byName.isError).toBe(true);
+    expect(byName.content[0].text.length).toBeLessThan(500);
+    const byKeys = await callTool(server, "search", Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`${big}${i}`, "v"])));
+    expect(byKeys.isError).toBe(true);
+    expect(byKeys.content[0].text.length).toBeLessThan(2000);
+    expect(recorded.log.map((entry) => entry.tool)).toEqual(["<unknown>", "search"]);
+    expect(JSON.stringify(recorded.log)).not.toContain("xxxxxxxxxx");
+    expect(recorded.calls).toHaveLength(0);
+  });
+
+  it(`H32 @req:91151e0c-61ca-4c96-90d5-cdd9c24a40d3 an object without a method and an id of the wrong type are answered 400`, async () => {
+    const { server, recorded } = readServer();
+    await withHttp(server, async (socket) => {
+      expect((await http(socket, "POST", "{}")).status).toBe(400);
+      expect((await http(socket, "POST", JSON.stringify({ jsonrpc: "2.0", id: { a: 1 }, method: "ping" }))).status).toBe(400);
+      expect((await http(socket, "POST", JSON.stringify({ jsonrpc: "2.0", id: true, method: "tools/call", params: { name: "search", arguments: { text: "a" } } }))).status).toBe(400);
+      expect((await http(socket, "POST", JSON.stringify({ jsonrpc: "2.0", id: null, method: "ping" }))).status).toBe(200);
+    });
+    expect(recorded.calls).toHaveLength(0);
+  });
+
+  it(`H33 @req:91151e0c-61ca-4c96-90d5-cdd9c24a40d3 a socket another server listens on is not taken over`, async () => {
+    const { server } = readServer();
+    await withHttp(server, async (socket) => {
+      await expect(listenOnSocket(createMcpHttpHandler(server), socket)).rejects.toThrow(/another server is listening/);
+      expect((await http(socket, "POST", rpc(1, "ping"))).status).toBe(200);
+    });
+  });
+
+  it(`H34 @req:91151e0c-61ca-4c96-90d5-cdd9c24a40d3 an oversized body is answered 413 before the client finishes sending; request time and connections are bounded`, async () => {
+    const { server } = readServer();
+    await withHttp(
+      server,
+      async (socket) => {
+        const answer = await new Promise<number>((done, fail) => {
+          const req = rawRequest({ socketPath: socket, path: "/mcp", method: "POST", headers: { "Content-Type": "application/json" } }, (res) => {
+            done(res.statusCode ?? 0);
+            res.resume();
+          });
+          req.on("error", () => undefined);
+          req.write("x".repeat(1000));
+          setTimeout(() => fail(new Error("no answer before the body ended")), 3000);
+        });
+        expect(answer).toBe(413);
+      },
+      { maxBodyBytes: 200 },
+    );
+    const socketPath = join(mkdtempSync(join(root, "lim-")), "s.sock");
+    const listening = await listenOnSocket(createMcpHttpHandler(server), socketPath);
+    try {
+      expect([listening.requestTimeout, listening.headersTimeout, listening.maxConnections]).toEqual([REQUEST_TIMEOUT_MS, HEADERS_TIMEOUT_MS, MAX_CONNECTIONS]);
+    } finally {
+      await new Promise<void>((done) => listening.close(() => done()));
+    }
   });
 });

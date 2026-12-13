@@ -126,6 +126,17 @@ export const READ_TOOLS: readonly McpToolDefinition[] = [
 
 const TOOL_NAMES = new Set(READ_TOOLS.map((tool) => tool.name));
 
+/** Whether `name` is one of the read tools (the journal names nothing else). */
+export function isReadToolName(name: unknown): name is string {
+  return typeof name === "string" && TOOL_NAMES.has(name);
+}
+
+/** A client-supplied name echoed in a refusal, clipped so it cannot inflate the answer. */
+function echo(value: unknown): string {
+  const text = String(value);
+  return text.length > 64 ? `${text.slice(0, 64)}…` : text;
+}
+
 function allowedKeys(name: string): Set<string> {
   const tool = READ_TOOLS.find((candidate) => candidate.name === name);
   const properties = (tool?.inputSchema.properties ?? {}) as Record<string, unknown>;
@@ -221,7 +232,7 @@ function rowBudget(args: Record<string, unknown>): number | null {
  */
 export function buildReadToolCall(name: unknown, rawArgs: unknown, vault: string): ReadToolCall {
   if (typeof name !== "string" || !TOOL_NAMES.has(name)) {
-    return { refusal: `Unknown tool: ${String(name)} (this server only reads)` };
+    return { refusal: `Unknown tool: ${echo(name)} (this server only reads)` };
   }
   if (rawArgs !== undefined && (rawArgs === null || typeof rawArgs !== "object" || Array.isArray(rawArgs))) {
     return { refusal: `${name}: arguments must be an object` };
@@ -233,7 +244,7 @@ export function buildReadToolCall(name: unknown, rawArgs: unknown, vault: string
   const allowed = allowedKeys(name);
   const unknown = Object.keys(args).filter((key) => !allowed.has(key));
   if (unknown.length > 0) {
-    return { refusal: `${name}: unknown argument(s): ${unknown.join(", ")}` };
+    return { refusal: `${name}: unknown argument(s): ${unknown.slice(0, 10).map(echo).join(", ")}` };
   }
   if (strings(args).some((value) => value.startsWith("-"))) {
     return { refusal: `${name}: an argument starting with - is not accepted` };

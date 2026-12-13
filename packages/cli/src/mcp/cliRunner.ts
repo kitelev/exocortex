@@ -22,7 +22,13 @@ export interface CliRunResult {
  * the CLI byte-identically. This is the transport defect class the MCP surface
  * exists to remove.
  */
-export type CliRunner = (args: readonly string[]) => Promise<CliRunResult>;
+export type CliRunner = (args: readonly string[], options?: CliRunOptions) => Promise<CliRunResult>;
+
+/** Per-run options; only the read-only HTTP runner honours them. */
+export interface CliRunOptions {
+  /** Aborting kills the run's process group (the HTTP client went away). */
+  signal?: AbortSignal;
+}
 
 /**
  * 32 MiB — a `create` body or an `apply --json` envelope is orders of magnitude
@@ -76,6 +82,25 @@ export interface GroupKillingRunnerOptions {
   maxBufferBytes?: number;
   /** Environment of the server; the child gets a copy without {@link SPARQL_SERVICE_ENV}. */
   env?: NodeJS.ProcessEnv;
+  /**
+   * Process-group ids of the runs in flight. The server kills every group in it
+   * when it shuts down ({@link killRunningGroups}), so no run outlives it.
+   */
+  running?: Set<number>;
+}
+
+/** Exit code a run reports when it was killed because its client went away or the server stopped. */
+export const ABORTED_EXIT_CODE = 130;
+
+/** Kill every process group in `running` (the server is shutting down). */
+export function killRunningGroups(running: Set<number>): void {
+  for (const pgid of running) {
+    try {
+      process.kill(-pgid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }
 }
 
 /**
@@ -88,8 +113,12 @@ export interface GroupKillingRunnerOptions {
  */
 export function createGroupKillingCliRunner(entryPath: string, options: GroupKillingRunnerOptions): CliRunner {
   const maxBuffer = options.maxBufferBytes ?? MAX_BUFFER_BYTES;
-  return (args) =>
+  return (args, runOptions) =>
     new Promise<CliRunResult>((resolvePromise) => {
+      if (runOptions?.signal?.aborted) {
+        resolvePromise({ stdout: "", stderr: "the call was cancelled before it started", exitCode: ABORTED_EXIT_CODE });
+        return;
+      }
       const env: NodeJS.ProcessEnv = { ...(options.env ?? process.env) };
       delete env[SPARQL_SERVICE_ENV];
 
@@ -115,6 +144,13 @@ export function createGroupKillingCliRunner(entryPath: string, options: GroupKil
         }
       };
 
+      if (child.pid !== undefined) options.running?.add(child.pid);
+      const onAbort = (): void => {
+        failure ??= { exitCode: ABORTED_EXIT_CODE, message: "the client went away; the process group was killed" };
+        killGroup();
+      };
+      runOptions?.signal?.addEventListener("abort", onAbort, { once: true });
+
       const timer = setTimeout(() => {
         failure = { exitCode: TIMED_OUT_EXIT_CODE, message: `timed out after ${Math.round(options.timeoutMs / 1000)} s; the process group was killed` };
         killGroup();
@@ -138,6 +174,8 @@ export function createGroupKillingCliRunner(entryPath: string, options: GroupKil
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        runOptions?.signal?.removeEventListener("abort", onAbort);
+        if (child.pid !== undefined) options.running?.delete(child.pid);
         const stderr = Buffer.concat(err).toString("utf8");
         if (failure !== null) {
           resolvePromise({ stdout: "", stderr: failure.message, exitCode: failure.exitCode });

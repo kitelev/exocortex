@@ -12,6 +12,7 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "http";
 import { lstatSync, unlinkSync } from "fs";
+import { connect } from "net";
 import {
   JSON_RPC_INTERNAL_ERROR,
   JSON_RPC_INVALID_REQUEST,
@@ -36,6 +37,13 @@ export interface McpHttpOptions {
   maxConcurrentCalls?: number;
 }
 
+/** Time allowed to receive a whole request (headers and body); the answer itself may take longer. */
+export const REQUEST_TIMEOUT_MS = 30_000;
+/** Time allowed to receive the request headers. */
+export const HEADERS_TIMEOUT_MS = 10_000;
+/** Connections kept at once; more are refused by the server. */
+export const MAX_CONNECTIONS = 16;
+
 function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   const text = JSON.stringify(body);
   res.writeHead(status, {
@@ -55,24 +63,33 @@ function errorBody(code: number, message: string, id: JsonRpcResponse["id"] = nu
   return { jsonrpc: "2.0", id, error: { code, message } };
 }
 
-/** Read the body; `null` when it is larger than `limit` (the caller answers 413). */
+/**
+ * Read the body; `null` as soon as it grows past `limit` (the caller answers 413
+ * and drops the connection — the rest of the body is never read).
+ */
 function readBody(req: IncomingMessage, limit: number): Promise<Buffer | null> {
   return new Promise((resolvePromise, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
-    let over = false;
-    req.on("data", (chunk: Buffer) => {
-      if (over) return;
+    let settled = false;
+    const onData = (chunk: Buffer): void => {
       size += chunk.length;
       if (size > limit) {
-        over = true;
-        chunks.length = 0;
+        settled = true;
+        req.off("data", onData);
+        req.pause();
+        resolvePromise(null);
         return;
       }
       chunks.push(chunk);
+    };
+    req.on("data", onData);
+    req.on("end", () => {
+      if (!settled) resolvePromise(Buffer.concat(chunks));
     });
-    req.on("end", () => resolvePromise(over ? null : Buffer.concat(chunks)));
-    req.on("error", reject);
+    req.on("error", (error) => {
+      if (!settled) reject(error);
+    });
   });
 }
 
@@ -107,6 +124,7 @@ export function createMcpHttpHandler(
       return;
     }
     if (body === null) {
+      res.once("finish", () => req.destroy());
       sendJson(res, 413, errorBody(JSON_RPC_INVALID_REQUEST, `Request body larger than ${maxBodyBytes} bytes`), { Connection: "close" });
       return;
     }
@@ -132,6 +150,14 @@ export function createMcpHttpHandler(
         sendEmpty(res, 202);
         return;
       }
+      if (typeof decoded.method !== "string") {
+        sendJson(res, 400, errorBody(JSON_RPC_INVALID_REQUEST, "Invalid request: missing method"));
+        return;
+      }
+      if (decoded.id !== undefined && decoded.id !== null && typeof decoded.id !== "string" && typeof decoded.id !== "number") {
+        sendJson(res, 400, errorBody(JSON_RPC_INVALID_REQUEST, "Invalid request: id must be a string, a number or null"));
+        return;
+      }
     }
 
     const decoded = message as JsonRpcMessage;
@@ -150,8 +176,14 @@ export function createMcpHttpHandler(
       }
       callsInFlight++;
     }
+    // The client going away before the answer cancels the call: its CLI run is
+    // killed and its slot frees at once, instead of at the timeout.
+    const cancel = new AbortController();
+    res.once("close", () => {
+      if (!res.writableFinished) cancel.abort();
+    });
     try {
-      const response = await server.handle(decoded);
+      const response = await server.handle(decoded, { signal: cancel.signal });
       if (response === null) {
         sendEmpty(res, 202);
       } else {
@@ -169,11 +201,24 @@ export function createMcpHttpHandler(
   };
 }
 
+/** Whether a server answers on the unix socket at `socketPath`. */
+function socketIsLive(socketPath: string): Promise<boolean> {
+  return new Promise((resolvePromise) => {
+    const probe = connect(socketPath);
+    probe.once("connect", () => {
+      probe.destroy();
+      resolvePromise(true);
+    });
+    probe.once("error", () => resolvePromise(false));
+  });
+}
+
 /**
- * Make `socketPath` free for a new socket: a stale socket file is removed; any
- * other kind of file is refused (it is not ours to delete).
+ * Make `socketPath` free for a new socket: a stale socket file is removed; a
+ * socket another server still listens on, and any other kind of file, are
+ * refused (they are not ours to delete).
  */
-export function clearStaleSocket(socketPath: string): void {
+export async function clearStaleSocket(socketPath: string): Promise<void> {
   let stats;
   try {
     stats = lstatSync(socketPath);
@@ -183,6 +228,9 @@ export function clearStaleSocket(socketPath: string): void {
   }
   if (!stats.isSocket()) {
     throw new Error(`Refusing to start: ${socketPath} exists and is not a socket`);
+  }
+  if (await socketIsLive(socketPath)) {
+    throw new Error(`Refusing to start: another server is listening on ${socketPath}`);
   }
   unlinkSync(socketPath);
 }
@@ -195,10 +243,13 @@ export async function listenOnSocket(
   handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>,
   socketPath: string,
 ): Promise<Server> {
-  clearStaleSocket(socketPath);
+  await clearStaleSocket(socketPath);
   const server = createServer((req, res) => {
     void handler(req, res);
   });
+  server.requestTimeout = REQUEST_TIMEOUT_MS;
+  server.headersTimeout = HEADERS_TIMEOUT_MS;
+  server.maxConnections = MAX_CONNECTIONS;
   return new Promise((resolvePromise, reject) => {
     const previousUmask = process.umask(0o177);
     server.once("error", (error) => {

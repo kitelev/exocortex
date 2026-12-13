@@ -17,9 +17,10 @@
       "from": "  if (typeof name !== \"string\" || !TOOL_NAMES.has(name)) {",
       "to": "  if (typeof name !== \"string\") {",
       "expect": [
-        "H12"
+        "H12",
+        "H31"
       ],
-      "_note": "a write tool is not named unknown: with a vault argument it is refused as a fixed vault, so H12's /Unknown tool/ fails. H24's unknown tool `nope` has no arguments and is still refused by the default branch of the switch, so H24 stays green."
+      "_note": "a write tool is not named unknown: with a vault argument it is refused as a fixed vault, so H12's /Unknown tool/ fails. H31's 200 000-character name now reaches the default branch, which echoes the name unclipped. H24's `nope` is still refused by the default branch."
     },
     "R2_vault_accepted": {
       "from": "  if (Object.prototype.hasOwnProperty.call(args, \"vault\")) {",
@@ -207,6 +208,22 @@
         "H17"
       ],
       "_note": "search runs plain query."
+    },
+    "R25_name_not_clipped": {
+      "from": "    return { refusal: `Unknown tool: ${echo(name)} (this server only reads)` };",
+      "to": "    return { refusal: `Unknown tool: ${String(name)} (this server only reads)` };",
+      "expect": [
+        "H31"
+      ],
+      "_note": "an unknown tool name is echoed whole."
+    },
+    "R26_keys_not_clipped": {
+      "from": "unknown.slice(0, 10).map(echo).join(\", \")",
+      "to": "unknown.join(\", \")",
+      "expect": [
+        "H31"
+      ],
+      "_note": "unknown argument names are echoed whole."
     }
   }
 }

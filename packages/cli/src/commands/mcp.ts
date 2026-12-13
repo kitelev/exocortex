@@ -7,10 +7,11 @@ import {
   type JsonRpcMessage,
   type JsonRpcResponse,
 } from "../mcp/McpServer.js";
-import { createGroupKillingCliRunner, createSelfCliRunner } from "../mcp/cliRunner.js";
+import { createGroupKillingCliRunner, createSelfCliRunner, killRunningGroups, type CliRunner } from "../mcp/cliRunner.js";
 import { createMcpHttpHandler, listenOnSocket } from "../mcp/httpTransport.js";
-import { existsSync, statSync } from "fs";
-import { resolve } from "path";
+import { existsSync, readdirSync, statSync } from "fs";
+import { join, resolve } from "path";
+import type { Server } from "http";
 
 interface McpCommandOptions {
   entry?: string;
@@ -107,6 +108,74 @@ export async function runStdioServer(
 }
 
 /**
+ * Relative paths of symbolic links under `vault` (up to `limit`). The HTTP mode
+ * refuses such a vault: the CLI follows links when it lists files, so a link
+ * would let `asset_card` by uid and SPARQL read files outside the vault.
+ */
+export function findSymlinks(vault: string, limit = 5): string[] {
+  const found: string[] = [];
+  const pending = [""];
+  while (pending.length > 0 && found.length < limit) {
+    const relative = pending.pop() as string;
+    for (const entry of readdirSync(join(vault, relative), { withFileTypes: true })) {
+      const child = relative === "" ? entry.name : `${relative}/${entry.name}`;
+      if (entry.isSymbolicLink()) {
+        found.push(child);
+        if (found.length >= limit) break;
+      } else if (entry.isDirectory()) {
+        pending.push(child);
+      }
+    }
+  }
+  return found;
+}
+
+/** What {@link startHttpMode} needs from the process (a fake in tests). */
+export interface HttpModeProcess {
+  once(event: "SIGTERM" | "SIGINT", listener: () => void): unknown;
+  exit(code: number): void;
+  umask(mask: number): number;
+  stderr: { write(text: string): unknown };
+}
+
+/**
+ * Start the read-only HTTP mode (req 91151e0c): refuse a vault with symbolic
+ * links, narrow the umask so the graph cache the CLI writes is owner-only,
+ * listen on the socket, and on SIGTERM/SIGINT kill every running process group,
+ * close the server and remove the socket.
+ */
+export async function startHttpMode(
+  settings: { socket: string; vault: string },
+  deps: { version: string; makeRunner: (running: Set<number>) => CliRunner; proc: HttpModeProcess },
+): Promise<Server> {
+  const links = findSymlinks(settings.vault);
+  if (links.length > 0) {
+    throw new Error(`the vault holds symbolic links (${links.join(", ")}); the read-only HTTP mode serves only a vault without them`);
+  }
+  deps.proc.umask(0o077);
+  const running = new Set<number>();
+  const server = new McpServer({
+    runCli: deps.makeRunner(running),
+    version: deps.version,
+    readOnly: {
+      vault: settings.vault,
+      log: (entry) => deps.proc.stderr.write(JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n"),
+    },
+  });
+  const listening = await listenOnSocket(createMcpHttpHandler(server), settings.socket);
+  const shutdown = (): void => {
+    killRunningGroups(running);
+    // Closing a unix-socket server removes the socket file at once (libuv unlinks it on close).
+    listening.close();
+    deps.proc.exit(0);
+  };
+  deps.proc.once("SIGTERM", shutdown);
+  deps.proc.once("SIGINT", shutdown);
+  deps.proc.stderr.write(`exocortex mcp: read-only HTTP on ${settings.socket}, vault ${settings.vault}\n`);
+  return listening;
+}
+
+/**
  * `exocortex mcp` — MCP (Model Context Protocol) stdio server exposing the
  * Exocortex asset-creation tools (project 38800c80 W6, req 264ccef6).
  *
@@ -137,23 +206,17 @@ export function mcpCommand(version?: string): Command {
     .action(async (options: McpCommandOptions) => {
       const entryPath = options.entry ?? process.argv[1];
       if (options.http) {
-        let settings: ReturnType<typeof httpModeSettings>;
         try {
-          settings = httpModeSettings(options);
+          const settings = httpModeSettings(options);
+          await startHttpMode(settings, {
+            version: version ?? "unknown",
+            makeRunner: (running) => createGroupKillingCliRunner(entryPath, { timeoutMs: settings.timeoutMs, running }),
+            proc: process,
+          });
         } catch (error) {
           process.stderr.write(`exocortex mcp: ${error instanceof Error ? error.message : String(error)}\n`);
           process.exit(2);
         }
-        const server = new McpServer({
-          runCli: createGroupKillingCliRunner(entryPath, { timeoutMs: settings.timeoutMs }),
-          version: version ?? "unknown",
-          readOnly: {
-            vault: settings.vault,
-            log: (entry) => process.stderr.write(JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n"),
-          },
-        });
-        await listenOnSocket(createMcpHttpHandler(server), settings.socket);
-        process.stderr.write(`exocortex mcp: read-only HTTP on ${settings.socket}, vault ${settings.vault}\n`);
         return;
       }
       const server = new McpServer({

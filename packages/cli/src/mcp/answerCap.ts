@@ -94,7 +94,7 @@ function largestFitting(upper: number, fits: (n: number) => boolean): number {
 }
 
 /** Keep whole lines of `text` from the start while the envelope fits. */
-function capText(text: string, limit: number): AnswerEnvelope {
+function capLines(text: string, limit: number): AnswerEnvelope {
   const lines = text.split("\n");
   const build = (n: number): AnswerEnvelope => ({ data: lines.slice(0, n).join("\n"), truncated: true });
   const keep = largestFitting(lines.length, (n) => serialise(build(n)).length <= limit);
@@ -131,7 +131,7 @@ export function capAnswer(stdout: string, limit: number = MAX_ANSWER_CHARS): str
       }
     }
     // The document without its rows is still too long: fall back to its text.
-    return serialise(capText(JSON.stringify(data, null, 2), limit));
+    return serialise(capLines(JSON.stringify(data, null, 2), limit));
   }
-  return serialise(capText(data, limit));
+  return serialise(capLines(data, limit));
 }

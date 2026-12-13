@@ -7,7 +7,7 @@ import {
   type CreateAssetInput,
   type CreateEffortInput,
 } from "./tools.js";
-import { READ_TOOLS, READ_ONLY_PROTOCOL_VERSION, buildReadToolCall } from "./readTools.js";
+import { READ_TOOLS, READ_ONLY_PROTOCOL_VERSION, buildReadToolCall, isReadToolName } from "./readTools.js";
 import { capAnswer } from "./answerCap.js";
 
 /**
@@ -129,7 +129,7 @@ export class McpServer {
    * @returns the response to write, or `null` when the message is a
    *   notification (JSON-RPC forbids answering those).
    */
-  async handle(message: JsonRpcMessage): Promise<JsonRpcResponse | null> {
+  async handle(message: JsonRpcMessage, context: { signal?: AbortSignal } = {}): Promise<JsonRpcResponse | null> {
     // A bare `null` / scalar / array line is valid JSON, so it survives the
     // transport's parse guard and reaches here. Property access on it would
     // throw and — since the stdio loop is long-lived — take the whole server
@@ -200,7 +200,7 @@ export class McpServer {
           jsonrpc: "2.0",
           id: responseId,
           result: this.deps.readOnly
-            ? await this.callReadTool(message.params ?? {}, this.deps.readOnly)
+            ? await this.callReadTool(message.params ?? {}, this.deps.readOnly, context.signal)
             : await this.callTool(message.params ?? {}),
         };
 
@@ -223,9 +223,11 @@ export class McpServer {
   private async callReadTool(
     params: Record<string, unknown>,
     readOnly: NonNullable<McpServerDeps["readOnly"]>,
+    signal?: AbortSignal,
   ): Promise<McpToolResult> {
     const started = Date.now();
-    const tool = typeof params.name === "string" ? params.name : String(params.name);
+    // The journal names only known tools: an unknown name is client-supplied text.
+    const tool = isReadToolName(params.name) ? params.name : "<unknown>";
     const record = (result: McpToolResult, outcome: ReadCallLogEntry["outcome"]): McpToolResult => {
       readOnly.log?.({
         tool,
@@ -238,10 +240,11 @@ export class McpServer {
 
     const call = buildReadToolCall(params.name, params.arguments, readOnly.vault);
     if ("refusal" in call) {
+      // Refusals echo client-supplied names only clipped (readTools `echo`), so they stay short.
       return record(textResult(call.refusal, true), "refused");
     }
 
-    const run = await this.deps.runCli(call.argv);
+    const run = await this.deps.runCli(call.argv, { signal });
     if (run.exitCode !== 0) {
       const detail = run.stderr.trim() || run.stdout.trim() || "(no diagnostic output)";
       return record(textResult(capAnswer(`exocortex-cli exited ${run.exitCode}\n${detail}`), true), "cli-error");

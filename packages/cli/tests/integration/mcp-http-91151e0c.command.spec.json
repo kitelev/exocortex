@@ -44,6 +44,54 @@
         "H25"
       ],
       "_note": "a zero timeout is accepted."
+    },
+    "M5_symlink_vault_served": {
+      "from": "  if (links.length > 0) {",
+      "to": "  if (false) {",
+      "expect": [
+        "H30"
+      ],
+      "_note": "a vault with symbolic links is served: uid and SPARQL reads follow them out of the vault (review round 1, MEDIUM)."
+    },
+    "M6_umask_kept": {
+      "from": "  deps.proc.umask(0o077);\n",
+      "to": "",
+      "expect": [
+        "H29"
+      ],
+      "_note": "the graph cache the CLI writes keeps the inherited umask."
+    },
+    "M7_groups_not_killed": {
+      "from": "    killRunningGroups(running);\n",
+      "to": "",
+      "expect": [
+        "H29"
+      ],
+      "_note": "SIGTERM leaves running groups as orphans."
+    },
+    "M9_no_sigterm": {
+      "from": "  deps.proc.once(\"SIGTERM\", shutdown);\n",
+      "to": "",
+      "expect": [
+        "H29"
+      ],
+      "_note": "SIGTERM is not handled."
+    },
+    "M10_no_sigint": {
+      "from": "  deps.proc.once(\"SIGINT\", shutdown);\n",
+      "to": "",
+      "expect": [
+        "H29"
+      ],
+      "_note": "SIGINT is not handled."
+    },
+    "M8_server_not_closed": {
+      "from": "    listening.close();\n",
+      "to": "",
+      "expect": [
+        "H29"
+      ],
+      "_note": "the server is not closed on SIGTERM: the socket file stays and the server keeps listening."
     }
   }
 }

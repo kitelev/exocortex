@@ -44,6 +44,23 @@
         "H24"
       ],
       "_note": "a refusal is journalled as ok."
+    },
+    "S5_signal_dropped": {
+      "from": "    const run = await this.deps.runCli(call.argv, { signal });",
+      "to": "    const run = await this.deps.runCli(call.argv);",
+      "expect": [
+        "H28"
+      ],
+      "_note": "the cancel signal never reaches the runner."
+    },
+    "S6_journal_echoes_name": {
+      "from": "    const tool = isReadToolName(params.name) ? params.name : \"<unknown>\";",
+      "to": "    const tool = String(params.name);",
+      "expect": [
+        "H24",
+        "H31"
+      ],
+      "_note": "the journal records any client-supplied tool name (review round 1, MEDIUM)."
     }
   }
 }

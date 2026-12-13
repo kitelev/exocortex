@@ -48,7 +48,7 @@
       "_note": "long text is cut inside a line."
     },
     "C5_no_object_fallback": {
-      "from": "    return serialise(capText(JSON.stringify(data, null, 2), limit));\n",
+      "from": "    return serialise(capLines(JSON.stringify(data, null, 2), limit));\n",
       "to": "",
       "expect": [
         "H20"

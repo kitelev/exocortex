@@ -17,17 +17,20 @@
       "from": "        detached: true,",
       "to": "        detached: false,",
       "expect": [
-        "H22"
+        "H22",
+        "H28",
+        "H29"
       ],
-      "_note": "no own process group: the group kill fails, the call hangs past the test timeout."
+      "_note": "no own process group: every group kill fails — the timeout (H22), the client going away (H28) and SIGTERM (H29) leave the run alive."
     },
     "K2_only_child_killed": {
       "from": "          process.kill(-child.pid, \"SIGKILL\");",
       "to": "          process.kill(child.pid, \"SIGKILL\");",
       "expect": [
-        "H22"
+        "H22",
+        "H28"
       ],
-      "_note": "the grandchild survives the timeout."
+      "_note": "the group kill of the runner kills only the child: the grandchild survives the timeout (H22) and the client going away (H28). SIGTERM goes through killRunningGroups, which still kills the group (H29 stays green)."
     },
     "K3_service_inherited": {
       "from": "      delete env[SPARQL_SERVICE_ENV];\n",
@@ -44,6 +47,30 @@
         "H27"
       ],
       "_note": "an output over the buffer passes."
+    },
+    "K5_abort_ignored": {
+      "from": "      runOptions?.signal?.addEventListener(\"abort\", onAbort, { once: true });",
+      "to": "",
+      "expect": [
+        "H28"
+      ],
+      "_note": "aborting the call does not kill the run."
+    },
+    "K6_pre_aborted_runs": {
+      "from": "      if (runOptions?.signal?.aborted) {",
+      "to": "      if (false) {",
+      "expect": [
+        "H28"
+      ],
+      "_note": "a call aborted before it starts still runs (until the 60 s timeout, past the test timeout)."
+    },
+    "K7_group_not_registered": {
+      "from": "      if (child.pid !== undefined) options.running?.add(child.pid);",
+      "to": "",
+      "expect": [
+        "H29"
+      ],
+      "_note": "the server does not know the running group, so SIGTERM leaves it alive (review round 1, HIGH)."
     }
   }
 }
