@@ -88,8 +88,33 @@
     "S10_bearer_any_token": {
       "from": "      valid = this.store.verifyAccess(match?.[1] ?? \"\", this.resource) !== null;",
       "to": "      valid = this.store !== undefined;",
-      "expect": ["O2", "O3", "O4", "O5", "O47", "O58", "O63", "O1", "O88"],
-      "_note": "any bearer token is accepted (O5: the MCP handler then waits for the body the client never finishes; O47, O58 and O63 expect revoked tokens to be refused). Since every request is verified (CodeQL js/user-controlled-bypass fix), a request with no Authorization header also passes: O1 (no token → 401) and O88 (no 100 Continue before the bearer check) turn red too."
+      "expect": [
+        "O2",
+        "O3",
+        "O4",
+        "O5",
+        "O47",
+        "O58",
+        "O63",
+        "O1",
+        "O88",
+        "O105",
+        "O106",
+        "O107",
+        "O108",
+        "O109",
+        "O110",
+        "O111",
+        "O113",
+        "O114",
+        "O119",
+        "O122",
+        "O123",
+        "O129",
+        "O130",
+        "O131"
+      ],
+      "_note": "any bearer token is accepted (O5: the MCP handler then waits for the body the client never finishes; O47, O58 and O63 expect revoked tokens to be refused). Since every request is verified (CodeQL js/user-controlled-bypass fix), a request with no Authorization header also passes: O1 (no token → 401) and O88 (no 100 Continue before the bearer check) turn red too. Refresh replay window (F1d): also O105, O106, O107, O108, O109, O110, O111, O113, O114 — the replay-window axes expect the access token of a revoked or superseded pair to be refused. Review round 1 of the window: also O119, O122, O123 — O119, O122 and O123 expect the access token of a revoked or superseded pair to be refused. Review round 2 of the window: also O129, O130, O131 — O129-O131 expect the access token of a revoked family to be refused."
     },
     "S12_path_prefix": {
       "from": "    if (path === \"/mcp\") {",
@@ -166,14 +191,14 @@
     "S27_code_reuse_unchecked": {
       "from": "    if (record.used) {",
       "to": "    if (false) {",
-      "expect": ["O46", "O47", "O97", "O97b"],
-      "_note": "a code is exchanged again. Round 3/4 axes: O97/O97b present the used code again and expect 400."
+      "expect": ["O46", "O47", "O97", "O97b", "O118"],
+      "_note": "a code is exchanged again. Round 3/4 axes: O97/O97b present the used code again and expect 400. Refresh replay window (F1d): also O118 — O118 revokes a family by presenting its code again, inside the replay window."
     },
     "S28_code_reuse_keeps_tokens": {
       "from": "      if (record.family !== null) this.store.revokeFamily(record.family);\n",
       "to": "",
-      "expect": ["O47"],
-      "_note": "a reused code leaves the tokens it bought valid."
+      "expect": ["O47", "O118"],
+      "_note": "a reused code leaves the tokens it bought valid. Refresh replay window (F1d): also O118 — O118 revokes a family by presenting its code again, inside the replay window."
     },
     "S29_code_expiry": {
       "from": "    if (record.expiresAt <= this.now()) {",
@@ -402,6 +427,12 @@
       "to": "      this.journal({ event: \"login\", method: \"totp\", client: `${pending.clientId}:${form.get(\"code\") ?? \"\"}`, outcome: \"ok\" });",
       "expect": ["O73"],
       "_note": "the journal line of a TOTP login carries the code."
+    },
+    "S70_replay_journaled_ok": {
+      "from": "outcome: outcome.replay ? \"replay\" : \"ok\" });",
+      "to": "outcome: \"ok\" });",
+      "expect": ["O72", "O103"],
+      "_note": "a replay is journaled as an ordinary refresh."
     }
   }
 }
