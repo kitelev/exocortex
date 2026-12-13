@@ -39,8 +39,11 @@ import type { RegisteredPasskey } from "./webauthn.js";
 export const ACCESS_TOKEN_TTL_MS = 15 * 60_000;
 /** Lifetime of a refresh token; each rotation issues a new one with a full lifetime. */
 export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60_000;
-/** Registered clients kept at once; registration beyond is refused. */
-export const MAX_CLIENTS = 50;
+/**
+ * Registered clients kept at once (a client is about 300 bytes). At the cap an
+ * idle client gives way (see {@link CLIENT_EVICTION_MIN_AGE_MS}), else registration is refused.
+ */
+export const MAX_CLIENTS = 200;
 /** Lifetime of a passkey enrolment link. */
 export const ENROLMENT_TTL_MS = 10 * 60_000;
 /** Failed TOTP codes allowed in the hourly window; beyond, TOTP waits for the window. */
@@ -55,8 +58,13 @@ export const TOTP_HOURLY_WINDOW_MS = 60 * 60_000;
 export const TOTP_LOCKOUT_FAILURES = 20;
 /** Each journal is rotated to `<name>.1` beyond this size. */
 export const MAX_JOURNAL_BYTES = 1024 * 1024;
-/** A client younger than this is never evicted at the cap (a connector in the middle of its first sign-in). */
-export const CLIENT_EVICTION_MIN_AGE_MS = 60 * 60_000;
+/**
+ * A client younger than this is never evicted at the cap: a connector in the
+ * middle of its first sign-in (a sign-in handle lives 10 minutes, its code 5).
+ */
+export const CLIENT_EVICTION_MIN_AGE_MS = 15 * 60_000;
+/** Longest path of the lock socket (macOS limits a unix socket path to 104 bytes with its terminator). */
+export const MAX_LOCK_PATH_BYTES = 103;
 
 export const STATE_FILES = {
   clients: "clients.json",
@@ -163,6 +171,9 @@ function listenOwnerOnly(path: string): Promise<Server> {
  */
 export async function acquireServerLock(dir: string): Promise<() => void> {
   const path = join(dir, STATE_FILES.serverLock);
+  if (Buffer.byteLength(path) > MAX_LOCK_PATH_BYTES) {
+    throw new Error(`the auth state path is too long for its lock socket: ${path} is ${Buffer.byteLength(path)} bytes, at most ${MAX_LOCK_PATH_BYTES}; choose a shorter --auth-state`);
+  }
   let server: Server;
   try {
     server = await listenOwnerOnly(path);
@@ -232,7 +243,7 @@ export interface IssuedTokens {
 
 export type RefreshOutcome =
   | { ok: true; tokens: IssuedTokens; client: string }
-  | { ok: false; error: "invalid_grant" | "invalid_target"; reused: boolean; client: string | null };
+  | { ok: false; error: "invalid_grant" | "invalid_target"; reused: boolean; client: string | null; family: string | null };
 
 export interface StoredPasskey extends RegisteredPasskey {
   createdAt: number;
@@ -390,29 +401,29 @@ export class AuthStore {
   refresh(token: string, clientId: string, resource: string, requested: string | undefined): RefreshOutcome {
     const state = this.readTokens();
     const found = findByHash(state.refresh, tokenHash(token));
-    if (found === undefined) return { ok: false, error: "invalid_grant", reused: false, client: null };
+    if (found === undefined) return { ok: false, error: "invalid_grant", reused: false, client: null, family: null };
     const record = found[1];
     const family = state.families[record.family];
-    if (family === undefined || family.revoked) return { ok: false, error: "invalid_grant", reused: false, client: family?.client ?? null };
+    if (family === undefined || family.revoked) return { ok: false, error: "invalid_grant", reused: false, client: family?.client ?? null, family: record.family };
     if (record.rotated) {
       family.revoked = true;
       this.writeTokens(state);
-      return { ok: false, error: "invalid_grant", reused: true, client: family.client };
+      return { ok: false, error: "invalid_grant", reused: true, client: family.client, family: record.family };
     }
     if (record.expiresAt <= this.now()) {
-      return { ok: false, error: "invalid_grant", reused: false, client: family.client };
+      return { ok: false, error: "invalid_grant", reused: false, client: family.client, family: record.family };
     }
     if (record.issuedAt <= this.revokedBefore()) {
-      return { ok: false, error: "invalid_grant", reused: false, client: family.client };
+      return { ok: false, error: "invalid_grant", reused: false, client: family.client, family: record.family };
     }
     if (family.client !== clientId) {
-      return { ok: false, error: "invalid_grant", reused: false, client: family.client };
+      return { ok: false, error: "invalid_grant", reused: false, client: family.client, family: record.family };
     }
     if (family.resource !== resource) {
-      return { ok: false, error: "invalid_grant", reused: false, client: family.client };
+      return { ok: false, error: "invalid_grant", reused: false, client: family.client, family: record.family };
     }
     if (requested !== undefined && requested !== resource) {
-      return { ok: false, error: "invalid_target", reused: false, client: family.client };
+      return { ok: false, error: "invalid_target", reused: false, client: family.client, family: record.family };
     }
     record.rotated = true;
     const tokens = this.addPair(state, found[1].family, resource);
@@ -420,11 +431,11 @@ export class AuthStore {
     return { ok: true, tokens, client: family.client };
   }
 
-  /** Revoke one family (a reused authorization code). */
+  /** Revoke one family (a reused authorization code); a revoked one is not written again. */
   revokeFamily(family: string): void {
     const state = this.readTokens();
     const record = state.families[family];
-    if (record === undefined) return;
+    if (record === undefined || record.revoked) return;
     record.revoked = true;
     this.writeTokens(state);
   }

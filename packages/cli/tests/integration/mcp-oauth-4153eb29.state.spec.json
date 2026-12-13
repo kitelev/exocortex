@@ -40,8 +40,26 @@
     "A5_journal_empty": {
       "from": "    appendFileSync(path, line + \"\\n\"",
       "to": "    appendFileSync(path, line.slice(0, 0)",
-      "expect": ["O29", "O72", "O79", "O79e", "O82b", "O87", "O87b", "O87c"],
-      "_note": "nothing is journaled, in either journal."
+      "expect": [
+        "O29",
+        "O72",
+        "O79",
+        "O79e",
+        "O82b",
+        "O87",
+        "O87b",
+        "O87c",
+        "O94",
+        "O94b",
+        "O94c",
+        "O94d",
+        "O96",
+        "O97",
+        "O98",
+        "O99",
+        "O100"
+      ],
+      "_note": "nothing is journaled, in either journal. Round 3/4 axes: the round-3/4 axes read the journals too."
     },
     "A6_client_cap": {
       "from": "    if (Object.keys(clients).length >= MAX_CLIENTS) {",
@@ -97,6 +115,18 @@
       "expect": ["O85", "O85b"],
       "_note": "a second server takes over the lock of a live one (review round 1, LOW)."
     },
+    "A39_revoke_rewrites": {
+      "from": "    if (record === undefined || record.revoked) return;",
+      "to": "    if (record === undefined) return;",
+      "expect": ["O97b"],
+      "_note": "revoking an already revoked family rewrites tokens.json on every presentation of a used code (review round 3, MEDIUM)."
+    },
+    "A40_lock_path_unchecked": {
+      "from": "  if (Buffer.byteLength(path) > MAX_LOCK_PATH_BYTES) {",
+      "to": "  if (path === \"\") {",
+      "expect": ["O85e"],
+      "_note": "a lock path too long for a unix socket fails later with a bare listen EINVAL (review round 3, LOW)."
+    },
     "A37_young_client_evicted": {
       "from": "        .filter(([, client]) => client.createdAt + CLIENT_EVICTION_MIN_AGE_MS <= this.now())",
       "to": "        .filter(([, client]) => client.createdAt >= 0)",
@@ -116,9 +146,16 @@
         "O82b",
         "O87",
         "O87b",
-        "O87c"
+        "O87c",
+        "O94",
+        "O94b",
+        "O94c",
+        "O94d",
+        "O96",
+        "O97",
+        "O98"
       ],
-      "_note": "noise goes to the security journal: a flood rotates the security events away (review round 2, MEDIUM); every axis that reads the noise journal finds none."
+      "_note": "noise goes to the security journal: a flood rotates the security events away (review round 2, MEDIUM); every axis that reads the noise journal finds none. Round 3/4 axes: the round-3 axes count the security journal."
     },
     "A7_access_raw_key": {
       "from": "    state.access[tokenHash(accessToken)] = {",
@@ -129,8 +166,21 @@
     "A8_refresh_raw_key": {
       "from": "    state.refresh[tokenHash(refreshToken)] = {",
       "to": "    state.refresh[refreshToken] = {",
-      "expect": ["O56", "O57", "O60", "O61", "O64", "O65", "O67", "O72"],
-      "_note": "refresh tokens are stored as they are; lookups by hash then fail too: every refresh grant is invalid_grant (O65 expects invalid_target and gets invalid_grant; O72 misses the refresh ok and reuse lines)."
+      "expect": [
+        "O56",
+        "O57",
+        "O60",
+        "O61",
+        "O64",
+        "O65",
+        "O67",
+        "O72",
+        "O96",
+        "O98",
+        "O99",
+        "O100"
+      ],
+      "_note": "refresh tokens are stored as they are; lookups by hash then fail too: every refresh grant is invalid_grant (O65 expects invalid_target and gets invalid_grant; O72 misses the refresh ok and reuse lines). Round 3/4 axes: these axes refresh a real token."
     },
     "A9_access_no_expiry": {
       "from": "    if (record.expiresAt <= this.now()) return null;",
@@ -157,28 +207,28 @@
       "_note": "an access token of a revoked family is accepted."
     },
     "A13_refresh_revoked_family": {
-      "from": "    if (family === undefined || family.revoked) return { ok: false, error: \"invalid_grant\", reused: false, client: family?.client ?? null };",
-      "to": "    if (family === undefined) return { ok: false, error: \"invalid_grant\", reused: false, client: null };",
-      "expect": ["O59"],
-      "_note": "a refresh token of a revoked family still rotates."
+      "from": "    if (family === undefined || family.revoked) return { ok: false, error: \"invalid_grant\", reused: false, client: family?.client ?? null, family: record.family };",
+      "to": "    if (family === undefined) return { ok: false, error: \"invalid_grant\", reused: false, client: null, family: null };",
+      "expect": ["O59", "O96"],
+      "_note": "a refresh token of a revoked family still rotates. Round 3/4 axes: O96 presents the token of a revoked family again."
     },
     "A14_reuse_undetected": {
       "from": "    if (record.rotated) {",
       "to": "    if (false) {",
-      "expect": ["O57", "O58", "O59", "O72"],
-      "_note": "a spent refresh token rotates again and the family is not revoked (O72: no refresh reuse line in the journal)."
+      "expect": ["O57", "O58", "O59", "O72", "O96", "O99"],
+      "_note": "a spent refresh token rotates again and the family is not revoked (O72: no refresh reuse line in the journal). Round 3/4 axes: both expect a reuse line."
     },
     "A15_reuse_keeps_family": {
       "from": "      family.revoked = true;\n",
       "to": "",
-      "expect": ["O58", "O59"],
-      "_note": "a reused refresh token is refused but its family stays valid."
+      "expect": ["O58", "O59", "O96"],
+      "_note": "a reused refresh token is refused but its family stays valid. Round 3/4 axes: a family that survives a reuse is reused again on every presentation (a security line each)."
     },
     "A16_not_marked_spent": {
       "from": "    record.rotated = true;\n",
       "to": "",
-      "expect": ["O57", "O58", "O59", "O60", "O72"],
-      "_note": "a refresh token is not spent by rotation (O72: no refresh reuse line in the journal)."
+      "expect": ["O57", "O58", "O59", "O60", "O72", "O96", "O99"],
+      "_note": "a refresh token is not spent by rotation (O72: no refresh reuse line in the journal). Round 3/4 axes: both expect the second presentation to be a reuse."
     },
     "A17_refresh_no_expiry": {
       "from": "    if (record.expiresAt <= this.now()) {",
@@ -195,8 +245,8 @@
     "A19_refresh_any_client": {
       "from": "    if (family.client !== clientId) {",
       "to": "    if (false) {",
-      "expect": ["O61"],
-      "_note": "a refresh token is rotated by another client."
+      "expect": ["O61", "O98", "O99", "O100"],
+      "_note": "a refresh token is rotated by another client. Round 3/4 axes: these axes present a live token with another client and expect 400."
     },
     "A20_refresh_family_resource": {
       "from": "    if (family.resource !== resource) {",
@@ -207,8 +257,8 @@
     "A21_refresh_requested_resource": {
       "from": "    if (requested !== undefined && requested !== resource) {",
       "to": "    if (false) {",
-      "expect": ["O65"],
-      "_note": "a refresh grant for another resource is accepted."
+      "expect": ["O65", "O100"],
+      "_note": "a refresh grant for another resource is accepted. Round 3/4 axes: O100's owner failure is a refresh with another resource."
     },
     "A22_totp_replace_without_force": {
       "from": "    if (!force && this.hasTotp()) throw",

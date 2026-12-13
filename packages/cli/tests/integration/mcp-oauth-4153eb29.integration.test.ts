@@ -33,6 +33,7 @@ import {
   CODE_TTL_MS,
   MAX_FAILURES_PER_AUTHORIZATION,
   MAX_FORM_BYTES,
+  MAX_TRACKED_FAILED_SIGN_INS,
 } from "../../src/mcp/oauth/authServer.js";
 import {
   AuthStore,
@@ -40,6 +41,7 @@ import {
   ensureStateDir,
   ACCESS_TOKEN_TTL_MS,
   CLIENT_EVICTION_MIN_AGE_MS,
+  MAX_LOCK_PATH_BYTES,
   REFRESH_TOKEN_TTL_MS,
   ENROLMENT_TTL_MS,
   MAX_CLIENTS,
@@ -1715,6 +1717,13 @@ describe("mcp --http OAuth — the start of the server", () => {
     (await acquireServerLock(where.authState))();
   });
 
+  it(`O85e @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c an auth state path too long for its lock socket is refused with a clear error`, async () => {
+    const base = mkdtempSync(join(root, "ln-"));
+    const dir = ensureStateDir(join(base, "a".repeat(Math.max(1, MAX_LOCK_PATH_BYTES - base.length))));
+    expect(Buffer.byteLength(join(dir, STATE_FILES.serverLock))).toBeGreaterThan(MAX_LOCK_PATH_BYTES);
+    await expect(acquireServerLock(dir)).rejects.toThrow(/too long for its lock socket/);
+  });
+
   it(`O90 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the start warns when no passkey is enrolled, and only then`, async () => {
     const where = freshStart();
     const start = async (): Promise<string> => {
@@ -1741,7 +1750,9 @@ describe("mcp --http OAuth — a sign-in in progress is a sealed handle", () => 
       const fields = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as unknown[];
       fields[2] = "http://localhost:4444/callback";
       const altered = `${Buffer.from(JSON.stringify(fields)).toString("base64url")}.${seal}`;
-      for (const forged of [altered, `${payload}.${seal.slice(0, -2)}AA`, "x.y", payload]) {
+      // A different first character always changes the seal (a fixed suffix would coincide now and then).
+      const resealed = `${payload}.${seal.startsWith("A") ? "B" : "A"}${seal.slice(1)}`;
+      for (const forged of [altered, resealed, "x.y", payload]) {
         const answer = await loginTotp(s, forged, totp(s));
         expect(answer.status).toBe(400);
         expect(answer.headers.location).toBeUndefined();
@@ -1803,6 +1814,145 @@ describe("mcp --http OAuth — a sign-in in progress is a sealed handle", () => 
         );
       });
       expect(lines.slice(0, 2)).toEqual(["HTTP/1.1 100 Continue", "HTTP/1.1 400 Bad Request"]);
+    });
+  });
+});
+
+// ================================================================== review round 3
+
+describe("mcp --http OAuth — the security journal records changes, not presentations", () => {
+  /** Run `act` three times and require the security journal to stay byte-identical while the noise journal grows. */
+  async function noiseOnly(s: Stand, act: (i: number) => Promise<void>): Promise<void> {
+    const before = readFileSync(join(s.dir, STATE_FILES.journal), "utf8");
+    const noise = journal(s, STATE_FILES.journalNoise).length;
+    for (let i = 0; i < 3; i++) await act(i);
+    expect(readFileSync(join(s.dir, STATE_FILES.journal), "utf8")).toBe(before);
+    expect(journal(s, STATE_FILES.journalNoise).length).toBeGreaterThanOrEqual(noise + 3);
+  }
+
+  it(`O94 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c registrations, unknown sign-in handles, incomplete requests and bad enrolment links never touch the security journal`, async () => {
+    await withStand(async (s) => {
+      const clientId = await register(s);
+      await noiseOnly(s, async (i) => {
+        await register(s);
+        expect((await loginTotp(s, `unknown-${i}`, "123456")).status).toBe(400);
+        expect((await postJson(s, "/authorize/passkey", { txn: `unknown-${i}` })).status).toBe(400);
+        expect((await postForm(s, "/token", { grant_type: "authorization_code", client_id: clientId })).status).toBe(400);
+        expect((await postJson(s, "/enrol/options", { t: `unknown-${i}` })).status).toBe(403);
+      });
+    });
+  });
+
+  it(`O94b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c unknown authorization codes never touch the security journal`, async () => {
+    await withStand(async (s) => {
+      const clientId = await register(s);
+      await noiseOnly(s, async (i) => {
+        expect((await exchange(s, { code: `unknown-${i}`, verifier: "v".repeat(43), clientId })).status).toBe(400);
+      });
+    });
+  });
+
+  it(`O94c @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c unknown refresh tokens never touch the security journal`, async () => {
+    await withStand(async (s) => {
+      const clientId = await register(s);
+      await noiseOnly(s, async (i) => {
+        expect((await refreshGrant(s, `unknown-${i}`, clientId)).status).toBe(400);
+      });
+    });
+  });
+
+  it(`O94d @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c failed passkey assertions never touch the security journal`, async () => {
+    await withStand(async (s) => {
+      const authenticator = new Authenticator();
+      expect((await enrol(s, authenticator)).status).toBe(200);
+      const clientId = await register(s);
+      const stranger = new Authenticator();
+      await noiseOnly(s, async () => {
+        expect((await passkeyLogin(s, stranger, clientId)).status).toBe(401);
+      });
+    });
+  });
+
+  it(`O95 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the table of failed sign-ins is bounded: past its cap the oldest entry gives way`, async () => {
+    await withStand(async (s) => {
+      const authenticator = new Authenticator();
+      expect((await enrol(s, authenticator)).status).toBe(200);
+      const clientId = await register(s);
+      const stranger = new Authenticator();
+      const first = cfgOf(await authorize(s, clientId));
+      for (let i = 0; i < 5; i++) await postJson(s, "/authorize/passkey", { txn: first.txn, ...stranger.assertion(first.challenge) });
+      expect((await postJson(s, "/authorize/passkey", { txn: first.txn, ...authenticator.assertion(first.challenge) })).status).toBe(400);
+      for (let i = 0; i < MAX_TRACKED_FAILED_SIGN_INS; i++) {
+        const other = cfgOf(await authorize(s, clientId));
+        await postJson(s, "/authorize/passkey", { txn: other.txn, ...stranger.assertion(other.challenge) });
+      }
+      expect((await postJson(s, "/authorize/passkey", { txn: first.txn, ...authenticator.assertion(first.challenge) })).status).toBe(200);
+    });
+  }, 60_000);
+
+  it(`O96 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a dead refresh token presented again and again adds no security line after the reuse`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      expect((await refreshGrant(s, first.refresh, first.clientId)).status).toBe(200);
+      expect((await refreshGrant(s, first.refresh, first.clientId)).status).toBe(400);
+      const before = journal(s).length;
+      expect(journal(s).filter((entry) => entry.event === "refresh" && entry.outcome === "reuse")).toHaveLength(1);
+      for (let i = 0; i < 5; i++) expect((await refreshGrant(s, first.refresh, first.clientId)).status).toBe(400);
+      expect(journal(s).length).toBeLessThanOrEqual(before + 1);
+    });
+  });
+
+  it(`O97 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a used authorization code presented again and again is one security line`, async () => {
+    await withStand(async (s) => {
+      const clientId = await register(s);
+      const { code, verifier } = await codeFor(s, clientId);
+      expect((await exchange(s, { code, verifier, clientId })).status).toBe(200);
+      for (let i = 0; i < 5; i++) expect((await exchange(s, { code, verifier, clientId })).status).toBe(400);
+      expect(journal(s).filter((entry) => entry.event === "token" && entry.outcome === "reuse")).toHaveLength(1);
+    });
+  });
+
+  it(`O97b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the family a reused code bought is written revoked once, not on every presentation`, async () => {
+    await withStand(async (s) => {
+      const clientId = await register(s);
+      const { code, verifier } = await codeFor(s, clientId);
+      expect((await exchange(s, { code, verifier, clientId })).status).toBe(200);
+      expect((await exchange(s, { code, verifier, clientId })).status).toBe(400);
+      const path = join(s.dir, STATE_FILES.tokens);
+      const inode = statSync(path).ino;
+      for (let i = 0; i < 3; i++) expect((await exchange(s, { code, verifier, clientId })).status).toBe(400);
+      expect(statSync(path).ino).toBe(inode);
+    });
+  });
+
+  it(`O98 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c repeated failures on a live token family are one security line`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      const other = await register(s);
+      for (let i = 0; i < 5; i++) expect((await refreshGrant(s, first.refresh, other)).status).toBe(400);
+      expect(journal(s).filter((entry) => entry.event === "refresh" && entry.outcome === "fail")).toHaveLength(1);
+      expect((await refreshGrant(s, first.refresh, first.clientId)).status).toBe(200);
+    });
+  });
+
+  it(`O99 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a reuse reaches the security journal even after an earlier failure on its family`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      const stranger = await register(s);
+      expect((await refreshGrant(s, first.refresh, stranger)).status).toBe(400);
+      expect((await refreshGrant(s, first.refresh, first.clientId)).status).toBe(200);
+      expect((await refreshGrant(s, first.refresh, first.clientId)).status).toBe(400);
+      expect(journal(s).filter((entry) => entry.event === "refresh" && entry.outcome === "reuse")).toHaveLength(1);
+    });
+  });
+
+  it(`O100 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the owner's harmless failure does not hide a stranger's attempt with the same family`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      expect((await refreshGrant(s, first.refresh, first.clientId, { resource: "https://elsewhere.example/mcp" })).status).toBe(400);
+      const stranger = await register(s);
+      expect((await refreshGrant(s, first.refresh, stranger)).status).toBe(400);
+      expect(journal(s).filter((entry) => entry.event === "refresh" && entry.outcome === "fail").map((entry) => entry.client)).toEqual([first.clientId, first.clientId]);
     });
   });
 });

@@ -116,6 +116,8 @@ interface CodeRecord {
   expiresAt: number;
   used: boolean;
   family: string | null;
+  /** Whether the reuse of this code is already in the security journal. */
+  reuseReported: boolean;
 }
 
 export interface OAuthServerOptions {
@@ -189,6 +191,8 @@ export class OAuthServer {
   private readonly signInKey = randomBytes(32);
   /** Sign-ins that issued a code (a handle is used once). Only successful logins add here. */
   private readonly completedSignIns = new Map<string, number>();
+  /** Token families whose failed refresh is already in the security journal (capped like the sign-in failures). */
+  private readonly reportedFamilies = new Set<string>();
   /** Failed attempts per sign-in, capped at {@link MAX_TRACKED_FAILED_SIGN_INS}. */
   private readonly signInFailures = new Map<string, { count: number; expiresAt: number }>();
   private readonly codes = new Map<string, CodeRecord>();
@@ -429,13 +433,21 @@ export class OAuthServer {
     this.loginPage(res, 200, txn, pending, client.name, null);
   }
 
+  /** `true` the first time a refresh fails with this key (family, error, presenter). */
+  private firstFailure(key: string): boolean {
+    if (this.reportedFamilies.has(key)) return false;
+    if (this.reportedFamilies.size >= MAX_TRACKED_FAILED_SIGN_INS) this.reportedFamilies.delete(this.reportedFamilies.values().next().value as string);
+    this.reportedFamilies.add(key);
+    return true;
+  }
+
   private mac(text: string): string {
     return base64url(createHmac("sha256", this.signInKey).update(text).digest());
   }
 
   private sealSignIn(fields: [string, string, string, string | null, string, number]): string {
     const payload = base64url(Buffer.from(JSON.stringify(fields), "utf8"));
-    return `${payload}.${this.mac(payload)}`;
+    return `${payload}.${this.mac(`txn:${payload}`)}`;
   }
 
   /** The sign-in a handle carries, when its seal holds, it has not expired, issued no code yet and is not dropped. */
@@ -444,7 +456,8 @@ export class OAuthServer {
     const dot = txn.indexOf(".");
     if (dot <= 0) return undefined;
     const payload = txn.slice(0, dot);
-    if (!constantTimeEqual(txn.slice(dot + 1), this.mac(payload))) return undefined;
+    // The prefixes keep a seal and a passkey challenge (`challenge:<nonce>`) apart.
+    if (!constantTimeEqual(txn.slice(dot + 1), this.mac(`txn:${payload}`))) return undefined;
     let fields: unknown;
     try {
       fields = JSON.parse((fromBase64url(payload) ?? Buffer.alloc(0)).toString("utf8"));
@@ -509,6 +522,7 @@ export class OAuthServer {
       expiresAt: now + CODE_TTL_MS,
       used: false,
       family: null,
+      reuseReported: false,
     });
     const url = new URL(pending.redirectUri);
     url.searchParams.set("code", code);
@@ -694,8 +708,15 @@ export class OAuthServer {
       return;
     }
     if (record.used) {
-      // A code presented twice: whatever it bought is revoked.
+      // A code presented twice: whatever it bought is revoked. The security
+      // journal gets one line per code; later presentations are noise.
       if (record.family !== null) this.store.revokeFamily(record.family);
+      if (record.reuseReported) {
+        this.journal({ event: "token", method: "authorization_code", client: record.clientId, outcome: "reuse", noise: true });
+        this.tokenError(res, 400, "invalid_grant", "authorization code already used");
+        return;
+      }
+      record.reuseReported = true;
       fail("authorization code already used", "reuse");
       return;
     }
@@ -741,7 +762,13 @@ export class OAuthServer {
     }
     const outcome = this.store.refresh(token, clientId, this.resource, requested);
     if (!outcome.ok) {
-      this.journal({ event: "refresh", method: "refresh_token", client: outcome.client, outcome: outcome.reused ? "reuse" : "fail", noise: outcome.client === null });
+      // A reuse revokes the family, so it is journaled once and never counted
+      // here; any other failure on a known family goes to the security journal
+      // the first time per kind (error, and whether the family's own client
+      // presented it), so the owner's harmless failure cannot hide a stranger's.
+      const presenter = outcome.client === clientId ? "own" : "other";
+      const noise = outcome.family === null || (!outcome.reused && !this.firstFailure(`${outcome.family}:${outcome.error}:${presenter}`));
+      this.journal({ event: "refresh", method: "refresh_token", client: outcome.client, outcome: outcome.reused ? "reuse" : "fail", noise });
       this.tokenError(res, 400, outcome.error, outcome.reused ? "refresh token already used; the session is revoked" : "invalid refresh token");
       return;
     }

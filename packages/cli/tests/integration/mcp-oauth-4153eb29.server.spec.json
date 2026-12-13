@@ -166,8 +166,8 @@
     "S27_code_reuse_unchecked": {
       "from": "    if (record.used) {",
       "to": "    if (false) {",
-      "expect": ["O46", "O47"],
-      "_note": "a code is exchanged again."
+      "expect": ["O46", "O47", "O97", "O97b"],
+      "_note": "a code is exchanged again. Round 3/4 axes: O97/O97b present the used code again and expect 400."
     },
     "S28_code_reuse_keeps_tokens": {
       "from": "      if (record.family !== null) this.store.revokeFamily(record.family);\n",
@@ -274,8 +274,8 @@
     "S23_per_auth_unlimited": {
       "from": "    if ((this.signInFailures.get(nonce)?.count ?? 0) >= MAX_FAILURES_PER_AUTHORIZATION) return undefined;",
       "to": "    if ((this.signInFailures.get(nonce)?.count ?? 0) < 0) return undefined;",
-      "expect": ["O28"],
-      "_note": "a sign-in is never dropped after failures."
+      "expect": ["O28", "O95"],
+      "_note": "a sign-in is never dropped after failures. Round 3/4 axes: O95 expects the first sign-in dropped after 5 failures before the cap loop."
     },
     "S46_pending_no_expiry": {
       "from": "    if (createdAt + AUTHORIZATION_TTL_MS <= this.now()) return undefined;",
@@ -284,7 +284,7 @@
       "_note": "a sign-in handle never expires."
     },
     "S58_handle_unsealed": {
-      "from": "    if (!constantTimeEqual(txn.slice(dot + 1), this.mac(payload))) return undefined;",
+      "from": "    if (!constantTimeEqual(txn.slice(dot + 1), this.mac(`txn:${payload}`))) return undefined;",
       "to": "    if (txn.slice(dot + 1) === \"\") return undefined;",
       "expect": ["O91"],
       "_note": "the seal of a sign-in handle is not checked: anyone can forge one, e.g. change its redirect URI (review round 2, the stateless handle)."
@@ -342,6 +342,60 @@
       "to": "",
       "expect": ["O88c"],
       "_note": "OAuth endpoints never answer 100 Continue (review round 2, LOW)."
+    },
+    "S67_registration_security": {
+      "from": "    this.journal({ event: \"register\", method: null, client: registered.clientId, outcome: \"ok\", noise: true });",
+      "to": "    this.journal({ event: \"register\", method: null, client: registered.clientId, outcome: \"ok\" });",
+      "expect": ["O72", "O94", "O69", "O73", "O82"],
+      "_note": "a registration goes to the security journal: anyone can flood it (review round 2, MEDIUM; round 3, LOW). Round 3/4 axes: with no registration noise the noise journal is never created or rotated (O69 mode, O73 read, O82 rotation)."
+    },
+    "S68_reuse_through_first_failure": {
+      "from": "      const noise = outcome.family === null || (!outcome.reused && !this.firstFailure(`${outcome.family}:${outcome.error}:${presenter}`));",
+      "to": "      const noise = outcome.family === null || !this.firstFailure(outcome.family);",
+      "expect": ["O99", "O100"],
+      "_note": "a reuse is journaled only when it is the first failure on its family: an earlier failure sends the theft signal to noise (review round 4, LOW)."
+    },
+    "S69_failure_key_per_family": {
+      "from": "!this.firstFailure(`${outcome.family}:${outcome.error}:${presenter}`)",
+      "to": "!this.firstFailure(outcome.family)",
+      "expect": ["O100"],
+      "_note": "the first-failure rule is keyed by family alone: the owner's harmless failure hides a stranger's attempt (review round 4, LOW)."
+    },
+    "S61_code_reuse_always_security": {
+      "from": "      if (record.reuseReported) {",
+      "to": "      if (false) {",
+      "expect": ["O97"],
+      "_note": "every presentation of a used code is a security line: a holder of a used code rotates the security journal away (review round 3, MEDIUM)."
+    },
+    "S62_refresh_failure_always_security": {
+      "from": "      const noise = outcome.family === null || (!outcome.reused && !this.firstFailure(`${outcome.family}:${outcome.error}:${presenter}`));",
+      "to": "      const noise = outcome.family === null;",
+      "expect": ["O96", "O98"],
+      "_note": "every failed refresh on a known family is a security line: a holder of a dead refresh token rotates the reuse evidence away (review round 3, MEDIUM)."
+    },
+    "S63_failed_sign_ins_unbounded": {
+      "from": "      if (this.signInFailures.size >= MAX_TRACKED_FAILED_SIGN_INS) this.signInFailures.delete(this.signInFailures.keys().next().value as string);\n",
+      "to": "",
+      "expect": ["O95"],
+      "_note": "the table of failed sign-ins grows without a bound (review round 3, LOW)."
+    },
+    "S64_unknown_code_security": {
+      "from": "noise: record === undefined });",
+      "to": "noise: false });",
+      "expect": ["O94b"],
+      "_note": "an unknown authorization code goes to the security journal (review round 3, LOW)."
+    },
+    "S65_failed_passkey_security": {
+      "from": "outcome: \"fail\", noise: method !== \"totp\" });",
+      "to": "outcome: \"fail\", noise: false });",
+      "expect": ["O94d"],
+      "_note": "a failed passkey assertion goes to the security journal (review round 3, LOW)."
+    },
+    "S66_unknown_refresh_security": {
+      "from": "      const noise = outcome.family === null || (",
+      "to": "      const noise = (outcome.family === null && false) || (",
+      "expect": ["O94c"],
+      "_note": "an unknown refresh token goes to the security journal (review round 3, LOW)."
     },
     "S38_journal_leaks_totp": {
       "from": "      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\" });",
