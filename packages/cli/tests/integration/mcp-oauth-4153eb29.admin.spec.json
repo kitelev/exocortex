@@ -19,6 +19,8 @@
       "expect": [
         "O29b",
         "O29c",
+        "O78b",
+        "O79b",
         "O31",
         "O32",
         "O33",
@@ -41,6 +43,12 @@
         "O75"
       ],
       "_note": "the enrolment token rides in the query, which reaches request lines and logs. O75 checks the link itself; every other red axis enrols a passkey through the test helper that reads the token from the link's fragment, so it finds no token."
+    },
+    "D3_unlock_noop": {
+      "from": "  store.unlockTotp();\n",
+      "to": "",
+      "expect": ["O79c", "O79e"],
+      "_note": "totp-unlock prints its message and changes nothing."
     },
     "D2_public_url_unvalidated": {
       "from": "  const origin = parsePublicUrl(options.publicUrl);",

@@ -10,7 +10,7 @@ import {
 import { createGroupKillingCliRunner, createSelfCliRunner, killRunningGroups, type CliRunner } from "../mcp/cliRunner.js";
 import { createMcpHttpHandler, listenOnSocket } from "../mcp/httpTransport.js";
 import { createOAuthRouter, OAuthServer, parsePublicUrl } from "../mcp/oauth/authServer.js";
-import { AuthStore, ensureStateDir } from "../mcp/oauth/authState.js";
+import { acquireServerLock, AuthStore, ensureStateDir } from "../mcp/oauth/authState.js";
 import { existsSync, readdirSync, statSync } from "fs";
 import { join, resolve } from "path";
 import type { Server } from "http";
@@ -179,6 +179,7 @@ export async function startHttpMode(
   }
   deps.proc.umask(0o077);
   const store = new AuthStore(ensureStateDir(settings.authState), deps.now);
+  const releaseLock = acquireServerLock(store.dir);
   const oauth = new OAuthServer({ publicUrl: settings.publicUrl, store, now: deps.now });
   const running = new Set<number>();
   const server = new McpServer({
@@ -191,6 +192,7 @@ export async function startHttpMode(
   });
   const listening = await listenOnSocket(createOAuthRouter(createMcpHttpHandler(server), oauth), settings.socket);
   const shutdown = (): void => {
+    releaseLock();
     killRunningGroups(running);
     // Closing a unix-socket server removes the socket file at once (libuv unlinks it on close).
     listening.close();
@@ -201,8 +203,14 @@ export async function startHttpMode(
   deps.proc.once("SIGHUP", shutdown);
   // `exit` fires on every way out a handler can see, an uncaught exception
   // included: no run outlives the server (only SIGKILL cannot be caught).
+  // The lock is not released here: a lock left by a dead process is taken over at the next start.
   deps.proc.once("exit", () => killRunningGroups(running));
   deps.proc.stderr.write(`exocortex mcp: read-only HTTP on ${settings.socket}, vault ${settings.vault}, resource ${oauth.resource}\n`);
+  if (store.listPasskeys().length === 0) {
+    deps.proc.stderr.write(
+      "exocortex mcp: no passkey is enrolled — TOTP alone can be locked by failed codes; add one with exocortex mcp-auth passkey-link\n",
+    );
+  }
   return listening;
 }
 

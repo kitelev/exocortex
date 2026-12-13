@@ -1,0 +1,23 @@
+{
+  "_doc": "Revert-verify mutants for req 4153eb29 (OAuth of `mcp --http`, phase F1c of RFC b321630d), the socket server's handling of Expect: 100-continue (httpTransport.ts): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (O\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/httpTransport.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-oauth-4153eb29.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "T1_continue_by_node": {
+      "from": "  server.on(\"checkContinue\", (req, res) => {\n    void handler(req, res);\n  });\n",
+      "to": "",
+      "expect": ["O88", "O88b"],
+      "_note": "Node answers 100 Continue before the bearer check: an unauthorised request is invited to send its body (review round 1, LOW); an authorised one then gets 100 Continue twice (Node's and the router's), so O88b sees no 200 as its second line."
+    }
+  }
+}

@@ -68,6 +68,14 @@ export function listTokens(options: { authState?: string; json?: boolean }, io: 
   return 0;
 }
 
+/** Lift the TOTP lock: failures recorded so far no longer count; returns the exit code. */
+export function totpUnlock(options: { authState?: string }, io: McpAuthIo): number {
+  const store = openStore(options.authState, io);
+  store.unlockTotp();
+  io.out("TOTP failures recorded so far no longer count.\n");
+  return 0;
+}
+
 /** Revoke every access and refresh token; returns the exit code. */
 export function revokeAll(options: { authState?: string }, io: McpAuthIo): number {
   const store = openStore(options.authState, io);
@@ -92,7 +100,7 @@ const processIo: McpAuthIo = {
 
 export function mcpAuthCommand(): Command {
   const cmd = new Command("mcp-auth").description(
-    "Administer the OAuth state of `exocortex mcp --http`: TOTP and passkey enrolment, token list, revoke-all (req 4153eb29)",
+    "Administer the OAuth state of `exocortex mcp --http`: TOTP and passkey enrolment, TOTP unlock, token list, revoke-all (req 4153eb29)",
   );
   cmd
     .command("totp-enrol")
@@ -101,6 +109,11 @@ export function mcpAuthCommand(): Command {
     .option("--force", "Replace an existing secret")
     .option("--label <text>", "Account label shown in the authenticator app", "mcp")
     .action((options: { authState?: string; force?: boolean; label?: string }) => run(() => totpEnrol(options, processIo)));
+  cmd
+    .command("totp-unlock")
+    .description("Lift the TOTP lock that follows a streak of failed codes")
+    .requiredOption("--auth-state <dir>", "Owner-only OAuth state directory")
+    .action((options: { authState?: string }) => run(() => totpUnlock(options, processIo)));
   cmd
     .command("passkey-link")
     .description("Print a one-time passkey enrolment link valid for 10 minutes")

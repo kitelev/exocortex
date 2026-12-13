@@ -37,10 +37,7 @@ export const CODE_TTL_MS = 5 * 60_000;
 export const AUTHORIZATION_TTL_MS = 10 * 60_000;
 /** Failed logins allowed within one authorisation; then it is dropped. */
 export const MAX_FAILURES_PER_AUTHORIZATION = 5;
-/** Failed TOTP logins and enrolments allowed in the window, across all authorisations (passkey logins are capped per authorisation only). */
-export const GLOBAL_FAILURE_LIMIT = 10;
-export const GLOBAL_FAILURE_WINDOW_MS = 60 * 60_000;
-/** Pending logins kept at once; the oldest is dropped beyond. */
+/** Pending logins kept at once; beyond, a new authorisation is refused (an earlier one is never dropped). */
 export const MAX_PENDING_AUTHORIZATIONS = 100;
 /** Body limit of the form and JSON endpoints. */
 export const MAX_FORM_BYTES = 16 * 1024;
@@ -79,7 +76,7 @@ export function isAllowedRedirectUri(uri: string): boolean {
   }
   if (url.protocol !== "http:") return false;
   if (url.hostname !== "localhost" && url.hostname !== "127.0.0.1") return false;
-  return url.username === "" && url.password === "" && url.hash === "";
+  return url.username === "" && url.password === "" && !uri.includes("#");
 }
 
 /** Whether a requested redirect URI matches a registered one; for loopback the port is not compared. */
@@ -122,6 +119,8 @@ export interface OAuthServerOptions {
   publicUrl: string;
   store: AuthStore;
   now?: () => number;
+  /** Where internal errors go (the HTTP answer never carries them); default stderr. */
+  onError?: (message: string) => void;
 }
 
 function htmlEscape(text: string): string {
@@ -182,10 +181,10 @@ export class OAuthServer {
   readonly rpId: string;
   private readonly store: AuthStore;
   private readonly now: () => number;
+  private readonly onError: (message: string) => void;
   private readonly pending = new Map<string, PendingAuthorization>();
   private readonly codes = new Map<string, CodeRecord>();
   private readonly enrolChallenges = new Map<string, { challenge: string; expiresAt: number }>();
-  private failures: number[] = [];
 
   constructor(options: OAuthServerOptions) {
     this.issuer = parsePublicUrl(options.publicUrl);
@@ -194,6 +193,7 @@ export class OAuthServer {
     this.rpId = new URL(this.issuer).hostname;
     this.store = options.store;
     this.now = options.now ?? Date.now;
+    this.onError = options.onError ?? ((message) => void process.stderr.write(`exocortex mcp: ${message}\n`));
   }
 
   private journal(entry: JournalEntry): void {
@@ -212,7 +212,7 @@ export class OAuthServer {
    */
   checkBearer(req: IncomingMessage, res: ServerResponse): boolean {
     const header = req.headers.authorization;
-    const match = typeof header === "string" ? /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/.exec(header) : null;
+    const match = typeof header === "string" ? /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/i.exec(header) : null;
     let valid = false;
     if (match !== null) {
       try {
@@ -246,11 +246,13 @@ export class OAuthServer {
       res.end();
       return true;
     }
+    if (String(req.headers.expect ?? "").toLowerCase() === "100-continue") res.writeContinue();
     try {
       await route.serve(this, req, res, query);
     } catch (error) {
       if (!res.headersSent) {
-        sendJson(res, 500, { error: "server_error", error_description: error instanceof Error ? error.message : String(error) });
+        this.onError(`${req.method ?? "?"} ${path}: ${error instanceof Error ? error.message : String(error)}`);
+        sendJson(res, 500, { error: "server_error", error_description: "internal error" });
       } else {
         res.end();
       }
@@ -333,16 +335,6 @@ export class OAuthServer {
 
   // ------------------------------------------------------------ authorisation
 
-  private globallyLimited(): boolean {
-    const since = this.now() - GLOBAL_FAILURE_WINDOW_MS;
-    this.failures = this.failures.filter((moment) => moment > since);
-    return this.failures.length >= GLOBAL_FAILURE_LIMIT;
-  }
-
-  private countFailure(): void {
-    this.failures.push(this.now());
-  }
-
   private prune(): void {
     const now = this.now();
     for (const [id, pending] of this.pending) {
@@ -356,7 +348,7 @@ export class OAuthServer {
     }
   }
 
-  private sendPage(res: ServerResponse, status: number, title: string, body: string, nonce: string, script = ""): void {
+  private sendPage(res: ServerResponse, status: number, title: string, body: string, nonce: string, script = "", formTarget = ""): void {
     const html =
       `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
       `<title>${htmlEscape(title)}</title><style nonce="${nonce}">${BASE_STYLE}</style></head><body>${body}` +
@@ -366,7 +358,8 @@ export class OAuthServer {
       "Content-Type": "text/html; charset=utf-8",
       "Content-Length": String(Buffer.byteLength(html)),
       "Cache-Control": "no-store",
-      "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`,
+      // form-action covers the redirect that follows the form: only to this server and the client's redirect origin.
+      "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'${formTarget === "" ? "" : ` ${formTarget}`}; base-uri 'none'; frame-ancestors 'none'`,
       "X-Frame-Options": "DENY",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
@@ -418,9 +411,10 @@ export class OAuthServer {
       this.redirectWith(res, redirectUri, { error: "invalid_target", state });
       return;
     }
-    while (this.pending.size >= MAX_PENDING_AUTHORIZATIONS) {
-      const oldest = this.pending.keys().next().value as string;
-      this.pending.delete(oldest);
+    if (this.pending.size >= MAX_PENDING_AUTHORIZATIONS) {
+      // A flood of authorisations must not push out the owner's sign-in in progress.
+      this.errorPage(res, 503, "Too many sign-ins in progress; try again in a few minutes.");
+      return;
     }
     const txn = randomToken(24);
     const pending: PendingAuthorization = {
@@ -464,7 +458,7 @@ export class OAuthServer {
         ? ""
         : `const cfg=${scriptJson({ txn, challenge: pending.challenge, rpId: this.rpId, ids: passkeys.map((passkey) => passkey.id) })};` +
           PASSKEY_LOGIN_SCRIPT;
-    this.sendPage(res, status, "Sign in to Exocortex", parts.join(""), nonce, script);
+    this.sendPage(res, status, "Sign in to Exocortex", parts.join(""), nonce, script, target.origin);
   }
 
   private takePending(txn: string): PendingAuthorization | undefined {
@@ -493,7 +487,7 @@ export class OAuthServer {
 
   /** Record a failed login; `true` when the authorisation is now dropped. Only TOTP failures count globally. */
   private loginFailed(txn: string, pending: PendingAuthorization, method: string): boolean {
-    if (method === "totp") this.countFailure();
+    if (method === "totp") this.store.recordTotpFailure();
     pending.failures += 1;
     this.journal({ event: "login", method, client: pending.clientId, outcome: "fail" });
     if (pending.failures >= MAX_FAILURES_PER_AUTHORIZATION) {
@@ -509,15 +503,24 @@ export class OAuthServer {
     const txn = form.get("txn") ?? "";
     const pending = this.takePending(txn);
     if (pending === undefined) {
+      this.journal({ event: "login", method: "totp", client: null, outcome: "fail" });
       this.errorPage(res, 400, "This sign-in has expired; start again from your client.");
       return;
     }
-    if (this.globallyLimited()) {
-      this.journal({ event: "login", method: "totp", client: pending.clientId, outcome: "limited" });
-      this.errorPage(res, 429, "Too many failed sign-ins; try again later.");
+    const limit = this.store.totpLimit();
+    if (limit !== "ok") {
+      this.journal({ event: "login", method: "totp", client: pending.clientId, outcome: limit === "locked" ? "locked" : "limited" });
+      this.errorPage(
+        res,
+        429,
+        limit === "locked"
+          ? "TOTP is locked after too many failed codes; sign in with a passkey or run exocortex mcp-auth totp-unlock."
+          : "Too many failed sign-ins; try again later.",
+      );
       return;
     }
     if (this.store.checkTotp(form.get("code") ?? "")) {
+      this.store.clearTotpFailures();
       this.journal({ event: "login", method: "totp", client: pending.clientId, outcome: "ok" });
       const location = this.issueCode(txn, pending);
       res.writeHead(302, { Location: location, "Cache-Control": "no-store", "Content-Length": "0" });
@@ -539,6 +542,7 @@ export class OAuthServer {
     const txn = typeof input.txn === "string" ? input.txn : "";
     const pending = this.takePending(txn);
     if (pending === undefined) {
+      this.journal({ event: "login", method: "passkey", client: null, outcome: "fail" });
       sendJson(res, 400, { error: "This sign-in has expired; start again from your client." });
       return;
     }
@@ -563,6 +567,7 @@ export class OAuthServer {
       return;
     }
     this.store.updateSignCount(passkey.id, signCount);
+    this.store.clearTotpFailures();
     this.journal({ event: "login", method: "passkey", client: pending.clientId, outcome: "ok" });
     sendJson(res, 200, { redirect: this.issueCode(txn, pending) });
   }
@@ -628,6 +633,7 @@ export class OAuthServer {
     const clientId = params.get("client_id") ?? "";
     const verifier = params.get("code_verifier") ?? "";
     if (code === "" || redirectUri === "" || clientId === "" || verifier === "") {
+      this.journal({ event: "token", method: "authorization_code", client: clientId === "" ? null : clientId, outcome: "fail" });
       this.tokenError(res, 400, "invalid_request", "code, redirect_uri, client_id and code_verifier are required");
       return;
     }
@@ -682,6 +688,7 @@ export class OAuthServer {
     const token = params.get("refresh_token") ?? "";
     const clientId = params.get("client_id") ?? "";
     if (token === "" || clientId === "") {
+      this.journal({ event: "refresh", method: "refresh_token", client: clientId === "" ? null : clientId, outcome: "fail" });
       this.tokenError(res, 400, "invalid_request", "refresh_token and client_id are required");
       return;
     }
@@ -715,13 +722,9 @@ export class OAuthServer {
     const body = await this.readJson(req, res);
     if (body === undefined) return;
     this.prune();
-    if (this.globallyLimited()) {
-      sendJson(res, 429, { error: "Too many failed attempts; try again later." });
-      return;
-    }
+    // A wrong link token is not a TOTP guess: it never counts towards the TOTP limits (the token is 256-bit).
     const hash = this.enrolToken(body);
     if (hash === null) {
-      this.countFailure();
       this.journal({ event: "enrol", method: "passkey", client: null, outcome: "fail" });
       sendJson(res, 403, { error: "This enrolment link is invalid, used or expired." });
       return;
@@ -739,10 +742,6 @@ export class OAuthServer {
     const body = await this.readJson(req, res);
     if (body === undefined) return;
     this.prune();
-    if (this.globallyLimited()) {
-      sendJson(res, 429, { error: "Too many failed attempts; try again later." });
-      return;
-    }
     const hash = this.enrolToken(body);
     const issued = hash === null ? undefined : this.enrolChallenges.get(hash);
     const input = body as { clientDataJSON?: unknown; attestationObject?: unknown };
@@ -758,7 +757,6 @@ export class OAuthServer {
       }
     }
     if (hash === null || passkey === null) {
-      this.countFailure();
       this.journal({ event: "enrol", method: "passkey", client: null, outcome: "fail" });
       sendJson(res, hash === null ? 403 : 400, { error: "The passkey was not enrolled." });
       return;
@@ -852,8 +850,11 @@ export function createOAuthRouter(
     const queryAt = raw.indexOf("?");
     const path = queryAt === -1 ? raw : raw.slice(0, queryAt);
     const query = queryAt === -1 ? "" : raw.slice(queryAt + 1);
+    // The socket answers `Expect: 100-continue` here, after the bearer check, never before it.
+    const wantsContinue = String(req.headers.expect ?? "").toLowerCase() === "100-continue";
     if (path === "/mcp") {
       if (!oauth.checkBearer(req, res)) return;
+      if (wantsContinue) res.writeContinue();
       await mcpHandler(req, res);
       return;
     }

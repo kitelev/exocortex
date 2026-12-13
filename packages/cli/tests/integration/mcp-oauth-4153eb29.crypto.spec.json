@@ -43,7 +43,12 @@
         "O29b",
         "O30",
         "O72",
-        "O74b"
+        "O74b",
+        "O78b",
+        "O79",
+        "O79b",
+        "O79c",
+        "O79d"
       ],
       "_note": "any 6-digit code is accepted as a TOTP code: every axis that needs a refused TOTP code is red (a wrong, reused, too old or replaced code is accepted; the failure limits are never reached; O72 misses the login fail line)."
     },
@@ -67,7 +72,9 @@
         "O67",
         "O68",
         "O72",
-        "O76"
+        "O76",
+        "O16b",
+        "O86"
       ],
       "_note": "PKCE compares the verifier with the challenge as is (method plain): no code exchange succeeds any more, because the client's S256 challenge never equals its plain verifier. Every axis that starts from an exchanged token is red; O47-O51 and O53 expect a refused exchange anyway and stay green (O52 is red: the PKCE refusal comes before the resource check, so the error is invalid_grant, not invalid_target)."
     }

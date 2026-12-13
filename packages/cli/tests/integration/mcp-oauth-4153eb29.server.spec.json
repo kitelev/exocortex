@@ -44,10 +44,16 @@
       "_note": "a redirect URI on any host is registered."
     },
     "S6_redirect_credentials": {
-      "from": "  return url.username === \"\" && url.password === \"\" && url.hash === \"\";",
+      "from": "  return url.username === \"\" && url.password === \"\" && !uri.includes(\"#\");",
       "to": "  return true;",
-      "expect": ["O13"],
+      "expect": ["O13", "O13b"],
       "_note": "a loopback redirect URI with credentials or a fragment is registered."
+    },
+    "S54_redirect_fragment": {
+      "from": "!uri.includes(\"#\")",
+      "to": "url.hash === \"\"",
+      "expect": ["O13b"],
+      "_note": "an empty fragment (a bare #) is not seen: WHATWG URL reports it as no hash (review round 1, LOW)."
     },
     "S7_redirect_port_compared": {
       "from": "left.hostname === right.hostname && left.pathname",
@@ -64,8 +70,20 @@
     "S9_bearer_no_header": {
       "from": "    if (valid) return true;",
       "to": "    if (valid || header === undefined) return true;",
-      "expect": ["O1"],
-      "_note": "a request without Authorization reaches the MCP handler."
+      "expect": ["O1", "O88"],
+      "_note": "a request without Authorization reaches the MCP handler (O88: it is then invited to send its body)."
+    },
+    "S52_bearer_case": {
+      "from": "+=*)$/i.exec(header)",
+      "to": "+=*)$/.exec(header)",
+      "expect": ["O89"],
+      "_note": "the bearer scheme is matched case-sensitively (review round 1, LOW)."
+    },
+    "S53_continue_skipped": {
+      "from": "      if (wantsContinue) res.writeContinue();\n",
+      "to": "",
+      "expect": ["O88b"],
+      "_note": "an authorised request announcing 100-continue is never invited to send its body."
     },
     "S10_bearer_any_token": {
       "from": "        valid = this.store.verifyAccess(match[1], this.resource) !== null;",
@@ -145,18 +163,6 @@
       "expect": ["O28"],
       "_note": "an authorization is never dropped after failures."
     },
-    "S24_global_unlimited": {
-      "from": "    return this.failures.length >= GLOBAL_FAILURE_LIMIT;",
-      "to": "    return this.failures.length < 0;",
-      "expect": ["O29", "O29b", "O30"],
-      "_note": "failures across authorizations are never cut off (O29b first checks that TOTP is cut off)."
-    },
-    "S25_global_window_never_ends": {
-      "from": "    this.failures = this.failures.filter((moment) => moment > since);",
-      "to": "    this.failures = this.failures.filter((moment) => moment > since - Number.MAX_SAFE_INTEGER);",
-      "expect": ["O30"],
-      "_note": "the global cut-off never lifts."
-    },
     "S26_signcount_not_saved": {
       "from": "    this.store.updateSignCount(passkey.id, signCount);\n",
       "to": "",
@@ -231,15 +237,81 @@
     },
     "S39_passkey_cut_off_globally": {
       "from": "    const passkey = this.store.listPasskeys().find((candidate) => candidate.id === input.id);",
-      "to": "    if (this.globallyLimited()) {\n      sendJson(res, 429, { error: \"limited\" });\n      return;\n    }\n    const passkey = this.store.listPasskeys().find((candidate) => candidate.id === input.id);",
-      "expect": ["O29b"],
-      "_note": "the global TOTP cut-off also locks the passkey login out."
+      "to": "    if (this.store.totpLimit() !== \"ok\") {\n      sendJson(res, 429, { error: \"limited\" });\n      return;\n    }\n    const passkey = this.store.listPasskeys().find((candidate) => candidate.id === input.id);",
+      "expect": ["O29b", "O79b"],
+      "_note": "the TOTP limits also lock the passkey login out."
     },
     "S40_passkey_failures_counted": {
-      "from": "    if (method === \"totp\") this.countFailure();",
-      "to": "    this.countFailure();",
+      "from": "    if (method === \"totp\") this.store.recordTotpFailure();",
+      "to": "    this.store.recordTotpFailure();",
       "expect": ["O29c"],
-      "_note": "failed passkey logins count towards the global TOTP cut-off."
+      "_note": "failed passkey logins count towards the TOTP limits."
+    },
+    "S41_enrol_counts_totp": {
+      "from": "      this.journal({ event: \"enrol\", method: \"passkey\", client: null, outcome: \"fail\" });\n      sendJson(res, 403, { error: \"This enrolment link is invalid, used or expired.\" });",
+      "to": "      this.store.recordTotpFailure();\n      this.journal({ event: \"enrol\", method: \"passkey\", client: null, outcome: \"fail\" });\n      sendJson(res, 403, { error: \"This enrolment link is invalid, used or expired.\" });",
+      "expect": ["O78"],
+      "_note": "wrong enrolment tokens count towards the TOTP limits: anyone can cut TOTP off without a client (review round 1, HIGH)."
+    },
+    "S42_enrol_cut_off": {
+      "from": "    const challenge = randomToken(32);\n    this.enrolChallenges.set(",
+      "to": "    if (this.store.totpLimit() !== \"ok\") {\n      sendJson(res, 429, { error: \"limited\" });\n      return;\n    }\n    const challenge = randomToken(32);\n    this.enrolChallenges.set(",
+      "expect": ["O78b"],
+      "_note": "the way out (a fresh passkey) is closed while TOTP is cut off (review round 1, HIGH)."
+    },
+    "S43_totp_success_keeps_streak": {
+      "from": "      this.store.clearTotpFailures();\n      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\" });",
+      "to": "      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\" });",
+      "expect": ["O79d"],
+      "_note": "a successful TOTP login does not end the streak of failures."
+    },
+    "S44_passkey_success_keeps_streak": {
+      "from": "    this.store.clearTotpFailures();\n    this.journal({ event: \"login\", method: \"passkey\"",
+      "to": "    this.journal({ event: \"login\", method: \"passkey\"",
+      "expect": ["O79b"],
+      "_note": "a passkey login does not end the TOTP lock."
+    },
+    "S45_pending_evicted": {
+      "from": "    if (this.pending.size >= MAX_PENDING_AUTHORIZATIONS) {",
+      "to": "    while (this.pending.size >= MAX_PENDING_AUTHORIZATIONS) this.pending.delete(this.pending.keys().next().value as string);\n    if (this.pending.size >= MAX_PENDING_AUTHORIZATIONS) {",
+      "expect": ["O80"],
+      "_note": "a flood of authorizations pushes the owner's sign-in in progress out (review round 1, MEDIUM)."
+    },
+    "S46_pending_no_expiry": {
+      "from": "      if (pending.createdAt + AUTHORIZATION_TTL_MS <= now) this.pending.delete(id);\n",
+      "to": "",
+      "expect": ["O81"],
+      "_note": "a sign-in page never expires."
+    },
+    "S47_name_unescaped": {
+      "from": "  return text.replace(/[&<>\"']/g, (char) => `&#${char.charCodeAt(0)};`);",
+      "to": "  return text;",
+      "expect": ["O83"],
+      "_note": "a client name with markup reaches the login page as markup (review round 1, MEDIUM)."
+    },
+    "S48_no_form_action": {
+      "from": "form-action 'self'${formTarget === \"\" ? \"\" : ` ${formTarget}`}; ",
+      "to": "",
+      "expect": ["O83b"],
+      "_note": "the login page lets a form post anywhere."
+    },
+    "S49_body_unlimited": {
+      "from": "      if (size > limit) {",
+      "to": "      if (false) {",
+      "expect": ["O84"],
+      "_note": "the form and JSON endpoints read bodies of any size."
+    },
+    "S50_error_details": {
+      "from": "sendJson(res, 500, { error: \"server_error\", error_description: \"internal error\" });",
+      "to": "sendJson(res, 500, { error: \"server_error\", error_description: error instanceof Error ? error.message : String(error) });",
+      "expect": ["O86"],
+      "_note": "an internal error answers with its message, the state path included (review round 1, LOW)."
+    },
+    "S51_unknown_txn_silent": {
+      "from": "      this.journal({ event: \"login\", method: \"totp\", client: null, outcome: \"fail\" });\n",
+      "to": "",
+      "expect": ["O87"],
+      "_note": "a login on an unknown sign-in leaves no journal line (review round 1, LOW)."
     },
     "S38_journal_leaks_totp": {
       "from": "      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\" });",

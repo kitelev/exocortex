@@ -58,8 +58,8 @@
     "W8_signature_unchecked": {
       "from": "  if (!verify(\"sha256\", signed, { key, dsaEncoding: \"der\" }, signature)) throw",
       "to": "  if (!verify(\"sha256\", signed, { key, dsaEncoding: \"der\" }, signature) && signed.length < 0) throw",
-      "expect": ["O36"],
-      "_note": "a wrong signature is accepted."
+      "expect": ["O29c", "O36"],
+      "_note": "a wrong signature is accepted (O29c expects its bad-signature logins to fail)."
     },
     "W9_counter_not_growing": {
       "from": "  if ((authData.signCount !== 0 || passkey.signCount !== 0) && authData.signCount <= passkey.signCount) {",

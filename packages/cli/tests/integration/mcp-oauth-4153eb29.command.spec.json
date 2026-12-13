@@ -1,0 +1,29 @@
+{
+  "_doc": "Revert-verify mutants for req 4153eb29 (OAuth of `mcp --http`, phase F1c of RFC b321630d), the start of the HTTP mode (mcp.ts): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (O\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/mcp.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-oauth-4153eb29.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "P1_no_lock": {
+      "from": "  const releaseLock = acquireServerLock(store.dir);",
+      "to": "  const releaseLock = store.dir === \"\" ? acquireServerLock(store.dir) : (): void => undefined;",
+      "expect": ["O85b"],
+      "_note": "the server starts without taking the lock of its state."
+    },
+    "P2_no_warning": {
+      "from": "  if (store.listPasskeys().length === 0) {",
+      "to": "  if (store.listPasskeys().length < 0) {",
+      "expect": ["O90"],
+      "_note": "the start does not warn that TOTP alone can be locked."
+    }
+  }
+}

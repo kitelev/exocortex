@@ -9,7 +9,7 @@
  *
  * Two processes use the directory: the server and the administration commands
  * (`exocortex mcp-auth`). They never write the same file — the commands own
- * `totp.json`, `enrolment.json` and `revocation.json`; the server owns the
+ * `totp.json`, `totp-unlock.json`, `enrolment.json` and `revocation.json`; the server owns the
  * rest — so a command cannot be overwritten by a request in flight. The
  * journal is appended by both (one short line per write).
  *
@@ -24,6 +24,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "fs";
@@ -41,6 +42,18 @@ export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60_000;
 export const MAX_CLIENTS = 50;
 /** Lifetime of a passkey enrolment link. */
 export const ENROLMENT_TTL_MS = 10 * 60_000;
+/** Failed TOTP codes allowed in the hourly window; beyond, TOTP waits for the window. */
+export const TOTP_HOURLY_LIMIT = 10;
+export const TOTP_HOURLY_WINDOW_MS = 60 * 60_000;
+/**
+ * Failed TOTP codes in a row (since the last successful login or `mcp-auth
+ * totp-unlock`) after which TOTP stays locked until one of those. The streak is
+ * kept on disk, so a restart does not give a guesser a fresh budget: at most 20
+ * guesses of a 6-digit code (±1 step) between two logins of the owner.
+ */
+export const TOTP_LOCKOUT_FAILURES = 20;
+/** The journal is rotated to `journal.jsonl.1` beyond this size. */
+export const MAX_JOURNAL_BYTES = 1024 * 1024;
 
 export const STATE_FILES = {
   clients: "clients.json",
@@ -52,6 +65,9 @@ export const STATE_FILES = {
   enrolmentUsed: "enrolment-used.json",
   revocation: "revocation.json",
   journal: "journal.jsonl",
+  totpFailures: "totp-failures.json",
+  totpUnlock: "totp-unlock.json",
+  serverLock: "server.lock",
 } as const;
 
 /**
@@ -103,6 +119,42 @@ export function writeJsonAtomic(dir: string, name: string, value: unknown): void
     }
     throw error;
   }
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Take the server lock of the state directory: two servers on one state would
+ * overwrite each other's token writes (a revocation could be lost). A lock left
+ * by a dead process is taken over. Returns the release function.
+ */
+export function acquireServerLock(dir: string): () => void {
+  const path = join(dir, STATE_FILES.serverLock);
+  const mine = String(process.pid);
+  try {
+    writeFileSync(path, mine, { mode: 0o600, flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const holder = Number(readFileSync(path, "utf8").trim());
+    if (Number.isInteger(holder) && holder > 0 && holder !== process.pid && pidAlive(holder)) {
+      throw new Error(`another server (pid ${holder}) uses the auth state ${dir}`);
+    }
+    writeJsonAtomic(dir, STATE_FILES.serverLock, process.pid);
+  }
+  return () => {
+    try {
+      if (readFileSync(path, "utf8").trim() === mine) unlinkSync(path);
+    } catch {
+      // Already gone.
+    }
+  };
 }
 
 /** One journal line: never a token, code, secret or challenge. */
@@ -190,7 +242,16 @@ export class AuthStore {
 
   journal(entry: JournalEntry): void {
     const line = JSON.stringify({ ts: new Date(this.now()).toISOString(), event: entry.event, method: entry.method, client: entry.client, outcome: entry.outcome });
-    appendFileSync(join(this.dir, STATE_FILES.journal), line + "\n", { mode: 0o600 });
+    const path = join(this.dir, STATE_FILES.journal);
+    let size = 0;
+    try {
+      size = statSync(path).size;
+    } catch {
+      size = 0;
+    }
+    // Unauthenticated requests are journaled too, so the journal is bounded: one older generation is kept.
+    if (size > MAX_JOURNAL_BYTES) renameSync(path, `${path}.1`);
+    appendFileSync(path, line + "\n", { mode: 0o600 });
   }
 
   // ---------------------------------------------------------------- clients
@@ -199,10 +260,21 @@ export class AuthStore {
     return readJson<{ clients: Record<string, ClientRecord> }>(this.dir, STATE_FILES.clients)?.clients ?? {};
   }
 
-  /** Register a public client; `null` when the client cap is reached. */
+  /**
+   * Register a public client. At the cap, the oldest client that never got a
+   * token gives way (registration is open, so a flood must not lock the owner's
+   * connector out for good); `null` only when every client holds tokens.
+   */
   registerClient(redirectUris: string[], name: string | null): { clientId: string; createdAt: number } | null {
     const clients = this.readClients();
-    if (Object.keys(clients).length >= MAX_CLIENTS) return null;
+    if (Object.keys(clients).length >= MAX_CLIENTS) {
+      const withTokens = new Set(Object.values(this.readTokens().families).map((family) => family.client));
+      const idle = Object.entries(clients)
+        .filter(([id]) => !withTokens.has(id))
+        .sort((left, right) => left[1].createdAt - right[1].createdAt);
+      if (idle.length === 0) return null;
+      delete clients[idle[0][0]];
+    }
     const clientId = randomToken(16);
     const createdAt = this.now();
     clients[clientId] = { redirectUris, name, createdAt };
@@ -354,6 +426,39 @@ export class AuthStore {
   }
 
   // ---------------------------------------------------------------- TOTP
+
+  private relevantTotpFailures(): number[] {
+    const failures = readJson<{ failures: number[] }>(this.dir, STATE_FILES.totpFailures)?.failures ?? [];
+    const unlockedAt = readJson<{ unlockedAt: number }>(this.dir, STATE_FILES.totpUnlock)?.unlockedAt ?? -1;
+    return failures.filter((moment) => moment > unlockedAt);
+  }
+
+  /** Whether a TOTP code may be tried now: `locked` after a streak of failures, `hourly` while the window is full. */
+  totpLimit(): "ok" | "hourly" | "locked" {
+    const failures = this.relevantTotpFailures();
+    if (failures.length >= TOTP_LOCKOUT_FAILURES) return "locked";
+    const since = this.now() - TOTP_HOURLY_WINDOW_MS;
+    if (failures.filter((moment) => moment > since).length >= TOTP_HOURLY_LIMIT) return "hourly";
+    return "ok";
+  }
+
+  recordTotpFailure(): void {
+    const failures = this.relevantTotpFailures();
+    failures.push(this.now());
+    writeJsonAtomic(this.dir, STATE_FILES.totpFailures, { failures: failures.slice(-100) });
+  }
+
+  /** A successful login (TOTP or passkey) ends the streak of failures. */
+  clearTotpFailures(): void {
+    if (this.relevantTotpFailures().length === 0) return;
+    writeJsonAtomic(this.dir, STATE_FILES.totpFailures, { failures: [] });
+  }
+
+  /** `mcp-auth totp-unlock`: failures recorded so far no longer count. */
+  unlockTotp(): void {
+    writeJsonAtomic(this.dir, STATE_FILES.totpUnlock, { unlockedAt: this.now() });
+    this.journal({ event: "enrol", method: "totp-unlock", client: null, outcome: "ok" });
+  }
 
   hasTotp(): boolean {
     return readJson(this.dir, STATE_FILES.totp) !== undefined;

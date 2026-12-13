@@ -26,10 +26,10 @@
       "_note": "a symbolic link as the state directory passes the type check (the mode check then refuses it with another message)."
     },
     "A3_file_mode_644": {
-      "from": "{ mode: 0o600, flag: \"wx\" }",
-      "to": "{ mode: 0o644, flag: \"wx\" }",
-      "expect": ["O68"],
-      "_note": "state files are readable by group and others."
+      "from": "+ \"\\n\", { mode: 0o600, flag: \"wx\" }",
+      "to": "+ \"\\n\", { mode: 0o644, flag: \"wx\" }",
+      "expect": ["O68", "O79e"],
+      "_note": "state files are readable by group and others (O79e checks the mode of totp-unlock.json)."
     },
     "A4_journal_mode_644": {
       "from": "line + \"\\n\", { mode: 0o600 }",
@@ -38,22 +38,70 @@
       "_note": "the journal is readable by group and others."
     },
     "A5_journal_empty": {
-      "from": "    appendFileSync(join(this.dir, STATE_FILES.journal), line + \"\\n\"",
-      "to": "    appendFileSync(join(this.dir, STATE_FILES.journal), line.slice(0, 0)",
-      "expect": ["O29", "O72"],
+      "from": "    appendFileSync(path, line + \"\\n\"",
+      "to": "    appendFileSync(path, line.slice(0, 0)",
+      "expect": ["O29", "O72", "O79", "O79e", "O87"],
       "_note": "nothing is journaled."
     },
     "A6_client_cap": {
-      "from": "    if (Object.keys(clients).length >= MAX_CLIENTS) return null;",
-      "to": "    if (Object.keys(clients).length < 0) return null;",
-      "expect": ["O16"],
+      "from": "    if (Object.keys(clients).length >= MAX_CLIENTS) {",
+      "to": "    if (Object.keys(clients).length < 0) {",
+      "expect": ["O16", "O16b"],
       "_note": "registrations are unlimited."
+    },
+    "A29_evict_client_with_tokens": {
+      "from": "        .filter(([id]) => !withTokens.has(id))",
+      "to": "        .filter(([id]) => id !== \"\")",
+      "expect": ["O16b"],
+      "_note": "at the cap the oldest client gives way even when it holds tokens."
+    },
+    "A30_no_lockout": {
+      "from": "    if (failures.length >= TOTP_LOCKOUT_FAILURES) return \"locked\";",
+      "to": "    if (failures.length < 0) return \"locked\";",
+      "expect": ["O79", "O79b", "O79c"],
+      "_note": "a streak of failed TOTP codes never locks TOTP: a guesser has 10 tries an hour forever (review round 1, MEDIUM)."
+    },
+    "A31_no_hourly_limit": {
+      "from": "    if (failures.filter((moment) => moment > since).length >= TOTP_HOURLY_LIMIT) return \"hourly\";",
+      "to": "    if (failures.filter((moment) => moment > since).length < 0) return \"hourly\";",
+      "expect": ["O29", "O29b", "O30", "O78b"],
+      "_note": "failed TOTP codes are not limited per hour."
+    },
+    "A32_hourly_window_never_ends": {
+      "from": "    const since = this.now() - TOTP_HOURLY_WINDOW_MS;",
+      "to": "    const since = this.now() - Number.MAX_SAFE_INTEGER;",
+      "expect": ["O30", "O79", "O79b", "O79c", "O79d"],
+      "_note": "the hourly window never lets old failures go."
+    },
+    "A33_failures_not_written": {
+      "from": "    writeJsonAtomic(this.dir, STATE_FILES.totpFailures, { failures: failures.slice(-100) });\n",
+      "to": "",
+      "expect": ["O29", "O29b", "O30", "O78b", "O79", "O79b", "O79c"],
+      "_note": "failed TOTP codes are not recorded on disk (a restart would give a guesser a fresh budget)."
+    },
+    "A34_unlock_ignored": {
+      "from": "    return failures.filter((moment) => moment > unlockedAt);",
+      "to": "    return failures.filter((moment) => moment > unlockedAt - Number.MAX_SAFE_INTEGER);",
+      "expect": ["O79c"],
+      "_note": "totp-unlock does not lift the lock."
+    },
+    "A35_journal_unbounded": {
+      "from": "    if (size > MAX_JOURNAL_BYTES) renameSync(path, `${path}.1`);\n",
+      "to": "",
+      "expect": ["O82"],
+      "_note": "the journal grows without a bound (review round 1, MEDIUM)."
+    },
+    "A36_lock_ignored": {
+      "from": "    if (Number.isInteger(holder) && holder > 0 && holder !== process.pid && pidAlive(holder)) {",
+      "to": "    if (false) {",
+      "expect": ["O85", "O85b"],
+      "_note": "a second server takes over the state of a live one (review round 1, LOW)."
     },
     "A7_access_raw_key": {
       "from": "    state.access[tokenHash(accessToken)] = {",
       "to": "    state.access[accessToken] = {",
-      "expect": ["O3", "O6", "O45", "O56", "O67"],
-      "_note": "access tokens are stored as they are; lookups by hash then fail too."
+      "expect": ["O3", "O6", "O45", "O56", "O67", "O88b", "O89"],
+      "_note": "access tokens are stored as they are; lookups by hash then fail too, so every axis that is served with a valid token is red."
     },
     "A8_refresh_raw_key": {
       "from": "    state.refresh[tokenHash(refreshToken)] = {",
