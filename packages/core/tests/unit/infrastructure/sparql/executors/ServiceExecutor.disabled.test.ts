@@ -1,10 +1,10 @@
 /**
- * EXOCORTEX_SPARQL_SERVICE switch (ems__Bug 781a45fc).
+ * EXOCORTEX_SPARQL_SERVICE switch (ems__Bug 781a45fc; off by default — req 815a9a13).
  *
- * A process that evaluates SPARQL written by someone else (a chat bot's model,
- * a synced vault asset with a precondition) sets EXOCORTEX_SPARQL_SERVICE=off,
- * and no SERVICE operation may reach the HTTP client — whatever query path
- * leads to it: top level, SILENT, nested in FILTER EXISTS.
+ * SERVICE reaches the HTTP client only when the process enables it explicitly
+ * (on / 1 / true / yes / enabled). Unset, empty, any other value and a runtime
+ * without `process` keep it off — whatever query path leads to SERVICE: top
+ * level, SILENT, nested in FILTER EXISTS.
  */
 import {
   ServiceExecutor,
@@ -50,8 +50,19 @@ describe("ServiceExecutor — EXOCORTEX_SPARQL_SERVICE switch", () => {
     else process.env[SPARQL_SERVICE_ENV] = saved;
   });
 
-  it("S1 unset: SERVICE sends the request as before", async () => {
+  it("S1 @req:815a9a13-0961-48da-829b-39e0b79d2663 unset: SERVICE is refused, the HTTP client is never called", async () => {
     delete process.env[SPARQL_SERVICE_ENV];
+    const http = httpClient();
+    const gen = jest.fn(() => "SELECT * {}");
+    await expect(drain(new ServiceExecutor({ httpClient: http, maxRetries: 0 }).execute(operation(), gen))).rejects.toThrow(
+      ServiceExecutorError,
+    );
+    expect(http).not.toHaveBeenCalled();
+    expect(gen).not.toHaveBeenCalled();
+  });
+
+  it("S1b @req:815a9a13-0961-48da-829b-39e0b79d2663 on: SERVICE sends the request", async () => {
+    process.env[SPARQL_SERVICE_ENV] = "on";
     const http = httpClient();
     const rows = await drain(new ServiceExecutor({ httpClient: http, maxRetries: 0 }).execute(operation(), () => "SELECT * {}"));
     expect(http).toHaveBeenCalledTimes(1);
@@ -85,13 +96,44 @@ describe("ServiceExecutor — EXOCORTEX_SPARQL_SERVICE switch", () => {
     ).rejects.toThrow(expect.objectContaining({ message: expect.not.stringContaining("127.0.0.1") }));
   });
 
-  it.each(["on", "1", "true", "YES", " enabled ", ""])("S5 value %p keeps SERVICE enabled", (v) => {
+  it.each(["on", "1", "true", "YES", " enabled "])("S5 @req:815a9a13-0961-48da-829b-39e0b79d2663 value %p enables SERVICE", (v) => {
     process.env[SPARQL_SERVICE_ENV] = v;
     expect(isServiceDisabledByEnv()).toBe(false);
   });
 
-  it.each(["off", "0", "false", "no", "disabled", "OFF", "of", "nope"])(
-    "S6 value %p disables SERVICE (unknown values fail closed)",
+  it.each(["", "   "])("S5b @req:815a9a13-0961-48da-829b-39e0b79d2663 empty value %p keeps SERVICE off", (v) => {
+    process.env[SPARQL_SERVICE_ENV] = v;
+    expect(isServiceDisabledByEnv()).toBe(true);
+  });
+
+  it("S5c @req:815a9a13-0961-48da-829b-39e0b79d2663 unset keeps SERVICE off", () => {
+    delete process.env[SPARQL_SERVICE_ENV];
+    expect(isServiceDisabledByEnv()).toBe(true);
+  });
+
+  it("S9 @req:815a9a13-0961-48da-829b-39e0b79d2663 a runtime without process (Obsidian mobile) keeps SERVICE off", () => {
+    const real = globalThis.process;
+    Object.defineProperty(globalThis, "process", { value: undefined, configurable: true, writable: true });
+    let disabled: boolean;
+    try {
+      disabled = isServiceDisabledByEnv();
+    } finally {
+      Object.defineProperty(globalThis, "process", { value: real, configurable: true, writable: true });
+    }
+    expect(disabled).toBe(true);
+  });
+
+  it("S10 @req:815a9a13-0961-48da-829b-39e0b79d2663 the refusal names the switch and how to enable it", async () => {
+    delete process.env[SPARQL_SERVICE_ENV];
+    await expect(
+      drain(new ServiceExecutor({ httpClient: httpClient() }).execute(operation(), () => "SELECT * {}")),
+    ).rejects.toThrow(/EXOCORTEX_SPARQL_SERVICE=on/);
+  });
+
+  // Near misses (contain or start with an enabling word) pin an exact match:
+  // a substring or prefix parser would enable federation on a typo.
+  it.each(["off", "0", "false", "no", "disabled", "OFF", "of", "nope", "none", "non", "10", "only", "untrue", "enabledx", "yes please", "on;", "trueish"])(
+    "S6 @req:815a9a13-0961-48da-829b-39e0b79d2663 value %p disables SERVICE (unknown values fail closed)",
     (v) => {
       process.env[SPARQL_SERVICE_ENV] = v;
       expect(isServiceDisabledByEnv()).toBe(true);
@@ -99,23 +141,23 @@ describe("ServiceExecutor — EXOCORTEX_SPARQL_SERVICE switch", () => {
   );
 
   it("S7 the environment is read at execution time, not at construction", async () => {
-    delete process.env[SPARQL_SERVICE_ENV];
+    process.env[SPARQL_SERVICE_ENV] = "on";
     const http = httpClient();
     const executor = new ServiceExecutor({ httpClient: http });
-    process.env[SPARQL_SERVICE_ENV] = "off";
+    delete process.env[SPARQL_SERVICE_ENV];
     await expect(drain(executor.execute(operation(), () => "SELECT * {}"))).rejects.toThrow(ServiceExecutorError);
     expect(http).not.toHaveBeenCalled();
   });
 
-  it("S8 explicit config wins over the environment in both directions", async () => {
-    delete process.env[SPARQL_SERVICE_ENV];
+  it("S8 @req:815a9a13-0961-48da-829b-39e0b79d2663 explicit config wins over the environment in both directions", async () => {
+    process.env[SPARQL_SERVICE_ENV] = "on";
     const http1 = httpClient();
     await expect(
       drain(new ServiceExecutor({ httpClient: http1, disabled: true }).execute(operation(), () => "SELECT * {}")),
     ).rejects.toThrow(ServiceExecutorError);
     expect(http1).not.toHaveBeenCalled();
 
-    process.env[SPARQL_SERVICE_ENV] = "off";
+    delete process.env[SPARQL_SERVICE_ENV];
     const http2 = httpClient();
     await drain(new ServiceExecutor({ httpClient: http2, disabled: false, maxRetries: 0 }).execute(operation(), () => "SELECT * {}"));
     expect(http2).toHaveBeenCalledTimes(1);
@@ -145,8 +187,8 @@ describe("QueryExecutor — SERVICE switch through parsed queries", () => {
   const TOP = "SELECT ?s WHERE { SERVICE <http://127.0.0.1:9/sparql> { ?s ?p ?o } }";
   const IN_EXISTS = "SELECT ?s WHERE { ?s ?p ?o FILTER EXISTS { SERVICE <http://127.0.0.1:9/sparql> { ?x ?y ?z } } }";
 
-  it("Q1 baseline: with the switch unset both forms reach the HTTP client", async () => {
-    delete process.env[SPARQL_SERVICE_ENV];
+  it("Q1 baseline: with the switch on both forms reach the HTTP client", async () => {
+    process.env[SPARQL_SERVICE_ENV] = "on";
     const http1 = httpClient();
     await run(TOP, http1);
     expect(http1).toHaveBeenCalled();
@@ -172,9 +214,9 @@ describe("QueryExecutor — SERVICE switch through parsed queries", () => {
     expect(rows).toHaveLength(0);
   });
 
-  // Every graph-pattern position SERVICE can occupy: with the switch unset each
-  // form reaches the HTTP client (so the "off" half is not vacuous), with "off"
-  // none does. `outcome` pins what the caller observes: a visible refusal, or —
+  // Every graph-pattern position SERVICE can occupy: with the switch on each
+  // form reaches the HTTP client (so the refusing half is not vacuous); unset
+  // (the default) and "off" send nothing. `outcome` pins what the caller observes: a visible refusal, or —
   // inside an expression — the engine's usual treatment of an evaluation error.
   const SVC = "SERVICE <http://127.0.0.1:9/sparql> { ?x ?y ?z }";
   const FORMS: Array<[string, string, "refused" | "empty" | "unbound"]> = [
@@ -187,13 +229,13 @@ describe("QueryExecutor — SERVICE switch through parsed queries", () => {
     ["BIND(EXISTS)", `SELECT ?s ?b WHERE { ?s ?p ?o BIND(EXISTS { ${SVC} } AS ?b) }`, "unbound"],
   ];
 
-  it.each(FORMS)("Q4 %s: unset reaches the HTTP client, off sends nothing", async (_name, query, outcome) => {
-    delete process.env[SPARQL_SERVICE_ENV];
+  it.each(FORMS)("Q4 @req:815a9a13-0961-48da-829b-39e0b79d2663 %s: on reaches the HTTP client, unset sends nothing", async (_name, query, outcome) => {
+    process.env[SPARQL_SERVICE_ENV] = "on";
     const httpOn = httpClient();
     await run(query, httpOn);
     expect(httpOn).toHaveBeenCalled();
 
-    process.env[SPARQL_SERVICE_ENV] = "off";
+    delete process.env[SPARQL_SERVICE_ENV];
     const httpOff = httpClient();
     const { rows, error } = await run(query, httpOff);
     expect(httpOff).not.toHaveBeenCalled();

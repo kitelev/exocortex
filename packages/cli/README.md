@@ -220,6 +220,8 @@ npx @kitelev/exocortex-cli query "SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 10" -
 
 **Built-in templates:** `tasks-by-date`, `tasks-by-status`, `projects-active`, `concepts-by-domain`, `sleep-analysis`.
 
+**Federated `SERVICE` is off by default.** Unless the process environment sets `EXOCORTEX_SPARQL_SERVICE` to exactly `on`, `1`, `true`, `yes` or `enabled` (case and surrounding spaces ignored), `SERVICE <endpoint> { … }` is refused without sending a request: in a graph pattern the query fails; inside `FILTER EXISTS`, `FILTER NOT EXISTS` or `BIND(EXISTS …)` it evaluates as an error (the row is dropped or the variable stays unbound). The same applies to preconditions evaluated by `resolve-buttons` and `apply`. In the Obsidian plugin it can be enabled only by starting Obsidian with the variable set; a runtime without an environment keeps it off. `run-query` rejects `SERVICE` outright, whatever the switch says.
+
 **One vault per call.** The query store is built from the AssetSpaces mounted in `--vault` only (a vault is an environment; its profile decides what is mounted). The former `--also <path>` flag was removed in #3646. To query data your working vault does not mount — for example a cold archive AssetSpace — point `--vault` at a vault whose profile mounts it; no separate flag is needed.
 
 **Examples:**

@@ -40,6 +40,16 @@ describe("QueryExecutor branch coverage", () => {
   }
 
   describe("executeService", () => {
+    // SERVICE is off by default (req 815a9a13); these cases exercise the enabled path.
+    const savedServiceSwitch = process.env.EXOCORTEX_SPARQL_SERVICE;
+    beforeEach(() => {
+      process.env.EXOCORTEX_SPARQL_SERVICE = "on";
+    });
+    afterEach(() => {
+      if (savedServiceSwitch === undefined) delete process.env.EXOCORTEX_SPARQL_SERVICE;
+      else process.env.EXOCORTEX_SPARQL_SERVICE = savedServiceSwitch;
+    });
+
     it("executes SERVICE operation (federated query)", async () => {
       // Deterministic offline executor: inject an immediately-failing httpClient
       // with no retries so a SILENT service returns empty WITHOUT any real network
