@@ -130,7 +130,9 @@ describe("ServiceExecutor — EXOCORTEX_SPARQL_SERVICE switch", () => {
     ).rejects.toThrow(/EXOCORTEX_SPARQL_SERVICE=on/);
   });
 
-  it.each(["off", "0", "false", "no", "disabled", "OFF", "of", "nope"])(
+  // Near misses (contain or start with an enabling word) pin an exact match:
+  // a substring or prefix parser would enable federation on a typo.
+  it.each(["off", "0", "false", "no", "disabled", "OFF", "of", "nope", "none", "non", "10", "only", "untrue", "enabledx", "yes please", "on;", "trueish"])(
     "S6 @req:815a9a13-0961-48da-829b-39e0b79d2663 value %p disables SERVICE (unknown values fail closed)",
     (v) => {
       process.env[SPARQL_SERVICE_ENV] = v;

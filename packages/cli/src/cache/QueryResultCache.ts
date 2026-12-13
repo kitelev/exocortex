@@ -139,7 +139,11 @@ export class QueryResultCache {
     // switch off, SERVICE inside FILTER/BIND EXISTS evaluates as an error (filter
     // false, variable unbound) instead of a remote call, so the same text answers
     // differently; a result computed under one setting must not be served under
-    // the other. Unset keeps the previous key byte for byte.
+    // the other. Unset keeps the previous key byte for byte. Since req 815a9a13
+    // unset means OFF (it used to mean on), so for one TTL after upgrading, a
+    // result the previous CLI computed with the switch unset can still be served;
+    // no stored query uses SERVICE, so the window is accepted rather than
+    // invalidating every cached result.
     const svc = (process.env.EXOCORTEX_SPARQL_SERVICE ?? "").trim().toLowerCase();
     const svcPart = svc === "" ? "" : `\nsvc=${svc}`;
     return crypto
