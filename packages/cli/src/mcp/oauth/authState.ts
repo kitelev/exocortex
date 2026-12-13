@@ -46,10 +46,18 @@ export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60_000;
  * revoking its family: two refreshes sent at once with one token, or a repeat
  * after a lost answer. Only while no token issued for it has been used (its
  * refresh presented, or its access token accepted on /mcp); each repeat gets a
- * new pair of the same family. Past the window, of the pairs issued for one
- * token only the one in use (or, if none is, the newest) stays valid.
+ * new pair of the same family. Once the refresh of one of the pairs issued for a
+ * token is presented, the others stop working; past the window, of the unused
+ * pairs only the newest, and only when none is in use, stays valid.
  */
 export const REFRESH_REPLAY_WINDOW_MS = 60_000;
+/**
+ * Pairs issued for one spent refresh token, its rotation included. A repeat
+ * beyond them inside the window is refused (invalid_grant) without revoking the
+ * family, so a holder of the token cannot grow the token file or flood the
+ * security journal with replays.
+ */
+export const REFRESH_REPLAY_MAX_PAIRS = 10;
 /**
  * Registered clients kept at once (a client is about 300 bytes). At the cap an
  * idle client gives way (see {@link CLIENT_EVICTION_MIN_AGE_MS}), else registration is refused.
@@ -418,18 +426,18 @@ export class AuthStore {
 
   /**
    * Whether a refresh token is superseded by another pair issued for the same
-   * token. Inside that token's replay window nothing is. Past it: once the
-   * refresh of one pair has been presented, every other pair is; before that,
-   * an unused pair is when another one is in use or newer. So past the window at
-   * most one unused pair is valid, and two branches of one family last only
-   * until one of them is refreshed.
+   * token. Once the refresh of one pair has been presented, every other pair is,
+   * inside the window too — so a family never splits into two branches that both
+   * keep refreshing. Past the window, an unused pair is also superseded when
+   * another one is in use or newer, so at most one unused pair of a family stays
+   * valid.
    */
   private superseded(state: TokenFile, key: string, record: RefreshRecord): boolean {
     if (record.parent === undefined || record.rotated) return false;
-    const parent = state.refresh[record.parent];
-    if (parent !== undefined && this.inReplayWindow(parent)) return false;
     const siblings = this.childrenOf(state, record.parent);
     if (siblings.some(([, sibling]) => sibling.rotated)) return true;
+    const parent = state.refresh[record.parent];
+    if (parent !== undefined && this.inReplayWindow(parent)) return false;
     if (record.used === true) return false;
     if (siblings.some(([, sibling]) => sibling.used === true)) return true;
     return siblings[siblings.length - 1]?.[0] !== key;
@@ -473,9 +481,10 @@ export class AuthStore {
    * Rotate a refresh token: the old one is spent, a new access and refresh
    * token of the same family are issued. A spent refresh token presented again
    * revokes the whole family — unless it comes within {@link REFRESH_REPLAY_WINDOW_MS}
-   * of its rotation and no token issued for it has been used: then it gets one
-   * more pair of the same family (a replay). A superseded token presented is a
-   * reuse too.
+   * of its rotation by its own client and no token issued for it has been used:
+   * then it gets a new pair of the same family (a replay), up to
+   * {@link REFRESH_REPLAY_MAX_PAIRS} pairs per spent token. A superseded token
+   * presented is a reuse too.
    */
   refresh(token: string, clientId: string, resource: string, requested: string | undefined): RefreshOutcome {
     const state = this.readTokens();
@@ -484,7 +493,14 @@ export class AuthStore {
     const record = found[1];
     const family = state.families[record.family];
     if (family === undefined || family.revoked) return { ok: false, error: "invalid_grant", reused: false, client: family?.client ?? null, family: record.family };
-    const replay = record.rotated && this.inReplayWindow(record) && !this.childrenOf(state, found[0]).some(([, child]) => child.used === true);
+    // A replay: the family's own client repeats a token it rotated less than the
+    // window ago, and nothing issued for that token has been used. A repeat by
+    // another client stays a reuse, as before.
+    const children = record.rotated ? this.childrenOf(state, found[0]) : [];
+    const replay = record.rotated && family.client === clientId && this.inReplayWindow(record) && !children.some(([, child]) => child.used === true);
+    if (replay && children.length >= REFRESH_REPLAY_MAX_PAIRS) {
+      return { ok: false, error: "invalid_grant", reused: false, client: family.client, family: record.family };
+    }
     if ((record.rotated && !replay) || this.superseded(state, found[0], record)) {
       family.revoked = true;
       this.writeTokens(state);
@@ -535,9 +551,7 @@ export class AuthStore {
       const lastIssuedAt = Math.max(record.createdAt, ...issued.map((token) => token.issuedAt));
       const active =
         !record.revoked &&
-        Object.entries(state.refresh).some(
-          ([key, token]) => token.family === family && !token.rotated && token.expiresAt > now && token.issuedAt > revokedBefore && !this.superseded(state, key, token),
-        );
+        Object.values(state.refresh).some((token) => token.family === family && !token.rotated && token.expiresAt > now && token.issuedAt > revokedBefore);
       return {
         family,
         client: record.client,

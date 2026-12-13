@@ -106,9 +106,12 @@
         "O110",
         "O111",
         "O113",
-        "O114"
+        "O114",
+        "O119",
+        "O122",
+        "O123"
       ],
-      "_note": "any bearer token is accepted (O5: the MCP handler then waits for the body the client never finishes; O47, O58 and O63 expect revoked tokens to be refused). Since every request is verified (CodeQL js/user-controlled-bypass fix), a request with no Authorization header also passes: O1 (no token → 401) and O88 (no 100 Continue before the bearer check) turn red too. Refresh replay window (F1d): also O105, O106, O107, O108, O109, O110, O111, O113, O114 — the replay-window axes expect the access token of a revoked or superseded pair to be refused."
+      "_note": "any bearer token is accepted (O5: the MCP handler then waits for the body the client never finishes; O47, O58 and O63 expect revoked tokens to be refused). Since every request is verified (CodeQL js/user-controlled-bypass fix), a request with no Authorization header also passes: O1 (no token → 401) and O88 (no 100 Continue before the bearer check) turn red too. Refresh replay window (F1d): also O105, O106, O107, O108, O109, O110, O111, O113, O114 — the replay-window axes expect the access token of a revoked or superseded pair to be refused. Review round 1 of the window: also O119, O122, O123 — O119, O122 and O123 expect the access token of a revoked or superseded pair to be refused."
     },
     "S12_path_prefix": {
       "from": "    if (path === \"/mcp\") {",

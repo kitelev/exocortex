@@ -42,6 +42,7 @@ import {
   ACCESS_TOKEN_TTL_MS,
   CLIENT_EVICTION_MIN_AGE_MS,
   MAX_LOCK_PATH_BYTES,
+  REFRESH_REPLAY_MAX_PAIRS,
   REFRESH_REPLAY_WINDOW_MS,
   REFRESH_TOKEN_TTL_MS,
   ENROLMENT_TTL_MS,
@@ -1200,7 +1201,6 @@ describe("mcp --http OAuth — refresh replay window", () => {
       expect((await mcpCall(s, String(pa.access_token))).status).toBe(200);
       expect((await mcpCall(s, String(pb.access_token))).status).toBe(200);
       expect((await refreshGrant(s, String(pa.refresh_token), first.clientId)).status).toBe(200);
-      expect((await refreshGrant(s, String(pb.refresh_token), first.clientId)).status).toBe(200);
     });
   });
 
@@ -1323,6 +1323,103 @@ describe("mcp --http OAuth — refresh replay window", () => {
       const next = json(await refreshGrant(s, String(pb.refresh_token), first.clientId));
       expect((await mcpCall(s, String(pa.access_token))).status).toBe(401);
       expect((await mcpCall(s, String(next.access_token))).status).toBe(200);
+    });
+  });
+
+  it(`O119 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c once one pair of a race is refreshed, the other is a reuse even inside the window: the family is revoked`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      const [a, b] = await Promise.all([refreshGrant(s, first.refresh, first.clientId), refreshGrant(s, first.refresh, first.clientId)]);
+      const pa = json(a);
+      const pb = json(b);
+      const next = json(await refreshGrant(s, String(pa.refresh_token), first.clientId));
+      expect((await mcpCall(s, String(pb.access_token))).status).toBe(401);
+      const other = await refreshGrant(s, String(pb.refresh_token), first.clientId);
+      expect(json(other).error).toBe("invalid_grant");
+      expect((await mcpCall(s, String(next.access_token))).status).toBe(401);
+      expect(journal(s).filter((entry) => entry.event === "refresh" && entry.outcome === "reuse")).toHaveLength(1);
+    });
+  });
+
+  it(`O120 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the window counts from the rotation, not the issue: a token rotated 15 minutes after its issue can be repeated a second later`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      s.clock.t += ACCESS_TOKEN_TTL_MS;
+      expect((await refreshGrant(s, first.refresh, first.clientId)).status).toBe(200);
+      s.clock.t += 1_000;
+      const again = await refreshGrant(s, first.refresh, first.clientId);
+      expect(again.status).toBe(200);
+      expect((await mcpCall(s, String(json(again).access_token))).status).toBe(200);
+    });
+  });
+
+  it(`O121 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a later rotation in the chain has its window too: two refreshes at once with the second token both get a pair`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      const second = json(await refreshGrant(s, first.refresh, first.clientId));
+      s.clock.t += ACCESS_TOKEN_TTL_MS;
+      const [a, b] = await Promise.all([refreshGrant(s, String(second.refresh_token), first.clientId), refreshGrant(s, String(second.refresh_token), first.clientId)]);
+      expect([a.status, b.status]).toEqual([200, 200]);
+      expect((await mcpCall(s, String(json(a).access_token))).status).toBe(200);
+      expect((await mcpCall(s, String(json(b).access_token))).status).toBe(200);
+    });
+  });
+
+  it(`O122 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a rotated token presented inside the window by another client revokes the family`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      const second = json(await refreshGrant(s, first.refresh, first.clientId));
+      const stranger = await register(s);
+      expect(json(await refreshGrant(s, first.refresh, stranger)).error).toBe("invalid_grant");
+      expect((await mcpCall(s, String(second.access_token))).status).toBe(401);
+    });
+  });
+
+  it(`O123 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the rule past the window holds after the spent token itself has expired and been pruned`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      s.clock.t += REFRESH_TOKEN_TTL_MS - 60_000;
+      const lost = json(await refreshGrant(s, first.refresh, first.clientId));
+      const kept = json(await refreshGrant(s, first.refresh, first.clientId));
+      s.clock.t += 2 * 60_000;
+      expect((await mcpCall(s, String(kept.access_token))).status).toBe(200);
+      expect(storedRefresh(s, first.refresh)).toBeUndefined();
+      expect((await mcpCall(s, String(lost.access_token))).status).toBe(401);
+    });
+  });
+
+  it(`O124 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a spent token gets up to ${REFRESH_REPLAY_MAX_PAIRS} pairs, its rotation included`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      for (let i = 0; i < REFRESH_REPLAY_MAX_PAIRS; i++) expect((await refreshGrant(s, first.refresh, first.clientId)).status).toBe(200);
+    });
+  });
+
+  it(`O125 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the next repeat inside the window is invalid_grant and does not revoke the family`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      let last: Record<string, unknown> = {};
+      for (let i = 0; i < REFRESH_REPLAY_MAX_PAIRS; i++) last = json(await refreshGrant(s, first.refresh, first.clientId));
+      expect(json(await refreshGrant(s, first.refresh, first.clientId)).error).toBe("invalid_grant");
+      expect((await mcpCall(s, String(last.access_token))).status).toBe(200);
+      expect(journal(s).filter((entry) => entry.event === "refresh" && entry.outcome === "reuse")).toEqual([]);
+    });
+  });
+
+  it(`O126 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c every further repeat inside the window is refused too`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      for (let i = 0; i < REFRESH_REPLAY_MAX_PAIRS + 5; i++) await refreshGrant(s, first.refresh, first.clientId);
+      expect((await refreshGrant(s, first.refresh, first.clientId)).status).toBe(400);
+    });
+  });
+
+  it(`O127 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c however many repeats come, the stored refresh tokens of a spent token stay bounded`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      for (let i = 0; i < REFRESH_REPLAY_MAX_PAIRS + 5; i++) await refreshGrant(s, first.refresh, first.clientId);
+      const stored = JSON.parse(readFileSync(join(s.dir, STATE_FILES.tokens), "utf8")) as { refresh: Record<string, unknown> };
+      expect(Object.keys(stored.refresh)).toHaveLength(REFRESH_REPLAY_MAX_PAIRS + 1);
     });
   });
 
