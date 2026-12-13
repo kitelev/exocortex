@@ -1340,7 +1340,7 @@ describe("mcp --http OAuth — refresh replay window", () => {
     });
   });
 
-  it(`O112 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a rotation records its time and marks the token used; a replay leaves both as they were`, async () => {
+  it(`O112 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a rotation records its time and marks the token used; the new pair names the token it was issued for`, async () => {
     await withStand(async (s) => {
       const first = await tokensFor(s);
       const rotatedAt = s.clock.t;
@@ -1348,11 +1348,62 @@ describe("mcp --http OAuth — refresh replay window", () => {
       expect(storedRefresh(s, first.refresh)).toMatchObject({ rotated: true, rotatedAt, used: true });
       expect(storedRefresh(s, String(second.refresh_token))).toMatchObject({ rotated: false, parent: createHash("sha256").update(first.refresh).digest("hex") });
       expect(storedRefresh(s, String(second.refresh_token))?.used).toBeUndefined();
+    });
+  });
+
+  it(`O114 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a replay leaves the rotation time as it was; an accepted access token marks its pair used`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      const rotatedAt = s.clock.t;
+      const second = json(await refreshGrant(s, first.refresh, first.clientId));
       s.clock.t += 1_000;
-      await refreshGrant(s, first.refresh, first.clientId);
+      expect((await refreshGrant(s, first.refresh, first.clientId)).status).toBe(200);
       expect(storedRefresh(s, first.refresh)).toMatchObject({ rotated: true, rotatedAt, used: true });
       expect((await mcpCall(s, String(second.access_token))).status).toBe(200);
       expect(storedRefresh(s, String(second.refresh_token))?.used).toBe(true);
+    });
+  });
+
+  it(`O115 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a repeat an hour after the rotation revokes the family`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      const second = json(await refreshGrant(s, first.refresh, first.clientId));
+      s.clock.t += 60 * 60_000;
+      expect(json(await refreshGrant(s, first.refresh, first.clientId)).error).toBe("invalid_grant");
+      expect(json(await refreshGrant(s, String(second.refresh_token), first.clientId)).error).toBe("invalid_grant");
+    });
+  });
+
+  it(`O116 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a pair in ordinary use keeps working past the window`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      const second = json(await refreshGrant(s, first.refresh, first.clientId));
+      expect((await mcpCall(s, String(second.access_token))).status).toBe(200);
+      s.clock.t += REFRESH_REPLAY_WINDOW_MS;
+      expect((await mcpCall(s, String(second.access_token))).status).toBe(200);
+      expect((await refreshGrant(s, String(second.refresh_token), first.clientId)).status).toBe(200);
+    });
+  });
+
+  it(`O117 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c revoke-all inside the window: the repeat gets no pair`, async () => {
+    await withStand(async (s) => {
+      const first = await tokensFor(s);
+      expect((await refreshGrant(s, first.refresh, first.clientId)).status).toBe(200);
+      s.clock.t += 1;
+      revokeAll({ authState: s.dir }, s.io);
+      s.clock.t += 1;
+      expect(json(await refreshGrant(s, first.refresh, first.clientId)).error).toBe("invalid_grant");
+    });
+  });
+
+  it(`O118 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a family revoked inside the window (its code presented again): the repeat gets no pair`, async () => {
+    await withStand(async (s) => {
+      const clientId = await register(s);
+      const { code, verifier } = await codeFor(s, clientId);
+      const issued = json(await exchange(s, { code, verifier, clientId }));
+      expect((await refreshGrant(s, String(issued.refresh_token), clientId)).status).toBe(200);
+      expect((await exchange(s, { code, verifier, clientId })).status).toBe(400);
+      expect(json(await refreshGrant(s, String(issued.refresh_token), clientId)).error).toBe("invalid_grant");
     });
   });
 });
