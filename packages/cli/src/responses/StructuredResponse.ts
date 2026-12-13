@@ -167,6 +167,11 @@ export interface QueryResult {
   count: number;
   /** Result bindings */
   bindings: Record<string, unknown>[];
+  /**
+   * req cfbc7a44 — present only with `--max-rows N`: true when more than N rows
+   * matched and the answer was cut to N.
+   */
+  limited?: boolean;
 }
 
 export interface ConstructResult {

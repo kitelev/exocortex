@@ -655,6 +655,8 @@ export type {
 
 // ExoQL public API
 export { ExoQL, ExoQLError, type OwnFilterConfig } from "./exoql";
+// req cfbc7a44 — `query --read-only` judges the parsed AST with the same allowlist as exoql__Query.
+export { validateExoQLAllowlist, ExoQLForbiddenKeywordError } from "./exoql";
 
 // Layout / LayoutBlock (RFC exo__Layout Phase 1 — 6628d78a-78a9-473c-ace3-e9b6d28750d1)
 export {
