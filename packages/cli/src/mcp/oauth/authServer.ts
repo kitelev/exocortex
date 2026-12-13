@@ -37,7 +37,7 @@ export const CODE_TTL_MS = 5 * 60_000;
 export const AUTHORIZATION_TTL_MS = 10 * 60_000;
 /** Failed logins allowed within one authorisation; then it is dropped. */
 export const MAX_FAILURES_PER_AUTHORIZATION = 5;
-/** Failed logins and enrolments allowed in the window, across all authorisations. */
+/** Failed TOTP logins and enrolments allowed in the window, across all authorisations (passkey logins are capped per authorisation only). */
 export const GLOBAL_FAILURE_LIMIT = 10;
 export const GLOBAL_FAILURE_WINDOW_MS = 60 * 60_000;
 /** Pending logins kept at once; the oldest is dropped beyond. */
@@ -491,9 +491,9 @@ export class OAuthServer {
     return url.toString();
   }
 
-  /** Record a failed login; `true` when the authorisation is now dropped. */
+  /** Record a failed login; `true` when the authorisation is now dropped. Only TOTP failures count globally. */
   private loginFailed(txn: string, pending: PendingAuthorization, method: string): boolean {
-    this.countFailure();
+    if (method === "totp") this.countFailure();
     pending.failures += 1;
     this.journal({ event: "login", method, client: pending.clientId, outcome: "fail" });
     if (pending.failures >= MAX_FAILURES_PER_AUTHORIZATION) {
@@ -542,11 +542,8 @@ export class OAuthServer {
       sendJson(res, 400, { error: "This sign-in has expired; start again from your client." });
       return;
     }
-    if (this.globallyLimited()) {
-      this.journal({ event: "login", method: "passkey", client: pending.clientId, outcome: "limited" });
-      sendJson(res, 429, { error: "Too many failed sign-ins; try again later." });
-      return;
-    }
+    // The global cut-off guards the guessable factor (TOTP) only: a passkey cannot be guessed,
+    // and a flood of wrong TOTP codes must not lock the owner's Face ID login out.
     const passkey = this.store.listPasskeys().find((candidate) => candidate.id === input.id);
     let signCount: number | null = null;
     if (passkey !== undefined && typeof input.clientDataJSON === "string" && typeof input.authenticatorData === "string" && typeof input.signature === "string") {

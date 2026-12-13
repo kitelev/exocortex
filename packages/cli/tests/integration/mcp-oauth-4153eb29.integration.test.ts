@@ -681,6 +681,34 @@ describe("mcp --http OAuth — login by TOTP", () => {
     });
   });
 
+  it(`O29b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a passkey login still works while TOTP is cut off globally`, async () => {
+    await withStand(async (s) => {
+      const authenticator = new Authenticator();
+      expect((await enrol(s, authenticator)).status).toBe(200);
+      const clientId = await register(s);
+      const wrong = totp(s) === "000000" ? "111111" : "000000";
+      for (let n = 0; n < GLOBAL_FAILURE_LIMIT; n += 2) {
+        const txn = txnOf(await authorize(s, clientId));
+        await loginTotp(s, txn, wrong);
+        await loginTotp(s, txn, wrong);
+      }
+      expect((await loginTotp(s, txnOf(await authorize(s, clientId)), totp(s))).status).toBe(429);
+      expect((await passkeyLogin(s, authenticator, clientId)).status).toBe(200);
+    });
+  });
+
+  it(`O29c @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c failed passkey logins do not count towards the global TOTP cut-off`, async () => {
+    await withStand(async (s) => {
+      const authenticator = new Authenticator();
+      expect((await enrol(s, authenticator)).status).toBe(200);
+      const clientId = await register(s);
+      for (let n = 0; n < GLOBAL_FAILURE_LIMIT; n++) {
+        expect((await passkeyLogin(s, authenticator, clientId, { badSignature: true })).status).toBe(401);
+      }
+      expect((await loginTotp(s, txnOf(await authorize(s, clientId)), totp(s))).status).toBe(302);
+    });
+  });
+
   it(`O30 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the global cut-off is lifted when the failures leave the window`, async () => {
     await withStand(async (s) => {
       const clientId = await register(s);
@@ -1165,7 +1193,7 @@ describe("mcp --http OAuth — the journal holds no secrets", () => {
       ]) {
         expect(seen).toContain(expected);
       }
-      expect(entries.find((entry) => entry.event === "login")?.client).toBe(first.clientId);
+      expect(entries.find((entry) => entry.event === "token")?.client).toBe(first.clientId);
     });
   });
 

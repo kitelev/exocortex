@@ -1,0 +1,83 @@
+{
+  "_doc": "Revert-verify mutants for req 4153eb29 (OAuth of `mcp --http`, phase F1c of RFC b321630d), the WebAuthn checks (webauthn.ts): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (O\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/oauth/webauthn.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-oauth-4153eb29.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "W1_type_unchecked": {
+      "from": "  if (clientData.type !== expected.type) throw",
+      "to": "  if (clientData.type !== expected.type && clientData.type === undefined) throw",
+      "expect": ["O37"],
+      "_note": "a registration response is accepted as a login."
+    },
+    "W2_challenge_unchecked": {
+      "from": "  if (typeof clientData.challenge !== \"string\" || !constantTimeEqual(clientData.challenge, expected.challenge)) {",
+      "to": "  if (typeof clientData.challenge !== \"string\") {",
+      "expect": ["O33"],
+      "_note": "an assertion over another challenge is accepted."
+    },
+    "W3_origin_unchecked": {
+      "from": "  if (clientData.origin !== expected.origin) throw",
+      "to": "  if (clientData.origin !== expected.origin && clientData.origin === undefined) throw",
+      "expect": ["O32"],
+      "_note": "an assertion or a registration for another origin is accepted."
+    },
+    "W4_cross_origin": {
+      "from": "  if (clientData.crossOrigin === true) throw",
+      "to": "  if (clientData.crossOrigin === 1) throw",
+      "expect": ["O38"],
+      "_note": "an assertion made in a cross-origin frame is accepted."
+    },
+    "W5_rp_unchecked": {
+      "from": "  if (authData.rpIdHash.length !== expected.length || !constantTimeEqual(authData.rpIdHash.toString(\"hex\"), expected.toString(\"hex\"))) {",
+      "to": "  if (authData.rpIdHash.length !== expected.length) {",
+      "expect": ["O35"],
+      "_note": "an assertion for another relying party is accepted."
+    },
+    "W6_up_unchecked": {
+      "from": "  if ((authData.flags & FLAG_USER_PRESENT) === 0) throw",
+      "to": "  if ((authData.flags & FLAG_USER_PRESENT) === -1) throw",
+      "expect": ["O40"],
+      "_note": "an assertion without user presence is accepted."
+    },
+    "W7_uv_unchecked": {
+      "from": "  if ((authData.flags & FLAG_USER_VERIFIED) === 0) throw",
+      "to": "  if ((authData.flags & FLAG_USER_VERIFIED) === -1) throw",
+      "expect": ["O34"],
+      "_note": "a passkey without user verification enrols and logs in."
+    },
+    "W8_signature_unchecked": {
+      "from": "  if (!verify(\"sha256\", signed, { key, dsaEncoding: \"der\" }, signature)) throw",
+      "to": "  if (!verify(\"sha256\", signed, { key, dsaEncoding: \"der\" }, signature) && signed.length < 0) throw",
+      "expect": ["O36"],
+      "_note": "a wrong signature is accepted."
+    },
+    "W9_counter_not_growing": {
+      "from": "  if ((authData.signCount !== 0 || passkey.signCount !== 0) && authData.signCount <= passkey.signCount) {",
+      "to": "  if ((authData.signCount !== 0 || passkey.signCount !== 0) && authData.signCount < 0) {",
+      "expect": ["O39"],
+      "_note": "a signature counter that does not grow is accepted."
+    },
+    "W10_counter_zero_refused": {
+      "from": "  if ((authData.signCount !== 0 || passkey.signCount !== 0) && authData.signCount <= passkey.signCount) {",
+      "to": "  if (authData.signCount <= passkey.signCount) {",
+      "expect": ["O39b"],
+      "_note": "an authenticator that keeps no counter is refused after its first login."
+    },
+    "W11_any_cose_alg": {
+      "from": "  if (cose.get(1) !== 2 || cose.get(3) !== COSE_ALG_ES256 || cose.get(-1) !== 1) {",
+      "to": "  if (cose.get(1) !== 2 || cose.get(-1) !== 1) {",
+      "expect": ["O44"],
+      "_note": "a key with another COSE algorithm is enrolled."
+    }
+  }
+}
