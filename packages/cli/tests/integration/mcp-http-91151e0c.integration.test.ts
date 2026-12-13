@@ -651,7 +651,7 @@ describe("exocortex mcp --http — review round 1", () => {
       { version: "t", makeRunner: (running) => createGroupKillingCliRunner(script, { timeoutMs: 60_000, running }), proc },
     );
     expect(proc.masks).toEqual([0o077]);
-    expect([proc.listenerCount("SIGTERM"), proc.listenerCount("SIGINT")]).toEqual([1, 1]);
+    expect(["SIGTERM", "SIGINT", "SIGHUP", "exit"].map((event) => proc.listenerCount(event))).toEqual([1, 1, 1, 1]);
     const pending = http(socket, "POST", rpc(1, "tools/call", { name: "search", arguments: { text: "a" } })).catch(() => null);
     await waitFor(() => existsSync(pidFile));
     const grandchild = Number(readFileSync(pidFile, "utf8"));
@@ -730,4 +730,29 @@ describe("exocortex mcp --http — review round 1", () => {
       await new Promise<void>((done) => listening.close(() => done()));
     }
   });
+});
+
+describe("exocortex mcp --http — review round 2", () => {
+  it(`H35 @req:91151e0c-61ca-4c96-90d5-cdd9c24a40d3 any exit of the server (an uncaught exception included) kills the running process groups`, async () => {
+    const dir = mkdtempSync(join(root, "ex-"));
+    const cleanVault = join(dir, "vault");
+    mkdirSync(cleanVault);
+    const { script, pidFile } = slowScript(dir);
+    const socket = join(dir, "mcp.sock");
+    const proc = Object.assign(new EventEmitter(), { exit() {}, umask: () => 0o022, stderr: { write: () => true } });
+    const listening = await startHttpMode(
+      { socket, vault: cleanVault },
+      { version: "t", makeRunner: (running) => createGroupKillingCliRunner(script, { timeoutMs: 60_000, running }), proc },
+    );
+    try {
+      const pending = http(socket, "POST", rpc(1, "tools/call", { name: "search", arguments: { text: "a" } })).catch(() => null);
+      await waitFor(() => existsSync(pidFile));
+      const grandchild = Number(readFileSync(pidFile, "utf8"));
+      proc.emit("exit");
+      await waitFor(() => !alive(grandchild));
+      await pending;
+    } finally {
+      await new Promise<void>((done) => listening.close(() => done()));
+    }
+  }, 20_000);
 });

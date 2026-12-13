@@ -92,6 +92,23 @@
         "H29"
       ],
       "_note": "the server is not closed on SIGTERM: the socket file stays and the server keeps listening."
+    },
+    "M11_no_sighup": {
+      "from": "  deps.proc.once(\"SIGHUP\", shutdown);\n",
+      "to": "",
+      "expect": [
+        "H29"
+      ],
+      "_note": "SIGHUP is not handled: the runs outlive the server (review round 2)."
+    },
+    "M12_exit_not_handled": {
+      "from": "  deps.proc.once(\"exit\", () => killRunningGroups(running));\n",
+      "to": "",
+      "expect": [
+        "H29",
+        "H35"
+      ],
+      "_note": "an exit the signal handlers do not see (an uncaught exception) leaves the runs alive (review round 2)."
     }
   }
 }

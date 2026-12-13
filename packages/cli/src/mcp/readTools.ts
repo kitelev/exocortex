@@ -31,7 +31,10 @@ const MAX_ROWS_SCHEMA = {
   description: `Row budget; the answer says limited: true when more rows matched (default ${DEFAULT_MAX_ROWS}).`,
 } as const;
 
-/** The tools advertised by `tools/list` in HTTP mode. None of them writes. */
+/**
+ * The tools advertised by `tools/list` in HTTP mode. None of them changes an
+ * asset; the CLI may write its graph cache under `<vault>/.exocortex/cache`.
+ */
 export const READ_TOOLS: readonly McpToolDefinition[] = [
   {
     name: "sparql_query",

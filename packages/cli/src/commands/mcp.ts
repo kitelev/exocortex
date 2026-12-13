@@ -132,7 +132,7 @@ export function findSymlinks(vault: string, limit = 5): string[] {
 
 /** What {@link startHttpMode} needs from the process (a fake in tests). */
 export interface HttpModeProcess {
-  once(event: "SIGTERM" | "SIGINT", listener: () => void): unknown;
+  once(event: "SIGTERM" | "SIGINT" | "SIGHUP" | "exit", listener: () => void): unknown;
   exit(code: number): void;
   umask(mask: number): number;
   stderr: { write(text: string): unknown };
@@ -141,8 +141,11 @@ export interface HttpModeProcess {
 /**
  * Start the read-only HTTP mode (req 91151e0c): refuse a vault with symbolic
  * links, narrow the umask so the graph cache the CLI writes is owner-only,
- * listen on the socket, and on SIGTERM/SIGINT kill every running process group,
- * close the server and remove the socket.
+ * listen on the socket, and on SIGTERM/SIGINT/SIGHUP kill every running
+ * process group, close the server (which removes the socket) and exit; on any
+ * other exit the running groups are killed too. The symbolic-link check runs at
+ * start only: links added later (only a local user can add them; the pull job
+ * writes files) are not seen.
  */
 export async function startHttpMode(
   settings: { socket: string; vault: string },
@@ -171,6 +174,10 @@ export async function startHttpMode(
   };
   deps.proc.once("SIGTERM", shutdown);
   deps.proc.once("SIGINT", shutdown);
+  deps.proc.once("SIGHUP", shutdown);
+  // `exit` fires on every way out a handler can see, an uncaught exception
+  // included: no run outlives the server (only SIGKILL cannot be caught).
+  deps.proc.once("exit", () => killRunningGroups(running));
   deps.proc.stderr.write(`exocortex mcp: read-only HTTP on ${settings.socket}, vault ${settings.vault}\n`);
   return listening;
 }
