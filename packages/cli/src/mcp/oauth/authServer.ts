@@ -772,7 +772,9 @@ export class OAuthServer {
       this.tokenError(res, 400, outcome.error, outcome.reused ? "refresh token already used; the session is revoked" : "invalid refresh token");
       return;
     }
-    this.journal({ event: "refresh", method: "refresh_token", client: outcome.client, outcome: "ok" });
+    // A repeat inside the replay window is not a theft, but it is a credential
+    // event of its own: the security journal names it, so a run of them is visible.
+    this.journal({ event: "refresh", method: "refresh_token", client: outcome.client, outcome: outcome.replay ? "replay" : "ok" });
     this.sendTokens(res, outcome.tokens);
   }
 
