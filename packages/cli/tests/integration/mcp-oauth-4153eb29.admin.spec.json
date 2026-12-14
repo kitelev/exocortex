@@ -14,8 +14,8 @@
   "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-oauth-4153eb29.integration.test.ts --verbose 2>&1",
   "mutants": {
     "D1_link_in_query": {
-      "from": "  io.out(`${origin}/enrol#t=${token}\\n`);",
-      "to": "  io.out(`${origin}/enrol?t=${token}\\n`);",
+      "from": "  io.out(`${base}/enrol#t=${token}\\n`);",
+      "to": "  io.out(`${base}/enrol?t=${token}\\n`);",
       "expect": [
         "O29b",
         "O29c",
@@ -43,9 +43,12 @@
         "O73",
         "O75",
         "O94d",
-        "O95"
+        "O95",
+        "O139",
+        "O140",
+        "O141"
       ],
-      "_note": "the enrolment token rides in the query, which reaches request lines and logs. O75 checks the link itself; every other red axis enrols a passkey through the test helper that reads the token from the link's fragment, so it finds no token. Round 3/4 axes: both enrol a passkey first."
+      "_note": "the enrolment token rides in the query, which reaches request lines and logs. O75 checks the link itself; every other red axis enrols a passkey through the test helper that reads the token from the link's fragment, so it finds no token. Round 3/4 axes: both enrol a passkey first. F2b: also O139, O140, O141 — they enrol a passkey through the same helper (O141 also reads the link under the path)."
     },
     "D3_unlock_noop": {
       "from": "  store.unlockTotp();\n",
@@ -54,10 +57,16 @@
       "_note": "totp-unlock prints its message and changes nothing."
     },
     "D2_public_url_unvalidated": {
-      "from": "  const origin = parsePublicUrl(options.publicUrl);",
-      "to": "  const origin = options.publicUrl.trim() === \"\" ? parsePublicUrl(options.publicUrl) : options.publicUrl;",
+      "from": "  const base = parsePublicUrl(options.publicUrl);",
+      "to": "  const base = options.publicUrl.trim() === \"\" ? parsePublicUrl(options.publicUrl) : options.publicUrl;",
       "expect": ["O75b"],
       "_note": "passkey-link prints a link on any public URL."
+    },
+    "D4_link_at_origin": {
+      "from": "  io.out(`${base}/enrol#t=${token}\\n`);",
+      "to": "  io.out(`${new URL(base).origin}/enrol#t=${token}\\n`);",
+      "expect": ["O141"],
+      "_note": "under a path the enrolment link points at the host root (F2b)."
     }
   }
 }
