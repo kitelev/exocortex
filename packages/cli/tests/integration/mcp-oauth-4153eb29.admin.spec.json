@@ -23,6 +23,7 @@
         "O141",
         "O141e",
         "O143c",
+        "O143j",
         "O29b",
         "O29c",
         "O31",
@@ -51,7 +52,7 @@
         "O94d",
         "O95"
       ],
-      "_note": "the enrolment token rides in the query, which reaches request lines and logs. O75 checks the link itself; every other red axis enrols a passkey through the test helper that reads the token from the link's fragment, so it finds no token. Round 3/4 axes: both enrol a passkey first. F2b: also O139b, O139c, O140, O141, O141e, O143c — they enrol a passkey or read the link the same way."
+      "_note": "the enrolment token rides in the query, which reaches request lines and logs. O75 checks the link itself; every other red axis enrols a passkey through the test helper that reads the token from the link's fragment, so it finds no token. Round 3/4 axes: both enrol a passkey first. F2b: also O139b, O139c, O140, O141, O141e, O143c — they enrol a passkey or read the link the same way. Round 2: also O143j (it enrols a passkey through the same helper)."
     },
     "D3_unlock_noop": {
       "from": "  store.unlockTotp();\n",

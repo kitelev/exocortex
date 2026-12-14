@@ -142,6 +142,13 @@
         "O143c",
         "O143d",
         "O143e",
+        "O143g",
+        "O143h",
+        "O143i",
+        "O143j",
+        "O143k",
+        "O143l",
+        "O144",
         "O6"
       ],
       "_note": "F2b: re-anchored on `path === oauth.mcpPath`. Under a path the endpoint is `/`, so `startsWith` makes EVERY path the MCP endpoint: discovery, register, authorize and enrol answer 401 (the O134-O143e axes that call them); O6 is the origin layout's own axis. O141 and O143f stay green: they read the link the CLI prints, not an HTTP answer."
@@ -197,8 +204,8 @@
     "S21_authorize_resource": {
       "from": "    if (resource !== null && resource !== this.resource) {",
       "to": "    if (false) {",
-      "expect": ["O22"],
-      "_note": "an authorization for another resource opens the login."
+      "expect": ["O144", "O22"],
+      "_note": "an authorization for another resource opens the login. F2b: also O144 — an authorization request for <url>/ (trailing slash) must be refused."
     },
     "S22_state_dropped": {
       "from": "    if (pending.state !== null) url.searchParams.set(\"state\", pending.state);\n",
@@ -257,8 +264,8 @@
     "S34_token_resource": {
       "from": "    if (requested !== undefined && requested !== this.resource) {",
       "to": "    if (false) {",
-      "expect": ["O52", "O142"],
-      "_note": "F2b: also O142 — a token request for another resource under a path must be refused."
+      "expect": ["O142", "O143g", "O144", "O52"],
+      "_note": "F2b: also O142 — a token request for another resource under a path must be refused. F2b round 2: also O143g (a code exchange naming <origin>/mcp under /exo/v1 must be refused) and O144 (a token request for <url>/ must be refused)."
     },
     "S35_token_any_body": {
       "from": "    if (!/^application\\/x-www-form-urlencoded\\b/i.test(contentType)) {",
@@ -467,8 +474,8 @@
     "S71_mcp_path_fixed": {
       "from": "    this.mcpPath = this.basePath === \"\" ? \"/mcp\" : \"/\";",
       "to": "    this.mcpPath = \"/mcp\";",
-      "expect": ["O134", "O135", "O138", "O142", "O143", "O143b"],
-      "_note": "under a path the MCP endpoint stays at /mcp, which the proxy never sends. The page and link axes stay green: they never call the MCP endpoint."
+      "expect": ["O134", "O135", "O138", "O142", "O143", "O143b", "O143h"],
+      "_note": "under a path the MCP endpoint stays at /mcp, which the proxy never sends. The page and link axes stay green: they never call the MCP endpoint. F2b round 2: also O143h — it calls the endpoint under /exo/v1."
     },
     "S72_resource_always_suffixed": {
       "from": "    this.resource = this.basePath === \"\" ? `${this.issuer}/mcp` : this.issuer;",
@@ -484,21 +491,26 @@
         "O142",
         "O143",
         "O143c",
-        "O143d"
+        "O143d",
+        "O143g",
+        "O143h",
+        "O143i",
+        "O143j",
+        "O144"
       ],
-      "_note": "under a path the resource is <url>/mcp instead of the address the user enters. The page axes (O139-O139c, O140, O143c, O143d) are red too: their authorization request names the public URL as resource, which this mutant refuses (invalid_target, no login page)."
+      "_note": "under a path the resource is <url>/mcp instead of the address the user enters. The page axes (O139-O139c, O140, O143c, O143d) are red too: their authorization request names the public URL as resource, which this mutant refuses (invalid_target, no login page). F2b round 2: also O143g-O143j and O144 — their authorization requests name the public URL, which this mutant refuses."
     },
     "S73_login_origin_with_path": {
       "from": "{ challenge: pending.challenge, origin: this.origin, rpId: this.rpId },",
       "to": "{ challenge: pending.challenge, origin: this.issuer, rpId: this.rpId },",
-      "expect": ["O140"],
-      "_note": "the passkey login expects the public URL with its path as origin; a browser never sends a path."
+      "expect": ["O140", "O143j"],
+      "_note": "the passkey login expects the public URL with its path as origin; a browser never sends a path. F2b round 2: also O143j — the passkey sign-in under /exo/v1."
     },
     "S74_enrol_origin_with_path": {
       "from": "{ challenge: issued.challenge, origin: this.origin, rpId: this.rpId },",
       "to": "{ challenge: issued.challenge, origin: this.issuer, rpId: this.rpId },",
-      "expect": ["O139b", "O139c", "O141e", "O143c"],
-      "_note": "the passkey enrolment expects the public URL with its path as origin. O139b, O139c and O143c are red too: they enrol a passkey under the path first, and without it the login page carries no passkey configuration."
+      "expect": ["O139b", "O139c", "O141e", "O143c", "O143j"],
+      "_note": "the passkey enrolment expects the public URL with its path as origin. O139b, O139c and O143c are red too: they enrol a passkey under the path first, and without it the login page carries no passkey configuration. F2b round 2: also O143j — it enrols a passkey under /exo/v1 first."
     },
     "S75_totp_form_at_root": {
       "from": "action=\"${htmlEscape(this.basePath)}/authorize/totp\"",
@@ -563,8 +575,8 @@
     "S85_oidc_no_jwks_uri": {
       "from": "      jwks_uri: `${this.issuer}/.well-known/jwks.json`,\n",
       "to": "",
-      "expect": ["O136b"],
-      "_note": "the OpenID configuration lacks the jwks_uri such a document requires."
+      "expect": ["O136b", "O143l"],
+      "_note": "the OpenID configuration lacks the jwks_uri such a document requires. F2b round 2: also O143l — the key set under /exo/v1."
     },
     "S86_oidc_no_subject_types": {
       "from": "      subject_types_supported: [\"public\"],\n",
@@ -619,9 +631,15 @@
         "O143c",
         "O143d",
         "O143e",
-        "O143f"
+        "O143f",
+        "O143g",
+        "O143h",
+        "O143i",
+        "O143j",
+        "O143k",
+        "O143l"
       ],
-      "_note": "a public URL with a path is reduced to its origin. O140 stays green: with the path dropped the server lays out at the origin, where the passkey origin check is the same."
+      "_note": "a public URL with a path is reduced to its origin. O140 stays green: with the path dropped the server lays out at the origin, where the passkey origin check is the same. F2b round 2: also O143g-O143l — every /exo/v1 axis expects the path kept."
     },
     "S92_base_path_ignored": {
       "from": "    this.basePath = this.issuer.slice(this.origin.length);",
@@ -645,21 +663,39 @@
         "O143b",
         "O143c",
         "O143d",
-        "O143e"
+        "O143e",
+        "O143g",
+        "O143h",
+        "O143i",
+        "O143j",
+        "O143l",
+        "O144"
       ],
-      "_note": "the server ignores the path of its public URL and lays out as under an origin. O140 is red because the authorization request names the public URL, which the origin layout's resource (<url>/mcp) refuses."
+      "_note": "the server ignores the path of its public URL and lays out as under an origin. O140 is red because the authorization request names the public URL, which the origin layout's resource (<url>/mcp) refuses. F2b round 2: also O143g-O143j, O143l and O144 — they rely on the path layout (resource, issuer, endpoints)."
     },
     "S93_resource_origin_mcp": {
       "from": "    this.resource = this.basePath === \"\" ? `${this.issuer}/mcp` : this.issuer;",
       "to": "    this.resource = `${this.origin}/mcp`;",
-      "expect": ["O143", "O143c", "O143d"],
-      "_note": "review round 1 (wrong implementation W1): under any path the resource is <origin>/mcp, which equals the origin layout's resource (token audience mix-up); only a path other than /mcp tells it apart (O143). O143c and O143d are red too: their authorization request names /exo/v1 as resource."
+      "expect": ["O143", "O143c", "O143d", "O143g", "O143h", "O143i", "O143j"],
+      "_note": "review round 1 (wrong implementation W1): under any path the resource is <origin>/mcp, which equals the origin layout's resource (token audience mix-up); only a path other than /mcp tells it apart (O143). O143c and O143d are red too: their authorization request names /exo/v1 as resource. F2b round 2: also O143g-O143j — their authorization requests name /exo/v1 as resource."
     },
     "S94_issuer_origin_mcp": {
       "from": "    this.issuer = parsePublicUrl(options.publicUrl);",
       "to": "    this.issuer = (() => { const p = parsePublicUrl(options.publicUrl); const o = new URL(p).origin; return p === o ? o : `${o}/mcp`; })();",
-      "expect": ["O143", "O143b", "O143c", "O143d", "O143e"],
-      "_note": "review round 1 (W2): under any path the issuer is <origin>/mcp, and with it the resource, the 401 and the page bases."
+      "expect": [
+        "O143",
+        "O143b",
+        "O143c",
+        "O143d",
+        "O143e",
+        "O143g",
+        "O143h",
+        "O143i",
+        "O143j",
+        "O143k",
+        "O143l"
+      ],
+      "_note": "review round 1 (W2): under any path the issuer is <origin>/mcp, and with it the resource, the 401 and the page bases. F2b round 2: also O143g-O143l — the issuer drives the resource and every endpoint."
     },
     "S95_page_base_mcp": {
       "from": "ids: passkeys.map((passkey) => passkey.id), base: this.basePath })",
@@ -678,6 +714,48 @@
       "to": "action=\"${this.basePath === \"\" ? \"\" : \"/mcp\"}/authorize/totp\"",
       "expect": ["O143d"],
       "_note": "review round 1 (W7): under any path the TOTP form posts to /mcp."
+    },
+    "S98_resource_trailing_slash_ok": {
+      "from": "    if (resource !== null && resource !== this.resource) {",
+      "to": "    if (resource !== null && resource.replace(/\\/$/, \"\") !== this.resource) {",
+      "expect": ["O144"],
+      "_note": "review round 2 (W6): the authorization request accepts the resource with a trailing slash; the Known limit says it is another resource."
+    },
+    "S99_jwks_uri_origin_mcp": {
+      "from": "      jwks_uri: `${this.issuer}/.well-known/jwks.json`,",
+      "to": "      jwks_uri: `${this.origin}/mcp/.well-known/jwks.json`,",
+      "expect": ["O143l"],
+      "_note": "review round 2 (W8): under any path jwks_uri is under <origin>/mcp."
+    },
+    "S100_registration_origin_mcp": {
+      "from": "      registration_endpoint: `${this.issuer}/register`,",
+      "to": "      registration_endpoint: `${this.basePath === \"\" ? this.issuer : `${this.origin}/mcp`}/register`,",
+      "expect": ["O143k"],
+      "_note": "review round 2 (W9): under any path the registration endpoint is under <origin>/mcp."
+    },
+    "S101_token_resource_origin_mcp": {
+      "from": "    if (requested !== undefined && requested !== this.resource) {",
+      "to": "    if (requested !== undefined && requested !== `${this.origin}/mcp`) {",
+      "expect": ["O143g", "O143h", "O143i"],
+      "_note": "review round 2 (W10): the token endpoint compares the requested resource with <origin>/mcp. O143h and O143i are red too: both start with the code exchange this mutant refuses."
+    },
+    "S102_login_origin_strip_mcp": {
+      "from": "{ challenge: pending.challenge, origin: this.origin, rpId: this.rpId },",
+      "to": "{ challenge: pending.challenge, origin: this.issuer.replace(/\\/mcp$/, \"\"), rpId: this.rpId },",
+      "expect": ["O143j"],
+      "_note": "review round 2 (W11): the passkey login expects the public URL minus a trailing /mcp as origin, right only for /mcp."
+    },
+    "S103_refresh_resource_origin_mcp": {
+      "from": "this.store.refresh(token, clientId, this.resource, requested)",
+      "to": "this.store.refresh(token, clientId, `${this.origin}/mcp`, requested)",
+      "expect": ["O143i"],
+      "_note": "review round 2 (W15): a refresh grant is checked against <origin>/mcp."
+    },
+    "S104_issue_binding_origin_mcp": {
+      "from": "this.store.issueTokens(record.clientId, this.resource)",
+      "to": "this.store.issueTokens(record.clientId, `${this.origin}/mcp`)",
+      "expect": ["O143h", "O143i"],
+      "_note": "review round 2 (W16): tokens from a code exchange are bound to <origin>/mcp. O143i is red too: the refresh grant names /exo/v1, the family is bound to <origin>/mcp."
     }
   }
 }

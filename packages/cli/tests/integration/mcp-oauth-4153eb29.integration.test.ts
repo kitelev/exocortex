@@ -2753,4 +2753,85 @@ describe("mcp --http OAuth — a public URL with a path, behind a proxy that rem
       { publicUrl: OTHER_URL },
     );
   });
+
+  /** A fresh authorisation code via TOTP whose authorization request names `resource`. */
+  async function codeUnder(s: Stand, clientId: string, resource: string): Promise<{ code: string; verifier: string }> {
+    s.clock.t += 30_000;
+    const { verifier, challenge } = pkce();
+    const answer = await loginTotp(s, txnOf(await authorize(s, clientId, { challenge, resource })), totp(s));
+    expect(answer.status).toBe(302);
+    return { code: codeOf(answer).code, verifier };
+  }
+
+  it(`O143g @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp the token endpoint exchanges a code for the public URL and refuses <origin>/mcp`, async () => {
+    await withStand(
+      async (s) => {
+        const clientId = await register(s);
+        const first = await codeUnder(s, clientId, OTHER_URL);
+        expect((await exchange(s, { ...first, clientId }, { resource: RESOURCE })).status).toBe(400);
+        const second = await codeUnder(s, clientId, OTHER_URL);
+        expect((await exchange(s, { ...second, clientId }, { resource: OTHER_URL })).status).toBe(200);
+      },
+      { publicUrl: OTHER_URL },
+    );
+  });
+
+  it(`O143h @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp the access token from the token endpoint is served at the endpoint`, async () => {
+    await withStand(
+      async (s) => {
+        const clientId = await register(s);
+        const answer = await exchange(s, { ...(await codeUnder(s, clientId, OTHER_URL)), clientId }, { resource: OTHER_URL });
+        expect(answer.status).toBe(200);
+        expect((await pathMcpCall(s, String(json(answer).access_token))).status).toBe(200);
+      },
+      { publicUrl: OTHER_URL },
+    );
+  });
+
+  it(`O143i @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp a refresh grant naming the public URL rotates the refresh token`, async () => {
+    await withStand(
+      async (s) => {
+        const clientId = await register(s);
+        const answer = await exchange(s, { ...(await codeUnder(s, clientId, OTHER_URL)), clientId }, { resource: OTHER_URL });
+        const refreshed = await refreshGrant(s, String(json(answer).refresh_token), clientId, { resource: OTHER_URL });
+        expect(refreshed.status).toBe(200);
+        expect(String(json(refreshed).refresh_token)).not.toBe(String(json(answer).refresh_token));
+      },
+      { publicUrl: OTHER_URL },
+    );
+  });
+
+  it(`O143j @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp a passkey enrolled at the origin signs in with the origin`, async () => {
+    await withStand(
+      async (s) => {
+        const authenticator = new Authenticator();
+        expect((await enrol(s, authenticator, { origin: PUBLIC_URL })).status).toBe(200);
+        const cfg = cfgOf(await authorize(s, await register(s), { resource: OTHER_URL }));
+        expect((await postJson(s, "/authorize/passkey", { txn: cfg.txn, ...authenticator.assertion(cfg.challenge, { origin: PUBLIC_URL }) })).status).toBe(200);
+      },
+      { publicUrl: OTHER_URL },
+    );
+  });
+
+  it(`O143k @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp the registration endpoint is under the path`, async () => {
+    await withStand(async (s) => expect(json(await send(s.socket, "GET", "/.well-known/oauth-authorization-server")).registration_endpoint).toBe(`${OTHER_URL}/register`), { publicUrl: OTHER_URL });
+  });
+
+  it(`O143l @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp the key set is under the path`, async () => {
+    await withStand(async (s) => expect(json(await send(s.socket, "GET", "/.well-known/openid-configuration")).jwks_uri).toBe(`${OTHER_URL}/.well-known/jwks.json`), { publicUrl: OTHER_URL });
+  });
+
+  it(`O144 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a resource with a trailing slash is another resource: the authorization request and the token request refuse it`, async () => {
+    await withStand(
+      async (s) => {
+        const clientId = await register(s);
+        const refused = await authorize(s, clientId, { resource: `${PATH_URL}/` });
+        expect(refused.status).toBe(302);
+        expect(new URL(String(refused.headers.location)).searchParams.get("error")).toBe("invalid_target");
+        const { code, verifier } = await codeFor(s, clientId);
+        expect((await exchange(s, { code, verifier, clientId }, { resource: `${PATH_URL}/` })).status).toBe(400);
+      },
+      { publicUrl: PATH_URL },
+    );
+  });
 });

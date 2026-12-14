@@ -23,7 +23,7 @@
       "from": "    this.resource = this.basePath === \"\" ? `${this.issuer}/mcp` : this.issuer;",
       "to": "    this.resource = `${this.issuer}/mcp`;",
       "expect": ["H40"],
-      "_note": "under a path the resource is <url>/mcp, so a token for the address the user enters is refused."
+      "_note": "under a path the resource is <url>/mcp, so a token for the address the user enters is refused. Same set as A1 and A3: H40 is the only axis of this harness on the path layout, and each of the three breaks it."
     },
     "A3_router_literal_mcp": {
       "from": "    if (path === oauth.mcpPath) {",
