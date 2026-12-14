@@ -148,6 +148,7 @@
         "O143j",
         "O143k",
         "O143l",
+        "O143m",
         "O144",
         "O6"
       ],
@@ -637,7 +638,8 @@
         "O143i",
         "O143j",
         "O143k",
-        "O143l"
+        "O143l",
+        "O143m"
       ],
       "_note": "a public URL with a path is reduced to its origin. O140 stays green: with the path dropped the server lays out at the origin, where the passkey origin check is the same. F2b round 2: also O143g-O143l — every /exo/v1 axis expects the path kept."
     },
@@ -693,7 +695,8 @@
         "O143i",
         "O143j",
         "O143k",
-        "O143l"
+        "O143l",
+        "O143m"
       ],
       "_note": "review round 1 (W2): under any path the issuer is <origin>/mcp, and with it the resource, the 401 and the page bases. F2b round 2: also O143g-O143l — the issuer drives the resource and every endpoint."
     },
@@ -730,8 +733,8 @@
     "S100_registration_origin_mcp": {
       "from": "      registration_endpoint: `${this.issuer}/register`,",
       "to": "      registration_endpoint: `${this.basePath === \"\" ? this.issuer : `${this.origin}/mcp`}/register`,",
-      "expect": ["O143k"],
-      "_note": "review round 2 (W9): under any path the registration endpoint is under <origin>/mcp."
+      "expect": ["O143k", "O143m"],
+      "_note": "review round 2 (W9): under any path the registration endpoint is under <origin>/mcp. Both documents carry it (O143k, O143m); S105 changes only the OpenID form."
     },
     "S101_token_resource_origin_mcp": {
       "from": "    if (requested !== undefined && requested !== this.resource) {",
@@ -756,6 +759,12 @@
       "to": "this.store.issueTokens(record.clientId, `${this.origin}/mcp`)",
       "expect": ["O143h", "O143i"],
       "_note": "review round 2 (W16): tokens from a code exchange are bound to <origin>/mcp. O143i is red too: the refresh grant names /exo/v1, the family is bound to <origin>/mcp."
+    },
+    "S105_oidc_registration_origin_mcp": {
+      "from": "      jwks_uri: `${this.issuer}/.well-known/jwks.json`,",
+      "to": "      registration_endpoint: `${this.origin}/mcp/register`,\n      jwks_uri: `${this.issuer}/.well-known/jwks.json`,",
+      "expect": ["O143m"],
+      "_note": "review round 3 (X8): only the OpenID form — the document a client under a path reads — names a registration endpoint under <origin>/mcp."
     }
   }
 }

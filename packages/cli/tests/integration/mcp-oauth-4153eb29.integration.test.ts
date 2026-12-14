@@ -2813,8 +2813,12 @@ describe("mcp --http OAuth — a public URL with a path, behind a proxy that rem
     );
   });
 
-  it(`O143k @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp the registration endpoint is under the path`, async () => {
+  it(`O143k @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp the RFC 8414 metadata names the registration endpoint under the path`, async () => {
     await withStand(async (s) => expect(json(await send(s.socket, "GET", "/.well-known/oauth-authorization-server")).registration_endpoint).toBe(`${OTHER_URL}/register`), { publicUrl: OTHER_URL });
+  });
+
+  it(`O143m @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp the OpenID form — the document a client under a path reads (O138) — names the registration endpoint under the path`, async () => {
+    await withStand(async (s) => expect(json(await send(s.socket, "GET", "/.well-known/openid-configuration")).registration_endpoint).toBe(`${OTHER_URL}/register`), { publicUrl: OTHER_URL });
   });
 
   it(`O143l @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp the key set is under the path`, async () => {
