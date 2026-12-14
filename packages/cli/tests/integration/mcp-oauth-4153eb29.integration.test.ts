@@ -16,8 +16,8 @@
  */
 import { mkdtempSync, rmSync, readFileSync, statSync, mkdirSync, symlinkSync, chmodSync, readdirSync, existsSync, writeFileSync } from "fs";
 import { join } from "path";
-import { request } from "http";
-import { connect } from "net";
+import { createServer, request, type IncomingHttpHeaders } from "http";
+import { connect, type AddressInfo } from "net";
 import { spawnSync } from "child_process";
 import { EventEmitter } from "events";
 import { createHash, generateKeyPairSync, randomBytes, sign, type JsonWebKey } from "crypto";
@@ -1713,9 +1713,9 @@ describe("mcp --http OAuth — administration through the CLI", () => {
     });
   });
 
-  it(`O75b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c passkey-link refuses a public URL that is not an https origin`, async () => {
+  it(`O75b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c passkey-link refuses a public URL that is not https, carries a query or has a malformed path`, async () => {
     await withStand(async (s) => {
-      for (const publicUrl of ["http://mcp.example.test", "https://mcp.example.test/base", "not a url"]) {
+      for (const publicUrl of ["http://mcp.example.test", "https://mcp.example.test/base/", "https://mcp.example.test/?x=1", "not a url"]) {
         expect(() => passkeyLink({ authState: s.dir, publicUrl }, s.io)).toThrow(/--public-url/);
       }
     });
@@ -1744,9 +1744,9 @@ describe("mcp --http OAuth — administration through the CLI", () => {
     for (const url of ["http://mcp.example.test", "ftp://mcp.example.test", "http://127.0.0.2"]) expect(() => parsePublicUrl(url)).toThrow(/https/);
   });
 
-  it(`O77b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the public URL must be an origin without path, query, fragment or credentials`, () => {
-    for (const url of ["https://mcp.example.test/base", "https://mcp.example.test/?x=1", "https://mcp.example.test/#x", "https://u:p@mcp.example.test"]) {
-      expect(() => parsePublicUrl(url)).toThrow(/origin/);
+  it(`O77b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the public URL carries no query, fragment or credentials, with or without a path`, () => {
+    for (const url of ["https://mcp.example.test/?x=1", "https://mcp.example.test/#x", "https://u:p@mcp.example.test", "https://mcp.example.test/mcp?x=1", "https://mcp.example.test/mcp#x", "https://u@mcp.example.test/mcp"]) {
+      expect(() => parsePublicUrl(url)).toThrow(/without query, fragment or credentials/);
     }
   });
 });
@@ -2348,5 +2348,494 @@ describe("mcp --http OAuth — the security journal records changes, not present
       expect(readdirSync(s.dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
       expect(statSync(path).size).toBe(MAX_JOURNAL_BYTES + 1);
     });
+  });
+});
+
+// ================================================================== a public URL with a path (phase F2b)
+
+/** The connector address under a path: Claude reaches the server only on port 443, next to another service at the root. */
+const PATH_URL = `${PUBLIC_URL}/mcp`;
+const INITIALIZE = rpc(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+
+/** MCP endpoint of the path layout: the proxy removed the path, the request arrives as `/`. */
+function pathMcpCall(s: Stand, token: string | null, body = TOOL_CALL): Promise<Answer> {
+  return send(s.socket, "POST", "/", body, token === null ? { "Content-Type": "application/json" } : { "Content-Type": "application/json", Authorization: `Bearer ${token}` });
+}
+
+/**
+ * A stand-in for Tailscale Funnel `--set-path <prefix>` (measured 2026-12-14 on a
+ * temporary port): `<prefix>` and `<prefix>/` arrive as `/`, `<prefix>/rest` as
+ * `/rest`, the query is kept; X-Forwarded-Host / -Proto are added and no
+ * X-Forwarded-Prefix. Every other path belongs to another service at the host
+ * root, which answers 404 JSON (the mini-app does). `requests` records every path
+ * the client asked for, in order.
+ */
+async function withStrippingProxy<T>(socket: string, prefix: string, fn: (proxy: { fetch: (url: string, init?: { method?: string; body?: string; headers?: Record<string, string> }) => Promise<Answer>; requests: string[] }) => Promise<T>): Promise<T> {
+  const requests: string[] = [];
+  const server = createServer((req, res) => {
+    const raw = req.url ?? "/";
+    requests.push(raw);
+    const at = raw.indexOf("?");
+    const path = at === -1 ? raw : raw.slice(0, at);
+    if (path !== prefix && !path.startsWith(`${prefix}/`)) {
+      req.resume();
+      res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ error: "not-found" }));
+      return;
+    }
+    const rest = path.slice(prefix.length) === "" ? "/" : path.slice(prefix.length);
+    const headers: IncomingHttpHeaders = { ...req.headers, host: "localhost", "x-forwarded-host": "mcp.example.test", "x-forwarded-proto": "https" };
+    const upstream = request({ socketPath: socket, path: `${rest}${at === -1 ? "" : raw.slice(at)}`, method: req.method, headers }, (answer) => {
+      res.writeHead(answer.statusCode ?? 502, answer.headers);
+      answer.pipe(res);
+    });
+    upstream.on("error", () => {
+      if (!res.headersSent) res.writeHead(502);
+      res.end();
+    });
+    req.pipe(upstream);
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", () => done()));
+  const port = (server.address() as AddressInfo).port;
+  const fetchPublic = (url: string, init: { method?: string; body?: string; headers?: Record<string, string> } = {}): Promise<Answer> =>
+    new Promise((resolvePromise, reject) => {
+      const target = new URL(url);
+      expect(target.origin).toBe(PUBLIC_URL);
+      const req = request({ host: "127.0.0.1", port, path: `${target.pathname}${target.search}`, method: init.method ?? "GET", headers: init.headers ?? {} }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => resolvePromise({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
+      });
+      req.on("error", reject);
+      if (init.body !== undefined) req.write(init.body);
+      req.end();
+    });
+  try {
+    return await fn({ fetch: fetchPublic, requests });
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
+  }
+}
+
+/** The metadata URLs an MCP client tries for an issuer, in the order of the MCP authorization specification (2025-11-25) and of `@modelcontextprotocol/sdk` 1.29.0 `buildDiscoveryUrls`. */
+function discoveryUrls(issuer: string): string[] {
+  const url = new URL(issuer);
+  if (url.pathname === "/") return [`${url.origin}/.well-known/oauth-authorization-server`, `${url.origin}/.well-known/openid-configuration`];
+  const path = url.pathname.replace(/\/$/, "");
+  return [`${url.origin}/.well-known/oauth-authorization-server${path}`, `${url.origin}/.well-known/openid-configuration${path}`, `${url.origin}${path}/.well-known/openid-configuration`];
+}
+
+describe("mcp --http OAuth — a public URL with a path, behind a proxy that removes it", () => {
+  it(`O132 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a public URL may carry a path: it is kept, the origin is still accepted as before`, () => {
+    expect(parsePublicUrl("https://mcp.example.test/mcp")).toBe("https://mcp.example.test/mcp");
+    expect(parsePublicUrl("https://mcp.example.test/a/b-c_d.e~f")).toBe("https://mcp.example.test/a/b-c_d.e~f");
+    expect(parsePublicUrl("https://mcp.example.test/x/../mcp")).toBe("https://mcp.example.test/mcp");
+    expect(parsePublicUrl("http://localhost:8080/mcp")).toBe("http://localhost:8080/mcp");
+    expect(parsePublicUrl("https://mcp.example.test/")).toBe("https://mcp.example.test");
+  });
+
+  it(`O133 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a path with a trailing slash, an empty segment or percent-encoding is refused`, () => {
+    for (const url of ["https://mcp.example.test/mcp/", "https://mcp.example.test//mcp", "https://mcp.example.test/a//b", "https://mcp.example.test/m%20cp", "https://mcp.example.test/m%41cp", "https://mcp.example.test/m:cp"]) {
+      expect(() => parsePublicUrl(url)).toThrow(/path must be segments/);
+    }
+  });
+
+  it(`O134 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path the MCP endpoint arrives as /: 401 names the metadata under the path, a valid token is served, /mcp is 404`, async () => {
+    await withStand(
+      async (s) => {
+        const refused = await pathMcpCall(s, null);
+        expect(refused.status).toBe(401);
+        expect(refused.headers["www-authenticate"]).toBe(`Bearer resource_metadata="${PATH_URL}/.well-known/oauth-protected-resource"`);
+        expect(s.calls).toHaveLength(0);
+        const { accessToken } = s.store.issueTokens("c", PATH_URL);
+        expect((await pathMcpCall(s, accessToken)).status).toBe(200);
+        expect(s.calls).toHaveLength(1);
+        const headers = { "Content-Type": "application/json", Authorization: `Bearer ${accessToken}` };
+        for (const path of ["/mcp", "/mcp/", "/x"]) expect((await send(s.socket, "POST", path, TOOL_CALL, headers)).status).toBe(404);
+        expect(s.calls).toHaveLength(1);
+      },
+      { publicUrl: PATH_URL },
+    );
+  });
+
+  it(`O135 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path the resource is the public URL itself and the protected-resource metadata lives under the path only`, async () => {
+    await withStand(
+      async (s) => {
+        const prm = await send(s.socket, "GET", "/.well-known/oauth-protected-resource");
+        expect(prm.status).toBe(200);
+        expect(json(prm)).toMatchObject({ resource: PATH_URL, authorization_servers: [PATH_URL] });
+        expect((await send(s.socket, "GET", "/.well-known/oauth-protected-resource/mcp")).status).toBe(404);
+        const { accessToken } = s.store.issueTokens("c", `${PATH_URL}/mcp`);
+        expect((await pathMcpCall(s, accessToken)).status).toBe(401);
+      },
+      { publicUrl: PATH_URL },
+    );
+  });
+
+  it(`O136 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path the authorization-server metadata is served at <url>/.well-known/oauth-authorization-server and as OpenID configuration, every endpoint under the path`, async () => {
+    await withStand(
+      async (s) => {
+        const expected = {
+          issuer: PATH_URL,
+          authorization_endpoint: `${PATH_URL}/authorize`,
+          token_endpoint: `${PATH_URL}/token`,
+          registration_endpoint: `${PATH_URL}/register`,
+          code_challenge_methods_supported: ["S256"],
+          token_endpoint_auth_methods_supported: ["none"],
+          response_types_supported: ["code"],
+        };
+        for (const path of ["/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"]) {
+          const answer = await send(s.socket, "GET", path);
+          expect(answer.status).toBe(200);
+          expect(json(answer)).toMatchObject(expected);
+        }
+      },
+      { publicUrl: PATH_URL },
+    );
+  });
+
+  it(`O136b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the OpenID configuration names its key set under the path`, async () => {
+    await withStand(async (s) => expect(json(await send(s.socket, "GET", "/.well-known/openid-configuration")).jwks_uri).toBe(`${PATH_URL}/.well-known/jwks.json`), { publicUrl: PATH_URL });
+  });
+
+  it(`O136c @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the OpenID configuration carries the subject types such a document requires`, async () => {
+    await withStand(async (s) => expect(json(await send(s.socket, "GET", "/.well-known/openid-configuration")).subject_types_supported).toEqual(["public"]), { publicUrl: PATH_URL });
+  });
+
+  it(`O136d @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the OpenID configuration carries the ID-token signing algorithms such a document requires`, async () => {
+    await withStand(async (s) => expect(json(await send(s.socket, "GET", "/.well-known/openid-configuration")).id_token_signing_alg_values_supported).toEqual(["RS256"]), { publicUrl: PATH_URL });
+  });
+
+  it(`O136e @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the key set under the path is an empty JWKS: no ID token is ever issued`, async () => {
+    await withStand(
+      async (s) => {
+        const jwks = await send(s.socket, "GET", "/.well-known/jwks.json");
+        expect(jwks.status).toBe(200);
+        expect(json(jwks)).toEqual({ keys: [] });
+      },
+      { publicUrl: PATH_URL },
+    );
+  });
+
+  it(`O137 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under an origin there is no OpenID configuration`, async () => {
+    await withStand(async (s) => expect((await send(s.socket, "GET", "/.well-known/openid-configuration")).status).toBe(404));
+  });
+
+  it(`O137b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under an origin there is no key set`, async () => {
+    await withStand(async (s) => expect((await send(s.socket, "GET", "/.well-known/jwks.json")).status).toBe(404));
+  });
+
+  it(`O137c @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under an origin the metadata, the endpoint /mcp and its 401 are unchanged`, async () => {
+    await withStand(async (s) => {
+      expect(json(await send(s.socket, "GET", "/.well-known/oauth-protected-resource/mcp"))).toMatchObject({ resource: RESOURCE, authorization_servers: [PUBLIC_URL] });
+      expect(json(await send(s.socket, "GET", "/.well-known/oauth-authorization-server"))).toMatchObject({ issuer: PUBLIC_URL, token_endpoint: `${PUBLIC_URL}/token` });
+      const refused = await mcpCall(s, null);
+      expect(refused.status).toBe(401);
+      expect(refused.headers["www-authenticate"]).toBe(`Bearer resource_metadata="${METADATA_URL}"`);
+    });
+  });
+
+  it(`O138 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a client following the MCP discovery order connects through a proxy that removes the path, next to another service at the root`, async () => {
+    await withStand(
+      async (s) => {
+        await withStrippingProxy(s.socket, "/mcp", async (proxy) => {
+          const jsonBody = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
+          const first = await proxy.fetch(PATH_URL, { method: "POST", body: INITIALIZE, headers: jsonBody });
+          expect(first.status).toBe(401);
+          const pointer = /resource_metadata="([^"]+)"/.exec(String(first.headers["www-authenticate"]));
+          expect(pointer).not.toBeNull();
+          const prm = json(await proxy.fetch(String(pointer?.[1])));
+          expect(prm.resource).toBe(PATH_URL);
+          const issuer = String((prm.authorization_servers as string[])[0]);
+          let metadata: Record<string, unknown> | undefined;
+          const statuses: number[] = [];
+          for (const url of discoveryUrls(issuer)) {
+            const answer = await proxy.fetch(url, { headers: { Accept: "application/json" } });
+            statuses.push(answer.status);
+            if (answer.status >= 400 && answer.status < 500) continue;
+            expect(answer.status).toBe(200);
+            metadata = json(answer);
+            break;
+          }
+          expect(statuses).toEqual([404, 404, 200]);
+          expect(metadata?.issuer).toBe(issuer);
+          expect(metadata?.code_challenge_methods_supported).toEqual(["S256"]);
+          const registered = await proxy.fetch(String(metadata?.registration_endpoint), {
+            method: "POST",
+            body: JSON.stringify({ redirect_uris: [CLAUDE_CALLBACK], client_name: "Claude" }),
+            headers: { "Content-Type": "application/json" },
+          });
+          expect(registered.status).toBe(201);
+          const clientId = String(json(registered).client_id);
+          s.clock.t += 30_000;
+          const { verifier, challenge } = pkce();
+          const query = new URLSearchParams({ client_id: clientId, redirect_uri: CLAUDE_CALLBACK, response_type: "code", code_challenge: challenge, code_challenge_method: "S256", state: "st", resource: PATH_URL });
+          const page = await proxy.fetch(`${String(metadata?.authorization_endpoint)}?${query.toString()}`);
+          expect(page.status).toBe(200);
+          const action = /<form method="post" action="([^"]+)"/.exec(page.body)?.[1];
+          expect(action).toBe("/mcp/authorize/totp");
+          const login = await proxy.fetch(`${PUBLIC_URL}${String(action)}`, {
+            method: "POST",
+            body: new URLSearchParams({ txn: txnOf(page), code: totp(s) }).toString(),
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          });
+          expect(login.status).toBe(302);
+          const code = codeOf(login).code;
+          const tokens = await proxy.fetch(String(metadata?.token_endpoint), {
+            method: "POST",
+            body: new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: verifier, client_id: clientId, redirect_uri: CLAUDE_CALLBACK, resource: PATH_URL }).toString(),
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          });
+          expect(tokens.status).toBe(200);
+          const access = String(json(tokens).access_token);
+          const served = await proxy.fetch(PATH_URL, { method: "POST", body: INITIALIZE, headers: { ...jsonBody, Authorization: `Bearer ${access}` } });
+          expect(served.status).toBe(200);
+          expect((json(served).result as { protocolVersion?: string }).protocolVersion).toBe("2025-06-18");
+          // Nothing of this server was asked outside the path, except the two root locations the order tries first.
+          expect(proxy.requests.filter((path) => !path.startsWith("/mcp"))).toEqual(["/.well-known/oauth-authorization-server/mcp", "/.well-known/openid-configuration/mcp"]);
+        });
+      },
+      { publicUrl: PATH_URL },
+    );
+  });
+
+  /** The login page of a fresh client, with a passkey enrolled so the page carries its script. */
+  async function loginPageOf(s: Stand, resource = PATH_URL): Promise<Answer> {
+    await enrol(s, new Authenticator());
+    const page = await authorize(s, await register(s), { resource });
+    expect(page.status).toBe(200);
+    return page;
+  }
+
+  it(`O139 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the TOTP form posts under the path, and at the root under an origin`, async () => {
+    await withStand(async (s) => expect((await authorize(s, await register(s), { resource: PATH_URL })).body).toContain(`<form method="post" action="/mcp/authorize/totp">`), { publicUrl: PATH_URL });
+    await withStand(async (s) => expect((await authorize(s, await register(s))).body).toContain(`<form method="post" action="/authorize/totp">`));
+  });
+
+  it(`O139b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the passkey script gets the path as its base, and an empty base under an origin`, async () => {
+    await withStand(async (s) => expect(cfgOf(await loginPageOf(s))).toMatchObject({ base: "/mcp" }), { publicUrl: PATH_URL });
+    await withStand(async (s) => expect(cfgOf(await loginPageOf(s, RESOURCE))).toMatchObject({ base: "" }));
+  });
+
+  it(`O139c @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the passkey script posts the assertion under its base`, async () => {
+    await withStand(async (s) => expect((await loginPageOf(s)).body).toContain("fetch(cfg.base+'/authorize/passkey'"), { publicUrl: PATH_URL });
+  });
+
+  it(`O140 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a passkey enrolled on another port of the host signs in under the path: the origin is the public URL's origin`, async () => {
+    const base = mkdtempSync(join(root, "p-"));
+    const dir = ensureStateDir(join(base, "auth"));
+    const authenticator = new Authenticator();
+    await withStand(
+      async (s) => {
+        expect((await enrol(s, authenticator, { origin: "https://mcp.example.test:8443" })).status).toBe(200);
+      },
+      { publicUrl: "https://mcp.example.test:8443", dir },
+    );
+    await withStand(
+      async (s) => {
+        const clientId = await register(s);
+        const signIn = async (origin: string): Promise<Answer> => {
+          const page = await authorize(s, clientId, { resource: PATH_URL });
+          const cfg = cfgOf(page);
+          expect(cfg.rpId).toBe(RP_ID);
+          return postJson(s, "/authorize/passkey", { txn: cfg.txn, ...authenticator.assertion(cfg.challenge, { origin }) });
+        };
+        expect((await signIn("https://mcp.example.test:8443")).status).toBe(401);
+        expect((await signIn(PATH_URL)).status).toBe(401);
+        const ok = await signIn("https://mcp.example.test");
+        expect(ok.status).toBe(200);
+        expect(String(json(ok).redirect)).toMatch(/^https:\/\/claude\.ai\/api\/mcp\/auth_callback\?code=/);
+      },
+      { publicUrl: PATH_URL, dir },
+    );
+  });
+
+  /** A one-time enrolment link printed for the public URL with a path. */
+  function pathLink(s: Stand, publicUrl = PATH_URL): URL {
+    s.io.lines.length = 0;
+    passkeyLink({ authState: s.dir, publicUrl }, s.io);
+    return new URL(s.io.lines.join("").trim());
+  }
+
+  it(`O141 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path the enrolment link points under the path`, async () => {
+    await withStand(
+      async (s) => {
+        const link = pathLink(s);
+        expect(`${link.origin}${link.pathname}`).toBe(`${PATH_URL}/enrol`);
+        expect(link.hash).toMatch(/^#t=[A-Za-z0-9_-]{43}$/);
+      },
+      { publicUrl: PATH_URL },
+    );
+  });
+
+  it(`O141b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path the enrolment page gets the path as its base`, async () => {
+    await withStand(async (s) => expect((await send(s.socket, "GET", "/enrol")).body).toContain(`const cfg={"base":"/mcp"};`), { publicUrl: PATH_URL });
+  });
+
+  it(`O141c @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the enrolment script asks for options under its base`, async () => {
+    await withStand(async (s) => expect((await send(s.socket, "GET", "/enrol")).body).toContain("post(cfg.base+'/enrol/options'"), { publicUrl: PATH_URL });
+  });
+
+  it(`O141d @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c the enrolment script posts the passkey under its base`, async () => {
+    await withStand(async (s) => expect((await send(s.socket, "GET", "/enrol")).body).toContain("post(cfg.base+'/enrol',"), { publicUrl: PATH_URL });
+  });
+
+  it(`O141e @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path enrolment checks the origin of the public URL, not the URL with its path`, async () => {
+    await withStand(
+      async (s) => {
+        const t = (link: URL): string => link.hash.slice("#t=".length);
+        expect((await enrol(s, new Authenticator(), { origin: PATH_URL }, t(pathLink(s)))).status).toBe(400);
+        expect((await enrol(s, new Authenticator(), { origin: PUBLIC_URL }, t(pathLink(s)))).status).toBe(200);
+      },
+      { publicUrl: PATH_URL },
+    );
+  });
+
+  it(`O142 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path the token endpoint binds tokens to the public URL; another resource is refused`, async () => {
+    await withStand(
+      async (s) => {
+        const clientId = await register(s);
+        const { code, verifier } = await codeFor(s, clientId);
+        const refused = await exchange(s, { code, verifier, clientId }, { resource: `${PATH_URL}/mcp` });
+        expect(refused.status).toBe(400);
+        const second = await codeFor(s, clientId);
+        const answer = await exchange(s, { code: second.code, verifier: second.verifier, clientId }, { resource: PATH_URL });
+        expect(answer.status).toBe(200);
+        expect((await pathMcpCall(s, String(json(answer).access_token))).status).toBe(200);
+      },
+      { publicUrl: PATH_URL },
+    );
+  });
+
+  /** A path other than /mcp: what the origin layout's suffix cannot imitate. */
+  const OTHER_URL = `${PUBLIC_URL}/exo/v1`;
+
+  it(`O143 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a path other than /mcp is the resource: its metadata names it and tokens are bound to it, not to <origin>/mcp`, async () => {
+    await withStand(
+      async (s) => {
+        expect(json(await send(s.socket, "GET", "/.well-known/oauth-protected-resource")).resource).toBe(OTHER_URL);
+        expect((await pathMcpCall(s, s.store.issueTokens("c", OTHER_URL).accessToken)).status).toBe(200);
+        expect((await pathMcpCall(s, s.store.issueTokens("c", RESOURCE).accessToken)).status).toBe(401);
+      },
+      { publicUrl: OTHER_URL },
+    );
+  });
+
+  it(`O143b @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a path other than /mcp is the issuer: the 401, the authorization servers and every endpoint carry it`, async () => {
+    await withStand(
+      async (s) => {
+        expect((await pathMcpCall(s, null)).headers["www-authenticate"]).toBe(`Bearer resource_metadata="${OTHER_URL}/.well-known/oauth-protected-resource"`);
+        expect(json(await send(s.socket, "GET", "/.well-known/oauth-protected-resource")).authorization_servers).toEqual([OTHER_URL]);
+        expect(json(await send(s.socket, "GET", "/.well-known/openid-configuration"))).toMatchObject({ issuer: OTHER_URL, authorization_endpoint: `${OTHER_URL}/authorize`, token_endpoint: `${OTHER_URL}/token` });
+      },
+      { publicUrl: OTHER_URL },
+    );
+  });
+
+  it(`O143c @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a path other than /mcp is the base of the passkey script`, async () => {
+    await withStand(async (s) => expect(cfgOf(await loginPageOf(s, OTHER_URL))).toMatchObject({ base: "/exo/v1" }), { publicUrl: OTHER_URL });
+  });
+
+  it(`O143d @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a path other than /mcp is where the TOTP form posts`, async () => {
+    await withStand(async (s) => expect((await authorize(s, await register(s), { resource: OTHER_URL })).body).toContain(`<form method="post" action="/exo/v1/authorize/totp">`), { publicUrl: OTHER_URL });
+  });
+
+  it(`O143e @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a path other than /mcp is the base of the enrolment page`, async () => {
+    await withStand(async (s) => expect((await send(s.socket, "GET", "/enrol")).body).toContain(`const cfg={"base":"/exo/v1"};`), { publicUrl: OTHER_URL });
+  });
+
+  it(`O143f @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a path other than /mcp is where the enrolment link points`, async () => {
+    await withStand(
+      async (s) => {
+        const link = pathLink(s, OTHER_URL);
+        expect(`${link.origin}${link.pathname}`).toBe(`${OTHER_URL}/enrol`);
+      },
+      { publicUrl: OTHER_URL },
+    );
+  });
+
+  /** A fresh authorisation code via TOTP whose authorization request names `resource`. */
+  async function codeUnder(s: Stand, clientId: string, resource: string): Promise<{ code: string; verifier: string }> {
+    s.clock.t += 30_000;
+    const { verifier, challenge } = pkce();
+    const answer = await loginTotp(s, txnOf(await authorize(s, clientId, { challenge, resource })), totp(s));
+    expect(answer.status).toBe(302);
+    return { code: codeOf(answer).code, verifier };
+  }
+
+  it(`O143g @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp the token endpoint exchanges a code for the public URL and refuses <origin>/mcp`, async () => {
+    await withStand(
+      async (s) => {
+        const clientId = await register(s);
+        const first = await codeUnder(s, clientId, OTHER_URL);
+        expect((await exchange(s, { ...first, clientId }, { resource: RESOURCE })).status).toBe(400);
+        const second = await codeUnder(s, clientId, OTHER_URL);
+        expect((await exchange(s, { ...second, clientId }, { resource: OTHER_URL })).status).toBe(200);
+      },
+      { publicUrl: OTHER_URL },
+    );
+  });
+
+  it(`O143h @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp the access token from the token endpoint is served at the endpoint`, async () => {
+    await withStand(
+      async (s) => {
+        const clientId = await register(s);
+        const answer = await exchange(s, { ...(await codeUnder(s, clientId, OTHER_URL)), clientId }, { resource: OTHER_URL });
+        expect(answer.status).toBe(200);
+        expect((await pathMcpCall(s, String(json(answer).access_token))).status).toBe(200);
+      },
+      { publicUrl: OTHER_URL },
+    );
+  });
+
+  it(`O143i @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp a refresh grant naming the public URL rotates the refresh token`, async () => {
+    await withStand(
+      async (s) => {
+        const clientId = await register(s);
+        const answer = await exchange(s, { ...(await codeUnder(s, clientId, OTHER_URL)), clientId }, { resource: OTHER_URL });
+        const refreshed = await refreshGrant(s, String(json(answer).refresh_token), clientId, { resource: OTHER_URL });
+        expect(refreshed.status).toBe(200);
+        expect(String(json(refreshed).refresh_token)).not.toBe(String(json(answer).refresh_token));
+      },
+      { publicUrl: OTHER_URL },
+    );
+  });
+
+  it(`O143j @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp a passkey enrolled at the origin signs in with the origin`, async () => {
+    await withStand(
+      async (s) => {
+        const authenticator = new Authenticator();
+        expect((await enrol(s, authenticator, { origin: PUBLIC_URL })).status).toBe(200);
+        const cfg = cfgOf(await authorize(s, await register(s), { resource: OTHER_URL }));
+        expect((await postJson(s, "/authorize/passkey", { txn: cfg.txn, ...authenticator.assertion(cfg.challenge, { origin: PUBLIC_URL }) })).status).toBe(200);
+      },
+      { publicUrl: OTHER_URL },
+    );
+  });
+
+  it(`O143k @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp the RFC 8414 metadata names the registration endpoint under the path`, async () => {
+    await withStand(async (s) => expect(json(await send(s.socket, "GET", "/.well-known/oauth-authorization-server")).registration_endpoint).toBe(`${OTHER_URL}/register`), { publicUrl: OTHER_URL });
+  });
+
+  it(`O143m @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp the OpenID form — the document a client under a path reads (O138) — names the registration endpoint under the path`, async () => {
+    await withStand(async (s) => expect(json(await send(s.socket, "GET", "/.well-known/openid-configuration")).registration_endpoint).toBe(`${OTHER_URL}/register`), { publicUrl: OTHER_URL });
+  });
+
+  it(`O143l @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c under a path other than /mcp the key set is under the path`, async () => {
+    await withStand(async (s) => expect(json(await send(s.socket, "GET", "/.well-known/openid-configuration")).jwks_uri).toBe(`${OTHER_URL}/.well-known/jwks.json`), { publicUrl: OTHER_URL });
+  });
+
+  it(`O144 @req:4153eb29-8cab-4a31-b516-0cc0b9e4727c a resource with a trailing slash is another resource: the authorization request and the token request refuse it`, async () => {
+    await withStand(
+      async (s) => {
+        const clientId = await register(s);
+        const refused = await authorize(s, clientId, { resource: `${PATH_URL}/` });
+        expect(refused.status).toBe(302);
+        expect(new URL(String(refused.headers.location)).searchParams.get("error")).toBe("invalid_target");
+        const { code, verifier } = await codeFor(s, clientId);
+        expect((await exchange(s, { code, verifier, clientId }, { resource: `${PATH_URL}/` })).status).toBe(400);
+      },
+      { publicUrl: PATH_URL },
+    );
   });
 });

@@ -161,9 +161,9 @@ export interface HttpModeProcess {
 /**
  * Start the read-only HTTP mode (req 91151e0c): refuse a vault with symbolic
  * links, narrow the umask so the graph cache the CLI writes is owner-only,
- * open the OAuth state (req 4153eb29: `/mcp` answers only requests with a
- * valid access token, the OAuth endpoints share the socket, any other path is
- * 404), listen on the socket, and on SIGTERM/SIGINT/SIGHUP kill every running
+ * open the OAuth state (req 4153eb29: the MCP endpoint — `/mcp`, or `/` under a
+ * public URL with a path — answers only requests with a valid access token, the
+ * OAuth endpoints share the socket, any other path is 404), listen on the socket, and on SIGTERM/SIGINT/SIGHUP kill every running
  * process group, close the server (which removes the socket) and exit; on any
  * other exit the running groups are killed too. The symbolic-link check runs at
  * start only: links added later (only a local user can add them; the pull job
@@ -241,7 +241,7 @@ export function mcpCommand(version?: string): Command {
     )
     .option("--socket <path>", "Unix socket path of the HTTP mode (created owner-only; a stale socket file is replaced)")
     .option("--vault <path>", "Vault of the HTTP mode, fixed at start (tools do not accept a vault argument)")
-    .option("--public-url <url>", "Public base URL of the HTTP mode (https origin); the protected resource is <url>/mcp (req 4153eb29)")
+    .option("--public-url <url>", "Public base URL of the HTTP mode: an https origin (the protected resource is <url>/mcp), or an origin with a path behind a proxy that removes it (the resource is <url> itself) (req 4153eb29)")
     .option("--auth-state <dir>", "Owner-only directory (0700) of the OAuth state of the HTTP mode; see `exocortex mcp-auth`")
     .option(
       "--call-timeout <seconds>",

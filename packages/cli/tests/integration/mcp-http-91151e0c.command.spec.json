@@ -100,14 +100,20 @@
     "M15_state_dir_unchecked": {
       "from": "  const store = new AuthStore(ensureStateDir(settings.authState), deps.now);",
       "to": "  const store = new AuthStore(settings.authState.length < 0 ? ensureStateDir(settings.authState) : settings.authState, deps.now);",
-      "expect": ["H29", "H35", "H38", "H39"],
-      "_note": "the auth state directory is neither created nor checked (req 4153eb29): a wide-open one is used, a missing one breaks every token issue."
+      "expect": ["H29", "H35", "H38", "H39", "H40"],
+      "_note": "the auth state directory is neither created nor checked (req 4153eb29): a wide-open one is used, a missing one breaks every token issue. F2b: also H40 — it starts the server on a fresh auth state through startHttpMode, like H39."
     },
     "M16_router_unwired": {
       "from": "createOAuthRouter(createMcpHttpHandler(server), oauth)",
       "to": "oauth.resource === \"\" ? createOAuthRouter(createMcpHttpHandler(server), oauth) : createMcpHttpHandler(server)",
-      "expect": ["H39"],
-      "_note": "the MCP handler serves every path without a token (req 4153eb29)."
+      "expect": ["H39", "H40"],
+      "_note": "the MCP handler serves every path without a token (req 4153eb29). F2b: also H40 — without the router `/` is served without a token and /mcp is not 404."
+    },
+    "M17_public_url_path_dropped": {
+      "from": "  const publicUrl = parsePublicUrl(options.publicUrl);",
+      "to": "  const publicUrl = new URL(parsePublicUrl(options.publicUrl)).origin;",
+      "expect": ["H40"],
+      "_note": "the HTTP mode drops the path of its public URL and lays out as under an origin (F2b)."
     }
   }
 }
