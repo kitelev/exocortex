@@ -861,4 +861,44 @@ describe("exocortex mcp --http — the MCP endpoint is /mcp behind OAuth (req 41
       await new Promise<void>((done) => listening.close(() => done()));
     }
   });
+
+  it(`H40 @req:91151e0c-61ca-4c96-90d5-cdd9c24a40d3 under a public URL with a path the MCP endpoint is the public URL itself: it arrives as /, /mcp is 404`, async () => {
+    const pathUrl = `${PUBLIC_URL}/mcp`;
+    expect(httpModeSettings({ socket: "/tmp/x.sock", vault, publicUrl: pathUrl, authState: "/tmp/auth" }).publicUrl).toBe(pathUrl);
+    const dir = mkdtempSync(join(root, "path-"));
+    const cleanVault = join(dir, "vault");
+    mkdirSync(cleanVault);
+    const socket = join(dir, "mcp.sock");
+    const authState = join(dir, "auth");
+    const calls: string[][] = [];
+    const stderr: string[] = [];
+    const proc = Object.assign(new EventEmitter(), { exit() {}, umask: () => 0o022, stderr: { write: (text: string) => stderr.push(text) > 0 } });
+    const listening = await startHttpMode(
+      { socket, vault: cleanVault, publicUrl: pathUrl, authState },
+      {
+        version: "t",
+        makeRunner: () => async (args) => {
+          calls.push([...args]);
+          return { stdout: "{}", stderr: "", exitCode: 0 };
+        },
+        proc,
+      },
+    );
+    try {
+      expect(stderr.join("")).toContain(`resource ${pathUrl}`);
+      const call = rpc(1, "tools/call", { name: "search", arguments: { text: "a" } });
+      const refused = await httpAt(socket, "POST", "/", call, {});
+      expect(refused.status).toBe(401);
+      expect(String(refused.headers["www-authenticate"])).toContain(`resource_metadata="${pathUrl}/.well-known/oauth-protected-resource"`);
+      expect(calls).toHaveLength(0);
+      const token = { Authorization: `Bearer ${new AuthStore(authState).issueTokens("test-client", pathUrl).accessToken}` };
+      expect((await httpAt(socket, "POST", "/", call, token)).status).toBe(200);
+      expect(calls).toHaveLength(1);
+      for (const path of ["/mcp", "/mcp/", "/x"]) expect((await httpAt(socket, "POST", path, call, token)).status).toBe(404);
+      expect(calls).toHaveLength(1);
+      expect(JSON.parse((await httpAt(socket, "GET", "/.well-known/oauth-protected-resource")).body).resource).toBe(pathUrl);
+    } finally {
+      await new Promise<void>((done) => listening.close(() => done()));
+    }
+  });
 });

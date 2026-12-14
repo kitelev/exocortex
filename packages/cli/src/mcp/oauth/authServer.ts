@@ -3,14 +3,29 @@
  * endpoint itself is req 91151e0c).
  *
  * The authorisation server lives in the same process, on the public base URL
- * given at start; the protected resource is `<public-url>/mcp`. Requests are
- * routed by path:
+ * given at start. Two layouts:
  *
- * - `/mcp` — the MCP endpoint. Without a valid access token for this resource
- *   it answers 401 with `WWW-Authenticate: Bearer resource_metadata=…` before
- *   reading the body, so the CLI is never run for it.
- * - `/.well-known/oauth-protected-resource` (also with the `/mcp` suffix the
- *   connector tries first) and `/.well-known/oauth-authorization-server`.
+ * - **Origin** (`https://host`): the protected resource is `<public-url>/mcp`,
+ *   every path below is at the root of the origin.
+ * - **Path** (`https://host/mcp`): a proxy that removes the path mounts the
+ *   server under it (Tailscale Funnel `--set-path`), so the requests arrive
+ *   without it. The protected resource is the public URL itself and arrives as
+ *   `/`; the issuer is the public URL, so its RFC 8414 path-inserted metadata
+ *   (`<origin>/.well-known/oauth-authorization-server/<path>`) lies at the
+ *   host root, which another service owns; clients that follow the MCP order
+ *   then read `<public-url>/.well-known/openid-configuration`, served here.
+ *
+ * Requests are routed by (the arriving) path:
+ *
+ * - the MCP endpoint — `/mcp`, or `/` in the path layout. Without a valid
+ *   access token for this resource it answers 401 with
+ *   `WWW-Authenticate: Bearer resource_metadata=…` before reading the body, so
+ *   the CLI is never run for it.
+ * - `/.well-known/oauth-protected-resource` (in the origin layout also with
+ *   the `/mcp` suffix the connector tries first) and
+ *   `/.well-known/oauth-authorization-server`; in the path layout also
+ *   `/.well-known/openid-configuration` and its empty key set
+ *   `/.well-known/jwks.json` (no ID token is ever issued).
  * - `/register` — dynamic client registration (RFC 7591), public clients only,
  *   redirect URIs limited to Claude's callback and http loopback.
  * - `/authorize` (+ `/authorize/totp`, `/authorize/passkey`) — PKCE S256,
@@ -46,9 +61,16 @@ export const MAX_FORM_BYTES = 16 * 1024;
 /** Redirect URIs one client may register. */
 export const MAX_REDIRECT_URIS = 5;
 
+/** A path of the public URL: one or more segments of unreserved characters, no trailing slash. */
+const PUBLIC_PATH = /^(?:\/[A-Za-z0-9._~-]+)+$/;
+
 /**
  * Validate the public base URL: https (or http on a loopback host, for local
- * use), an origin without path, query, fragment or credentials. Returns the origin.
+ * use), without query, fragment or credentials; either an origin, or an origin
+ * with a path (segments of unreserved characters, no trailing slash, no
+ * percent-encoding; `.` and `..` segments are already resolved by the URL
+ * parser) under which a proxy that removes the path mounts the server.
+ * Returns the origin, or the origin followed by the path.
  */
 export function parsePublicUrl(text: string): string {
   let url: URL;
@@ -61,10 +83,14 @@ export function parsePublicUrl(text: string): string {
   if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
     throw new Error("--public-url must use https (http only on localhost or 127.0.0.1)");
   }
-  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "" || url.pathname !== "/") {
-    throw new Error("--public-url must be an origin without a path, query, fragment or credentials");
+  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") {
+    throw new Error("--public-url must be an origin or an origin with a path, without query, fragment or credentials");
   }
-  return url.origin;
+  if (url.pathname === "/") return url.origin;
+  if (!PUBLIC_PATH.test(url.pathname)) {
+    throw new Error("--public-url path must be segments of letters, digits, . _ ~ - without a trailing slash, such as https://host.example/mcp");
+  }
+  return `${url.origin}${url.pathname}`;
 }
 
 /** Whether `uri` may be registered: Claude's callback, or http on localhost / 127.0.0.1 with any port. */
@@ -180,7 +206,14 @@ const BASE_STYLE =
   ".err{color:#b00020}.muted{color:#666;font-size:.9rem}";
 
 export class OAuthServer {
+  /** The public URL: issuer of this server and base of every URL it publishes. */
   readonly issuer: string;
+  /** Origin of the public URL: what a browser puts in `origin` of a passkey ceremony. */
+  readonly origin: string;
+  /** Path of the public URL (`""` for an origin); the browser pages address the endpoints under it. */
+  readonly basePath: string;
+  /** Path the MCP endpoint arrives at: `/mcp` under an origin, `/` under a path (the proxy removed it). */
+  readonly mcpPath: string;
   readonly resource: string;
   readonly resourceMetadataUrl: string;
   readonly rpId: string;
@@ -200,9 +233,14 @@ export class OAuthServer {
 
   constructor(options: OAuthServerOptions) {
     this.issuer = parsePublicUrl(options.publicUrl);
-    this.resource = `${this.issuer}/mcp`;
+    const url = new URL(this.issuer);
+    this.origin = url.origin;
+    this.basePath = this.issuer.slice(this.origin.length);
+    // Under a path the public URL itself is the resource: the address the user enters in the client.
+    this.mcpPath = this.basePath === "" ? "/mcp" : "/";
+    this.resource = this.basePath === "" ? `${this.issuer}/mcp` : this.issuer;
     this.resourceMetadataUrl = `${this.issuer}/.well-known/oauth-protected-resource`;
-    this.rpId = new URL(this.issuer).hostname;
+    this.rpId = url.hostname;
     this.store = options.store;
     this.now = options.now ?? Date.now;
     this.onError = options.onError ?? ((message) => void process.stderr.write(`exocortex mcp: ${message}\n`));
@@ -252,6 +290,8 @@ export class OAuthServer {
   async handle(path: string, query: string, req: IncomingMessage, res: ServerResponse): Promise<boolean> {
     const route = ROUTES[path];
     if (route === undefined) return false;
+    // A route of one layout is no route in the other: its path means something else there.
+    if (route.layout !== undefined && route.layout !== (this.basePath === "" ? "origin" : "path")) return false;
     if (!route.methods.includes(req.method ?? "")) {
       req.resume();
       res.writeHead(405, { Allow: route.methods.join(", "), "Content-Length": "0" });
@@ -293,6 +333,22 @@ export class OAuthServer {
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
+    };
+  }
+
+  /**
+   * The same metadata in the OpenID Connect Discovery form, for the path layout:
+   * clients that follow the MCP order read it at `<issuer>/.well-known/openid-configuration`
+   * when the RFC 8414 path-inserted location at the host root answers 4xx. It adds
+   * only the fields such a document requires; no ID token is ever issued, so the key
+   * set is empty and the signing algorithm is never used.
+   */
+  openIdConfiguration(): Record<string, unknown> {
+    return {
+      ...this.authorizationServerMetadata(),
+      jwks_uri: `${this.issuer}/.well-known/jwks.json`,
+      subject_types_supported: ["public"],
+      id_token_signing_alg_values_supported: ["RS256"],
     };
   }
 
@@ -489,7 +545,7 @@ export class OAuthServer {
     }
     if (hasTotp) {
       parts.push(
-        `<form method="post" action="/authorize/totp"><input type="hidden" name="txn" value="${htmlEscape(txn)}">` +
+        `<form method="post" action="${htmlEscape(this.basePath)}/authorize/totp"><input type="hidden" name="txn" value="${htmlEscape(txn)}">` +
           `<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="6-digit code" required>` +
           `<button type="submit">Sign in with a code</button></form>`,
       );
@@ -500,7 +556,7 @@ export class OAuthServer {
     const script =
       passkeys.length === 0
         ? ""
-        : `const cfg=${scriptJson({ txn, challenge: pending.challenge, rpId: this.rpId, ids: passkeys.map((passkey) => passkey.id) })};` +
+        : `const cfg=${scriptJson({ txn, challenge: pending.challenge, rpId: this.rpId, ids: passkeys.map((passkey) => passkey.id), base: this.basePath })};` +
           PASSKEY_LOGIN_SCRIPT;
     this.sendPage(res, status, "Sign in to Exocortex", parts.join(""), nonce, script, target.origin);
   }
@@ -615,7 +671,7 @@ export class OAuthServer {
         signCount = verifyAssertion(
           { clientDataJSON: input.clientDataJSON, authenticatorData: input.authenticatorData, signature: input.signature },
           passkey,
-          { challenge: pending.challenge, origin: this.issuer, rpId: this.rpId },
+          { challenge: pending.challenge, origin: this.origin, rpId: this.rpId },
         );
       } catch {
         signCount = null;
@@ -785,7 +841,7 @@ export class OAuthServer {
     const body =
       `<h1>Add a passkey</h1><p class="muted">This one-time page comes from <code>exocortex mcp-auth passkey-link</code>.</p>` +
       `<button id="enrol" type="button">Create a passkey</button><p id="msg"></p>`;
-    this.sendPage(res, 200, "Add a passkey", body, randomToken(16), PASSKEY_ENROL_SCRIPT);
+    this.sendPage(res, 200, "Add a passkey", body, randomToken(16), `const cfg=${scriptJson({ base: this.basePath })};` + PASSKEY_ENROL_SCRIPT);
   }
 
   private enrolToken(body: unknown): string | null {
@@ -826,7 +882,7 @@ export class OAuthServer {
       try {
         passkey = verifyRegistration(
           { clientDataJSON: input.clientDataJSON, attestationObject: input.attestationObject },
-          { challenge: issued.challenge, origin: this.issuer, rpId: this.rpId },
+          { challenge: issued.challenge, origin: this.origin, rpId: this.rpId },
         );
       } catch {
         passkey = null;
@@ -876,6 +932,8 @@ export class OAuthServer {
 
 interface Route {
   methods: string[];
+  /** Served only in this layout of the public URL; both when absent. */
+  layout?: "origin" | "path";
   serve: (server: OAuthServer, req: IncomingMessage, res: ServerResponse, query: string) => Promise<void> | void;
 }
 
@@ -889,6 +947,7 @@ const ROUTES: Record<string, Route> = {
   },
   "/.well-known/oauth-protected-resource/mcp": {
     methods: ["GET"],
+    layout: "origin",
     serve: (server, req, res) => {
       req.resume();
       sendJson(res, 200, server.protectedResourceMetadata());
@@ -899,6 +958,22 @@ const ROUTES: Record<string, Route> = {
     serve: (server, req, res) => {
       req.resume();
       sendJson(res, 200, server.authorizationServerMetadata());
+    },
+  },
+  "/.well-known/openid-configuration": {
+    methods: ["GET"],
+    layout: "path",
+    serve: (server, req, res) => {
+      req.resume();
+      sendJson(res, 200, server.openIdConfiguration());
+    },
+  },
+  "/.well-known/jwks.json": {
+    methods: ["GET"],
+    layout: "path",
+    serve: (_server, req, res) => {
+      req.resume();
+      sendJson(res, 200, { keys: [] });
     },
   },
   "/register": { methods: ["POST"], serve: (server, req, res) => server.register(req, res) },
@@ -914,8 +989,9 @@ const ROUTES: Record<string, Route> = {
 };
 
 /**
- * Route a request of the HTTP mode: `/mcp` to the MCP handler behind the bearer
- * check, the OAuth endpoints to `oauth`, anything else to 404.
+ * Route a request of the HTTP mode: the MCP endpoint (`/mcp`, or `/` under a
+ * public URL with a path) to the MCP handler behind the bearer check, the OAuth
+ * endpoints to `oauth`, anything else to 404.
  */
 export function createOAuthRouter(
   mcpHandler: (req: IncomingMessage, res: ServerResponse) => Promise<void>,
@@ -928,7 +1004,7 @@ export function createOAuthRouter(
     const query = queryAt === -1 ? "" : raw.slice(queryAt + 1);
     // The socket answers `Expect: 100-continue` here, after the bearer check, never before it.
     const wantsContinue = String(req.headers.expect ?? "").toLowerCase() === "100-continue";
-    if (path === "/mcp") {
+    if (path === oauth.mcpPath) {
       if (!oauth.checkBearer(req, res)) return;
       if (wantsContinue) res.writeContinue();
       await mcpHandler(req, res);
@@ -949,7 +1025,7 @@ document.getElementById('passkey').addEventListener('click',async()=>{
   try{
     const cred=await navigator.credentials.get({publicKey:{challenge:unb64u(cfg.challenge),rpId:cfg.rpId,
       allowCredentials:cfg.ids.map((id)=>({type:'public-key',id:unb64u(id)})),userVerification:'required',timeout:120000}});
-    const r=await fetch('/authorize/passkey',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({txn:cfg.txn,id:cred.id,
+    const r=await fetch(cfg.base+'/authorize/passkey',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({txn:cfg.txn,id:cred.id,
       clientDataJSON:b64u(cred.response.clientDataJSON),authenticatorData:b64u(cred.response.authenticatorData),signature:b64u(cred.response.signature)})});
     const out=await r.json();
     if(out.redirect){location.href=out.redirect;}else{msg(out.error||'The passkey was not accepted.');}
@@ -965,13 +1041,13 @@ const t=new URLSearchParams(location.hash.slice(1)).get('t')||'';
 const post=(p,b)=>fetch(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then((r)=>r.json().then((j)=>({ok:r.ok,j})));
 document.getElementById('enrol').addEventListener('click',async()=>{
   try{
-    const o=await post('/enrol/options',{t});
+    const o=await post(cfg.base+'/enrol/options',{t});
     if(!o.ok){msg(o.j.error);return;}
     const cred=await navigator.credentials.create({publicKey:{challenge:unb64u(o.j.challenge),rp:o.j.rp,
       user:{id:unb64u(o.j.user.id),name:o.j.user.name,displayName:o.j.user.displayName},
       pubKeyCredParams:[{type:'public-key',alg:-7}],authenticatorSelection:{userVerification:'required',residentKey:'preferred'},
       attestation:'none',timeout:120000}});
-    const r=await post('/enrol',{t,clientDataJSON:b64u(cred.response.clientDataJSON),attestationObject:b64u(cred.response.attestationObject)});
+    const r=await post(cfg.base+'/enrol',{t,clientDataJSON:b64u(cred.response.clientDataJSON),attestationObject:b64u(cred.response.attestationObject)});
     msg(r.ok?'Passkey added. You can close this page.':r.j.error);
   }catch(e){msg(String(e));}
 });`;

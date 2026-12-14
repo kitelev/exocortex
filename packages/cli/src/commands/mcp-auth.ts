@@ -39,11 +39,11 @@ export function totpEnrol(options: { authState?: string; force?: boolean; label?
 /** Create a one-time passkey enrolment link; returns the exit code. */
 export function passkeyLink(options: { authState?: string; publicUrl?: string }, io: McpAuthIo): number {
   if (options.publicUrl === undefined || options.publicUrl.trim() === "") throw new Error("--public-url <url> is required");
-  const origin = parsePublicUrl(options.publicUrl);
+  const base = parsePublicUrl(options.publicUrl);
   const store = openStore(options.authState, io);
   const { token, expiresAt } = store.createEnrolment();
   // The token rides in the fragment: it never reaches a request line or a log.
-  io.out(`${origin}/enrol#t=${token}\n`);
+  io.out(`${base}/enrol#t=${token}\n`);
   io.err(`Open it on the device that holds the passkey within ${ENROLMENT_TTL_MS / 60_000} minutes (until ${new Date(expiresAt).toISOString()}); it works once.\n`);
   return 0;
 }
@@ -118,7 +118,7 @@ export function mcpAuthCommand(): Command {
     .command("passkey-link")
     .description("Print a one-time passkey enrolment link valid for 10 minutes")
     .requiredOption("--auth-state <dir>", "Owner-only OAuth state directory")
-    .requiredOption("--public-url <url>", "Public base URL the server runs at")
+    .requiredOption("--public-url <url>", "Public base URL the server runs at (an origin, or an origin with a path)")
     .action((options: { authState?: string; publicUrl?: string }) => run(() => passkeyLink(options, processIo)));
   cmd
     .command("tokens")
