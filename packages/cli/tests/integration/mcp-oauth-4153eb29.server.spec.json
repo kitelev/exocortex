@@ -64,8 +64,8 @@
     "S9_bearer_no_header": {
       "from": "    if (valid) return true;",
       "to": "    if (valid || header === undefined) return true;",
-      "expect": ["O1", "O88", "O134", "O137", "O138"],
-      "_note": "a request without Authorization reaches the MCP handler (O88: it is then invited to send its body). F2b (public URL with a path): also O134, O137, O138 — each expects a request with no token to be 401 (under a path, under an origin, and the first call of the discovery walk)."
+      "expect": ["O1", "O134", "O137c", "O138", "O143b", "O88"],
+      "_note": "F2b (public URL with a path): also O134, O137c, O138, O143b — each expects a request with no token to be 401 (under a path, under an origin, the first call of the discovery walk, under another path)."
     },
     "S52_bearer_case": {
       "from": "+=*)$/i.exec(header)",
@@ -83,15 +83,7 @@
       "from": "      valid = this.store.verifyAccess(match?.[1] ?? \"\", this.resource) !== null;",
       "to": "      valid = this.store !== undefined;",
       "expect": [
-        "O2",
-        "O3",
-        "O4",
-        "O5",
-        "O47",
-        "O58",
-        "O63",
         "O1",
-        "O88",
         "O105",
         "O106",
         "O107",
@@ -109,44 +101,68 @@
         "O131",
         "O134",
         "O135",
-        "O137",
-        "O138"
+        "O137c",
+        "O138",
+        "O143",
+        "O143b",
+        "O2",
+        "O3",
+        "O4",
+        "O47",
+        "O5",
+        "O58",
+        "O63",
+        "O88"
       ],
-      "_note": "any bearer token is accepted (O5: the MCP handler then waits for the body the client never finishes; O47, O58 and O63 expect revoked tokens to be refused). Since every request is verified (CodeQL js/user-controlled-bypass fix), a request with no Authorization header also passes: O1 (no token → 401) and O88 (no 100 Continue before the bearer check) turn red too. Refresh replay window (F1d): also O105, O106, O107, O108, O109, O110, O111, O113, O114 — the replay-window axes expect the access token of a revoked or superseded pair to be refused. Review round 1 of the window: also O119, O122, O123 — O119, O122 and O123 expect the access token of a revoked or superseded pair to be refused. Review round 2 of the window: also O129, O130, O131 — O129-O131 expect the access token of a revoked family to be refused. F2b (public URL with a path): also O134, O137, O138 (no token must be 401) and O135 (a token for <url>/mcp must be refused under a path)."
+      "_note": "F2b (public URL with a path): also O134, O137c, O138, O143b (no token must be 401) and O135, O143 (a token for another resource must be refused under a path)."
     },
     "S12_path_prefix": {
       "from": "    if (path === oauth.mcpPath) {",
       "to": "    if (path.startsWith(oauth.mcpPath)) {",
       "expect": [
-        "O6",
         "O134",
         "O135",
         "O136",
+        "O136b",
+        "O136c",
+        "O136d",
+        "O136e",
         "O138",
         "O139",
+        "O139b",
+        "O139c",
         "O140",
-        "O141",
-        "O142"
+        "O141b",
+        "O141c",
+        "O141d",
+        "O141e",
+        "O142",
+        "O143",
+        "O143b",
+        "O143c",
+        "O143d",
+        "O143e",
+        "O6"
       ],
-      "_note": "every path starting with /mcp is the MCP endpoint. F2b: re-anchored on `path === oauth.mcpPath`. Under a path the endpoint is `/`, so `startsWith` makes EVERY path the MCP endpoint: discovery, register, authorize and enrol answer 401 (O134-O136, O138-O142)."
+      "_note": "F2b: re-anchored on `path === oauth.mcpPath`. Under a path the endpoint is `/`, so `startsWith` makes EVERY path the MCP endpoint: discovery, register, authorize and enrol answer 401 (the O134-O143e axes that call them); O6 is the origin layout's own axis. O141 and O143f stay green: they read the link the CLI prints, not an HTTP answer."
     },
     "S13_prm_resource": {
       "from": "      resource: this.resource,\n      authorization_servers",
       "to": "      resource: this.issuer,\n      authorization_servers",
-      "expect": ["O7", "O8", "O137"],
-      "_note": "the protected-resource metadata name the origin instead of <public-url>/mcp. F2b (public URL with a path): also O137 — it reads the resource of the origin layout's metadata."
+      "expect": ["O137c", "O7", "O8"],
+      "_note": "F2b: also O137c — it reads the resource of the origin layout's metadata."
     },
     "S14_prm_suffix_route": {
       "from": "  \"/.well-known/oauth-protected-resource/mcp\": {",
       "to": "  \"/.well-known/oauth-protected-resource/mcp-\": {",
-      "expect": ["O8", "O137"],
-      "_note": "the metadata are missing at the path the connector tries first. F2b (public URL with a path): also O137 — it fetches the /mcp-suffixed metadata of the origin layout."
+      "expect": ["O137c", "O8"],
+      "_note": "F2b: also O137c — it fetches the /mcp-suffixed metadata of the origin layout."
     },
     "S15_asm_plain": {
       "from": "      code_challenge_methods_supported: [\"S256\"],",
       "to": "      code_challenge_methods_supported: [\"S256\", \"plain\"],",
       "expect": ["O9", "O136", "O138"],
-      "_note": "the metadata advertise the plain PKCE method. F2b (public URL with a path): also O136 and O138 — both read the authorization-server metadata (O136 directly and inside the OpenID form, O138 through the discovery walk)."
+      "_note": "F2b: also O136 and O138 — both read the authorization-server metadata (O136 directly and inside the OpenID form, O138 through the discovery walk)."
     },
     "S16_dcr_secret_method": {
       "from": "      token_endpoint_auth_method: \"none\",",
@@ -242,7 +258,7 @@
       "from": "    if (requested !== undefined && requested !== this.resource) {",
       "to": "    if (false) {",
       "expect": ["O52", "O142"],
-      "_note": "a code is exchanged for another resource. F2b (public URL with a path): also O142 — a token request for another resource under a path must be refused."
+      "_note": "F2b: also O142 — a token request for another resource under a path must be refused."
     },
     "S35_token_any_body": {
       "from": "    if (!/^application\\/x-www-form-urlencoded\\b/i.test(contentType)) {",
@@ -451,14 +467,26 @@
     "S71_mcp_path_fixed": {
       "from": "    this.mcpPath = this.basePath === \"\" ? \"/mcp\" : \"/\";",
       "to": "    this.mcpPath = \"/mcp\";",
-      "expect": ["O134", "O135", "O138", "O142"],
-      "_note": "under a path the MCP endpoint stays at /mcp, which the proxy never sends. O139-O141 stay green: they never call the MCP endpoint."
+      "expect": ["O134", "O135", "O138", "O142", "O143", "O143b"],
+      "_note": "under a path the MCP endpoint stays at /mcp, which the proxy never sends. The page and link axes stay green: they never call the MCP endpoint."
     },
     "S72_resource_always_suffixed": {
       "from": "    this.resource = this.basePath === \"\" ? `${this.issuer}/mcp` : this.issuer;",
       "to": "    this.resource = `${this.issuer}/mcp`;",
-      "expect": ["O134", "O135", "O138", "O139", "O140", "O142"],
-      "_note": "under a path the resource is <url>/mcp instead of the address the user enters. O139 and O140 too: their authorization request names the public URL as resource, which this mutant no longer accepts (invalid_target, no login page)."
+      "expect": [
+        "O134",
+        "O135",
+        "O138",
+        "O139",
+        "O139b",
+        "O139c",
+        "O140",
+        "O142",
+        "O143",
+        "O143c",
+        "O143d"
+      ],
+      "_note": "under a path the resource is <url>/mcp instead of the address the user enters. The page axes (O139-O139c, O140, O143c, O143d) are red too: their authorization request names the public URL as resource, which this mutant refuses (invalid_target, no login page)."
     },
     "S73_login_origin_with_path": {
       "from": "{ challenge: pending.challenge, origin: this.origin, rpId: this.rpId },",
@@ -469,49 +497,49 @@
     "S74_enrol_origin_with_path": {
       "from": "{ challenge: issued.challenge, origin: this.origin, rpId: this.rpId },",
       "to": "{ challenge: issued.challenge, origin: this.issuer, rpId: this.rpId },",
-      "expect": ["O139", "O141"],
-      "_note": "the passkey enrolment expects the public URL with its path as origin. O139 too: it enrols a passkey under the path first, and without it the login page carries no passkey configuration."
+      "expect": ["O139b", "O139c", "O141e", "O143c"],
+      "_note": "the passkey enrolment expects the public URL with its path as origin. O139b, O139c and O143c are red too: they enrol a passkey under the path first, and without it the login page carries no passkey configuration."
     },
     "S75_totp_form_at_root": {
       "from": "action=\"${htmlEscape(this.basePath)}/authorize/totp\"",
       "to": "action=\"/authorize/totp\"",
-      "expect": ["O138", "O139"],
-      "_note": "under a path the TOTP form posts to the host root (another service). O138 follows the form action through the proxy, which sends the root to the other service."
+      "expect": ["O138", "O139", "O143d"],
+      "_note": "under a path the TOTP form posts to the host root (another service); O138 follows the form action through the proxy."
     },
     "S76_login_cfg_no_base": {
       "from": "ids: passkeys.map((passkey) => passkey.id), base: this.basePath })",
       "to": "ids: passkeys.map((passkey) => passkey.id), base: \"\" })",
-      "expect": ["O139"],
-      "_note": "under a path the passkey script posts to the host root."
+      "expect": ["O139b", "O143c"],
+      "_note": "under a path the passkey script posts to the host root (O139b under /mcp, O143c under /exo/v1)."
     },
     "S77_login_script_at_root": {
       "from": "fetch(cfg.base+'/authorize/passkey'",
       "to": "fetch('/authorize/passkey'",
-      "expect": ["O139"],
+      "expect": ["O139c"],
       "_note": "the passkey login script ignores the base path."
     },
     "S78_enrol_cfg_no_base": {
       "from": "`const cfg=${scriptJson({ base: this.basePath })};`",
       "to": "`const cfg=${scriptJson({ base: \"\" })};`",
-      "expect": ["O141"],
-      "_note": "under a path the enrolment page posts to the host root."
+      "expect": ["O141b", "O143e"],
+      "_note": "under a path the enrolment page posts to the host root (O141b under /mcp, O143e under /exo/v1)."
     },
     "S79_enrol_options_at_root": {
       "from": "post(cfg.base+'/enrol/options'",
       "to": "post('/enrol/options'",
-      "expect": ["O141"],
+      "expect": ["O141c"],
       "_note": "the enrolment script asks for options at the host root."
     },
     "S80_enrol_at_root": {
       "from": "post(cfg.base+'/enrol',{t,clientDataJSON:",
       "to": "post('/enrol',{t,clientDataJSON:",
-      "expect": ["O141"],
+      "expect": ["O141d"],
       "_note": "the enrolment script posts the passkey to the host root."
     },
     "S81_layout_unfiltered": {
       "from": "    if (route.layout !== undefined && route.layout !== (this.basePath === \"\" ? \"origin\" : \"path\")) return false;\n",
       "to": "",
-      "expect": ["O135", "O137"],
+      "expect": ["O135", "O137", "O137b"],
       "_note": "every route is served in both layouts."
     },
     "S82_openid_in_origin_layout": {
@@ -523,7 +551,7 @@
     "S83_jwks_in_origin_layout": {
       "from": "  \"/.well-known/jwks.json\": {\n    methods: [\"GET\"],\n    layout: \"path\",\n",
       "to": "  \"/.well-known/jwks.json\": {\n    methods: [\"GET\"],\n",
-      "expect": ["O137"],
+      "expect": ["O137b"],
       "_note": "the origin layout gains a key set."
     },
     "S84_prm_suffix_in_path_layout": {
@@ -535,38 +563,38 @@
     "S85_oidc_no_jwks_uri": {
       "from": "      jwks_uri: `${this.issuer}/.well-known/jwks.json`,\n",
       "to": "",
-      "expect": ["O136"],
+      "expect": ["O136b"],
       "_note": "the OpenID configuration lacks the jwks_uri such a document requires."
     },
     "S86_oidc_no_subject_types": {
       "from": "      subject_types_supported: [\"public\"],\n",
       "to": "",
-      "expect": ["O136"],
+      "expect": ["O136c"],
       "_note": "the OpenID configuration lacks subject_types_supported."
     },
     "S87_oidc_no_signing_algs": {
       "from": "      id_token_signing_alg_values_supported: [\"RS256\"],\n",
       "to": "",
-      "expect": ["O136"],
+      "expect": ["O136d"],
       "_note": "the OpenID configuration lacks id_token_signing_alg_values_supported."
     },
     "S88_jwks_not_a_key_set": {
       "from": "sendJson(res, 200, { keys: [] });",
       "to": "sendJson(res, 200, {});",
-      "expect": ["O136"],
+      "expect": ["O136e"],
       "_note": "the key set is not a JWKS document."
     },
     "S89_path_shape_unchecked": {
       "from": "  if (!PUBLIC_PATH.test(url.pathname)) {",
       "to": "  if (false) {",
       "expect": ["O133", "O75b"],
-      "_note": "a path with a trailing slash, an empty segment or percent-encoding is accepted. O75b: passkey-link must refuse a trailing slash."
+      "_note": "a path with a trailing slash, an empty segment or percent-encoding is accepted; O75b: passkey-link must refuse a trailing slash. Same set as S90 by construction: both stop refusing every malformed path."
     },
     "S90_path_pattern_loose": {
       "from": "const PUBLIC_PATH = /^(?:\\/[A-Za-z0-9._~-]+)+$/;",
       "to": "const PUBLIC_PATH = /^(?:\\/[^/]*)+$/;",
       "expect": ["O133", "O75b"],
-      "_note": "the path pattern accepts empty segments, a trailing slash and percent-encoding. O75b: passkey-link must refuse a trailing slash."
+      "_note": "the path pattern accepts empty segments, a trailing slash and percent-encoding; O75b: passkey-link must refuse a trailing slash. Same set as S89 by construction: the loose pattern matches every path the parser can produce."
     },
     "S91_path_dropped": {
       "from": "  return `${url.origin}${url.pathname}`;",
@@ -576,10 +604,22 @@
         "O134",
         "O135",
         "O136",
+        "O136b",
+        "O136c",
+        "O136d",
+        "O136e",
         "O138",
         "O139",
+        "O139b",
         "O141",
-        "O142"
+        "O141b",
+        "O142",
+        "O143",
+        "O143b",
+        "O143c",
+        "O143d",
+        "O143e",
+        "O143f"
       ],
       "_note": "a public URL with a path is reduced to its origin. O140 stays green: with the path dropped the server lays out at the origin, where the passkey origin check is the same."
     },
@@ -590,13 +630,54 @@
         "O134",
         "O135",
         "O136",
+        "O136b",
+        "O136c",
+        "O136d",
+        "O136e",
         "O138",
         "O139",
+        "O139b",
+        "O139c",
         "O140",
-        "O141",
-        "O142"
+        "O141b",
+        "O142",
+        "O143",
+        "O143b",
+        "O143c",
+        "O143d",
+        "O143e"
       ],
       "_note": "the server ignores the path of its public URL and lays out as under an origin. O140 is red because the authorization request names the public URL, which the origin layout's resource (<url>/mcp) refuses."
+    },
+    "S93_resource_origin_mcp": {
+      "from": "    this.resource = this.basePath === \"\" ? `${this.issuer}/mcp` : this.issuer;",
+      "to": "    this.resource = `${this.origin}/mcp`;",
+      "expect": ["O143", "O143c", "O143d"],
+      "_note": "review round 1 (wrong implementation W1): under any path the resource is <origin>/mcp, which equals the origin layout's resource (token audience mix-up); only a path other than /mcp tells it apart (O143). O143c and O143d are red too: their authorization request names /exo/v1 as resource."
+    },
+    "S94_issuer_origin_mcp": {
+      "from": "    this.issuer = parsePublicUrl(options.publicUrl);",
+      "to": "    this.issuer = (() => { const p = parsePublicUrl(options.publicUrl); const o = new URL(p).origin; return p === o ? o : `${o}/mcp`; })();",
+      "expect": ["O143", "O143b", "O143c", "O143d", "O143e"],
+      "_note": "review round 1 (W2): under any path the issuer is <origin>/mcp, and with it the resource, the 401 and the page bases."
+    },
+    "S95_page_base_mcp": {
+      "from": "ids: passkeys.map((passkey) => passkey.id), base: this.basePath })",
+      "to": "ids: passkeys.map((passkey) => passkey.id), base: this.basePath === \"\" ? \"\" : \"/mcp\" })",
+      "expect": ["O143c"],
+      "_note": "review round 1 (W3): under any path the passkey script's base is /mcp."
+    },
+    "S96_path_decoded_before_check": {
+      "from": "  if (!PUBLIC_PATH.test(url.pathname)) {",
+      "to": "  if (!PUBLIC_PATH.test(decodeURIComponent(url.pathname))) {",
+      "expect": ["O133"],
+      "_note": "review round 1 (W4): the path is percent-decoded before the shape check, so an encoded unreserved character (m%41cp) passes."
+    },
+    "S97_form_base_mcp": {
+      "from": "action=\"${htmlEscape(this.basePath)}/authorize/totp\"",
+      "to": "action=\"${this.basePath === \"\" ? \"\" : \"/mcp\"}/authorize/totp\"",
+      "expect": ["O143d"],
+      "_note": "review round 1 (W7): under any path the TOTP form posts to /mcp."
     }
   }
 }

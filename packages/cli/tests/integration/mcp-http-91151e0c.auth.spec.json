@@ -29,7 +29,7 @@
       "from": "    if (path === oauth.mcpPath) {",
       "to": "    if (path === \"/mcp\") {",
       "expect": ["H40"],
-      "_note": "the router ignores the layout and serves the MCP endpoint at /mcp only."
+      "_note": "the router ignores the layout and serves the MCP endpoint at /mcp only. Same set as A1 by construction: both keep the endpoint at /mcp, one in the constructor, one in the router."
     }
   }
 }

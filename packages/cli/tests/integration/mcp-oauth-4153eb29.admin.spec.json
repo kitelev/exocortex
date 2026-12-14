@@ -17,11 +17,14 @@
       "from": "  io.out(`${base}/enrol#t=${token}\\n`);",
       "to": "  io.out(`${base}/enrol?t=${token}\\n`);",
       "expect": [
+        "O139b",
+        "O139c",
+        "O140",
+        "O141",
+        "O141e",
+        "O143c",
         "O29b",
         "O29c",
-        "O78b",
-        "O79b",
-        "O93",
         "O31",
         "O32",
         "O33",
@@ -42,13 +45,13 @@
         "O72",
         "O73",
         "O75",
+        "O78b",
+        "O79b",
+        "O93",
         "O94d",
-        "O95",
-        "O139",
-        "O140",
-        "O141"
+        "O95"
       ],
-      "_note": "the enrolment token rides in the query, which reaches request lines and logs. O75 checks the link itself; every other red axis enrols a passkey through the test helper that reads the token from the link's fragment, so it finds no token. Round 3/4 axes: both enrol a passkey first. F2b: also O139, O140, O141 — they enrol a passkey through the same helper (O141 also reads the link under the path)."
+      "_note": "the enrolment token rides in the query, which reaches request lines and logs. O75 checks the link itself; every other red axis enrols a passkey through the test helper that reads the token from the link's fragment, so it finds no token. Round 3/4 axes: both enrol a passkey first. F2b: also O139b, O139c, O140, O141, O141e, O143c — they enrol a passkey or read the link the same way."
     },
     "D3_unlock_noop": {
       "from": "  store.unlockTotp();\n",
@@ -65,8 +68,8 @@
     "D4_link_at_origin": {
       "from": "  io.out(`${base}/enrol#t=${token}\\n`);",
       "to": "  io.out(`${new URL(base).origin}/enrol#t=${token}\\n`);",
-      "expect": ["O141"],
-      "_note": "under a path the enrolment link points at the host root (F2b)."
+      "expect": ["O141", "O143f"],
+      "_note": "under a path the enrolment link points at the host root (O141 under /mcp, O143f under /exo/v1)."
     }
   }
 }
