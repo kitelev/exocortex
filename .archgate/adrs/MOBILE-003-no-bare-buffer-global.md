@@ -49,7 +49,10 @@ Fourth layer of the mobile cluster: #3464 module-eval imports (MOBILE-001),
   Node ≥16.
 - `packages/obsidian-plugin/src/**` is NOT scanned: it retains legitimate
   desktop-only `Buffer` usage behind the lazy-node-modules boundary
-  (`GitSubmoduleOps` exec contract types, `SwitchCacheLayer` tar cache),
+  (`GitSubmoduleOps` exec contract types, `SwitchCacheLayer` tar cache —
+  now only the reader of archives an earlier version left — and
+  `StoreSnapshotCacheLayer`, whose byte comparison uses the `Buffer`s
+  `fs.readFile` returns),
   where MOBILE-001 already fences module-eval safety.
 - Property accesses (`vault.Buffer`), longer identifiers
   (`fetchTarballBuffer`, `BufferSource`, `ArrayBuffer`) and comment lines

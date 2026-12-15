@@ -716,6 +716,32 @@ describe(`AssetSpaceStore (req ${REQ})`, () => {
     ).toThrow(/invalid pid/);
   });
 
+  it("K3 the plugin's snapshot folder name cannot be an audience @req:76106713-4c09-4b45-b16f-1551f766dce2", async () => {
+    expect(
+      () =>
+        new AssetSpaceStore({
+          root,
+          audience: "snapshots",
+          fs: nodeFs(),
+          sha1,
+          pid: 4242,
+        }),
+    ).toThrow(/reserved/);
+    await expect(
+      new StoreRegistry(root, nodeFs()).bind(path.join(root, "v"), "snapshots"),
+    ).rejects.toThrow(/reserved/);
+    expect(
+      () =>
+        new AssetSpaceStore({
+          root,
+          audience: "snapshots-old",
+          fs: nodeFs(),
+          sha1,
+          pid: 4242,
+        }),
+    ).not.toThrow();
+  });
+
   it("K1 parseRevisionKey round-trips and rejects a short sha or a traversal segment", () => {
     expect(parseRevisionKey(formatRevisionKey(key(SHA_A)))).toEqual(key(SHA_A));
     expect(parseRevisionKey("github.com/owner/repo@abc1234")).toBeNull();

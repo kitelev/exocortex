@@ -146,10 +146,22 @@ export function isFullSha(sha: string): boolean {
 }
 
 /** Validate an audience name (`personal`, `work`, …). */
+/**
+ * Names of the store root that are not audiences: `snapshots` holds the
+ * plugin's desktop recovery copies (req 76106713) — an audience of that name
+ * would mix revisions into them.
+ */
+export const RESERVED_STORE_NAMES: ReadonlySet<string> = new Set(["snapshots"]);
+
 export function assertAudience(audience: string): void {
   if (!AUDIENCE.test(audience)) {
     throw new Error(
       `store: invalid audience "${audience}" — lower-case letters, digits and dashes, starting with a letter or a digit`,
+    );
+  }
+  if (RESERVED_STORE_NAMES.has(audience)) {
+    throw new Error(
+      `store: "${audience}" is reserved in the store root and cannot be an audience`,
     );
   }
 }

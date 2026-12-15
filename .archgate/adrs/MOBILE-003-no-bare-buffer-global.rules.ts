@@ -15,7 +15,8 @@
 // code is a leaked Node contract that invites the next value usage.
 // packages/obsidian-plugin/src is NOT scanned: it has legitimate
 // desktop-only Buffer usage behind the lazy-node-modules boundary
-// (GitSubmoduleOps exec types, SwitchCacheLayer tar cache).
+// (GitSubmoduleOps exec types, the SwitchCacheLayer archive reader and the
+// StoreSnapshotCacheLayer byte comparison).
 //
 // Use the platform-neutral helpers in src/utilities/base64.ts instead
 // (atob/btoa + TextEncoder/TextDecoder — available in both Obsidian
