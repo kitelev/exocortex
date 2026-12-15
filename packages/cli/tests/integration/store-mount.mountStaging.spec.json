@@ -16,23 +16,17 @@
     "MS1_host_not_carried": {
       "from": "    ...(params.previous?.host !== undefined\n      ? { host: params.previous.host }\n      : {}),",
       "to": "    ...({} as object),",
-      "expect": [
-        "B19"
-      ]
+      "expect": ["B19"]
     },
     "MS2_file_space_read_as_assets": {
       "from": "  const fileMode = params.previous?.spaceKind === \"file\";",
       "to": "  const fileMode = (false as boolean) && params.previous !== null;",
-      "expect": [
-        "B19"
-      ]
+      "expect": ["B19"]
     },
     "MS3_space_kind_not_carried": {
       "from": "    ...(params.previous?.spaceKind !== undefined\n      ? { spaceKind: params.previous.spaceKind }\n      : {}),",
       "to": "    ...({} as object),",
-      "expect": [
-        "B19"
-      ]
+      "expect": ["B19"]
     }
   }
 }

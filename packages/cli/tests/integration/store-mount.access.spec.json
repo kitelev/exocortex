@@ -16,10 +16,7 @@
     "MA1_full_sha_skips_the_commit": {
       "from": "  const commit = await remote.commit(sha);",
       "to": "  const commit = isFullSha(ref.toLowerCase()) ? { treeId: \"\" } : await remote.commit(sha);",
-      "expect": [
-        "B16",
-        "P36"
-      ]
+      "expect": ["B16", "P36"]
     }
   }
 }

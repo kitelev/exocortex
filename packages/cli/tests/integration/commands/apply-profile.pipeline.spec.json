@@ -16,9 +16,7 @@
     "MP1_mount_step_bypasses_the_pipeline": {
       "from": "        pipeline: await mountPipelineContext(vaultPath, { log: (l) => err(l) }),\n",
       "to": "",
-      "expect": [
-        "E1"
-      ]
+      "expect": ["E1"]
     }
   }
 }

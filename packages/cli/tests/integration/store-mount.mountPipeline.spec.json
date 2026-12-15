@@ -16,79 +16,55 @@
     "MB1_store_hit_skips_access": {
       "from": "        resolved = await resolveRevision(req.remote, req.ref);\n        const fetched = await fetchIntoStore({",
       "to": "        resolved = await resolveRevision(req.remote, req.ref).catch(async () => {\n          const held = (await ctx.store!.listManifests()).find((m) => m.owner === req.owner && m.repo === req.repo);\n          if (held === undefined) throw new Error(\"no access\");\n          return { sha: held.sha, treeId: held.treeId };\n        });\n        const fetched = await fetchIntoStore({",
-      "expect": [
-        "B9"
-      ],
+      "expect": ["B9"],
       "_note": "A store hit mounts the held revision when the token has no access (the offline path the requirement leaves to a later phase)."
     },
     "MB2_watermark_not_replaced": {
       "from": "    await ctx.watermarkStore.set(marker.repoKey, marker.watermark);\n",
       "to": "",
-      "expect": [
-        "B15",
-        "B4",
-        "B6"
-      ],
+      "expect": ["B15", "B4", "B6"],
       "_note": "B15 injects its failure into that very write; with the write gone the marker completes instead of failing."
     },
     "MB3_recovery_always_rolls_back": {
       "from": "      if (!existsSync(stagingAbs) && nonEmptyDir(targetAbs)) {",
       "to": "      if ((false as boolean) && nonEmptyDir(targetAbs)) {",
-      "expect": [
-        "B15",
-        "B6",
-        "X2"
-      ],
+      "expect": ["B15", "B6", "X2"],
       "_note": "B15 expects the marker whose watermark write fails to be reported failed; always rolling back reports it rolled-back."
     },
     "MB4_staging_kept_on_failure": {
       "from": "        // the marker — the watermark was never touched.\n        await fsp.rm(stagingAbs, { recursive: true, force: true });\n",
       "to": "        // the marker — the watermark was never touched.\n",
-      "expect": [
-        "B3b"
-      ]
+      "expect": ["B3b"]
     },
     "MB5_marker_left_after_mount": {
       "from": "      // Step 7 — last.\n      const watermarkReplaced = await recordMountedRevision(ctx, marker);\n      await fsp.rm(markerAbs, { force: true });\n",
       "to": "      // Step 7 — last.\n      const watermarkReplaced = await recordMountedRevision(ctx, marker);\n",
-      "expect": [
-        "B2"
-      ]
+      "expect": ["B2"]
     },
     "MB6_foreign_folder_replaces_watermark": {
       "from": "  if (marker.target !== own) {",
       "to": "  if (false as boolean) {",
-      "expect": [
-        "B12"
-      ]
+      "expect": ["B12"]
     },
     "MB7_parked_copy_ignored": {
       "from": "  if (existsSync(join(ctx.vaultPath, parkedPathFor(own)))) {",
       "to": "  if (false as boolean) {",
-      "expect": [
-        "B12"
-      ]
+      "expect": ["B12"]
     },
     "MB8_incomplete_revision_mounted": {
       "from": "        if (!fetched.manifest.complete) {",
       "to": "        if (false as boolean) {",
-      "expect": [
-        "B13"
-      ]
+      "expect": ["B13"]
     },
     "MB9_recovery_failure_aborts": {
       "from": "        // The marker stays: the sync gates keep skipping the repository.\n",
       "to": "        throw err;\n",
-      "expect": [
-        "B15"
-      ]
+      "expect": ["B15"]
     },
     "MB10_recovery_completes_beside_staging": {
       "from": "        if (!existsSync(stagingAbs) && nonEmptyDir(targetAbs)) {",
       "to": "        if (nonEmptyDir(targetAbs)) {",
-      "expect": [
-        "B18"
-      ]
+      "expect": ["B18"]
     }
   }
 }
