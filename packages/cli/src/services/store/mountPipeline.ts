@@ -34,6 +34,7 @@ import {
   SYNC_BRANCH,
   isFullSha,
   mountMarkerPath,
+  parkedPathFor,
   mountStagingPath,
   parseMountMarker,
   watermarkForMountedTree,
@@ -45,6 +46,7 @@ import {
   type RemoteRepository,
   type RevisionKey,
   type Sha1Fn,
+  type WatermarkRecord,
   type WatermarkStorePort,
 } from "@kitelev/exocortex-core";
 import {
@@ -94,7 +96,7 @@ export interface PipelineMountResult {
 /** What {@link recoverInterruptedMounts} did with one marker. */
 export interface MountRecovery {
   marker: string;
-  action: "completed" | "rolled-back" | "dropped-unreadable";
+  action: "completed" | "rolled-back" | "dropped-unreadable" | "failed";
 }
 
 function nonEmptyDir(p: string): boolean {
@@ -145,27 +147,11 @@ async function pruneEmptyParents(dir: string, stop: string): Promise<void> {
  */
 async function recordMountedRevision(
   ctx: MountPipelineContext,
-  marker: Pick<MountMarker, "sha" | "treeId" | "repoKey" | "target">,
+  marker: Pick<MountMarker, "sha" | "repoKey" | "watermark">,
 ): Promise<boolean> {
-  const previous = await ctx.watermarkStore.get(marker.repoKey);
   let replaced = false;
-  if (previous !== null) {
-    if (!isFullSha(marker.sha)) {
-      // Never written by this module: a watermark is found before the files
-      // are fetched, and then the sha is resolved. Refuse rather than record
-      // a base the engine cannot validate.
-      throw new Error(
-        `mount: ${marker.repoKey} has a watermark but the mounted commit "${marker.sha}" is not a full sha — refusing to record it`,
-      );
-    }
-    const record = await watermarkForMountedTree({
-      sha: marker.sha,
-      treeId: marker.treeId,
-      files: await readTree(join(ctx.vaultPath, marker.target)),
-      previous,
-      sha1: ctx.sha1,
-    });
-    await ctx.watermarkStore.set(marker.repoKey, record);
+  if (marker.watermark !== undefined) {
+    await ctx.watermarkStore.set(marker.repoKey, marker.watermark);
     replaced = true;
   }
   if (ctx.mountBaseStore !== undefined) {
@@ -176,6 +162,48 @@ async function recordMountedRevision(
     }
   }
   return replaced;
+}
+
+/**
+ * The watermark a mount will record, from the staged tree — or `undefined`
+ * when it must keep the vault's record: there is none (the first sync then
+ * takes its base from the mount base), the target is not the repository's own
+ * folder (a `--folder` mount beside the materialized one — replacing would
+ * make the next sync read the real folder against a foreign base), or a
+ * parked copy of the repository holds its own edits.
+ */
+async function plannedWatermark(
+  ctx: MountPipelineContext,
+  marker: MountMarker,
+  previous: WatermarkRecord | null,
+  stagingAbs: string,
+): Promise<WatermarkRecord | undefined> {
+  if (previous === null) return undefined;
+  const own = `assetspaces/${marker.owner}/${marker.repo}`;
+  if (marker.target !== own) {
+    ctx.log?.(
+      `[mount] watermark of ${marker.repoKey} kept: mounted into ${marker.target}, not the repository's own folder ${own}`,
+    );
+    return undefined;
+  }
+  if (existsSync(join(ctx.vaultPath, parkedPathFor(own)))) {
+    ctx.log?.(
+      `[mount] watermark of ${marker.repoKey} kept: a parked copy of the repository holds its own base`,
+    );
+    return undefined;
+  }
+  if (!isFullSha(marker.sha)) {
+    throw new Error(
+      `mount: ${marker.repoKey} has a watermark but the mounted commit "${marker.sha}" is not a full sha — refusing to record it`,
+    );
+  }
+  return watermarkForMountedTree({
+    sha: marker.sha,
+    treeId: marker.treeId,
+    files: await readTree(stagingAbs),
+    previous,
+    sha1: ctx.sha1,
+  });
 }
 
 /**
@@ -214,15 +242,24 @@ export async function recoverInterruptedMounts(
         continue;
       }
       const targetAbs = join(ctx.vaultPath, marker.target);
-      if (!existsSync(stagingAbs) && nonEmptyDir(targetAbs)) {
-        // The rename happened; the watermark step may not have.
-        await recordMountedRevision(ctx, marker);
-        await fsp.rm(markerAbs, { force: true });
-        out.push({ marker: `${owner}/${repo}`, action: "completed" });
-      } else {
-        await fsp.rm(stagingAbs, { recursive: true, force: true });
-        await fsp.rm(markerAbs, { force: true });
-        out.push({ marker: `${owner}/${repo}`, action: "rolled-back" });
+      try {
+        if (!existsSync(stagingAbs) && nonEmptyDir(targetAbs)) {
+          // The rename happened; the watermark step may not have. The record
+          // was planned from the staged tree before the rename.
+          await recordMountedRevision(ctx, marker);
+          await fsp.rm(markerAbs, { force: true });
+          out.push({ marker: `${owner}/${repo}`, action: "completed" });
+        } else {
+          await fsp.rm(stagingAbs, { recursive: true, force: true });
+          await fsp.rm(markerAbs, { force: true });
+          out.push({ marker: `${owner}/${repo}`, action: "rolled-back" });
+        }
+      } catch (err) {
+        // The marker stays: the sync gates keep skipping the repository.
+        out.push({ marker: `${owner}/${repo}`, action: "failed" });
+        ctx.log?.(
+          `[mount] interrupted mount of ${owner}/${repo}: recovery failed (${err instanceof Error ? err.message : String(err)}); the repository stays skipped`,
+        );
       }
     }
     await pruneEmptyParents(
@@ -283,6 +320,16 @@ export async function mountThroughStaging(
         });
         viaStore = true;
         downloaded = fetched.downloaded;
+        if (!fetched.manifest.complete) {
+          // Stored from a vault folder after a pull: its synced files only.
+          // A mount takes the whole revision, so it comes from the archive.
+          const archive = await req.remote.archive(resolved.sha, {
+            maxBytes: req.maxBytes,
+          });
+          archiveFiles = archive.files;
+          viaStore = false;
+          downloaded = true;
+        }
       } else {
         if (previous !== null)
           resolved = await resolveRevision(req.remote, req.ref);
@@ -323,7 +370,7 @@ export async function mountThroughStaging(
       let fileCount = 0;
       try {
         await fsp.rm(stagingAbs, { recursive: true, force: true });
-        if (ctx.store !== null) {
+        if (viaStore && ctx.store !== null) {
           const key: RevisionKey = {
             host: req.host,
             owner: req.owner,
@@ -344,6 +391,18 @@ export async function mountThroughStaging(
             await fsp.writeFile(abs, f.content);
             fileCount++;
           }
+        }
+        const planned = await plannedWatermark(
+          ctx,
+          marker,
+          previous,
+          stagingAbs,
+        );
+        if (planned !== undefined) {
+          marker.watermark = planned;
+          const tmpMarker = `${markerAbs}.${process.pid}.tmp`;
+          await fsp.writeFile(tmpMarker, JSON.stringify(marker));
+          await fsp.rename(tmpMarker, markerAbs);
         }
         await fsp.mkdir(dirname(req.targetDir), { recursive: true });
         if (existsSync(req.targetDir)) await fsp.rmdir(req.targetDir);

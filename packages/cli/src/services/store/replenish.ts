@@ -16,7 +16,6 @@ import {
   DEFAULT_STORE_HOST,
   formatRevisionKey,
   isFullSha,
-  isSyncablePath,
   type AssetSpaceStore,
   type ManifestFile,
   type RepoSyncResult,
@@ -30,9 +29,10 @@ export function folderMatchesWatermark(
   files: ReadonlyArray<ManifestFile>,
   record: WatermarkRecord,
 ): boolean {
-  const synced = new Map(
-    files.filter((f) => isSyncablePath(f.path)).map((f) => [f.path, f.blobSha]),
-  );
+  // Every file of the folder counts — not only the synced ones: a file
+  // outside the synced set (an attachment, a conflict copy, `.DS_Store`) was
+  // never compared with the remote, so its presence makes the folder dirty.
+  const synced = new Map(files.map((f) => [f.path, f.blobSha]));
   if (synced.size !== record.files.length) return false;
   for (const f of record.files) {
     if (synced.get(f.path) !== f.blobSha) return false;

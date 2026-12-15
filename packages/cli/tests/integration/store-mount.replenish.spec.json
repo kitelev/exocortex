@@ -16,6 +16,12 @@
     "MR1_dirty_folder_stored": {
       "from": "  if (synced.size !== record.files.length) return false;\n",
       "to": "",
+      "expect": ["B8"],
+      "_note": "The count over every file of the folder: an extra synced file and an extra non-synced file (B8) both make it differ from the watermark."
+    },
+    "MR3_blob_not_compared": {
+      "from": "    if (synced.get(f.path) !== f.blobSha) return false;",
+      "to": "    if (!synced.has(f.path)) return false;",
       "expect": ["B8"]
     }
   }

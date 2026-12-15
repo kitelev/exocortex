@@ -49,7 +49,16 @@ export async function mountPipelineContext(
   const ctx = storeContext(
     resolveStoreRoot(opts.storeRoot, opts.env ?? process.env),
   );
-  const audience = await ctx.registry.audienceOf(registryVaultPath(vaultPath));
+  // A registry that cannot be read must not stop a mount: it mounts from the
+  // network, as a vault outside the store does.
+  const audience = await ctx.registry
+    .audienceOf(registryVaultPath(vaultPath))
+    .catch((err: unknown) => {
+      opts.log?.(
+        `[mount] store registry unreadable (${err instanceof Error ? err.message : String(err)}) — mounting from the network`,
+      );
+      return null;
+    });
   if (audience !== null)
     opts.log?.(
       `[mount] vault is in the "${audience}" store — revisions come from ${ctx.root}`,

@@ -35,6 +35,9 @@ export const VAULT_LOCK_WAIT_ENV = "EXOCORTEX_VAULT_LOCK_WAIT_MS";
 /** Default wait for a held lock. */
 export const VAULT_LOCK_DEFAULT_WAIT_MS = 120_000;
 
+/** An exclusive lock file nobody can read for this long is taken over. */
+export const VAULT_LOCK_UNREADABLE_STALE_MS = 30_000;
+
 export interface VaultLockHolder {
   pid: number;
   purpose: string;
@@ -85,8 +88,59 @@ function readHolder(path: string): VaultLockHolder | null {
 function waitBound(opts: VaultLockOptions): number {
   if (opts.waitMs !== undefined) return opts.waitMs;
   const raw = (opts.env ?? process.env)[VAULT_LOCK_WAIT_ENV];
-  const n = raw !== undefined ? Number(raw) : NaN;
+  const n = raw !== undefined && raw.trim() !== "" ? Number(raw) : NaN;
   return Number.isFinite(n) && n >= 0 ? n : VAULT_LOCK_DEFAULT_WAIT_MS;
+}
+
+/**
+ * Create the exclusive lock file whole or not at all: the content goes to a
+ * temp file first, and a hard link publishes it (EEXIST when held).
+ */
+async function createLockFile(path: string, content: string): Promise<void> {
+  const tmp = `${path}.${process.pid}-${randomUUID()}.tmp`;
+  await fsp.writeFile(tmp, content);
+  try {
+    await fsp.link(tmp, path);
+  } finally {
+    await fsp.rm(tmp, { force: true });
+  }
+}
+
+/**
+ * Remove the exclusive lock of a holder seen dead (or unreadable). The file
+ * is first moved aside and checked: if it is no longer the one judged — a
+ * live process took the lock meanwhile — it is put back.
+ */
+async function takeOverLock(
+  path: string,
+  seen: VaultLockHolder | null,
+): Promise<void> {
+  const aside = `${path}.stale-${randomUUID()}`;
+  try {
+    await fsp.rename(path, aside);
+  } catch {
+    return; // gone already: someone else took it over
+  }
+  const moved = readHolder(aside);
+  const same =
+    seen === null
+      ? moved === null
+      : moved !== null && moved.pid === seen.pid && moved.since === seen.since;
+  if (!same) {
+    await fsp.link(aside, path).catch(() => undefined);
+  }
+  await fsp.rm(aside, { force: true });
+}
+
+/** True when the lock file has been unreadable for longer than the bound. */
+async function unreadableAndStale(path: string): Promise<boolean> {
+  if (readHolder(path) !== null) return false;
+  try {
+    const st = await fsp.stat(path);
+    return Date.now() - st.mtimeMs > VAULT_LOCK_UNREADABLE_STALE_MS;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -108,14 +162,10 @@ export async function acquireVaultLock(
   await fsp.mkdir(dirname(path), { recursive: true });
   for (;;) {
     try {
-      const handle = await fsp.open(path, "wx");
-      try {
-        await handle.writeFile(
-          JSON.stringify({ pid, purpose, since: now().toISOString() }),
-        );
-      } finally {
-        await handle.close();
-      }
+      await createLockFile(
+        path,
+        JSON.stringify({ pid, purpose, since: now().toISOString() }),
+      );
       const release = async (): Promise<void> => {
         // Release only our own lock: a takeover by another process after a
         // stall must not be undone by us.
@@ -139,7 +189,11 @@ export async function acquireVaultLock(
     const holder = readHolder(path);
     if (holder !== null && holder.pid !== pid && !isAlive(holder.pid)) {
       // The holder died without releasing: take the lock over.
-      await fsp.rm(path, { force: true });
+      await takeOverLock(path, holder);
+      continue;
+    }
+    if (holder === null && (await unreadableAndStale(path))) {
+      await takeOverLock(path, null);
       continue;
     }
     if (holder !== null && holder.pid === pid) {
@@ -205,9 +259,13 @@ export async function acquireSharedVaultLock(
       return null;
     }
     const h = readHolder(excl);
-    if (h === null) return "unreadable";
+    if (h === null) {
+      if (!(await unreadableAndStale(excl))) return "unreadable";
+      await takeOverLock(excl, null);
+      return null;
+    }
     if (h.pid !== pid && !isAlive(h.pid)) {
-      await fsp.rm(excl, { force: true });
+      await takeOverLock(excl, h);
       return null;
     }
     return h;
