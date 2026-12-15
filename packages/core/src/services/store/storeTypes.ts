@@ -22,6 +22,8 @@
  * Platform-free: every file-system call goes through {@link StoreFsPort}.
  */
 
+import { GITHUB_HOST } from "../sync/spaceSpecCore";
+
 /** Address of one stored revision. */
 export interface RevisionKey {
   /** Lower-cased host of the repository (`github.com`, a GitLab host). */
@@ -134,7 +136,7 @@ const HOST =
 const AUDIENCE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 /** Default host of a key whose repository carries none. */
-export const DEFAULT_STORE_HOST = "github.com";
+export const DEFAULT_STORE_HOST = GITHUB_HOST;
 
 /** True when `sha` is a full 40-character lower-case commit sha. */
 export function isFullSha(sha: string): boolean {

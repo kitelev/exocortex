@@ -86,8 +86,11 @@ export interface StoreDeps {
   }) => RemoteRepository;
 }
 
-const GITHUB_REPO =
-  /^(?:https:\/\/github\.com\/)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/;
+// The GitHub address is derived from the platform constant, never spelled
+// out (RFC abf58840 §Ч4, req 7bc5b61e).
+const GITHUB_REPO = new RegExp(
+  `^(?:https://${DEFAULT_STORE_HOST.replace(/\./g, "\\.")}/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\\.git)?/?$`,
+);
 
 /** Where `repo` lives: a GitHub `owner/repo` or URL, or a GitLab project URL. */
 export function parseStoreRepoArg(
@@ -116,7 +119,7 @@ export function parseStoreRepoArg(
   const m = GITHUB_REPO.exec(repo.trim());
   if (m === null) {
     throw new InvalidArgumentsError(
-      `expected owner/repo or https://github.com/<owner>/<repo>, got ${redactTokens(repo)}`,
+      `expected owner/repo or https://${DEFAULT_STORE_HOST}/<owner>/<repo>, got ${redactTokens(repo)}`,
     );
   }
   return { host: DEFAULT_STORE_HOST, owner: m[1], repo: m[2], gitlab: false };
