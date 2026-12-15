@@ -1,0 +1,777 @@
+/**
+ * Mounting an asset space through the device store, a staging folder and the
+ * vault lock, recording the watermark last (RFC daa1988f Ф1, req 5822b8f4).
+ *
+ * Driven through the real `assetspace add` command and the real pipeline over
+ * temp vaults and a temp store root; the network is a fake `fetch` that
+ * counts requests by kind (branch head, commit, archive, blob).
+ */
+import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
+import { createHash } from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { gzipSync } from "node:zlib";
+import { createTar } from "nanotar";
+
+import {
+  FileWatermarkStore,
+  StoreRegistry,
+  detectChanges,
+  mountMarkerPath,
+  mountStagingPath,
+  type WatermarkRecord,
+} from "@kitelev/exocortex-core";
+
+import { runAssetSpaceAdd } from "../../src/commands/assetspace-add.js";
+import {
+  nodeMaterializationCheck,
+  nodeWatermarkFileIO,
+} from "../../src/commands/exosync-sync.js";
+import {
+  nodeStoreFs,
+  nodeStoreSha1,
+  storeContext,
+} from "../../src/services/store/cliStore.js";
+import { mountPipelineContext } from "../../src/services/store/mountContext.js";
+import {
+  mountThroughStaging,
+  recoverInterruptedMounts,
+} from "../../src/services/store/mountPipeline.js";
+import { replenishStoreAfterSync } from "../../src/services/store/replenish.js";
+import {
+  acquireSharedVaultLock,
+  acquireVaultLock,
+  VaultLockBusyError,
+  VAULT_LOCK_REL,
+  VAULT_SHARED_LOCK_REL,
+} from "../../src/services/store/vaultLock.js";
+
+const REQ = "5822b8f4-9779-4f28-a6d9-5f2783ea0be4";
+const OWNER = "acme";
+const REPO = "exoas-notes";
+const URL = `https://github.com/${OWNER}/${REPO}`;
+const HEAD = "0123456789abcdef0123456789abcdef01234567";
+const TREE = "fedcba9876543210fedcba9876543210fedcba98";
+const W_SHA = "1111111111111111111111111111111111111111";
+const REPO_KEY = `${OWNER}/${REPO}#main`;
+const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
+const blob = (text: string): string =>
+  createHash("sha1")
+    .update(`blob ${Buffer.byteLength(text)}\0`)
+    .update(text)
+    .digest("hex");
+
+const FILES: Record<string, string> = {
+  "notes/a.md": "---\nexo__Asset_uid: aaaa\n---\n# a\n",
+  "notes/b.md": "# b\n",
+  ".github/workflows/ci.yml": "on: push\n",
+};
+
+function tarball(files: Record<string, string>): Uint8Array {
+  const wrapper = `${OWNER}-${REPO}-${HEAD.slice(0, 7)}`;
+  return gzipSync(
+    Buffer.from(
+      createTar(
+        Object.entries(files).map(([p, c]) => ({
+          name: `${wrapper}/${p}`,
+          data: enc(c),
+        })),
+      ),
+    ),
+  );
+}
+
+interface Calls {
+  head: number;
+  commit: number;
+  archive: number;
+  blob: number;
+}
+const zero = (): Calls => ({ head: 0, commit: 0, archive: 0, blob: 0 });
+
+function deniedFetch(calls: Calls): typeof fetch {
+  return (async (input: unknown) => {
+    const url = String(input);
+    if (url.includes("/git/refs/heads/")) calls.head++;
+    else if (url.includes("/git/commits/")) calls.commit++;
+    else if (url.includes("/tarball/")) calls.archive++;
+    else if (url.includes("/git/blobs/")) calls.blob++;
+    return {
+      ok: false,
+      status: 404,
+      statusText: "Not Found",
+      headers: { get: () => null },
+      text: async () => JSON.stringify({ message: "Not Found" }),
+    } as unknown as Response;
+  }) as typeof fetch;
+}
+
+function fakeFetch(
+  calls: Calls,
+  files: Record<string, string> = FILES,
+): typeof fetch {
+  const tgz = tarball(files);
+  const json = (body: unknown) =>
+    ({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      headers: { get: () => null },
+      text: async () => JSON.stringify(body),
+    }) as unknown as Response;
+  return (async (input: unknown) => {
+    const url = String(input);
+    if (url.includes("/git/refs/heads/")) {
+      calls.head++;
+      return json({ object: { sha: HEAD } });
+    }
+    if (url.includes("/git/commits/")) {
+      calls.commit++;
+      return json({ sha: HEAD, parents: [], tree: { sha: TREE } });
+    }
+    if (url.includes("/tarball/")) {
+      calls.archive++;
+      return {
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        headers: { get: () => null },
+        arrayBuffer: async () =>
+          tgz.buffer.slice(tgz.byteOffset, tgz.byteOffset + tgz.byteLength),
+      } as unknown as Response;
+    }
+    if (url.includes("/git/blobs/")) calls.blob++;
+    throw new Error(`unexpected request ${url}`);
+  }) as typeof fetch;
+}
+
+let tmp: string;
+let storeRoot: string;
+const quiet = { stdout: () => undefined, stderr: () => undefined };
+const env = (): NodeJS.ProcessEnv =>
+  ({ EXOCORTEX_STORE_ROOT: storeRoot }) as NodeJS.ProcessEnv;
+
+function newVault(name: string): string {
+  const v = path.join(tmp, name);
+  fs.mkdirSync(path.join(v, ".obsidian", "plugins", "exocortex"), {
+    recursive: true,
+  });
+  return v;
+}
+function readTree(root: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (d: string): void => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else
+        out[path.relative(root, p).split(path.sep).join("/")] = fs.readFileSync(
+          p,
+          "utf8",
+        );
+    }
+  };
+  walk(root);
+  return out;
+}
+const watermarkStore = (vault: string): FileWatermarkStore =>
+  new FileWatermarkStore(
+    nodeWatermarkFileIO(
+      path.join(
+        vault,
+        ".obsidian",
+        "plugins",
+        "exocortex",
+        "exosync-watermarks.local.json",
+      ),
+    ),
+  );
+const target = (vault: string): string =>
+  path.join(vault, "assetspaces", OWNER, REPO);
+
+beforeEach(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "exo-store-mount-"));
+  storeRoot = path.join(tmp, "store");
+});
+afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+describe(`mount through the store (req ${REQ})`, () => {
+  it(`B1 @req:${REQ} a second vault of the same audience mounts with no archive and no blob request`, async () => {
+    const v1 = newVault("v1");
+    const v2 = newVault("v2");
+    const reg = new StoreRegistry(storeRoot, nodeStoreFs());
+    await reg.bind(fs.realpathSync(v1), "personal");
+    await reg.bind(fs.realpathSync(v2), "personal");
+    const c1 = zero();
+    await runAssetSpaceAdd(
+      { vault: v1, url: URL },
+      { env: env(), fetchImpl: fakeFetch(c1), ...quiet },
+    );
+    expect(c1.archive).toBe(1);
+    const c2 = zero();
+    await runAssetSpaceAdd(
+      { vault: v2, url: URL },
+      { env: env(), fetchImpl: fakeFetch(c2), ...quiet },
+    );
+    expect(c2.archive).toBe(0);
+    expect(c2.blob).toBe(0);
+    expect(readTree(target(v2))).toEqual(FILES);
+  });
+
+  it(`B2 @req:${REQ} a store miss downloads once, stores the revision and mounts it from the store`, async () => {
+    const v1 = newVault("v1");
+    await new StoreRegistry(storeRoot, nodeStoreFs()).bind(
+      fs.realpathSync(v1),
+      "personal",
+    );
+    const c = zero();
+    await runAssetSpaceAdd(
+      { vault: v1, url: URL },
+      { env: env(), fetchImpl: fakeFetch(c), ...quiet },
+    );
+    expect(c).toEqual({ head: 1, commit: 1, archive: 1, blob: 0 });
+    const store = storeContext(storeRoot).open("personal");
+    const manifest = await store.readManifest({
+      host: "github.com",
+      owner: OWNER,
+      repo: REPO,
+      sha: HEAD,
+    });
+    expect(manifest?.treeId).toBe(TREE);
+    expect(readTree(target(v1))).toEqual(FILES);
+    // the mount base records the FULL commit sha
+    const mountbase = JSON.parse(
+      fs.readFileSync(
+        path.join(
+          v1,
+          ".obsidian",
+          "plugins",
+          "exocortex",
+          "exosync-mountbase.local.json",
+        ),
+        "utf8",
+      ),
+    );
+    expect(mountbase.repos[REPO_KEY]).toBe(HEAD);
+    // nothing of the pipeline stays behind: no marker, no staging, no lock
+    expect(fs.existsSync(path.join(v1, mountMarkerPath(OWNER, REPO)))).toBe(
+      false,
+    );
+    expect(fs.existsSync(path.join(v1, mountStagingPath(OWNER, REPO)))).toBe(
+      false,
+    );
+    expect(fs.existsSync(path.join(v1, VAULT_LOCK_REL))).toBe(false);
+  });
+
+  it(`B3 @req:${REQ} a mount that stops while placing files leaves no folder and an untouched watermark`, async () => {
+    const v = newVault("v");
+    const wm = watermarkStore(v);
+    const before: WatermarkRecord = {
+      lastSyncedSha: W_SHA,
+      rootTreeSha: "t",
+      files: [{ path: "notes/old.md", blobSha: "x" }],
+    };
+    await wm.set(REPO_KEY, before);
+    const ctx = await mountPipelineContext(v, { env: env() });
+    // a remote whose archive is cut off half-way
+    const remote = {
+      caps: {
+        realTreeId: true,
+        treeEntrySize: true,
+        emptyTreeRejected: true,
+        etag: true,
+        branchCompareAndSwap: true,
+      },
+      headSha: async () => HEAD,
+      commit: async () => ({ sha: HEAD, parents: [], treeId: TREE }),
+      archive: async () => {
+        throw new Error("connection reset while downloading the archive");
+      },
+    } as never;
+    await expect(
+      mountThroughStaging(ctx, {
+        remote,
+        host: "github.com",
+        owner: OWNER,
+        repo: REPO,
+        ref: "main",
+        targetDir: target(v),
+        maxBytes: 1e8,
+      }),
+    ).rejects.toThrow(/connection reset/);
+    expect(fs.existsSync(target(v))).toBe(false);
+    expect(await wm.get(REPO_KEY)).toEqual(before);
+    expect(fs.existsSync(path.join(v, mountMarkerPath(OWNER, REPO)))).toBe(
+      false,
+    );
+    // A process KILLED mid-staging leaves marker + partial staging: the gate
+    // skips the repository (no deletion inferred) and the next locked run
+    // rolls it back — the folder stays absent, the watermark untouched.
+    fs.mkdirSync(path.join(v, mountStagingPath(OWNER, REPO), "notes"), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(v, mountStagingPath(OWNER, REPO), "notes/a.md"),
+      "partial",
+    );
+    fs.writeFileSync(
+      path.join(v, mountMarkerPath(OWNER, REPO)),
+      JSON.stringify({
+        version: 1,
+        host: "github.com",
+        owner: OWNER,
+        repo: REPO,
+        sha: HEAD,
+        treeId: TREE,
+        target: `assetspaces/${OWNER}/${REPO}`,
+        repoKey: REPO_KEY,
+        startedAt: "x",
+        pid: 1,
+      }),
+    );
+    const gate = await nodeMaterializationCheck(v).check({
+      owner: OWNER,
+      repo: REPO,
+      branch: "main",
+      repoKey: REPO_KEY,
+      localPath: `assetspaces/${OWNER}/${REPO}`,
+    });
+    expect(gate.fullyMaterialized).toBe(false);
+    expect(gate.reason).toMatch(/in progress or was interrupted/);
+    const rec = await recoverInterruptedMounts(ctx);
+    expect(rec).toEqual([
+      { marker: `${OWNER}/${REPO}`, action: "rolled-back" },
+    ]);
+    expect(fs.existsSync(target(v))).toBe(false);
+    expect(fs.existsSync(path.join(v, mountStagingPath(OWNER, REPO)))).toBe(
+      false,
+    );
+    expect(await wm.get(REPO_KEY)).toEqual(before);
+  });
+
+  it(`B3b @req:5822b8f4-9779-4f28-a6d9-5f2783ea0be4 a mount that fails while staging rolls the staging and the marker back`, async () => {
+    const v = newVault("v");
+    const wm = watermarkStore(v);
+    const before: WatermarkRecord = {
+      lastSyncedSha: W_SHA,
+      rootTreeSha: "t",
+      files: [],
+    };
+    await wm.set(REPO_KEY, before);
+    const ctx = await mountPipelineContext(v, { env: env() });
+    const remote = {
+      caps: {
+        realTreeId: true,
+        treeEntrySize: true,
+        emptyTreeRejected: true,
+        etag: true,
+        branchCompareAndSwap: true,
+      },
+      headSha: async () => HEAD,
+      commit: async () => ({ sha: HEAD, parents: [], treeId: TREE }),
+      archive: async () => ({
+        commitSha: HEAD,
+        files: [
+          { relPath: "notes/a.md", content: enc("# a\n") },
+          { relPath: "../escape.md", content: enc("x") },
+        ],
+      }),
+    } as never;
+    await expect(
+      mountThroughStaging(ctx, {
+        remote,
+        host: "github.com",
+        owner: OWNER,
+        repo: REPO,
+        ref: "main",
+        targetDir: target(v),
+        maxBytes: 1e8,
+      }),
+    ).rejects.toThrow(/zip-slip/);
+    expect(fs.existsSync(target(v))).toBe(false);
+    expect(fs.existsSync(path.join(v, mountStagingPath(OWNER, REPO)))).toBe(
+      false,
+    );
+    expect(fs.existsSync(path.join(v, mountMarkerPath(OWNER, REPO)))).toBe(
+      false,
+    );
+    expect(fs.existsSync(path.join(v, "assetspaces", OWNER, "escape.md"))).toBe(
+      false,
+    );
+    expect(await wm.get(REPO_KEY)).toEqual(before);
+  });
+
+  it(`B4 @req:${REQ} the mounted revision replaces a stale watermark; no local change against it`, async () => {
+    const v = newVault("v");
+    const wm = watermarkStore(v);
+    await wm.set(REPO_KEY, {
+      lastSyncedSha: W_SHA,
+      rootTreeSha: "old-tree",
+      files: [
+        { path: "notes/a.md", blobSha: blob("old a") },
+        { path: "notes/gone.md", blobSha: blob("gone") },
+      ],
+      pinnedPaths: ["notes/a.md"],
+    });
+    await runAssetSpaceAdd(
+      { vault: v, url: URL },
+      { env: env(), fetchImpl: fakeFetch(zero()), ...quiet },
+    );
+    const after = await wm.get(REPO_KEY);
+    expect(after).toEqual({
+      lastSyncedSha: HEAD,
+      rootTreeSha: TREE,
+      files: [
+        { path: "notes/a.md", blobSha: blob(FILES["notes/a.md"]), uid: "aaaa" },
+        { path: "notes/b.md", blobSha: blob(FILES["notes/b.md"]) },
+      ],
+    });
+    // The engine's own local-change detection against the replaced base (the
+    // remote at X reports the tree id the watermark recorded).
+    const localFiles = new Map(
+      Object.entries(readTree(target(v))).filter(([p]) => p.endsWith(".md")),
+    );
+    const changes = await detectChanges({
+      localFiles,
+      watermark: after,
+      actualBaseTreeSha: TREE,
+      sha1: nodeStoreSha1,
+    });
+    expect(changes.kind).toBe("changes");
+    if (changes.kind === "changes") {
+      expect({
+        added: changes.added,
+        modified: changes.modified,
+        deleted: changes.deleted,
+      }).toEqual({
+        added: [],
+        modified: [],
+        deleted: [],
+      });
+    }
+  });
+
+  it(`B5 @req:${REQ} a held vault lock makes a mount wait and then refuse naming the holder; a dead holder is taken over`, async () => {
+    const v = newVault("v");
+    const release = await acquireVaultLock(v, "exosync sync", {
+      pid: 4242424,
+      isAlive: () => true,
+    });
+    const ctx = {
+      ...(await mountPipelineContext(v, { env: env() })),
+      lock: { waitMs: 300, pollMs: 50, isAlive: () => true },
+    };
+    const remote = {
+      headSha: async () => HEAD,
+      commit: async () => ({ sha: HEAD, parents: [], treeId: TREE }),
+      archive: async () => ({ commitSha: HEAD, files: [] }),
+    } as never;
+    const req = {
+      remote,
+      host: "github.com",
+      owner: OWNER,
+      repo: REPO,
+      ref: "main",
+      targetDir: target(v),
+      maxBytes: 1e8,
+    };
+    await expect(mountThroughStaging(ctx, req)).rejects.toThrow(
+      /locked by pid 4242424 \(exosync sync/,
+    );
+    await expect(mountThroughStaging(ctx, req)).rejects.toBeInstanceOf(
+      VaultLockBusyError,
+    );
+    // the holder dies: the next mount takes the lock over
+    const ctxDead = {
+      ...ctx,
+      lock: {
+        waitMs: 300,
+        pollMs: 50,
+        isAlive: (pid: number) => pid !== 4242424,
+      },
+    };
+    await mountThroughStaging(ctxDead, req);
+    expect(fs.existsSync(path.join(v, VAULT_LOCK_REL))).toBe(false);
+    await release();
+  });
+
+  it(`B10 @req:5822b8f4-9779-4f28-a6d9-5f2783ea0be4 a running sync (a shared holder) makes a mount wait and refuse naming it; a gone one is cleared`, async () => {
+    const v = newVault("v");
+    const releaseSync = await acquireSharedVaultLock(v, "exosync pull", {
+      pid: 4343434,
+      isAlive: () => true,
+    });
+    const remote = {
+      headSha: async () => HEAD,
+      commit: async () => ({ sha: HEAD, parents: [], treeId: TREE }),
+      archive: async () => ({
+        commitSha: HEAD,
+        files: [{ relPath: "notes/b.md", content: enc(FILES["notes/b.md"]) }],
+      }),
+    } as never;
+    const req = {
+      remote,
+      host: "github.com",
+      owner: OWNER,
+      repo: REPO,
+      ref: "main",
+      targetDir: target(v),
+      maxBytes: 1e8,
+    };
+    const base = await mountPipelineContext(v, { env: env() });
+    await expect(
+      mountThroughStaging(
+        { ...base, lock: { waitMs: 300, pollMs: 50, isAlive: () => true } },
+        req,
+      ),
+    ).rejects.toThrow(/locked by pid 4343434 \(exosync pull/);
+    // the refused mount left neither its lock file nor any of its files
+    expect(fs.existsSync(path.join(v, VAULT_LOCK_REL))).toBe(false);
+    expect(fs.existsSync(target(v))).toBe(false);
+    // the sync process dies without releasing: its entry is cleared, the mount runs
+    await mountThroughStaging(
+      {
+        ...base,
+        lock: {
+          waitMs: 300,
+          pollMs: 50,
+          isAlive: (pid: number) => pid !== 4343434,
+        },
+      },
+      req,
+    );
+    expect(fs.readdirSync(path.join(v, VAULT_SHARED_LOCK_REL))).toEqual([]);
+    expect(readTree(target(v))).toEqual({ "notes/b.md": FILES["notes/b.md"] });
+    await releaseSync();
+  });
+
+  it(`B11 @req:5822b8f4-9779-4f28-a6d9-5f2783ea0be4 sync runs share the lock with each other; a mount holding it makes them wait`, async () => {
+    const v = newVault("v");
+    const a = await acquireSharedVaultLock(v, "exosync push --repo a", {
+      pid: 5151515,
+      isAlive: () => true,
+    });
+    const b = await acquireSharedVaultLock(v, "exosync push --repo b", {
+      pid: 5252525,
+      isAlive: () => true,
+      waitMs: 0,
+    });
+    await a();
+    await b();
+    const mount = await acquireVaultLock(v, "mount acme/x", {
+      pid: 5353535,
+      isAlive: () => true,
+    });
+    await expect(
+      acquireSharedVaultLock(v, "exosync pull", {
+        pid: 5454545,
+        isAlive: () => true,
+        waitMs: 200,
+        pollMs: 50,
+      }),
+    ).rejects.toThrow(/locked by pid 5353535 \(mount acme\/x/);
+    await mount();
+    const c = await acquireSharedVaultLock(v, "exosync pull", {
+      pid: 5454545,
+      isAlive: () => true,
+      waitMs: 0,
+    });
+    await c();
+    // a mount that died holding the lock: the next sync run takes it over
+    await acquireVaultLock(v, "mount acme/y", {
+      pid: 5555555,
+      isAlive: () => true,
+    });
+    const d = await acquireSharedVaultLock(v, "exosync pull", {
+      pid: 5454545,
+      isAlive: (pid: number) => pid !== 5555555,
+      waitMs: 0,
+    });
+    expect(fs.existsSync(path.join(v, VAULT_LOCK_REL))).toBe(false);
+    await d();
+  });
+
+  it(`B6 @req:${REQ} an interrupted mount whose folder was renamed into place is completed under the lock`, async () => {
+    const v = newVault("v");
+    const wm = watermarkStore(v);
+    await wm.set(REPO_KEY, {
+      lastSyncedSha: W_SHA,
+      rootTreeSha: "t",
+      files: [],
+    });
+    fs.mkdirSync(path.join(target(v), "notes"), { recursive: true });
+    fs.writeFileSync(path.join(target(v), "notes/b.md"), FILES["notes/b.md"]);
+    fs.mkdirSync(path.dirname(path.join(v, mountMarkerPath(OWNER, REPO))), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(v, mountMarkerPath(OWNER, REPO)),
+      JSON.stringify({
+        version: 1,
+        host: "github.com",
+        owner: OWNER,
+        repo: REPO,
+        sha: HEAD,
+        treeId: TREE,
+        target: `assetspaces/${OWNER}/${REPO}`,
+        repoKey: REPO_KEY,
+        startedAt: "x",
+        pid: 1,
+      }),
+    );
+    const rec = await recoverInterruptedMounts(
+      await mountPipelineContext(v, { env: env() }),
+    );
+    expect(rec).toEqual([{ marker: `${OWNER}/${REPO}`, action: "completed" }]);
+    expect(await wm.get(REPO_KEY)).toEqual({
+      lastSyncedSha: HEAD,
+      rootTreeSha: TREE,
+      files: [{ path: "notes/b.md", blobSha: blob(FILES["notes/b.md"]) }],
+    });
+    expect(fs.existsSync(path.join(v, mountMarkerPath(OWNER, REPO)))).toBe(
+      false,
+    );
+  });
+
+  it(`B7 @req:${REQ} mounted files are writable, independent of the store, and not links into it`, async () => {
+    const v = newVault("v");
+    await new StoreRegistry(storeRoot, nodeStoreFs()).bind(
+      fs.realpathSync(v),
+      "personal",
+    );
+    await runAssetSpaceAdd(
+      { vault: v, url: URL },
+      { env: env(), fetchImpl: fakeFetch(zero()), ...quiet },
+    );
+    const f = path.join(target(v), "notes/b.md");
+    expect(fs.lstatSync(f).isSymbolicLink()).toBe(false);
+    expect(fs.statSync(f).mode & 0o200).toBe(0o200);
+    fs.appendFileSync(f, "edited\n");
+    const stored = path.join(
+      storeRoot,
+      "personal",
+      "revs",
+      "github.com",
+      OWNER,
+      REPO,
+      HEAD,
+      "notes/b.md",
+    );
+    expect(fs.readFileSync(stored, "utf8")).toBe(FILES["notes/b.md"]);
+    const links: string[] = [];
+    const walk = (d: string): void => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        if (e.isSymbolicLink()) links.push(path.join(d, e.name));
+        else if (e.isDirectory()) walk(path.join(d, e.name));
+      }
+    };
+    walk(path.join(v, "assetspaces"));
+    expect(links).toEqual([]);
+  });
+
+  it(`B8 @req:${REQ} a clean repository after a pull is stored from the vault folder; a dirty one is not`, async () => {
+    const v = newVault("v");
+    fs.mkdirSync(path.join(target(v), "notes"), { recursive: true });
+    fs.writeFileSync(path.join(target(v), "notes/b.md"), FILES["notes/b.md"]);
+    fs.writeFileSync(path.join(target(v), "LICENSE"), "MIT\n");
+    const wm = watermarkStore(v);
+    await wm.set(REPO_KEY, {
+      lastSyncedSha: HEAD,
+      rootTreeSha: TREE,
+      files: [{ path: "notes/b.md", blobSha: blob(FILES["notes/b.md"]) }],
+    });
+    const store = storeContext(storeRoot).open("personal");
+    const spec = {
+      owner: OWNER,
+      repo: REPO,
+      branch: "main",
+      repoKey: REPO_KEY,
+      localPath: `assetspaces/${OWNER}/${REPO}`,
+    };
+    const synced = [{ repoKey: REPO_KEY, status: "synced" }] as never;
+    // dirty: an extra synced file the watermark does not list
+    fs.writeFileSync(path.join(target(v), "notes/local.md"), "draft\n");
+    const dirty = await replenishStoreAfterSync({
+      vaultPath: v,
+      store,
+      specs: [spec],
+      results: synced,
+      watermarkStore: wm,
+    });
+    expect(dirty.dirty).toEqual([`github.com/${OWNER}/${REPO}@${HEAD}`]);
+    expect(
+      await store.has({
+        host: "github.com",
+        owner: OWNER,
+        repo: REPO,
+        sha: HEAD,
+      }),
+    ).toBe(false);
+    fs.rmSync(path.join(target(v), "notes/local.md"));
+    const clean = await replenishStoreAfterSync({
+      vaultPath: v,
+      store,
+      specs: [spec],
+      results: synced,
+      watermarkStore: wm,
+    });
+    expect(clean.stored).toEqual([`github.com/${OWNER}/${REPO}@${HEAD}`]);
+    const m = await store.readManifest({
+      host: "github.com",
+      owner: OWNER,
+      repo: REPO,
+      sha: HEAD,
+    });
+    expect(m?.complete).toBe(false);
+    expect(m?.source).toBe("vault");
+    expect(m?.treeId).toBe(TREE);
+  });
+
+  it(`B9 @req:5822b8f4-9779-4f28-a6d9-5f2783ea0be4 a store hit still checks the token's access first; without access nothing is mounted`, async () => {
+    const v1 = newVault("v1");
+    const v2 = newVault("v2");
+    const reg = new StoreRegistry(storeRoot, nodeStoreFs());
+    await reg.bind(fs.realpathSync(v1), "personal");
+    await reg.bind(fs.realpathSync(v2), "personal");
+    await runAssetSpaceAdd(
+      { vault: v1, url: URL },
+      { env: env(), fetchImpl: fakeFetch(zero()), ...quiet },
+    );
+    const held = await storeContext(storeRoot).open("personal").readManifest({
+      host: "github.com",
+      owner: OWNER,
+      repo: REPO,
+      sha: HEAD,
+    });
+    expect(held?.sha).toBe(HEAD);
+    const c = zero();
+    const errs: string[] = [];
+    let code: number | undefined;
+    let thrown: unknown;
+    try {
+      code = await runAssetSpaceAdd(
+        { vault: v2, url: URL },
+        {
+          env: env(),
+          fetchImpl: deniedFetch(c),
+          stdout: () => undefined,
+          stderr: (l: string) => errs.push(l),
+        },
+      );
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown !== undefined || (code ?? 0) !== 0).toBe(true);
+    expect(c.head).toBeGreaterThan(0);
+    expect(c.archive).toBe(0);
+    expect(c.blob).toBe(0);
+    expect(fs.existsSync(target(v2))).toBe(false);
+    expect(fs.existsSync(path.join(v2, mountMarkerPath(OWNER, REPO)))).toBe(
+      false,
+    );
+    expect(fs.existsSync(path.join(v2, mountStagingPath(OWNER, REPO)))).toBe(
+      false,
+    );
+  });
+});

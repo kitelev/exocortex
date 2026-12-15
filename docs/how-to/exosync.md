@@ -188,6 +188,19 @@ git content, no LFS.
   vice-versa) refuses, and a repo that is not fully materialized (folder
   missing/empty, staging dir allocated, apply in flight) is skipped — with
   deletes never inferred from local absence.
+- **CLI mounts and the vault lock.** `assetspace add`, `bootstrap` and
+  `apply-profile` take the vault's lock alone (`.exocortex/exosync.lock`);
+  `exosync sync|pull|push` runs take it together (one entry each in
+  `.exocortex/exosync.shared/`), so concurrent runs on one vault still work
+  side by side while no mount runs beside them. A holder left by a dead
+  process is taken over or cleared; a live one is waited for —
+  `EXOCORTEX_VAULT_LOCK_WAIT_MS`, default two minutes — and then named in the
+  refusal. A CLI mount stages its files in
+  `.exocortex/staging/<owner>/<repo>/` behind a marker
+  `.exocortex/staging/<owner>/<repo>.json`; while the marker exists both the
+  CLI and the plugin skip that repository. The next locked mount or `exosync`
+  run completes an interrupted mount (the folder is in place: its watermark
+  is recorded) or rolls it back (the staging and the marker are removed).
 
 ## Merge layer (AssetSpaces)
 

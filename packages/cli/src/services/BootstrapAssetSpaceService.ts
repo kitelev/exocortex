@@ -51,6 +51,8 @@ import {
   type RemoteRepository,
   type RestCommitTransport,
 } from "@kitelev/exocortex-core";
+import { RestPushService } from "./RestPushService.js";
+import { mountThroughStaging, type MountPipelineContext } from "./store/mountPipeline.js";
 
 const REPO_URL_REGEX = /^https:\/\/github\.com\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?$/;
 
@@ -82,17 +84,66 @@ export interface BootstrapServiceOptions {
    * reads). See {@link MountBaseStorePort}.
    */
   mountBaseStore?: MountBaseStorePort;
+  /**
+   * RFC daa1988f Ф1 (req 5822b8f4) — mount through the device store, a
+   * staging folder inside the vault and the vault lock, recording the
+   * watermark LAST ({@link mountThroughStaging}). Set by every command that
+   * knows its vault; absent ⇒ the historic temp-dir-and-rename path (unit
+   * callers without a vault).
+   */
+  pipeline?: Omit<MountPipelineContext, "mountBaseStore">;
 }
 
 export class BootstrapAssetSpaceService {
   private readonly fetchImpl: typeof fetch;
   private readonly token: string;
   private readonly mountBaseStore?: MountBaseStorePort;
+  private readonly pipeline?: Omit<MountPipelineContext, "mountBaseStore">;
 
   constructor(opts: BootstrapServiceOptions = {}) {
     this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
     this.token = opts.token ?? "";
     this.mountBaseStore = opts.mountBaseStore;
+    this.pipeline = opts.pipeline;
+  }
+
+  /**
+   * The GitHub remote of the staging pipeline: archive requests ride the
+   * bootstrap's own tarball transport (its headers, timeout, 50 MB cap and
+   * actionable 403/404 messages), every other read — the branch head and the
+   * commit, asked only when the full sha is needed — the CLI REST transport.
+   */
+  private pipelineGitHubRemote(owner: string, repo: string): RemoteRepository {
+    const tarball = this.tarballTransport();
+    const rest = new RestPushService({
+      ...(this.token.length > 0 ? { token: this.token } : {}),
+      fetchImpl: this.fetchImpl,
+    }).transport();
+    return new GitHubRemoteRepository({
+      transport: (req) => (/\/tarball\//.test(req.url) ? tarball(req) : rest(req)),
+      owner,
+      repo,
+    });
+  }
+
+  private async mountViaPipeline(
+    remote: RemoteRepository,
+    host: string,
+    owner: string,
+    repo: string,
+    ref: string,
+    targetDir: string,
+  ): Promise<PullResult> {
+    const ctx: MountPipelineContext = {
+      ...this.pipeline!,
+      ...(this.mountBaseStore !== undefined ? { mountBaseStore: this.mountBaseStore } : {}),
+    };
+    try {
+      const r = await mountThroughStaging(ctx, { remote, host, owner, repo, ref, targetDir, maxBytes: MAX_TARBALL_BYTES });
+      return { sha: r.sha, fileCount: r.fileCount };
+    } catch (err) {
+      throw new Error(this.redact(err instanceof Error ? err.message : String(err)));
+    }
   }
 
   /**
@@ -157,6 +208,17 @@ export class BootstrapAssetSpaceService {
       }
     }
 
+    if (this.pipeline !== undefined) {
+      return this.mountViaPipeline(
+        this.pipelineGitHubRemote(owner, repo),
+        "github.com",
+        owner,
+        repo,
+        ref,
+        targetDir,
+      );
+    }
+
     // req 8523b2d5 — the GitHub path goes through the remote-repository port
     // too: `archive` of the GitHub provider over the bootstrap's own tarball
     // transport (its headers, timeout and messages), then the same parse,
@@ -204,7 +266,14 @@ export class BootstrapAssetSpaceService {
     repo: string,
     ref: string,
     targetDir: string,
+    host?: string,
   ): Promise<PullResult> {
+    if (this.pipeline !== undefined) {
+      if (host === undefined) {
+        throw new Error(`pullAssetSpace: ${owner}/${repo}: the host of the remote is required to mount through the store`);
+      }
+      return this.mountViaPipeline(remote, host.toLowerCase(), owner, repo, ref, targetDir);
+    }
     // Refuse-non-empty BEFORE the archive is fetched (as pullAssetSpace).
     if (existsSync(targetDir) && readdirSync(targetDir).length > 0) {
       throw new Error(

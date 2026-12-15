@@ -54,6 +54,7 @@ import {
   CONDITIONAL_STORE_FILENAME,
   WATERMARK_STORE_FILENAME,
   aggregateTimings,
+  mountMarkerPath,
   foreignWatermarkHost,
   formatQuota,
   formatRepoTimings,
@@ -94,6 +95,14 @@ import {
 import { wireObjectCache } from "../services/objectCacheTransport.js";
 import { ErrorHandler } from "../utils/ErrorHandler.js";
 import { repoIsolatedGitEnv } from "../utils/repoIsolatedGitEnv.js";
+import {
+  registryVaultPath,
+  resolveStoreRoot,
+  storeContext,
+} from "../services/store/cliStore.js";
+import { recoverInterruptedMounts } from "../services/store/mountPipeline.js";
+import { replenishStoreAfterSync } from "../services/store/replenish.js";
+import { withVaultLock } from "../services/store/vaultLock.js";
 
 export interface ExosyncSyncOptions {
   vault: string;
@@ -525,6 +534,16 @@ export function nodeMaterializationCheck(
 ): MaterializationCheckPort {
   return {
     async check(spec: SyncRepoSpec) {
+      // RFC daa1988f Ф1 (req 5822b8f4) — a mount in progress, or one that
+      // stopped before recording its watermark, owns the repository: no
+      // deletion may be inferred from a folder whose base is not yet written.
+      const marker = mountMarkerPath(spec.owner, spec.repo);
+      if (existsSync(path.join(vaultPath, marker))) {
+        return {
+          fullyMaterialized: false,
+          reason: `mount of ${spec.owner}/${spec.repo} is in progress or was interrupted (${marker})`,
+        };
+      }
       const dir = path.join(vaultPath, spec.localPath);
       if (!existsSync(dir)) {
         return {
@@ -680,6 +699,36 @@ async function runExosyncSyncUnsettled(
   if (!existsSync(vaultPath)) {
     throw new Error(`Vault path does not exist: ${vaultPath}`);
   }
+
+  // RFC daa1988f Ф1 (req 5822b8f4) — an interrupted mount is completed or
+  // rolled back under the vault lock BEFORE the materialized set is read, so a
+  // vault whose only repository was mid-mount is cleaned up too. The sync's
+  // own lock below repeats it (a mount may stop between the two).
+  const recoveryConfigDir = opts.configDir ?? ".obsidian";
+  await withVaultLock(
+    vaultPath,
+    `exosync ${direction} (recover)`,
+    () =>
+      recoverInterruptedMounts({
+        vaultPath,
+        watermarkStore: new FileWatermarkStore(
+          nodeWatermarkFileIO(
+            path.join(
+              vaultPath,
+              recoveryConfigDir,
+              "plugins",
+              "exocortex",
+              WATERMARK_STORE_FILENAME,
+            ),
+          ),
+        ),
+        store: null,
+        mountBaseStore: nodeMountBaseStore(vaultPath, recoveryConfigDir),
+        sha1: nodeSha1,
+        log: (line) => diag(line),
+      }),
+    { env: deps.env ?? process.env, mode: "shared" },
+  );
 
   // req c0810b83 — a malformed pull-only list refuses the run (exit 2) before
   // any REST request: a line meant to protect a repo that does not parse must
@@ -941,7 +990,39 @@ async function runExosyncSyncUnsettled(
       : (event: SyncProgressEvent): void => {
           out(`[ExoSync] ${event.repoKey}: ${syncProgressPhaseText(event)}`);
         };
-  const results = await engine.syncAll(ordered, direction, onProgress);
+  // RFC daa1988f Ф1 (req 5822b8f4) — the vault lock a mount takes too: no
+  // mount runs while this sync does, and an interrupted mount found under it
+  // is completed or rolled back BEFORE the engine judges the materialized set.
+  // A pull that leaves a repository clean stores its revision in the device
+  // store when the vault is registered there (best-effort).
+  const storeCtx = storeContext(resolveStoreRoot(undefined, deps.env ?? process.env));
+  const results = await withVaultLock(vaultPath, `exosync ${direction}`, async () => {
+    await recoverInterruptedMounts({
+      vaultPath,
+      watermarkStore,
+      store: null,
+      mountBaseStore: nodeMountBaseStore(vaultPath, configDir),
+      sha1: nodeSha1,
+      log: (line) => diag(line),
+    });
+    const synced = await engine.syncAll(ordered, direction, onProgress);
+    if (direction !== "push") {
+      const audience = await storeCtx.registry.audienceOf(registryVaultPath(vaultPath)).catch(() => null);
+      if (audience !== null) {
+        const rep = await replenishStoreAfterSync({
+          vaultPath,
+          store: storeCtx.open(audience),
+          specs,
+          results: synced,
+          watermarkStore,
+        });
+        if (rep.stored.length > 0) {
+          diag(`[store] stored ${rep.stored.length} revision(s) in the "${audience}" store: ${rep.stored.join(", ")}`);
+        }
+      }
+    }
+    return synced;
+  }, { env: deps.env ?? process.env, mode: "shared" });
   // Aggregated once and reused by BOTH the human summary and the run journal
   // (req e5e45283) — the journal must record the same numbers the user saw,
   // and recomputing them invites the two to drift.

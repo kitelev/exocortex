@@ -15,6 +15,7 @@ import {
   resolveMountPlatform,
 } from "../services/platformMount.js";
 import { nodeMountBaseStore } from "./exosync-sync.js";
+import { mountPipelineContext } from "../services/store/mountContext.js";
 import { ErrorHandler } from "../utils/ErrorHandler.js";
 import { InvalidArgumentsError, VaultNotFoundError } from "../utils/errors/index.js";
 
@@ -167,6 +168,9 @@ export async function runAssetSpaceAdd(
   const svc = new BootstrapAssetSpaceService({
     token,
     mountBaseStore: nodeMountBaseStore(vaultPath),
+    // RFC daa1988f Ф1 — staging, vault lock, watermark last; the device store
+    // when the vault is registered in it.
+    pipeline: await mountPipelineContext(vaultPath, { env, log: (l) => stderr(`${l}\n`) }),
     ...(deps.fetchImpl !== undefined ? { fetchImpl: deps.fetchImpl } : {}),
   });
   const ref = options.ref ?? "main";
@@ -185,6 +189,7 @@ export async function runAssetSpaceAdd(
           gitlab.repo,
           ref,
           targetDir,
+          gitlab.host,
         )
       : await svc.pullAssetSpace(options.url, ref, targetDir);
   const gitmodulesResult = svc.ensureGitmodulesEntry(

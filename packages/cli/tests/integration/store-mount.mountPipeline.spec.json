@@ -1,0 +1,43 @@
+{
+  "_doc": "Revert-verify for req 5822b8f4 (mount through the device store, staging and the vault lock), subject = packages/cli/src/services/store/mountPipeline.ts; axes B1-B9 in tests/integration/store-mount-5822b8f4.integration.test.ts and X1-X5 in tests/unit/commands/exosync-store-5822b8f4.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/store/mountPipeline.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/store-mount-5822b8f4.integration.test.ts tests/unit/commands/exosync-store-5822b8f4.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "mutants": {
+    "MB1_store_hit_skips_access": {
+      "from": "        resolved = await resolveRevision(req.remote, req.ref);\n        const fetched = await fetchIntoStore({",
+      "to": "        resolved = await resolveRevision(req.remote, req.ref).catch(async () => {\n          const held = (await ctx.store!.listManifests()).find((m) => m.owner === req.owner && m.repo === req.repo);\n          if (held === undefined) throw new Error(\"no access\");\n          return { sha: held.sha, treeId: held.treeId };\n        });\n        const fetched = await fetchIntoStore({",
+      "expect": ["B9"],
+      "_note": "A store hit mounts the held revision when the token has no access (the offline path the requirement leaves to a later phase)."
+    },
+    "MB2_watermark_not_replaced": {
+      "from": "    await ctx.watermarkStore.set(marker.repoKey, record);\n",
+      "to": "",
+      "expect": ["B4", "B6"]
+    },
+    "MB3_recovery_always_rolls_back": {
+      "from": "      if (!existsSync(stagingAbs) && nonEmptyDir(targetAbs)) {",
+      "to": "      if ((false as boolean) && nonEmptyDir(targetAbs)) {",
+      "expect": ["B6", "X2"]
+    },
+    "MB4_staging_kept_on_failure": {
+      "from": "        // the marker — the watermark was never touched.\n        await fsp.rm(stagingAbs, { recursive: true, force: true });\n",
+      "to": "        // the marker — the watermark was never touched.\n",
+      "expect": ["B3b"]
+    },
+    "MB5_marker_left_after_mount": {
+      "from": "      // Step 7 — last.\n      const watermarkReplaced = await recordMountedRevision(ctx, marker);\n      await fsp.rm(markerAbs, { force: true });\n",
+      "to": "      // Step 7 — last.\n      const watermarkReplaced = await recordMountedRevision(ctx, marker);\n",
+      "expect": ["B2"]
+    }
+  }
+}

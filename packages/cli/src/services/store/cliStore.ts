@@ -7,6 +7,7 @@
 
 import { execFile } from "node:child_process";
 import { randomBytes, webcrypto } from "node:crypto";
+import { realpathSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { homedir } from "node:os";
 import * as path from "node:path";
@@ -212,4 +213,17 @@ export async function fetchIntoStore(params: {
     { treeId: resolved.treeId, complete: true, source: "archive" },
   );
   return { ...put, key, downloaded: true };
+}
+
+/**
+ * The key a vault has in the store registry: its real path (`store fetch`
+ * binds by it), so a symbolic link or another spelling reaches the same
+ * binding. A path that cannot be resolved is used as given.
+ */
+export function registryVaultPath(vault: string): string {
+  try {
+    return realpathSync(vault);
+  } catch {
+    return vault;
+  }
 }
