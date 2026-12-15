@@ -10,7 +10,7 @@
  * is refused and recorded.
  */
 
-import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
@@ -22,6 +22,8 @@ import { runAssetSpaceAdd } from "../../../src/commands/assetspace-add";
 import { nodeMountBaseStore, runExosyncSync } from "../../../src/commands/exosync-sync";
 import { runExosyncParity } from "../../../src/commands/exosync-parity";
 import { runQuarantineList } from "../../../src/commands/exosync-quarantine";
+import { StoreRegistry } from "@kitelev/exocortex-core";
+import { nodeStoreFs } from "../../../src/services/store/cliStore";
 
 const R = "@req:10ae04a4-080d-457e-9575-de1376fc459f";
 const HOST = "gitlab.stand.test";
@@ -568,5 +570,42 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     const text = sinks();
     expect(await runAssetSpaceAdd({ vault, url: EXO_URL, platform: "gitlab" }, { env, ...text.deps })).toBe(0);
     expect(text.out.join("")).toContain("  .gitmodules: entry already present\n");
+  });
+  it(`P36 ${R} @req:5822b8f4-9779-4f28-a6d9-5f2783ea0be4 a store hit on GitLab still asks the remote for the commit; without access nothing is mounted and no archive is fetched`, async () => {
+    const { exo, route } = gitlabHost();
+    install(route);
+    const storeRoot = mkdtempSync(path.join(tmpdir(), "gitlab-store-"));
+    const v2 = mkdtempSync(path.join(tmpdir(), "gitlab-read-v2-"));
+    try {
+      const reg = new StoreRegistry(storeRoot, nodeStoreFs());
+      await reg.bind(realpathSync(vault), "personal");
+      await reg.bind(realpathSync(v2), "personal");
+      const storeEnv = { ...env, EXOCORTEX_STORE_ROOT: storeRoot } as NodeJS.ProcessEnv;
+      expect(await runAssetSpaceAdd({ vault, url: EXO_URL, platform: "gitlab" }, { env: storeEnv, ...sinks().deps })).toBe(0);
+      // the token loses access to the repository's contents
+      exo.interceptor = (req) =>
+        !req.path.includes("/repository/") ? undefined : ({
+        status: 401,
+        headers: { "content-type": "application/json" },
+        body: new TextEncoder().encode(JSON.stringify({ message: "401 Unauthorized" })),
+      });
+      const before = exo.requests.length;
+      let refused = false;
+      try {
+        refused = (await runAssetSpaceAdd({ vault: v2, url: EXO_URL, platform: "gitlab", ref: exo.headSha() }, { env: storeEnv, ...sinks().deps })) !== 0;
+      } catch {
+        refused = true;
+      }
+      expect(refused).toBe(true);
+      const asked = exo.requests.slice(before);
+      expect(asked.some((r) => /\/repository\/commits\//.test(r.path))).toBe(true);
+      // a full sha is not resolved through the branch — the commit is the check
+      expect(asked.some((r) => r.path.includes("/repository/branches/"))).toBe(false);
+      expect(asked.some((r) => r.path.includes("archive"))).toBe(false);
+      expect(existsSync(path.join(v2, "assetspaces/group/exoas-exo"))).toBe(false);
+    } finally {
+      rmSync(storeRoot, { recursive: true, force: true });
+      rmSync(v2, { recursive: true, force: true });
+    }
   });
 });

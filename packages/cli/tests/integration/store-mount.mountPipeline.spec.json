@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for req 5822b8f4 (mount through the device store, staging and the vault lock), subject = packages/cli/src/services/store/mountPipeline.ts; axes B1-B9 in tests/integration/store-mount-5822b8f4.integration.test.ts and X1-X5 in tests/unit/commands/exosync-store-5822b8f4.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout. Axes B12-B15 and the rewritten B6/B8 come from the review of #4753.",
+  "_doc": "Revert-verify for req 5822b8f4 (mount through the device store, staging and the vault lock), subject = packages/cli/src/services/store/mountPipeline.ts; axes B1-B20 in tests/integration/store-mount-5822b8f4.integration.test.ts and X1-X5 in tests/unit/commands/exosync-store-5822b8f4.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout. Axes B12-B15 and the rewritten B6/B8 come from the review of #4753.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/store/mountPipeline.ts",
   "symlink_node_modules": [
@@ -16,14 +16,14 @@
     "MB1_store_hit_skips_access": {
       "from": "        resolved = await resolveRevision(req.remote, req.ref);\n        const fetched = await fetchIntoStore({",
       "to": "        resolved = await resolveRevision(req.remote, req.ref).catch(async () => {\n          const held = (await ctx.store!.listManifests()).find((m) => m.owner === req.owner && m.repo === req.repo);\n          if (held === undefined) throw new Error(\"no access\");\n          return { sha: held.sha, treeId: held.treeId };\n        });\n        const fetched = await fetchIntoStore({",
-      "expect": ["B9"],
-      "_note": "A store hit mounts the held revision when the token has no access (the offline path the requirement leaves to a later phase)."
+      "expect": ["B16", "B9"],
+      "_note": "B16 (a full-sha ref on a store hit) expects the commit to be asked; skipping the access check asks nothing."
     },
     "MB2_watermark_not_replaced": {
       "from": "    await ctx.watermarkStore.set(marker.repoKey, marker.watermark);\n",
       "to": "",
-      "expect": ["B15", "B4", "B6"],
-      "_note": "B15 injects its failure into that very write; with the write gone the marker completes instead of failing."
+      "expect": ["B15", "B19b", "B4", "B6"],
+      "_note": "B15 injects its failure into that very write; with the write gone the marker completes instead of failing. B19b reads the replaced record (host, space kind) after a mount; with the write gone the old record stays."
     },
     "MB3_recovery_always_rolls_back": {
       "from": "      if (!existsSync(stagingAbs) && nonEmptyDir(targetAbs)) {",
@@ -60,6 +60,16 @@
       "from": "        // The marker stays: the sync gates keep skipping the repository.\n",
       "to": "        throw err;\n",
       "expect": ["B15"]
+    },
+    "MB10_recovery_completes_beside_staging": {
+      "from": "        if (!existsSync(stagingAbs) && nonEmptyDir(targetAbs)) {",
+      "to": "        if (nonEmptyDir(targetAbs)) {",
+      "expect": ["B18"]
+    },
+    "MB11_previous_record_not_passed": {
+      "from": "    files: await readTree(stagingAbs),\n    previous,\n",
+      "to": "    files: await readTree(stagingAbs),\n    previous: null,\n",
+      "expect": ["B19b"]
     }
   }
 }

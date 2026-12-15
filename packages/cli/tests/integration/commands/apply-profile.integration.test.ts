@@ -303,6 +303,57 @@ describe("CLI — apply-profile real mount-state switch (Issue #3416)", () => {
     expect(gm).toContain(`"${MOUNT_TESTLIB}"`);
   });
 
+  it("E1 @req:5822b8f4-9779-4f28-a6d9-5f2783ea0be4 the mount step of apply-profile goes through the mount pipeline: a held vault lock stops it before any network request", async () => {
+    await setup(/* testlibMaterialised */ false);
+    // another live process holds the vault lock
+    const holder = JSON.stringify({
+      pid: process.ppid,
+      purpose: "mount other",
+      since: new Date().toISOString(),
+    });
+    mkdirSync(path.join(vaultRoot, ".exocortex"), { recursive: true });
+    writeFileSync(path.join(vaultRoot, ".exocortex", "exosync.lock"), holder);
+    const storeRoot = await fs.mkdtemp(path.join(os.tmpdir(), "exocortex-cli-apply-store-"));
+    const saved = {
+      wait: process.env.EXOCORTEX_VAULT_LOCK_WAIT_MS,
+      store: process.env.EXOCORTEX_STORE_ROOT,
+      fetch: globalThis.fetch,
+    };
+    process.env.EXOCORTEX_VAULT_LOCK_WAIT_MS = "0";
+    process.env.EXOCORTEX_STORE_ROOT = storeRoot;
+    let requests = 0;
+    globalThis.fetch = (async () => {
+      requests++;
+      throw new Error("this test makes no network request");
+    }) as typeof fetch;
+    const errs: string[] = [];
+    let exitCode: number | undefined;
+    try {
+      // The production service factory (no `applyServiceFactory`): the same
+      // wiring the command runs.
+      exitCode = (
+        await runApplyProfile(
+          PROFILE_FULL,
+          { vault: vaultRoot, yes: true, verbose: false },
+          { confirmGate: approvingGate, out: () => {}, err: (l: string) => errs.push(l) },
+        )
+      ).exitCode;
+    } catch (e) {
+      errs.push(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (saved.wait === undefined) delete process.env.EXOCORTEX_VAULT_LOCK_WAIT_MS;
+      else process.env.EXOCORTEX_VAULT_LOCK_WAIT_MS = saved.wait;
+      if (saved.store === undefined) delete process.env.EXOCORTEX_STORE_ROOT;
+      else process.env.EXOCORTEX_STORE_ROOT = saved.store;
+      globalThis.fetch = saved.fetch;
+      await fs.remove(storeRoot);
+    }
+    expect(exitCode).not.toBe(ExitCodes.SUCCESS);
+    expect(requests).toBe(0);
+    expect(errs.join("\n")).toContain(`is locked by pid ${process.ppid} (mount other`);
+    expect(existsSync(path.join(vaultRoot, MOUNT_TESTLIB))).toBe(false);
+  });
+
   it("idempotent no-op: switching to a profile already in mount-state mutates nothing", async () => {
     await setup(/* testlibMaterialised */ true);
     const result = await runApplyProfile(

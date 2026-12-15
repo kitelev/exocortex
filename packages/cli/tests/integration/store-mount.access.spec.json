@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for req 5822b8f4: a store hit still asks the remote for the commit (the token's access check), also for a full-sha ref and on GitLab; subject = packages/cli/src/services/store/cliStore.ts; axes B16 (GitHub, tests/integration/store-mount-5822b8f4.integration.test.ts) and P36 (GitLab, tests/unit/commands/gitlab-read-chain.test.ts). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/store/cliStore.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/store-mount-5822b8f4.integration.test.ts tests/unit/commands/gitlab-read-chain.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "mutants": {
+    "MA1_full_sha_skips_the_commit": {
+      "from": "  const commit = await remote.commit(sha);",
+      "to": "  const commit = isFullSha(ref.toLowerCase()) ? { treeId: \"\" } : await remote.commit(sha);",
+      "expect": ["B16", "P36"]
+    }
+  }
+}
