@@ -9,8 +9,11 @@
  * Ф1 spike measured that Node's `copyFileSync(…, COPYFILE_FICLONE)` copies the
  * bytes on this platform (a 300 MB file cost 307 MB of free space) while
  * `cp -c` cloned it in 2 ms for 0 bytes, and `cp -Rc` cloned a 6 281-file tree
- * in about a second. When the clone fails (another volume, not APFS, no `cp`),
- * the tree is copied with `fs.cp` — slower, same result.
+ * in about a second. `cp -c` falls back to a byte copy by itself where no
+ * clone is possible (another volume, not APFS) and still succeeds, so
+ * `cloned: true` means "copied by `cp -c`", not "no bytes were copied". When
+ * `cp` itself fails (absent, an error), the tree is copied with `fs.cp` —
+ * slower, same result.
  */
 
 import type { StoreDirEntry, StoreFsPort } from "./storeTypes";
@@ -31,7 +34,9 @@ export interface NodeFsPromisesLike {
     Array<{ name: string; isFile(): boolean; isDirectory(): boolean }>
   >;
   stat(p: string): Promise<{ size: number; mode: number; isFile(): boolean }>;
-  lstat(p: string): Promise<{ isSymbolicLink(): boolean }>;
+  lstat(
+    p: string,
+  ): Promise<{ isSymbolicLink(): boolean; isDirectory(): boolean }>;
   mkdir(p: string, opts: { recursive: true }): Promise<unknown>;
   rm(p: string, opts: { recursive: true; force: true }): Promise<void>;
   rename(a: string, b: string): Promise<void>;
@@ -182,14 +187,21 @@ export function createNodeStoreFs(deps: NodeStoreFsDeps): StoreFsPort {
     },
 
     async cloneTree(src, dst) {
+      // The source itself must be a real directory: `cp -R` copies a link as
+      // a link, and a later chmod walk would follow it out of the store.
+      if (!(await fsp.lstat(src)).isDirectory()) {
+        throw new Error(
+          `store: clone source ${src} is not a directory (a symbolic link?)`,
+        );
+      }
       await fsp.mkdir(path.dirname(dst), { recursive: true });
       if (deps.platform === "darwin") {
         try {
           await deps.execFile("cp", ["-Rc", src, dst]);
           return { cloned: true };
         } catch {
-          // Another volume, not APFS, no `cp`: fall back to a byte copy of
-          // a clean target.
+          // No `cp`, or it failed: fall back to a byte copy of a clean
+          // target.
           await fsp.rm(dst, { recursive: true, force: true });
         }
       }

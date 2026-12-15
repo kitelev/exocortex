@@ -9,7 +9,7 @@
  */
 
 import { Command } from "commander";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   DEFAULT_STORE_HOST,
@@ -134,7 +134,9 @@ function vaultOrThrow(vault: string | undefined): string {
     throw new InvalidArgumentsError("--vault is required");
   const abs = resolve(vault);
   if (!existsSync(abs)) throw new VaultNotFoundError(abs);
-  return abs;
+  // The registry keys a vault by its real path: a symlinked or differently
+  // cased path must not bind the same vault a second time.
+  return realpathSync(abs);
 }
 
 /** The audiences a scope option selects: one, or every one the store knows. */
@@ -316,6 +318,10 @@ export async function runStoreVerify(
 /**
  * Revisions registered vaults still need: each vault's watermark
  * (`lastSyncedSha`) and mount base, read from its device-local ExoSync files.
+ * An absent file contributes nothing; a file that cannot be read or parsed
+ * refuses the gc — removing what a vault records is not undoable. A mount
+ * base without a watermark of its repository carries no host: it protects
+ * the repository on every host.
  */
 export function gcRootsOfVault(
   vault: string,
@@ -324,16 +330,31 @@ export function gcRootsOfVault(
   const dir = join(vault, configDir, "plugins", "exocortex");
   const roots: GcRoot[] = [];
   const readRepos = (file: string): Record<string, unknown> => {
+    const abs = join(dir, file);
+    let text: string;
     try {
-      const parsed = JSON.parse(readFileSync(join(dir, file), "utf8")) as {
-        repos?: Record<string, unknown>;
-      };
-      return parsed.repos !== null && typeof parsed.repos === "object"
-        ? parsed.repos
-        : {};
-    } catch {
-      return {};
+      text = readFileSync(abs, "utf8");
+    } catch (e) {
+      if ((e as { code?: string }).code === "ENOENT") return {};
+      throw new Error(
+        `store gc: cannot read ${abs} (${(e as Error).message}) — nothing removed`,
+      );
     }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {
+      throw new Error(
+        `store gc: ${abs} is not valid JSON (${(e as Error).message}) — nothing removed`,
+      );
+    }
+    const repos = (parsed as { repos?: unknown } | null)?.repos;
+    if (repos === null || typeof repos !== "object" || Array.isArray(repos)) {
+      throw new Error(
+        `store gc: ${abs} has no "repos" object — nothing removed`,
+      );
+    }
+    return repos as Record<string, unknown>;
   };
   const hostByRepo = new Map<string, string>();
   for (const [repoKey, rec] of Object.entries(
@@ -362,12 +383,7 @@ export function gcRootsOfVault(
     const [owner, repo] = ownerRepo.split("/");
     if (owner === undefined || repo === undefined || typeof sha !== "string")
       continue;
-    roots.push({
-      host: hostByRepo.get(ownerRepo) ?? DEFAULT_STORE_HOST,
-      owner,
-      repo,
-      sha,
-    });
+    roots.push({ host: hostByRepo.get(ownerRepo) ?? "", owner, repo, sha });
   }
   return roots;
 }
@@ -389,10 +405,19 @@ export async function runStoreGc(
   );
   const results = [];
   const vaults = await ctx.registry.list();
-  for (const audience of await audiencesInScope(ctx, opts)) {
-    const roots = vaults
-      .filter((v) => v.audience === audience)
-      .flatMap((v) => gcRootsOfVault(v.vault, opts.configDir));
+  const audiences = await audiencesInScope(ctx, opts);
+  // Every root is read before anything is removed: one unreadable vault
+  // file refuses the whole run.
+  const rootsBy = new Map(
+    audiences.map((audience) => [
+      audience,
+      vaults
+        .filter((v) => v.audience === audience)
+        .flatMap((v) => gcRootsOfVault(v.vault, opts.configDir)),
+    ]),
+  );
+  for (const audience of audiences) {
+    const roots = rootsBy.get(audience) ?? [];
     const report = await ctx
       .open(audience)
       .gc({ roots, keep, dryRun: opts.dryRun === true });
@@ -417,6 +442,9 @@ export async function runStoreGc(
   for (const r of results) {
     for (const k of r.removed) out(`  ${verb}: ${r.audience} ${k}\n`);
     for (const t of r.tempRemoved) out(`  ${verb} interrupted build: ${t}\n`);
+    for (const t of r.orphansRemoved)
+      out(`  ${verb} tree without a manifest: ${t}\n`);
+    for (const t of r.leasesRemoved) out(`  ${verb} stale lease: ${t}\n`);
     out(
       `${r.audience}: kept ${r.kept.length}, ${verb} ${r.removed.length}${r.leased.length > 0 ? `, ${r.leased.length} in use by a running mount` : ""}\n`,
     );

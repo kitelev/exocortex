@@ -101,7 +101,9 @@ export interface StoreFsPort {
   /**
    * Copy the tree `src` to `dst` (which must not exist; its parent must):
    * a copy-on-write clone where the volume supports it, otherwise a byte
-   * copy. `cloned` says which one happened.
+   * copy. `cloned` says the clone tool was used — it may itself have
+   * copied bytes where the volume cannot clone. The source must be a real
+   * directory (not a symbolic link).
    */
   cloneTree(src: string, dst: string): Promise<{ cloned: boolean }>;
   /** Make every regular file under `dir` read-only or owner-writable. */

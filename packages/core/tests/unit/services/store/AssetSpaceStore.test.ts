@@ -21,6 +21,7 @@ import {
 } from "../../../../src/services/store/nodeStoreFs";
 import {
   StoreMissError,
+  StoreWriteError,
   parseRevisionKey,
   formatRevisionKey,
   type RevisionKey,
@@ -254,7 +255,8 @@ describe(`AssetSpaceStore (req ${REQ})`, () => {
     expect((await store.verifyAll()).every((r) => r.ok)).toBe(true);
     const f = path.join(store.treeDir(key(SHA_A)), "ns/b.md");
     fs.chmodSync(f, 0o644);
-    fs.writeFileSync(f, "# tampered\n");
+    // Same length as "# b\n": a size-only check would call it intact.
+    fs.writeFileSync(f, "# B\n");
     const [report] = await store.verifyAll();
     expect(report.ok).toBe(false);
     expect(report.mismatched).toEqual(["ns/b.md"]);
@@ -289,6 +291,46 @@ describe(`AssetSpaceStore (req ${REQ})`, () => {
     expect(fs.existsSync(store.treeDir(key(SHA_B)))).toBe(false);
   });
 
+  it(`S6b @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a gc root names its repository case-insensitively, and a root without a host protects every host`, async () => {
+    const store = makeStore();
+    const meta = { treeId: "", complete: true, source: "archive" as const };
+    for (const sha of [SHA_A, SHA_B, SHA_C]) {
+      await store.putFiles(
+        { host: "gitlab.example.com", owner: "owner", repo: "repo", sha },
+        [{ path: "x.md", content: enc(sha) }],
+        meta,
+      );
+    }
+    const report = await store.gc({
+      roots: [
+        { host: "", owner: "Owner", repo: "REPO", sha: SHA_A.slice(0, 7) },
+      ],
+      keep: 1,
+    });
+    expect(report.removed).toEqual([
+      formatRevisionKey({
+        host: "gitlab.example.com",
+        owner: "owner",
+        repo: "repo",
+        sha: SHA_B,
+      }),
+    ]);
+    // a root on another known host protects nothing here
+    const other = await store.gc({
+      roots: [{ host: "github.com", owner: "owner", repo: "repo", sha: SHA_A }],
+      keep: 1,
+      dryRun: true,
+    });
+    expect(other.removed).toEqual([
+      formatRevisionKey({
+        host: "gitlab.example.com",
+        owner: "owner",
+        repo: "repo",
+        sha: SHA_A,
+      }),
+    ]);
+  });
+
   it(`S7 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 stats count repositories, revisions, files and bytes`, async () => {
     const store = makeStore();
     await store.putFiles(key(SHA_A), FILES_A, {
@@ -304,6 +346,177 @@ describe(`AssetSpaceStore (req ${REQ})`, () => {
       bytes: 17,
       tempDirs: 0,
     });
+  });
+
+  it(`S9 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a revision whose paths changed form or letter case is stored from the newest one`, async () => {
+    const meta = { treeId: "", complete: true, source: "archive" as const };
+    const cases: Array<
+      [string, Array<[string, string]>, Array<[string, string]>]
+    > = [
+      ["file becomes a directory", [["x", "f"]], [["x/y.md", "d"]]],
+      ["directory becomes a file", [["x/y.md", "d"]], [["x", "f"]]],
+      [
+        "only the letter case changes",
+        [["Foo.md", "same"]],
+        [["foo.md", "same"]],
+      ],
+      [
+        "letter case and content change",
+        [["Foo.md", "old"]],
+        [["foo.md", "new!"]],
+      ],
+    ];
+    for (const [what, before, after] of cases) {
+      root = fs.mkdtempSync(path.join(os.tmpdir(), "store-s9-"));
+      const store = makeStore();
+      await store.putFiles(
+        key(SHA_A),
+        before.map(([p, c]) => ({ path: p, content: enc(c) })),
+        meta,
+      );
+      const res = await store.putFiles(
+        key(SHA_B),
+        after.map(([p, c]) => ({ path: p, content: enc(c) })),
+        meta,
+      );
+      // stored by the delta from the newest revision, not by the fallback
+      expect([what, res.created, res.clonedFrom]).toEqual([what, true, SHA_A]);
+      const report = await store.verify(key(SHA_B));
+      expect([what, report.ok, report.missing, report.extra]).toEqual([
+        what,
+        true,
+        [],
+        [],
+      ]);
+      for (const [p, c] of after) {
+        expect([
+          what,
+          fs.readFileSync(path.join(store.treeDir(key(SHA_B)), p), "utf8"),
+        ]).toEqual([what, c]);
+      }
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it(`S9b @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a damaged base revision does not wedge the repository: the revision is built from its own files`, async () => {
+    const meta = { treeId: "", complete: true, source: "archive" as const };
+    const store = makeStore();
+    await store.putFiles(key(SHA_A), FILES_A, meta);
+    // the base tree lost a file the new revision keeps unchanged
+    fs.rmSync(path.join(store.treeDir(key(SHA_A)), "ns/a.md"), { force: true });
+    const res = await store.putFiles(key(SHA_B), FILES_A, meta);
+    expect(res.created).toBe(true);
+    expect(res.clonedFrom).toBeUndefined();
+    expect((await store.verify(key(SHA_B))).ok).toBe(true);
+  });
+
+  it(`S10 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 when the manifest is written the whole tree is already in place`, async () => {
+    const real = nodeFs();
+    const seen: string[] = [];
+    let store: AssetSpaceStore;
+    const spy: StoreFsPort = {
+      ...real,
+      writeTextAtomic: async (p, text) => {
+        if (p === store.manifestPath(key(SHA_A))) {
+          const tree = store.treeDir(key(SHA_A));
+          seen.push(
+            fs.existsSync(path.join(tree, "ns/a.md")) &&
+              fs.existsSync(path.join(tree, ".github/workflows/ci.yml"))
+              ? "tree-in-place"
+              : "tree-missing",
+          );
+        }
+        return real.writeTextAtomic(p, text);
+      },
+    };
+    store = makeStore(spy);
+    await store.putFiles(key(SHA_A), FILES_A, {
+      treeId: "",
+      complete: true,
+      source: "archive",
+    });
+    expect(seen).toEqual(["tree-in-place"]);
+  });
+
+  it(`S11 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a file path that would leave the revision tree is refused`, async () => {
+    const store = makeStore();
+    for (const bad of [
+      "../escape.md",
+      "/abs.md",
+      "a/../../b.md",
+      "a//b.md",
+      "a\\b.md",
+    ]) {
+      await expect(
+        store.putFiles(key(SHA_A), [{ path: bad, content: enc("x") }], {
+          treeId: "",
+          complete: true,
+          source: "archive",
+        }),
+      ).rejects.toThrow(StoreWriteError);
+    }
+    expect(fs.existsSync(path.join(root, "escape.md"))).toBe(false);
+    expect(await store.has(key(SHA_A))).toBe(false);
+  });
+
+  it(`S12 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a stored tree holds regular files only: a symbolic link refuses a build and fails verify`, async () => {
+    const meta = { treeId: "", complete: false, source: "vault" as const };
+    const store = makeStore();
+    const dir = path.join(root, "vaultfolder");
+    fs.mkdirSync(path.join(dir, "ns"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "ns/a.md"), "# a\n");
+    fs.symlinkSync("/etc", path.join(dir, "ns/link"));
+    await expect(store.putDirectory(key(SHA_A), dir, meta)).rejects.toThrow(
+      /not a regular file or directory/,
+    );
+    expect(await store.has(key(SHA_A))).toBe(false);
+    // a source folder that is itself a link is refused before any copy
+    fs.symlinkSync(path.join(dir, "ns"), path.join(root, "linked"));
+    await expect(
+      store.putDirectory(key(SHA_B), path.join(root, "linked"), meta),
+    ).rejects.toThrow(/not a directory/);
+    // a link planted in a stored tree fails verify
+    await store.putFiles(
+      key(SHA_C),
+      [{ path: "ns/a.md", content: enc("# a\n") }],
+      meta,
+    );
+    fs.symlinkSync("/etc", path.join(store.treeDir(key(SHA_C)), "planted"));
+    const report = await store.verify(key(SHA_C));
+    expect(report.ok).toBe(false);
+    expect(report.extra).toEqual(["planted"]);
+  });
+
+  it(`S13 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 host, owner and repository are case-insensitive; a dot-named repository is listed`, async () => {
+    const meta = { treeId: "", complete: true, source: "archive" as const };
+    const store = makeStore();
+    await store.putFiles(
+      { host: "GitHub.com", owner: "Owner", repo: "Repo", sha: SHA_A },
+      FILES_A,
+      meta,
+    );
+    expect(await store.has(key(SHA_A))).toBe(true);
+    const m = await store.readManifest({
+      host: "github.com",
+      owner: "OWNER",
+      repo: "repo",
+      sha: SHA_A,
+    });
+    expect([m?.host, m?.owner, m?.repo]).toEqual([
+      "github.com",
+      "owner",
+      "repo",
+    ]);
+    await store.putFiles(
+      { host: "github.com", owner: "owner", repo: ".github", sha: SHA_B },
+      FILES_A,
+      meta,
+    );
+    expect((await store.listManifests()).map((x) => x.repo).sort()).toEqual([
+      ".github",
+      "repo",
+    ]);
+    expect((await store.stats()).repositories).toBe(2);
   });
 
   it("M1 materialize clones writable, independent files and refuses an occupied target or a missing revision", async () => {
@@ -350,6 +563,11 @@ describe(`AssetSpaceStore (req ${REQ})`, () => {
     fs.writeFileSync(path.join(repoDir, `${SHA_A}.lease-777`), "now");
     fs.mkdirSync(path.join(repoDir, `.tmp-${SHA_C}-999-dead`));
     fs.mkdirSync(path.join(repoDir, `.tmp-${SHA_C}-777-live`));
+    // a dry run has no re-check after a removal: the first lease check alone
+    // must keep the leased revision off the list
+    const dry = await store.gc({ roots: [], keep: 1, dryRun: true });
+    expect(dry.removed).toEqual([]);
+    expect(dry.leased).toEqual([formatRevisionKey(key(SHA_A))]);
     const report = await store.gc({ roots: [], keep: 1 });
     expect(report.leased).toEqual([formatRevisionKey(key(SHA_A))]);
     expect(await store.has(key(SHA_A))).toBe(true);
@@ -358,6 +576,104 @@ describe(`AssetSpaceStore (req ${REQ})`, () => {
     ]);
     expect(fs.existsSync(path.join(repoDir, `.tmp-${SHA_C}-777-live`))).toBe(
       true,
+    );
+  });
+
+  it("L2 a materialisation that leases a revision while gc removes it keeps the revision", async () => {
+    const real = nodeFs();
+    let store: AssetSpaceStore;
+    const racing: StoreFsPort = {
+      ...real,
+      remove: async (p) => {
+        await real.remove(p);
+        // a materialisation takes its lease right after gc dropped the manifest
+        if (p === store.manifestPath(key(SHA_A))) {
+          fs.writeFileSync(
+            path.join(path.dirname(p), `${SHA_A}.lease-777`),
+            "now",
+          );
+        }
+      },
+    };
+    store = makeStore(racing, { alive: (pid) => pid === 777 });
+    for (const sha of [SHA_A, SHA_B]) {
+      await store.putFiles(key(sha), [{ path: "x.md", content: enc(sha) }], {
+        treeId: "",
+        complete: true,
+        source: "archive",
+      });
+    }
+    const report = await store.gc({ roots: [], keep: 1 });
+    expect(report.removed).toEqual([]);
+    expect(report.leased).toEqual([formatRevisionKey(key(SHA_A))]);
+    expect(await store.has(key(SHA_A))).toBe(true);
+    expect((await store.verify(key(SHA_A))).ok).toBe(true);
+  });
+
+  it("L3 a failed materialisation leaves no target and no lease", async () => {
+    const real = nodeFs();
+    const store0 = makeStore();
+    await store0.putFiles(key(SHA_A), FILES_A, {
+      treeId: "",
+      complete: true,
+      source: "archive",
+    });
+    const failing: StoreFsPort = {
+      ...real,
+      setFilesWritable: async (d, w) => {
+        if (w) throw new Error("chmod failed");
+        return real.setFilesWritable(d, w);
+      },
+    };
+    const store = makeStore(failing);
+    const dst = path.join(root, "vault", "assetspaces", "owner", "repo");
+    await expect(store.materialize(key(SHA_A), dst)).rejects.toThrow(
+      /chmod failed/,
+    );
+    expect(fs.existsSync(dst)).toBe(false);
+    expect(
+      fs
+        .readdirSync(path.dirname(store.treeDir(key(SHA_A))))
+        .filter((n) => n.includes(".lease-")),
+    ).toEqual([]);
+  });
+
+  it("L4 gc removes leases of gone processes and trees without a manifest, unless a live lease holds them", async () => {
+    const store = makeStore(nodeFs(), { alive: (pid) => pid === 777 });
+    await store.putFiles(key(SHA_A), [{ path: "x.md", content: enc("a") }], {
+      treeId: "",
+      complete: true,
+      source: "archive",
+    });
+    const repoDir = path.dirname(store.treeDir(key(SHA_A)));
+    fs.writeFileSync(path.join(repoDir, `${SHA_A}.lease-999`), "dead");
+    fs.mkdirSync(path.join(repoDir, SHA_B));
+    fs.mkdirSync(path.join(repoDir, SHA_C));
+    fs.writeFileSync(path.join(repoDir, `${SHA_C}.lease-777`), "live");
+    const report = await store.gc({ roots: [], keep: 5 });
+    expect(report.leasesRemoved.map((p) => path.basename(p))).toEqual([
+      `${SHA_A}.lease-999`,
+    ]);
+    expect(report.orphansRemoved.map((p) => path.basename(p))).toEqual([SHA_B]);
+    expect(fs.existsSync(path.join(repoDir, SHA_C))).toBe(true);
+    expect(await store.has(key(SHA_A))).toBe(true);
+  });
+
+  it("L5 a build does not replace a manifest-less tree another live process is committing", async () => {
+    const store = makeStore(nodeFs(), { alive: (pid) => pid === 777 });
+    const repoDir = path.dirname(store.treeDir(key(SHA_A)));
+    fs.mkdirSync(path.join(repoDir, SHA_A), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, SHA_A, "x.md"), "theirs");
+    fs.writeFileSync(path.join(repoDir, `${SHA_A}.lease-777`), "live");
+    await expect(
+      store.putFiles(key(SHA_A), [{ path: "x.md", content: enc("mine") }], {
+        treeId: "",
+        complete: true,
+        source: "archive",
+      }),
+    ).rejects.toThrow(/being stored by another process/);
+    expect(fs.readFileSync(path.join(repoDir, SHA_A, "x.md"), "utf8")).toBe(
+      "theirs",
     );
   });
 
@@ -385,6 +701,19 @@ describe(`AssetSpaceStore (req ${REQ})`, () => {
     expect(res?.created).toBe(true);
     expect(res?.manifest.complete).toBe(false);
     expect(fs.readFileSync(path.join(dir, "ns/a.md"), "utf8")).toBe("# a\n");
+  });
+
+  it("K2 a store needs a real process id", () => {
+    expect(
+      () =>
+        new AssetSpaceStore({
+          root,
+          audience: "personal",
+          fs: nodeFs(),
+          sha1,
+          pid: 0,
+        }),
+    ).toThrow(/invalid pid/);
   });
 
   it("K1 parseRevisionKey round-trips and rejects a short sha or a traversal segment", () => {

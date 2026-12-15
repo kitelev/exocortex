@@ -19,9 +19,20 @@
       "expect": ["F3"]
     },
     "MA15_gc_without_vault_roots": {
-      "from": "      .flatMap((v) => gcRootsOfVault(v.vault, opts.configDir));",
-      "to": "      .flatMap((v) => (false as boolean) ? gcRootsOfVault(v.vault, opts.configDir) : []);",
-      "expect": ["G1"]
+      "from": "        .flatMap((v) => gcRootsOfVault(v.vault, opts.configDir)),",
+      "to": "        .flatMap((v) => ((false as boolean) ? gcRootsOfVault(v.vault, opts.configDir) : [])),",
+      "expect": ["G1", "G2", "G3"]
+    },
+    "MA31_unreadable_root_ignored": {
+      "from": "    } catch (e) {\n      throw new Error(\n        `store gc: ${abs} is not valid JSON",
+      "to": "    } catch (e) {\n      if (e !== undefined) return {};\n      throw new Error(\n        `store gc: ${abs} is not valid JSON",
+      "expect": ["G3"]
+    },
+    "MA32_vault_path_not_real": {
+      "from": "  return realpathSync(abs);",
+      "to": "  return abs;",
+      "expect": ["F3", "F5"],
+      "_note": "F5 binds through a symbolic link. On a system whose temp dir is itself reached through a link (macOS: /var -> /private/var) F3 also reads the registry by the real path; on Linux CI only F5 is red."
     }
   }
 }

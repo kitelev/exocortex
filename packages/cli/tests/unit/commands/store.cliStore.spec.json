@@ -21,8 +21,13 @@
     "MA10_branch_not_resolved_to_full_sha": {
       "from": "  const sha = isFullSha(ref.toLowerCase())\n    ? ref.toLowerCase()\n    : (await remote.headSha(ref)).toLowerCase();",
       "to": "  const sha = ref.toLowerCase();",
-      "expect": ["F1", "F2", "F3", "T1", "V1"],
-      "_note": "Every fetch of the branch name fails (\"main\" is not a full sha), so every axis that fetches reddens."
+      "expect": ["F1", "F2", "F3", "F4", "F5", "T1", "V1"],
+      "_note": "An unresolved ref breaks every fetch: every axis that fetches a branch is red (F4 and F5 fetch too)."
+    },
+    "MA33_wrapper_commit_unchecked": {
+      "from": "    wrapperSha.length > 0 &&\n",
+      "to": "    (false as boolean) &&\n",
+      "expect": ["F4"]
     }
   }
 }

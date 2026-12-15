@@ -173,10 +173,10 @@ describe(`store fetch (req ${REQ})`, () => {
     const registry = JSON.parse(
       fs.readFileSync(path.join(storeRoot, "registry.json"), "utf8"),
     );
-    expect(registry.vaults[vault].audience).toBe("work");
+    expect(registry.vaults[fs.realpathSync(vault)].audience).toBe("work");
   });
 
-  it("refuses an archive whose wrapper names another commit", async () => {
+  it(`F4 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 refuses an archive whose wrapper names another commit`, async () => {
     const calls = zero();
     const d = {
       ...deps(calls),
@@ -213,7 +213,8 @@ describe(`store verify / stats / gc (req ${REQ})`, () => {
       "b.md",
     );
     fs.chmodSync(f, 0o644);
-    fs.writeFileSync(f, "tampered");
+    // same length as "# b\n": a size-only check would call it intact
+    fs.writeFileSync(f, "# B\n");
     out = [];
     expect(await runStoreVerify({ storeRoot }, deps(zero()))).toBe(1);
     expect(out.join("")).toContain("altered: ns/b.md");
@@ -277,6 +278,90 @@ describe(`store verify / stats / gc (req ${REQ})`, () => {
     expect(fs.existsSync(path.join(revs, `${shas[1]}.json`))).toBe(false);
     expect(fs.existsSync(path.join(revs, shas[1]))).toBe(false);
     expect(fs.existsSync(path.join(revs, `${shas[2]}.json`))).toBe(true);
+  });
+
+  it(`F5 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a vault reached through a symbolic link is the same vault: it cannot be bound to a second audience`, async () => {
+    await runStoreFetch(
+      "owner/repo",
+      { vault, audience: "personal", storeRoot },
+      deps(zero()),
+    );
+    const alias = path.join(tmp, "vault-alias");
+    fs.symlinkSync(vault, alias);
+    await expect(
+      runStoreFetch(
+        "owner/repo",
+        { vault: alias, audience: "work", storeRoot },
+        deps(zero()),
+      ),
+    ).rejects.toThrow(/personal/);
+    const reg = JSON.parse(
+      fs.readFileSync(path.join(storeRoot, "registry.json"), "utf8"),
+    );
+    expect(Object.keys(reg.vaults).length).toBe(1);
+  });
+
+  it(`G2 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 gc keeps the revision a vault's mount base records, whatever its host and letter case`, async () => {
+    const shas = ["a".repeat(40), "b".repeat(40), "c".repeat(40)];
+    for (const sha of shas) {
+      await runStoreFetch(
+        "owner/repo",
+        { vault, audience: "personal", storeRoot, ref: sha },
+        deps(zero(), { "x.md": sha }),
+      );
+    }
+    const pluginDir = path.join(vault, ".obsidian", "plugins", "exocortex");
+    fs.mkdirSync(pluginDir, { recursive: true });
+    // a mount base with no watermark of its repository, abbreviated, other case
+    fs.writeFileSync(
+      path.join(pluginDir, "exosync-mountbase.local.json"),
+      JSON.stringify({
+        version: 1,
+        repos: { "Owner/Repo#main": shas[0].slice(0, 7) },
+      }),
+    );
+    await runStoreGc({ storeRoot, keep: "1" }, deps(zero()));
+    const revs = path.join(
+      storeRoot,
+      "personal",
+      "revs",
+      "github.com",
+      "owner",
+      "repo",
+    );
+    expect(fs.existsSync(path.join(revs, `${shas[0]}.json`))).toBe(true);
+    expect(fs.existsSync(path.join(revs, `${shas[1]}.json`))).toBe(false);
+    expect(fs.existsSync(path.join(revs, `${shas[2]}.json`))).toBe(true);
+  });
+
+  it(`G3 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 gc refuses and removes nothing when a registered vault's record cannot be read`, async () => {
+    const shas = ["a".repeat(40), "b".repeat(40)];
+    for (const sha of shas) {
+      await runStoreFetch(
+        "owner/repo",
+        { vault, audience: "personal", storeRoot, ref: sha },
+        deps(zero(), { "x.md": sha }),
+      );
+    }
+    const pluginDir = path.join(vault, ".obsidian", "plugins", "exocortex");
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginDir, "exosync-watermarks.local.json"),
+      "{ not json",
+    );
+    await expect(
+      runStoreGc({ storeRoot, keep: "0" }, deps(zero())),
+    ).rejects.toThrow(/is not valid JSON .* — nothing removed/);
+    const revs = path.join(
+      storeRoot,
+      "personal",
+      "revs",
+      "github.com",
+      "owner",
+      "repo",
+    );
+    for (const sha of shas)
+      expect(fs.existsSync(path.join(revs, `${sha}.json`))).toBe(true);
   });
 });
 

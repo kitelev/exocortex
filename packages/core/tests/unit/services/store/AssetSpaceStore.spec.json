@@ -14,16 +14,16 @@
   "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
   "mutants": {
     "MA1_manifest_before_tree": {
-      "from": "    await this.fs.rename(tmp, final);\n    const manifest: RevisionManifest = {\n      version: 1,\n      host: key.host,\n      owner: key.owner,\n      repo: key.repo,\n      sha: key.sha,\n      treeId: meta.treeId,\n      complete: meta.complete,\n      source: meta.source,\n      storedAt: this.now().toISOString(),\n      files: [...files].sort(byPath),\n    };\n    await this.fs.writeTextAtomic(\n      this.manifestPath(key),\n      JSON.stringify(manifest),\n    );",
-      "to": "    const manifest: RevisionManifest = {\n      version: 1,\n      host: key.host,\n      owner: key.owner,\n      repo: key.repo,\n      sha: key.sha,\n      treeId: meta.treeId,\n      complete: meta.complete,\n      source: meta.source,\n      storedAt: this.now().toISOString(),\n      files: [...files].sort(byPath),\n    };\n    await this.fs.writeTextAtomic(\n      this.manifestPath(key),\n      JSON.stringify(manifest),\n    );\n    await this.fs.rename(tmp, final);",
-      "expect": ["S3b"],
-      "_note": "The manifest is the commit marker: written before the rename, a failed rename leaves a manifest without a tree (has() answers yes)."
+      "from": "      await this.fs.rename(tmp, final);\n",
+      "to": "      await this.fs.writeTextAtomic(this.manifestPath(key), \"{}\");\n      await this.fs.rename(tmp, final);\n",
+      "expect": ["S10", "S3b"],
+      "_note": "A manifest written before the tree is in place: the S10 spy sees the write while the tree is missing; S3b (failed rename) finds the early manifest file left behind."
     },
     "MA3_no_clone_from_previous_revision": {
       "from": "      (m) => m.sha !== key.sha,\n",
       "to": "      (m) => m.sha !== key.sha && false,\n",
-      "expect": ["S4"],
-      "_note": "Every revision written from scratch — no copy-on-write dedup across revisions; S4 asserts clonedFrom and written=2."
+      "expect": ["S4", "S9"],
+      "_note": "Every revision written from scratch — no clone of the newest revision: S4 asserts clonedFrom and written=2, S9 asserts the delta (clonedFrom) stored each shape change."
     },
     "MA4_stored_files_stay_writable": {
       "from": "    await this.fs.setFilesWritable(tmp, false);\n",
@@ -33,17 +33,20 @@
     "MA5_gc_ignores_vault_roots": {
       "from": "const rooted = rootShas.some((s) => m.sha.startsWith(s));",
       "to": "const rooted = false;",
-      "expect": ["S6"]
+      "expect": ["S6", "S6b"],
+      "_note": "Both axes rely on a root keeping a revision the --keep window would drop."
     },
     "MA6_gc_ignores_keep": {
       "from": "if (i < opts.keep || rooted) {",
       "to": "if (rooted) {",
-      "expect": ["S6"]
+      "expect": ["L2", "L4", "S6", "S6b"],
+      "_note": "Every unrooted revision goes: L2 and L4 keep revisions only through --keep, S6/S6b assert the newest is kept."
     },
     "MA7_verify_misses_altered_file": {
       "from": "      else if (d.blobSha !== f.blobSha || d.size !== f.size)\n",
-      "to": "      else if (false as boolean)\n",
-      "expect": ["S5"]
+      "to": "      else if (d.size !== f.size)\n",
+      "expect": ["S5"],
+      "_note": "verify compares sizes only; S5 alters a file keeping its length."
     },
     "MA12_held_revision_rebuilt": {
       "from": "    if (held !== null) return { manifest: held, created: false, written: 0 };\n\n    const wanted",
@@ -54,12 +57,92 @@
     "MA13_materialized_files_read_only": {
       "from": "      await this.fs.setFilesWritable(dst, true);\n",
       "to": "\n",
-      "expect": ["M1"]
+      "expect": ["L3", "M1"],
+      "_note": "The writable step is gone: M1 finds read-only files; L3 injects its failure exactly there, so the failure it expects never happens."
     },
     "MA14_gc_ignores_lease": {
-      "from": "        if (await this.hasLiveLease(m)) {\n",
-      "to": "        if ((false as boolean) && (await this.hasLiveLease(m))) {\n",
-      "expect": ["L1"]
+      "from": "        if (await this.hasLiveLease(m)) {\n          report.leased.push(name);\n          continue;\n        }\n        if (opts.dryRun === true) {",
+      "to": "        if ((false as boolean) && (await this.hasLiveLease(m))) {\n          report.leased.push(name);\n          continue;\n        }\n        if (opts.dryRun === true) {",
+      "expect": ["L1"],
+      "_note": "Only the dry run in L1 sees it: a real run re-checks the lease after removing the manifest and restores the revision (MA19 guards that re-check)."
+    },
+    "MA16_delta_failure_not_rebuilt": {
+      "from": "          // A delta that cannot be applied (or a damaged base) must not wedge\n",
+      "to": "          throw new Error(\"delta failed\");\n          // A delta that cannot be applied (or a damaged base) must not wedge\n",
+      "expect": ["S9b"],
+      "_note": "No fallback to a build from the revision's own files: a damaged base wedges the repository."
+    },
+    "MA17_writes_before_empty_dirs_pruned": {
+      "from": "          await this.pruneEmptyDirs(tmp);\n          for (const [p, w] of wanted) {",
+      "to": "          for (const [p, w] of wanted) {",
+      "expect": ["S4", "S9"],
+      "_note": "Without the prune a directory a file replaced is still there when the file is written; the delta fails and the fallback rebuilds, which S4 and S9 see as a missing clonedFrom."
+    },
+    "MA18_unwanted_base_paths_kept": {
+      "from": "            if (w === undefined || w.file.blobSha !== baseBlob.get(p)) {",
+      "to": "            if (w !== undefined && w.file.blobSha !== baseBlob.get(p)) {",
+      "expect": ["S4", "S9"],
+      "_note": "Base paths absent from the new revision stay in the clone; the tree check fails and the fallback rebuilds — S4 and S9 assert the delta (clonedFrom)."
+    },
+    "MA19_gc_no_lease_recheck": {
+      "from": "        await this.fs.remove(this.manifestPath(m));\n        if (await this.hasLiveLease(m)) {",
+      "to": "        await this.fs.remove(this.manifestPath(m));\n        if (false as boolean) {",
+      "expect": ["L2"]
+    },
+    "MA20_failed_materialize_keeps_target": {
+      "from": "      if (placed) await this.fs.remove(dst).catch(() => undefined);",
+      "to": "      if ((false as boolean) && placed)\n        await this.fs.remove(dst).catch(() => undefined);",
+      "expect": ["L3"]
+    },
+    "MA21_dead_leases_kept": {
+      "from": "          if (Number.isInteger(pid) && pid > 0 && this.isProcessAlive(pid))\n            continue;\n          report.leasesRemoved",
+      "to": "          if (true as boolean) continue;\n          report.leasesRemoved",
+      "expect": ["L4"]
+    },
+    "MA22_leased_orphan_removed": {
+      "from": "          !(await this.hasLiveLeaseIn(dir, e.name))",
+      "to": "          (true as boolean)",
+      "expect": ["L4"]
+    },
+    "MA23_commit_race_ignored": {
+      "from": "      if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {",
+      "to": "      if (false as boolean) {",
+      "expect": ["L5"]
+    },
+    "MA24_link_stored": {
+      "from": "    if (strict && walked.special.length > 0) {",
+      "to": "    if ((false as boolean) && strict) {",
+      "expect": ["S12"]
+    },
+    "MA25_link_passes_verify": {
+      "from": "    const extra = [...onDisk.keys(), ...special].sort();",
+      "to": "    const extra = [...onDisk.keys()].sort();",
+      "expect": ["S12"]
+    },
+    "MA26_case_sensitive_keys": {
+      "from": "    host: key.host.toLowerCase(),\n    owner: key.owner.toLowerCase(),\n    repo: key.repo.toLowerCase(),",
+      "to": "    host: key.host,\n    owner: key.owner,\n    repo: key.repo,",
+      "expect": ["S13", "S6b"]
+    },
+    "MA27_dot_repos_hidden": {
+      "from": "      .filter((e) => e.kind === \"dir\")\n",
+      "to": "      .filter((e) => e.kind === \"dir\" && !e.name.startsWith(\".\"))\n",
+      "expect": ["S13"]
+    },
+    "MA28_pid_unchecked": {
+      "from": "    if (!Number.isInteger(opts.pid) || opts.pid <= 0) {",
+      "to": "    if (false as boolean) {",
+      "expect": ["K2"]
+    },
+    "MA29_tree_path_unchecked": {
+      "from": "      assertTreePath(f.path);\n",
+      "to": "",
+      "expect": ["S11"]
+    },
+    "MA30_root_host_must_match": {
+      "from": "            (k.host === \"\" || k.host === repoKey.split(\"/\")[0]) &&",
+      "to": "            k.host === repoKey.split(\"/\")[0] &&",
+      "expect": ["S6b"]
     }
   }
 }
