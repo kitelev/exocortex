@@ -794,6 +794,54 @@ export {
   type GitmodulesAppendResult,
 } from "./services/assetspace/AssetSpaceMount";
 
+// RFC daa1988f Ф1 — the device store of asset-space revisions (req 842520ce):
+// one root per audience, a revision per directory tree keyed
+// host/owner/repo@full sha, manifest written last; the Node port is built
+// from modules the caller hands in (no Node import here — ADR MOBILE-001).
+export {
+  AssetSpaceStore,
+  type StoreFileInput,
+  type PutRevisionMeta,
+  type PutRevisionResult,
+  type MaterializeResult,
+  type VerifyReport,
+  type StoreStats,
+  type GcRoot,
+  type GcOptions,
+  type GcReport,
+  type AssetSpaceStoreOptions,
+} from "./services/store/AssetSpaceStore";
+export {
+  StoreRegistry,
+  AudienceMismatchError,
+  STORE_REGISTRY_FILENAME,
+  type RegisteredVault,
+} from "./services/store/StoreRegistry";
+export {
+  createNodeStoreFs,
+  type NodeFsPromisesLike,
+  type NodePathLike,
+  type NodeStoreFsDeps,
+} from "./services/store/nodeStoreFs";
+export {
+  StoreMissError,
+  StoreWriteError,
+  DEFAULT_STORE_HOST,
+  isFullSha,
+  assertAudience,
+  assertRevisionKey,
+  formatRevisionKey,
+  parseRevisionKey,
+  parseRevisionManifest,
+  type RevisionKey,
+  type ManifestFile,
+  type RevisionManifest,
+  type RevisionSource,
+  type StoreDirEntry,
+  type StoreFsPort,
+  type StoreSha1,
+} from "./services/store/storeTypes";
+
 // ExoSync A1 — platform-free sync core (RFC 4e4dc453): ChangeDetector
 // (uid-keyed diff vs per-device watermark, D8/D18/D22) + SyncEngine
 // (pull→no-conflict→push orchestration over the existing restCreateCommit
