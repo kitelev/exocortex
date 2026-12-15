@@ -48,6 +48,14 @@ export interface MountMarker {
   repoKey: string;
   startedAt: string;
   pid: number;
+  /**
+   * The watermark the mount records last, planned from the STAGED tree
+   * before the rename (review of #4753, M1): recovery records exactly this,
+   * never what the folder holds when recovery runs. Absent — the mount
+   * replaces no watermark (none existed, or the folder is not the
+   * repository's own).
+   */
+  watermark?: WatermarkRecord;
 }
 
 /** Parse a marker; `null` when the text is not one. */
@@ -65,7 +73,12 @@ export function parseMountMarker(text: string | null): MountMarker | null {
       typeof m.sha !== "string" ||
       typeof m.treeId !== "string" ||
       typeof m.target !== "string" ||
-      typeof m.repoKey !== "string"
+      typeof m.repoKey !== "string" ||
+      (m.watermark !== undefined &&
+        (m.watermark === null ||
+          typeof m.watermark !== "object" ||
+          typeof m.watermark.lastSyncedSha !== "string" ||
+          !Array.isArray(m.watermark.files)))
     ) {
       return null;
     }
