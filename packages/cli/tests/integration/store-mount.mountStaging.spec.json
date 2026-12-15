@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for req 5822b8f4: the watermark planned for a mount keeps the space kind and the host of the record it replaces; subject = packages/core/src/services/store/mountStaging.ts; axis B19 in packages/cli/tests/integration/store-mount-5822b8f4.integration.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "_doc": "Revert-verify for req 5822b8f4: the watermark planned for a mount keeps the space kind and the host of the record it replaces; subject = packages/core/src/services/store/mountStaging.ts; axes B19 (host), B19c (space kind) and B19d (file-space allowlist) in packages/cli/tests/integration/store-mount-5822b8f4.integration.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/store/mountStaging.ts",
   "symlink_node_modules": [
@@ -16,17 +16,17 @@
     "MS1_host_not_carried": {
       "from": "    ...(params.previous?.host !== undefined\n      ? { host: params.previous.host }\n      : {}),",
       "to": "    ...({} as object),",
-      "expect": ["B19"]
+      "expect": ["B19", "B19b"]
     },
     "MS2_file_space_read_as_assets": {
       "from": "  const fileMode = params.previous?.spaceKind === \"file\";",
       "to": "  const fileMode = (false as boolean) && params.previous !== null;",
-      "expect": ["B19"]
+      "expect": ["B19b", "B19d"]
     },
     "MS3_space_kind_not_carried": {
       "from": "    ...(params.previous?.spaceKind !== undefined\n      ? { spaceKind: params.previous.spaceKind }\n      : {}),",
       "to": "    ...({} as object),",
-      "expect": ["B19"]
+      "expect": ["B19b", "B19c"]
     }
   }
 }

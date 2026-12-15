@@ -1113,7 +1113,33 @@ describe(`mount through the store (req ${REQ})`, () => {
     expect(await wm.get(REPO_KEY)).toEqual(before);
   });
 
-  it(`B19 @req:${REQ} the planned watermark keeps the space kind and the host of the record it replaces`, async () => {
+  it(`B19 @req:${REQ} the planned watermark keeps the host of the record it replaces`, async () => {
+    const files = [{ path: "notes/a.md", content: enc(FILES["notes/a.md"]) }];
+    const planned = await watermarkForMountedTree({
+      sha: HEAD,
+      treeId: TREE,
+      files,
+      previous: { host: "gitlab.example.test" },
+      sha1: nodeStoreSha1,
+    });
+    expect(planned.host).toBe("gitlab.example.test");
+    expect(planned.spaceKind).toBeUndefined();
+  });
+
+  it(`B19c @req:${REQ} the planned watermark keeps the space kind of the record it replaces`, async () => {
+    const files = [{ path: "notes/a.md", content: enc(FILES["notes/a.md"]) }];
+    const planned = await watermarkForMountedTree({
+      sha: HEAD,
+      treeId: TREE,
+      files,
+      previous: { spaceKind: "file" },
+      sha1: nodeStoreSha1,
+    });
+    expect(planned.spaceKind).toBe("file");
+    expect(planned.host).toBeUndefined();
+  });
+
+  it(`B19d @req:${REQ} a file space's planned watermark lists its files by the file-space allowlist, without asset uids`, async () => {
     const files = [
       { path: "notes/a.md", content: enc(FILES["notes/a.md"]) },
       { path: "data/table.csv", content: enc("a,b\n") },
@@ -1122,11 +1148,9 @@ describe(`mount through the store (req ${REQ})`, () => {
       sha: HEAD,
       treeId: TREE,
       files,
-      previous: { host: "gitlab.example.test" },
+      previous: null,
       sha1: nodeStoreSha1,
     });
-    expect(assets.host).toBe("gitlab.example.test");
-    expect(assets.spaceKind).toBeUndefined();
     expect(assets.files.map((f) => f.path)).toEqual(["notes/a.md"]);
     expect(assets.files[0].uid).toBe("aaaa");
     const fileSpace = await watermarkForMountedTree({
@@ -1136,13 +1160,49 @@ describe(`mount through the store (req ${REQ})`, () => {
       previous: { spaceKind: "file" },
       sha1: nodeStoreSha1,
     });
-    expect(fileSpace.spaceKind).toBe("file");
-    expect(fileSpace.host).toBeUndefined();
     expect(fileSpace.files.map((f) => f.path)).toEqual([
       "data/table.csv",
       "notes/a.md",
     ]);
     expect(fileSpace.files.every((f) => f.uid === undefined)).toBe(true);
+  });
+
+  it(`B19b @req:${REQ} a mount keeps the host and the space kind of the watermark it replaces`, async () => {
+    // host
+    const v = newVault("v");
+    const wm = watermarkStore(v);
+    await wm.set(REPO_KEY, {
+      lastSyncedSha: W_SHA,
+      rootTreeSha: "old-tree",
+      files: [],
+      host: "github.com",
+    });
+    await runAssetSpaceAdd(
+      { vault: v, url: URL },
+      { env: env(), fetchImpl: fakeFetch(zero()), ...quiet },
+    );
+    const afterHost = await wm.get(REPO_KEY);
+    expect(afterHost?.lastSyncedSha).toBe(HEAD);
+    expect(afterHost?.host).toBe("github.com");
+    // space kind: a file space keeps its file-mode allowlist
+    const f = newVault("f");
+    const wmf = watermarkStore(f);
+    await wmf.set(REPO_KEY, {
+      lastSyncedSha: W_SHA,
+      rootTreeSha: "old-tree",
+      files: [],
+      spaceKind: "file",
+    });
+    await runAssetSpaceAdd(
+      { vault: f, url: URL },
+      { env: env(), fetchImpl: fakeFetch(zero()), ...quiet },
+    );
+    const afterKind = await wmf.get(REPO_KEY);
+    expect(afterKind?.lastSyncedSha).toBe(HEAD);
+    expect(afterKind?.spaceKind).toBe("file");
+    expect(afterKind?.files.map((x) => x.path)).toContain(
+      ".github/workflows/ci.yml",
+    );
   });
 
   it(`B20 @req:${REQ} releasing a lock another process has taken over leaves that process's lock in place`, async () => {

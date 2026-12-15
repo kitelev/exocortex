@@ -599,6 +599,8 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
       expect(refused).toBe(true);
       const asked = exo.requests.slice(before);
       expect(asked.some((r) => /\/repository\/commits\//.test(r.path))).toBe(true);
+      // a full sha is not resolved through the branch — the commit is the check
+      expect(asked.some((r) => r.path.includes("/repository/branches/"))).toBe(false);
       expect(asked.some((r) => r.path.includes("archive"))).toBe(false);
       expect(existsSync(path.join(v2, "assetspaces/group/exoas-exo"))).toBe(false);
     } finally {
