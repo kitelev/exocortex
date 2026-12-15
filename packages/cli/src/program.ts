@@ -28,6 +28,7 @@ import { assetSpaceRemoveCommand } from "./commands/assetspace-remove.js";
 import { resolveDepsCommand } from "./commands/resolve-deps.js";
 import { exosyncParityCommand } from "./commands/exosync-parity.js";
 import { exosyncCommand } from "./commands/exosync-sync.js";
+import { storeCommand } from "./commands/store.js";
 import { cacheCommand } from "./commands/cache.js";
 import { mcpCommand } from "./commands/mcp.js";
 import { mcpAuthCommand } from "./commands/mcp-auth.js";
@@ -120,6 +121,8 @@ export function createProgram(version?: string): Command {
   program.addCommand(assetSpaceAddCommand());
   // #e6b8827c — unmount a single AssetSpace (inverse of assetspace-add)
   program.addCommand(assetSpaceRemoveCommand());
+  // RFC daa1988f Ф1 — the device store of asset-space revisions (req 842520ce).
+  program.addCommand(storeCommand());
 
   // Issue #3513 (builds on #3511) — registry-driven dependsOn resolution for
   // the per-AssetSpace SHACL CI gate.

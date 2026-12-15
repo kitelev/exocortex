@@ -61,6 +61,7 @@ The following v15 verbs were **removed**: `batch`, `batch-repair`, `command`, `d
 | [`bootstrap`](#bootstrap)                 | Bootstrap a vault with the SDK floor AssetSpace                                    |
 | [`assetspace-add`](#assetspace-add)       | Add a single AssetSpace to a vault by GitHub URL                                   |
 | [`assetspace-remove`](#assetspace-remove) | Unmount a single AssetSpace from a vault (inverse of `assetspace-add`)             |
+| [`store`](#store)                         | The device store of AssetSpace revisions: `fetch`, `stats`, `verify`, `gc`         |
 | [`exosync`](#exosync)                     | Sync / pull / push the materialized AssetSpace set over the GitHub REST API        |
 | [`exosync-parity`](#exosync-parity)       | Read-only ExoSync divergence report (M1/M2 parity check)                           |
 | [`resolve-deps`](#resolve-deps)           | Resolve an AssetSpace's transitive `dependsOn` closure from the registry (CI gate) |
@@ -733,6 +734,26 @@ npx @kitelev/exocortex-cli assetspace-remove \
 | `--json`          | off          | Emit result as JSON                                                                                                    |
 
 Provide exactly one of `--folder` or `--url`.
+
+### store
+
+The device store of AssetSpace revisions (RFC `daa1988f` phase 1): every revision a vault mounts is kept once per device, so a second vault — or a return after an unmount — needs no download. The store lives in `~/.exocortex/store` (`--store-root` or `EXOCORTEX_STORE_ROOT` move it) with **one root per audience** (personal, work, shared, public): a vault is bound to its audience on its first `store fetch --audience <name>`, and the binding never changes. A revision is addressed by `<host>/<owner>/<repo>@<full commit sha>` and kept as a read-only directory tree `revs/<host>/<owner>/<repo>/<sha>/` plus a manifest `<sha>.json` (every file with its git blob sha and size, the commit's tree id) written last; a new revision of a repository already stored is a copy-on-write clone of the newest one plus the changed files.
+
+```bash
+npx @kitelev/exocortex-cli store fetch kitelev/exoas-exo --vault ~/vault --audience personal
+npx @kitelev/exocortex-cli store stats
+npx @kitelev/exocortex-cli store verify            # exit 1 when a stored file differs from its manifest
+npx @kitelev/exocortex-cli store gc --keep 2 --dry-run
+```
+
+| Subcommand     | What it does                                                                                                                                       |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fetch <repo>` | Resolve `--ref` (default `main`) to its full commit sha and store that revision for the audience of `--vault`; a stored revision costs no archive  |
+| `stats`        | Repositories, revisions, files and size per audience                                                                                               |
+| `verify`       | Re-hash every stored file against its manifest; names altered, missing and extra files                                                             |
+| `gc`           | Remove revisions no registered vault records (watermark, mount base) beyond the newest `--keep` per repository (default 2); `--dry-run` lists them |
+
+`<repo>` is `owner/repo`, a `https://github.com/<owner>/<repo>` URL, or — with `--platform gitlab` — a GitLab project URL. `stats`, `verify` and `gc` take `--audience <name>` or `--vault <path>` to narrow to one audience; all take `--json`.
 
 ### exosync
 

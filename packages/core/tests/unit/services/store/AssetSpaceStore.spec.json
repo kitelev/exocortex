@@ -1,0 +1,65 @@
+{
+  "_doc": "Revert-verify for req 842520ce (the device store of asset-space revisions), subject = packages/core/src/services/store/AssetSpaceStore.ts; axes S1-S8, M1, L1, D1, K1 in AssetSpaceStore.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/store/AssetSpaceStore.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && node ../../node_modules/jest/bin/jest.js tests/unit/services/store/AssetSpaceStore.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "mutants": {
+    "MA1_manifest_before_tree": {
+      "from": "    await this.fs.rename(tmp, final);\n    const manifest: RevisionManifest = {\n      version: 1,\n      host: key.host,\n      owner: key.owner,\n      repo: key.repo,\n      sha: key.sha,\n      treeId: meta.treeId,\n      complete: meta.complete,\n      source: meta.source,\n      storedAt: this.now().toISOString(),\n      files: [...files].sort(byPath),\n    };\n    await this.fs.writeTextAtomic(\n      this.manifestPath(key),\n      JSON.stringify(manifest),\n    );",
+      "to": "    const manifest: RevisionManifest = {\n      version: 1,\n      host: key.host,\n      owner: key.owner,\n      repo: key.repo,\n      sha: key.sha,\n      treeId: meta.treeId,\n      complete: meta.complete,\n      source: meta.source,\n      storedAt: this.now().toISOString(),\n      files: [...files].sort(byPath),\n    };\n    await this.fs.writeTextAtomic(\n      this.manifestPath(key),\n      JSON.stringify(manifest),\n    );\n    await this.fs.rename(tmp, final);",
+      "expect": ["S3b"],
+      "_note": "The manifest is the commit marker: written before the rename, a failed rename leaves a manifest without a tree (has() answers yes)."
+    },
+    "MA3_no_clone_from_previous_revision": {
+      "from": "      (m) => m.sha !== key.sha,\n",
+      "to": "      (m) => m.sha !== key.sha && false,\n",
+      "expect": ["S4"],
+      "_note": "Every revision written from scratch — no copy-on-write dedup across revisions; S4 asserts clonedFrom and written=2."
+    },
+    "MA4_stored_files_stay_writable": {
+      "from": "    await this.fs.setFilesWritable(tmp, false);\n",
+      "to": "\n",
+      "expect": ["S1"]
+    },
+    "MA5_gc_ignores_vault_roots": {
+      "from": "const rooted = rootShas.some((s) => m.sha.startsWith(s));",
+      "to": "const rooted = false;",
+      "expect": ["S6"]
+    },
+    "MA6_gc_ignores_keep": {
+      "from": "if (i < opts.keep || rooted) {",
+      "to": "if (rooted) {",
+      "expect": ["S6"]
+    },
+    "MA7_verify_misses_altered_file": {
+      "from": "      else if (d.blobSha !== f.blobSha || d.size !== f.size)\n",
+      "to": "      else if (false as boolean)\n",
+      "expect": ["S5"]
+    },
+    "MA12_held_revision_rebuilt": {
+      "from": "    if (held !== null) return { manifest: held, created: false, written: 0 };\n\n    const wanted",
+      "to": "    if ((false as boolean) && held !== null) return { manifest: held, created: false, written: 0 };\n\n    const wanted",
+      "expect": ["S1"],
+      "_note": "Without the early return the commit's race check still answers created=false; S1 counts the bytes written by a second put (0)."
+    },
+    "MA13_materialized_files_read_only": {
+      "from": "      await this.fs.setFilesWritable(dst, true);\n",
+      "to": "\n",
+      "expect": ["M1"]
+    },
+    "MA14_gc_ignores_lease": {
+      "from": "        if (await this.hasLiveLease(m)) {\n",
+      "to": "        if ((false as boolean) && (await this.hasLiveLease(m))) {\n",
+      "expect": ["L1"]
+    }
+  }
+}
