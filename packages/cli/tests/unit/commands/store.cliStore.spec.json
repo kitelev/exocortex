@@ -1,0 +1,33 @@
+{
+  "_doc": "Revert-verify for req 842520ce (store fetch), subject = packages/cli/src/services/store/cliStore.ts; axes F1-F3, V1, T1, G1 in store.command.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/store/cliStore.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/unit/commands/store.command.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "mutants": {
+    "MA9_held_revision_refetched": {
+      "from": "  if (held !== null) {\n    return {\n      key,",
+      "to": "  if ((false as boolean) && held !== null) {\n    return {\n      key,",
+      "expect": ["F2"]
+    },
+    "MA10_branch_not_resolved_to_full_sha": {
+      "from": "  const sha = isFullSha(ref.toLowerCase())\n    ? ref.toLowerCase()\n    : (await remote.headSha(ref)).toLowerCase();",
+      "to": "  const sha = ref.toLowerCase();",
+      "expect": ["F1", "F2", "F3", "F4", "F5", "T1", "V1"],
+      "_note": "An unresolved ref breaks every fetch: every axis that fetches a branch is red (F4 and F5 fetch too)."
+    },
+    "MA33_wrapper_commit_unchecked": {
+      "from": "    wrapperSha.length > 0 &&\n",
+      "to": "    (false as boolean) &&\n",
+      "expect": ["F4"]
+    }
+  }
+}
