@@ -16,38 +16,60 @@
     "ML1_live_holder_ignored": {
       "from": "    if (holder !== null && holder.pid !== pid && !isAlive(holder.pid)) {",
       "to": "    if (holder !== null && holder.pid !== pid) {",
-      "expect": ["B5"],
+      "expect": [
+        "B5"
+      ],
       "_note": "Only the exclusive (mount) path: a sync run takes the lock shared, so X1 (a sync refused by a live mount) is guarded by ML5, not here."
     },
     "ML2_dead_holder_kept": {
       "from": "    if (holder !== null && holder.pid !== pid && !isAlive(holder.pid)) {",
       "to": "    if ((false as boolean) && holder !== null && holder.pid !== pid) {",
-      "expect": ["B5"]
+      "expect": [
+        "B5"
+      ]
     },
     "ML3_mount_ignores_running_syncs": {
       "from": "        if (reader === null) return release;",
       "to": "        if (true as boolean) return release;",
-      "expect": ["B10"]
+      "expect": [
+        "B10"
+      ]
     },
     "ML4_dead_sync_entry_kept": {
       "from": "    if (isAlive(h.pid)) return h;\n",
       "to": "    if (true as boolean) return h;\n",
-      "expect": ["B10"]
+      "expect": [
+        "B10"
+      ]
     },
     "ML5_sync_ignores_mount": {
       "from": "    try {\n      await fsp.access(excl);\n    } catch {\n      return null;\n    }",
       "to": "    if (true as boolean) return null;\n    try {\n      await fsp.access(excl);\n    } catch {\n      return null;\n    }",
-      "expect": ["B11", "X1"]
+      "expect": [
+        "B11",
+        "X1"
+      ]
     },
     "ML6_dead_mount_lock_kept_by_sync": {
       "from": "    if (h.pid !== pid && !isAlive(h.pid)) {\n      await takeOverLock(excl, h);",
       "to": "    if ((false as boolean) && h.pid !== pid) {\n      await takeOverLock(excl, h);",
-      "expect": ["B11"]
+      "expect": [
+        "B11"
+      ]
     },
     "ML7_unreadable_lock_never_stale": {
       "from": "    return Date.now() - st.mtimeMs > VAULT_LOCK_UNREADABLE_STALE_MS;",
       "to": "    return (false as boolean) && st.mtimeMs > 0;",
-      "expect": ["B14"]
+      "expect": [
+        "B14"
+      ]
+    },
+    "ML8_release_removes_a_taken_over_lock": {
+      "from": "        if (readHolder(path)?.pid === pid) await fsp.rm(path, { force: true });",
+      "to": "        await fsp.rm(path, { force: true });",
+      "expect": [
+        "B20"
+      ]
     }
   }
 }

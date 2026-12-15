@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for req 5822b8f4 (mount through the device store, staging and the vault lock), subject = packages/cli/src/services/store/replenish.ts; axes B1-B9 in tests/integration/store-mount-5822b8f4.integration.test.ts and X1-X5 in tests/unit/commands/exosync-store-5822b8f4.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "_doc": "Revert-verify for req 5822b8f4 (mount through the device store, staging and the vault lock), subject = packages/cli/src/services/store/replenish.ts; axes B1-B20 in tests/integration/store-mount-5822b8f4.integration.test.ts and X1-X5 in tests/unit/commands/exosync-store-5822b8f4.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/store/replenish.ts",
   "symlink_node_modules": [
@@ -16,13 +16,24 @@
     "MR1_dirty_folder_stored": {
       "from": "  if (synced.size !== record.files.length) return false;\n",
       "to": "",
-      "expect": ["B8"],
+      "expect": [
+        "B8"
+      ],
       "_note": "The count over every file of the folder: an extra synced file and an extra non-synced file (B8) both make it differ from the watermark."
     },
     "MR3_blob_not_compared": {
       "from": "    if (synced.get(f.path) !== f.blobSha) return false;",
       "to": "    if (!synced.has(f.path)) return false;",
-      "expect": ["B8"]
+      "expect": [
+        "B8"
+      ]
+    },
+    "MR4_pinned_repository_stored": {
+      "from": "        (record.pinnedPaths?.length ?? 0) > 0\n",
+      "to": "        (false as boolean)\n",
+      "expect": [
+        "B17"
+      ]
     }
   }
 }

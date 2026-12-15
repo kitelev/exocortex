@@ -21,6 +21,7 @@ import {
   mountMarkerPath,
   mountStagingPath,
   type WatermarkRecord,
+  watermarkForMountedTree,
 } from "@kitelev/exocortex-core";
 
 import { runAssetSpaceAdd } from "../../src/commands/assetspace-add.js";
@@ -996,5 +997,165 @@ describe(`mount through the store (req ${REQ})`, () => {
     expect(fs.existsSync(path.join(v2, mountStagingPath(OWNER, REPO)))).toBe(
       false,
     );
+  });
+  it(`B16 @req:${REQ} a store hit for a full-sha ref still asks the remote for the commit; without access nothing is mounted`, async () => {
+    const v1 = newVault("v1");
+    const v2 = newVault("v2");
+    const reg = new StoreRegistry(storeRoot, nodeStoreFs());
+    await reg.bind(fs.realpathSync(v1), "personal");
+    await reg.bind(fs.realpathSync(v2), "personal");
+    await runAssetSpaceAdd(
+      { vault: v1, url: URL },
+      { env: env(), fetchImpl: fakeFetch(zero()), ...quiet },
+    );
+    const c = zero();
+    let refused = false;
+    try {
+      refused =
+        (await runAssetSpaceAdd(
+          { vault: v2, url: URL, ref: HEAD },
+          { env: env(), fetchImpl: deniedFetch(c), ...quiet },
+        )) !== 0;
+    } catch {
+      refused = true;
+    }
+    expect(refused).toBe(true);
+    // a full sha is not resolved through the branch — the commit is the check
+    expect(c.head).toBe(0);
+    expect(c.commit).toBeGreaterThan(0);
+    expect(c.archive).toBe(0);
+    expect(c.blob).toBe(0);
+    expect(fs.existsSync(target(v2))).toBe(false);
+  });
+
+  it(`B17 @req:${REQ} a repository whose watermark holds pinned paths is not stored after a pull`, async () => {
+    const v = newVault("v");
+    fs.mkdirSync(path.join(target(v), "notes"), { recursive: true });
+    fs.writeFileSync(path.join(target(v), "notes/b.md"), FILES["notes/b.md"]);
+    const wm = watermarkStore(v);
+    const record: WatermarkRecord = {
+      lastSyncedSha: HEAD,
+      rootTreeSha: TREE,
+      files: [{ path: "notes/b.md", blobSha: blob(FILES["notes/b.md"]) }],
+    };
+    const store = storeContext(storeRoot).open("personal");
+    const params = {
+      vaultPath: v,
+      store,
+      specs: [
+        {
+          owner: OWNER,
+          repo: REPO,
+          branch: "main",
+          repoKey: REPO_KEY,
+          localPath: `assetspaces/${OWNER}/${REPO}`,
+        },
+      ],
+      results: [{ repoKey: REPO_KEY, status: "synced" }] as never,
+      watermarkStore: wm,
+    };
+    const key = { host: "github.com", owner: OWNER, repo: REPO, sha: HEAD };
+    await wm.set(REPO_KEY, { ...record, pinnedPaths: ["notes/b.md"] });
+    const pinned = await replenishStoreAfterSync(params as never);
+    expect(pinned.stored).toEqual([]);
+    expect(await store.has(key)).toBe(false);
+    // control: the same folder without pins is stored
+    await wm.set(REPO_KEY, record);
+    const unpinned = await replenishStoreAfterSync(params as never);
+    expect(unpinned.stored).toEqual([`github.com/${OWNER}/${REPO}@${HEAD}`]);
+  });
+
+  it(`B18 @req:${REQ} an interrupted mount whose staging folder still exists is rolled back even when the target is not empty`, async () => {
+    const v = newVault("v");
+    const wm = watermarkStore(v);
+    const before: WatermarkRecord = {
+      lastSyncedSha: W_SHA,
+      rootTreeSha: "t",
+      files: [],
+    };
+    await wm.set(REPO_KEY, before);
+    // the target holds files the mount did not put there
+    fs.mkdirSync(target(v), { recursive: true });
+    fs.writeFileSync(path.join(target(v), "foreign.md"), "foreign\n");
+    // the staged tree is still in staging: the rename never happened
+    const staging = path.join(v, mountStagingPath(OWNER, REPO));
+    fs.mkdirSync(path.join(staging, "notes"), { recursive: true });
+    fs.writeFileSync(path.join(staging, "notes/b.md"), FILES["notes/b.md"]);
+    const marker = path.join(v, mountMarkerPath(OWNER, REPO));
+    fs.mkdirSync(path.dirname(marker), { recursive: true });
+    fs.writeFileSync(
+      marker,
+      JSON.stringify({
+        version: 1,
+        host: "github.com",
+        owner: OWNER,
+        repo: REPO,
+        sha: HEAD,
+        treeId: TREE,
+        target: `assetspaces/${OWNER}/${REPO}`,
+        repoKey: REPO_KEY,
+        startedAt: "x",
+        pid: 1,
+        watermark: {
+          lastSyncedSha: HEAD,
+          rootTreeSha: TREE,
+          files: [{ path: "notes/b.md", blobSha: blob(FILES["notes/b.md"]) }],
+        },
+      }),
+    );
+    const ctx = await mountPipelineContext(v, { env: env() });
+    expect(await recoverInterruptedMounts(ctx)).toEqual([
+      { marker: `${OWNER}/${REPO}`, action: "rolled-back" },
+    ]);
+    expect(fs.existsSync(staging)).toBe(false);
+    expect(fs.existsSync(marker)).toBe(false);
+    expect(readTree(target(v))).toEqual({ "foreign.md": "foreign\n" });
+    expect(await wm.get(REPO_KEY)).toEqual(before);
+  });
+
+  it(`B19 @req:${REQ} the planned watermark keeps the space kind and the host of the record it replaces`, async () => {
+    const files = [
+      { path: "notes/a.md", content: enc(FILES["notes/a.md"]) },
+      { path: "data/table.csv", content: enc("a,b\n") },
+    ];
+    const assets = await watermarkForMountedTree({
+      sha: HEAD,
+      treeId: TREE,
+      files,
+      previous: { host: "gitlab.example.test" },
+      sha1: nodeStoreSha1,
+    });
+    expect(assets.host).toBe("gitlab.example.test");
+    expect(assets.spaceKind).toBeUndefined();
+    expect(assets.files.map((f) => f.path)).toEqual(["notes/a.md"]);
+    expect(assets.files[0].uid).toBe("aaaa");
+    const fileSpace = await watermarkForMountedTree({
+      sha: HEAD,
+      treeId: TREE,
+      files,
+      previous: { spaceKind: "file" },
+      sha1: nodeStoreSha1,
+    });
+    expect(fileSpace.spaceKind).toBe("file");
+    expect(fileSpace.host).toBeUndefined();
+    expect(fileSpace.files.map((f) => f.path)).toEqual([
+      "data/table.csv",
+      "notes/a.md",
+    ]);
+    expect(fileSpace.files.every((f) => f.uid === undefined)).toBe(true);
+  });
+
+  it(`B20 @req:${REQ} releasing a lock another process has taken over leaves that process's lock in place`, async () => {
+    const v = newVault("v");
+    const release = await acquireVaultLock(v, "mount test", { waitMs: 0 });
+    const lock = path.join(v, VAULT_LOCK_REL);
+    const other = JSON.stringify({
+      pid: process.ppid,
+      purpose: "mount other",
+      since: new Date().toISOString(),
+    });
+    fs.writeFileSync(lock, other);
+    await release();
+    expect(fs.readFileSync(lock, "utf8")).toBe(other);
   });
 });
