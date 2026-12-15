@@ -20,6 +20,7 @@ import {
   WATERMARK_STORE_FILENAME,
   applyPullOnlyListText,
   classifySpaceDeclaration,
+  mountMarkerPath,
   type LocalFilesPort,
   type MaterializationCheckPort,
   type QuarantinePort,
@@ -427,6 +428,25 @@ export function vaultMaterializationCheck(
         return {
           fullyMaterialized: false,
           reason: "profile apply in progress (D11) — sync after it finishes",
+        };
+      }
+      // RFC daa1988f Ф1 (req 5822b8f4) — a CLI mount of this repository is in
+      // progress, or stopped before recording its watermark: no deletion may
+      // be inferred from a folder whose base is not yet written. Read through
+      // the vault adapter, so the same gate holds on desktop and mobile.
+      try {
+        if (await opts.adapter.exists(mountMarkerPath(spec.owner, spec.repo))) {
+          return {
+            fullyMaterialized: false,
+            reason: `mount of ${spec.owner}/${spec.repo} is in progress or was interrupted`,
+          };
+        }
+      } catch {
+        // Fail closed: an unanswerable marker check must not let a delete be
+        // inferred — the repository is skipped with a warning this cycle.
+        return {
+          fullyMaterialized: false,
+          reason: `mount marker of ${spec.owner}/${spec.repo} could not be checked`,
         };
       }
       const asUid = opts.asUidByRepoKey.get(spec.repoKey);

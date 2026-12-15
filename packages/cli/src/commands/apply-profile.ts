@@ -10,6 +10,7 @@ import {
 } from "../services/CliApplyProfileService.js";
 import { BootstrapAssetSpaceService } from "../services/BootstrapAssetSpaceService.js";
 import { nodeMountBaseStore } from "./exosync-sync.js";
+import { mountPipelineContext } from "../services/store/mountContext.js";
 import { HeadlessConfirmGate } from "../services/HeadlessConfirmGate.js";
 import { ErrorHandler } from "../utils/ErrorHandler.js";
 import {
@@ -168,6 +169,9 @@ export async function runApplyProfile(
       mount: new BootstrapAssetSpaceService({
         token,
         mountBaseStore: nodeMountBaseStore(vaultPath),
+        // RFC daa1988f Ф1 — staging, vault lock, watermark last; the device
+        // store when the vault is registered in it.
+        pipeline: await mountPipelineContext(vaultPath, { log: (l) => err(l) }),
       }),
     });
 

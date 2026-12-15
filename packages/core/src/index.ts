@@ -841,6 +841,18 @@ export {
   type StoreFsPort,
   type StoreSha1,
 } from "./services/store/storeTypes";
+// RFC daa1988f Ф1 (req 5822b8f4) — mounting through a staging folder: the
+// vault-relative staging / in-progress marker paths both sync gates read, and
+// the watermark a mount records last.
+export {
+  MOUNT_STAGING_ROOT,
+  mountStagingPath,
+  mountMarkerPath,
+  parseMountMarker,
+  watermarkForMountedTree,
+  type MountMarker,
+  type MountedTreeFile,
+} from "./services/store/mountStaging";
 
 // ExoSync A1 — platform-free sync core (RFC 4e4dc453): ChangeDetector
 // (uid-keyed diff vs per-device watermark, D8/D18/D22) + SyncEngine

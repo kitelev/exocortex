@@ -1,0 +1,53 @@
+{
+  "_doc": "Revert-verify for req 5822b8f4 (mount through the device store, staging and the vault lock), subject = packages/cli/src/services/store/vaultLock.ts; axes B1-B9 in tests/integration/store-mount-5822b8f4.integration.test.ts and X1-X5 in tests/unit/commands/exosync-store-5822b8f4.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout. The shared holder's re-check of the mount's file after writing its own entry closes a race between two processes and has no deterministic axis: each of the two checks alone keeps the sequential axes green (named here rather than given a vacuous mutant). The takeover's check after moving a dead lock aside (put back if it is no longer the one judged) guards a three-process race and has no deterministic axis.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/store/vaultLock.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/store-mount-5822b8f4.integration.test.ts tests/unit/commands/exosync-store-5822b8f4.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "mutants": {
+    "ML1_live_holder_ignored": {
+      "from": "    if (holder !== null && holder.pid !== pid && !isAlive(holder.pid)) {",
+      "to": "    if (holder !== null && holder.pid !== pid) {",
+      "expect": ["B5"],
+      "_note": "Only the exclusive (mount) path: a sync run takes the lock shared, so X1 (a sync refused by a live mount) is guarded by ML5, not here."
+    },
+    "ML2_dead_holder_kept": {
+      "from": "    if (holder !== null && holder.pid !== pid && !isAlive(holder.pid)) {",
+      "to": "    if ((false as boolean) && holder !== null && holder.pid !== pid) {",
+      "expect": ["B5"]
+    },
+    "ML3_mount_ignores_running_syncs": {
+      "from": "        if (reader === null) return release;",
+      "to": "        if (true as boolean) return release;",
+      "expect": ["B10"]
+    },
+    "ML4_dead_sync_entry_kept": {
+      "from": "    if (isAlive(h.pid)) return h;\n",
+      "to": "    if (true as boolean) return h;\n",
+      "expect": ["B10"]
+    },
+    "ML5_sync_ignores_mount": {
+      "from": "    try {\n      await fsp.access(excl);\n    } catch {\n      return null;\n    }",
+      "to": "    if (true as boolean) return null;\n    try {\n      await fsp.access(excl);\n    } catch {\n      return null;\n    }",
+      "expect": ["B11", "X1"]
+    },
+    "ML6_dead_mount_lock_kept_by_sync": {
+      "from": "    if (h.pid !== pid && !isAlive(h.pid)) {\n      await takeOverLock(excl, h);",
+      "to": "    if ((false as boolean) && h.pid !== pid) {\n      await takeOverLock(excl, h);",
+      "expect": ["B11"]
+    },
+    "ML7_unreadable_lock_never_stale": {
+      "from": "    return Date.now() - st.mtimeMs > VAULT_LOCK_UNREADABLE_STALE_MS;",
+      "to": "    return (false as boolean) && st.mtimeMs > 0;",
+      "expect": ["B14"]
+    }
+  }
+}
