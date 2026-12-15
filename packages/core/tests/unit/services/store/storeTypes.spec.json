@@ -17,6 +17,11 @@
       "from": "  if (!isFullSha(key.sha)) {",
       "to": "  if ((false as boolean) && !isFullSha(key.sha)) {",
       "expect": ["S2", "K1"]
+    },
+    "MA34_reserved_audience_accepted": {
+      "from": "  if (RESERVED_STORE_NAMES.has(audience)) {",
+      "to": "  if (false as boolean) {",
+      "expect": ["K3"]
     }
   }
 }
