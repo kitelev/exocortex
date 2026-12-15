@@ -39,6 +39,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname, basename, resolve, sep } from "node:path";
 import {
+  GITHUB_HOST,
   GitHubRemoteRepository,
   appendGitmodulesEntry,
   redactTokens,
@@ -211,7 +212,7 @@ export class BootstrapAssetSpaceService {
     if (this.pipeline !== undefined) {
       return this.mountViaPipeline(
         this.pipelineGitHubRemote(owner, repo),
-        "github.com",
+        GITHUB_HOST,
         owner,
         repo,
         ref,
