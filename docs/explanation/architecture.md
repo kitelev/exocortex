@@ -843,11 +843,13 @@ set are materialized on disk, the rest are unmounted.
   coordinates the switch — persistent lock, journal entries, 2-phase commit
   (phase 1 materializes everything into staging and aborts on failure leaving the
   vault intact; phase 2 caches, verifies, destroys, and moves staging into place),
-  and crash recovery on plugin load from the journal + the recovery copies
+  and crash recovery on plugin load from the journal. On the desktop git path
+  (legacy wiring without the REST mount) recovery restores recovery copies
   (`StoreSnapshotCacheLayer`: snapshots in the device store
   `<store>/snapshots/<vault id>/<asset space uid>/<sha>/`, cloned copy-on-write
   where the volume supports it; archives left by an earlier version in the
-  `SwitchCacheLayer` folder still restore — RFC daa1988f phase 1).
+  `SwitchCacheLayer` folder still restore — RFC daa1988f phase 1); the
+  production REST path takes no copy and recovers by re-running the apply.
 - **Transports**: desktop uses git submodule operations (`GitSubmoduleOps`);
   mobile (no git binary) uses a REST/tarball path (`RestAssetSpaceMount`).
 - **Per-device state** (`activeProfileUid`, `_switchInProgress`) lives in

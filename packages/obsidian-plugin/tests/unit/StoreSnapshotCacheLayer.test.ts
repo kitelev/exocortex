@@ -164,12 +164,13 @@ describe(`StoreSnapshotCacheLayer (req ${REQ})`, () => {
 
   it(`C4 @req:76106713-4c09-4b45-b16f-1551f766dce2 restore places the newest snapshot: equal files, writable, no links, independent of the store`, async () => {
     const l = layer();
-    await l.cache("as-1", folder, SHA_A);
+    // the newer snapshot carries the lexically SMALLER sha: "newest" is by time
+    await l.cache("as-1", folder, SHA_B);
     await new Promise((r) => setTimeout(r, 5));
     fs.writeFileSync(path.join(folder, "ns/a.md"), "# a, newer\n");
-    await l.cache("as-1", folder, SHA_B);
+    await l.cache("as-1", folder, SHA_A);
     fs.rmSync(folder, { recursive: true, force: true });
-    expect(await l.restore("as-1", folder)).toEqual({ sha: SHA_B });
+    expect(await l.restore("as-1", folder)).toEqual({ sha: SHA_A });
     expect(readTree(folder)).toEqual({ ...FILES, "ns/a.md": "# a, newer\n" });
     const f = path.join(folder, "ns/b.md");
     expect(fs.lstatSync(f).isSymbolicLink()).toBe(false);
@@ -177,10 +178,114 @@ describe(`StoreSnapshotCacheLayer (req ${REQ})`, () => {
     fs.appendFileSync(f, "edited after restore\n");
     expect(
       fs.readFileSync(
-        path.join(l.getCacheDir(), "as-1", SHA_B, "ns/b.md"),
+        path.join(l.getCacheDir(), "as-1", SHA_A, "ns/b.md"),
         "utf8",
       ),
     ).toBe(FILES["ns/b.md"]);
+  });
+
+  it(`C9 @req:76106713-4c09-4b45-b16f-1551f766dce2 an asset space uid or sha that would leave the snapshot folder is refused; a sidecar naming one is ignored`, async () => {
+    const l = layer();
+    for (const [uid, sha] of [
+      ["../x", SHA_A],
+      ["as-1", "a/b"],
+      ["..", SHA_A],
+      ["as-1", ".."],
+    ]) {
+      await expect(l.cache(uid, folder, sha)).rejects.toBeInstanceOf(
+        CacheWriteError,
+      );
+    }
+    expect(
+      fs.existsSync(l.getCacheDir()) ? fs.readdirSync(l.getCacheDir()) : [],
+    ).toEqual([]);
+    expect(readTree(folder)).toEqual(FILES);
+    // a planted sidecar whose sha points outside the asset space folder
+    await l.cache("as-1", folder, SHA_A);
+    fs.writeFileSync(
+      path.join(l.getCacheDir(), "as-1", "...json"),
+      JSON.stringify({
+        version: 1,
+        asUid: "as-1",
+        sha: "..",
+        cachedAt: "2999-01-01T00:00:00Z",
+        sizeBytes: 0,
+        files: [],
+      }),
+    );
+    fs.rmSync(folder, { recursive: true, force: true });
+    expect(await l.restore("as-1", folder)).toEqual({ sha: SHA_A });
+    // the planted sidecar is not a snapshot at all
+    expect(await l.has("as-1", "..")).toBe(false);
+    expect((await l.listEntries()).map((e) => e.sha)).toEqual([SHA_A]);
+  });
+
+  it(`C10 @req:76106713-4c09-4b45-b16f-1551f766dce2 restore writes over a non-empty folder, and refuses a target that is a file or a link`, async () => {
+    const l = layer();
+    await l.cache("as-1", folder, SHA_A);
+    // a rollback after a partial removal: some files are still there
+    fs.rmSync(path.join(folder, "ns/a.md"));
+    fs.writeFileSync(path.join(folder, "ns/b.md"), "half-written");
+    expect(await l.restore("as-1", folder)).toEqual({ sha: SHA_A });
+    expect(readTree(folder)).toEqual(FILES);
+    const fileTarget = path.join(tmp, "a-file");
+    fs.writeFileSync(fileTarget, "keep me");
+    await expect(l.restore("as-1", fileTarget)).rejects.toBeInstanceOf(
+      CacheWriteError,
+    );
+    expect(fs.readFileSync(fileTarget, "utf8")).toBe("keep me");
+    const outside = path.join(tmp, "outside");
+    fs.mkdirSync(outside);
+    const linkTarget = path.join(tmp, "a-link");
+    fs.symlinkSync(outside, linkTarget);
+    await expect(l.restore("as-1", linkTarget)).rejects.toBeInstanceOf(
+      CacheWriteError,
+    );
+    expect(fs.readdirSync(outside)).toEqual([]);
+    // a damaged snapshot written over a non-empty folder is caught file by file
+    fs.writeFileSync(path.join(l.getCacheDir(), "as-1", SHA_A, "ns/a.md"), "x");
+    fs.rmSync(path.join(folder, "ns/a.md"));
+    await expect(l.restore("as-1", folder)).rejects.toBeInstanceOf(
+      CacheMissError,
+    );
+  });
+
+  it(`C11 @req:76106713-4c09-4b45-b16f-1551f766dce2 a damaged newest snapshot falls back to the older one, then to an archive of an earlier version`, async () => {
+    const legacy = new SwitchCacheLayer({
+      cacheDir: path.join(tmp, "legacy-cache"),
+    });
+    await legacy.cache("as-1", folder, "c".repeat(40));
+    const l = layer({ legacy });
+    await l.cache("as-1", folder, SHA_A);
+    await new Promise((r) => setTimeout(r, 5));
+    await l.cache("as-1", folder, SHA_B);
+    // the newest snapshot lost a file
+    fs.rmSync(path.join(l.getCacheDir(), "as-1", SHA_B, "ns/a.md"));
+    fs.rmSync(folder, { recursive: true, force: true });
+    expect(await l.restore("as-1", folder)).toEqual({ sha: SHA_A });
+    expect(readTree(folder)).toEqual(FILES);
+    // both snapshots damaged: the archive of the earlier version restores
+    fs.rmSync(path.join(l.getCacheDir(), "as-1", SHA_A, "ns/b.md"));
+    fs.rmSync(folder, { recursive: true, force: true });
+    expect(await l.restore("as-1", folder)).toEqual({ sha: "c".repeat(40) });
+    expect(readTree(folder)).toEqual(FILES);
+  });
+
+  it(`C12 @req:76106713-4c09-4b45-b16f-1551f766dce2 only the newest snapshots of an asset space are kept`, async () => {
+    const l = layer();
+    const shas = ["1".repeat(40), "2".repeat(40), "3".repeat(40)];
+    for (const sha of shas) {
+      await l.cache("as-1", folder, sha);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await l.cache("as-2", folder, SHA_A);
+    expect(await l.has("as-1", shas[0])).toBe(false);
+    expect(fs.existsSync(path.join(l.getCacheDir(), "as-1", shas[0]))).toBe(
+      false,
+    );
+    expect(await l.has("as-1", shas[1])).toBe(true);
+    expect(await l.has("as-1", shas[2])).toBe(true);
+    expect(await l.has("as-2", SHA_A)).toBe(true);
   });
 
   it(`C5 @req:76106713-4c09-4b45-b16f-1551f766dce2 a copy taken before the upgrade still restores; nothing at all is a miss`, async () => {

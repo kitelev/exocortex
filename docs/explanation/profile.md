@@ -206,7 +206,8 @@ phases:
 ```
 Phase 1 — Pull all to-materialize AssetSpaces to staging dirs
    For each AS in toMaterialize:
-     - If the cache layer has (AS, validSha) → restore from cache to staging.
+     - (No cache lookup: the upstream sha is not known up front, so phase 1 always
+       pulls — a HEAD probe before the pull is a future optimisation.)
      - Else: GitHubRestClient.pullTarball() → TarExtractor.extract() to staging.
    ABORT IF any pull fails (no destruction has happened yet — vault is intact).
 
@@ -231,11 +232,16 @@ can re-init the submodule from the known URL. Materialization state therefore is
 **not** `.gitmodules` membership; the source of truth for "is currently
 materialized" is the working-tree directory existing on disk.
 
-The recovery copies are snapshots in the device store (RFC daa1988f phase 1,
-`StoreSnapshotCacheLayer`): `<store>/snapshots/<vault id>/<asset space uid>/<sha>/`
-plus a sidecar `<sha>.json` written last. The folder is cloned copy-on-write where
-the volume supports it (APFS on macOS: no time and no disk on a normal switch),
-otherwise copied. A snapshot holds what was on disk, unpushed edits included — it
+On the desktop **git** path (wiring without the REST mount) the recovery copies
+are snapshots in the device store (RFC daa1988f phase 1, `StoreSnapshotCacheLayer`):
+`<store>/snapshots/<vault id>/<asset space uid>/<sha>/` plus a sidecar `<sha>.json`
+written last; the newest two per asset space are kept. The folder is cloned
+copy-on-write where the volume supports it (APFS on macOS — the clone itself costs
+neither time nor space; once the folder is removed the snapshot keeps its full
+size), otherwise copied. The production switch goes through the REST mount, which
+takes no recovery copy: there, recovery after a crash is a re-run of the apply, and
+the check for unpushed edits before an asset space is removed is a later phase of
+the same RFC. A snapshot holds what was on disk, unpushed edits included — it
 is not a revision of the remote and never enters the revision store. Archives
 left by an earlier version in the old `SwitchCacheLayer` folder
 (`~/Library/Caches/exocortex/switch-cache/`) still restore when an asset space
@@ -557,10 +563,11 @@ implementation. Key ones:
 
 - **Atomic intent.** Destroy depends on cache success. Cache write verification
   gates destroy.
-- **Cache retention indefinite by default.** The device store holds prior
-  AssetSpace snapshots per vault (clearing is manual; eviction is a future
-  follow-up). On APFS a snapshot shares blocks with the folder it was cloned
-  from until either changes.
+- **Bounded retention (git path).** The device store keeps the newest two
+  snapshots per asset space and vault; older ones are removed after a new one is
+  written. No settings control clears them today; `clear()` exists on the layer
+  (it also clears the archive folder of the earlier version, which all vaults
+  shared).
 - **Materialization is runtime-derived.** `exo__AssetSpace_materialized` is
   computed from filesystem, not persisted. Manual `rm`/`cp` cannot create stale
   state in SPARQL or UI.

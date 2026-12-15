@@ -41,12 +41,21 @@ import {
  *   recovery — `restore()` places the newest snapshot (by `cachedAt`); with no
  *         snapshot it falls back to the archive cache of an earlier version.
  *
- * The folder is cloned with `cp -Rc` on macOS (copy-on-write on APFS: no
- * time and no disk on a normal switch); elsewhere, or when `cp` fails, it is
- * copied with `fs.cp`.
+ * The folder is cloned with `cp -Rc` on macOS (copy-on-write on APFS: the
+ * clone itself costs neither time nor space; once the folder is removed the
+ * snapshot keeps its full size); elsewhere, or when `cp` fails, it is copied
+ * with `fs.cp`. The newest {@link SNAPSHOTS_KEPT_PER_ASSET_SPACE} snapshots
+ * of an asset space are kept.
+ *
+ * Scope: the copies are taken on the desktop GIT path of a profile switch
+ * (wiring without the REST mount). The production switch goes through the
+ * REST mount, which takes no recovery copy — recovery there is a re-run of
+ * the apply (RFC daa1988f Ф2 adds the unpushed-edits check before removal).
  */
 
 const SNAPSHOTS = "snapshots";
+/** Snapshots kept per asset space: the newest ones; older ones go after a write. */
+export const SNAPSHOTS_KEPT_PER_ASSET_SPACE = 2;
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 
 interface SnapshotSidecar extends CacheEntry {
@@ -85,7 +94,10 @@ function parseSidecar(text: string | null): SnapshotSidecar | null {
       typeof v.sha === "string" &&
       typeof v.cachedAt === "string" &&
       typeof v.sizeBytes === "number" &&
-      Array.isArray(v.files)
+      Array.isArray(v.files) &&
+      SEGMENT.test(v.sha) &&
+      v.sha !== "." &&
+      v.sha !== ".."
     ) {
       return v as SnapshotSidecar;
     }
@@ -161,6 +173,7 @@ export class StoreSnapshotCacheLayer implements ICacheLayer {
       const sidecarTmp = `${sidecar}.${nodeCrypto().randomBytes(4).toString("hex")}.tmp`;
       await fsp.writeFile(sidecarTmp, JSON.stringify(entry));
       await fsp.rename(sidecarTmp, sidecar);
+      await this.pruneOlder(asUid);
       return {
         asUid,
         sha,
@@ -192,21 +205,57 @@ export class StoreSnapshotCacheLayer implements ICacheLayer {
   async restore(asUid: string, targetDir: string): Promise<{ sha: string }> {
     this.assertDesktop("restore");
     const entries = await this.snapshotsOf(asUid);
-    if (entries.length === 0) {
-      if (this.legacy !== null) return this.legacy.restore(asUid, targetDir);
-      throw new CacheMissError(`No snapshot of ${asUid}`);
-    }
     entries.sort((a, b) => b.cachedAt.localeCompare(a.cachedAt));
-    const newest = entries[0];
+    const failures: string[] = [];
+    // Newest first; a damaged snapshot falls through to the next one, and
+    // the archive cache of an earlier version comes last.
+    for (const entry of entries) {
+      try {
+        await this.restoreOne(asUid, entry, targetDir);
+        return { sha: entry.sha };
+      } catch (err) {
+        failures.push(errorMessage(err));
+        if (err instanceof CacheWriteError) throw err; // the target itself is unusable
+      }
+    }
+    if (this.legacy !== null) {
+      try {
+        return await this.legacy.restore(asUid, targetDir);
+      } catch (err) {
+        if (failures.length === 0) throw err;
+        failures.push(errorMessage(err));
+      }
+    }
+    throw new CacheMissError(
+      failures.length === 0
+        ? `No snapshot of ${asUid}`
+        : `No usable snapshot of ${asUid}: ${failures.join("; ")}`,
+    );
+  }
+
+  /** Place one snapshot at `targetDir` and check it against its sidecar. */
+  private async restoreOne(
+    asUid: string,
+    entry: SnapshotSidecar,
+    targetDir: string,
+  ): Promise<void> {
     const fsp = nodeFsPromises();
     const path = nodePath();
-    const src = this.snapshotDir(asUid, newest.sha);
+    const src = this.snapshotDir(asUid, entry.sha);
+    // The target is taken as it is, never followed: absent → placed; an
+    // empty directory → replaced; a non-empty directory → written over
+    // (the earlier behaviour; not expected on recovery, where the folder is
+    // gone); anything else (a file, a link) → refused.
+    const target = await fsp.lstat(targetDir).catch(() => null);
+    if (target !== null && !target.isDirectory()) {
+      throw new CacheWriteError(
+        `restore target ${targetDir} is not a directory (a file or a link)`,
+      );
+    }
+    const existing = target === null ? null : await fsp.readdir(targetDir);
     let placed = false;
     try {
-      const existing = await fsp.readdir(targetDir).catch(() => null);
       if (existing !== null && existing.length > 0) {
-        // Not expected on recovery (the folder is gone); keep the earlier
-        // behaviour of writing over what is there.
         await fsp.cp(src, targetDir, { recursive: true, force: true });
       } else {
         if (existing !== null) await fsp.rmdir(targetDir);
@@ -214,20 +263,27 @@ export class StoreSnapshotCacheLayer implements ICacheLayer {
         placed = true;
         await this.cloneTree(src, targetDir);
       }
-      const restored = await this.listTree(targetDir);
-      const want = new Map(newest.files.map((f) => [f.path, f.size]));
-      for (const f of newest.files) {
-        const got = restored.find((r) => r.path === f.path);
-        if (got === undefined || got.size !== f.size) {
+      for (const f of entry.files) {
+        const st = await fsp
+          .lstat(path.join(targetDir, f.path))
+          .catch(() => null);
+        if (st === null || !st.isFile() || st.size !== f.size) {
           throw new CacheMissError(
-            `restore of ${asUid}@${newest.sha}: "${f.path}" does not match the snapshot`,
+            `restore of ${asUid}@${entry.sha}: "${f.path}" does not match the snapshot`,
           );
         }
       }
-      if (placed && restored.some((r) => !want.has(r.path))) {
-        throw new CacheMissError(
-          `restore of ${asUid}@${newest.sha}: extra files after the copy`,
-        );
+      if (placed) {
+        const restored = await this.listTree(targetDir);
+        const want = new Set(entry.files.map((f) => f.path));
+        if (
+          restored.length !== want.size ||
+          restored.some((r) => !want.has(r.path))
+        ) {
+          throw new CacheMissError(
+            `restore of ${asUid}@${entry.sha}: the copy holds other files than the snapshot`,
+          );
+        }
       }
     } catch (err) {
       if (placed)
@@ -236,10 +292,9 @@ export class StoreSnapshotCacheLayer implements ICacheLayer {
           .catch(() => undefined);
       if (err instanceof CacheMissError) throw err;
       throw new CacheMissError(
-        `restore of ${asUid}@${newest.sha} failed: ${errorMessage(err)}`,
+        `restore of ${asUid}@${entry.sha} failed: ${errorMessage(err)}`,
       );
     }
-    return { sha: newest.sha };
   }
 
   async clear(): Promise<{ entriesRemoved: number }> {
@@ -292,7 +347,9 @@ export class StoreSnapshotCacheLayer implements ICacheLayer {
             text = null;
           }
           const s = parseSidecar(text);
-          if (s === null || !existsSync(path.join(dir, s.sha))) continue;
+          if (s === null || s.asUid !== asUid || `${s.sha}.json` !== n)
+            continue;
+          if (!existsSync(path.join(dir, s.sha))) continue;
           count++;
           totalSize += s.sizeBytes;
           if (oldest === null || s.cachedAt < oldest) oldest = s.cachedAt;
@@ -350,6 +407,21 @@ export class StoreSnapshotCacheLayer implements ICacheLayer {
 
   private sidecarPath(asUid: string, sha: string): string {
     return nodePath().join(this.vaultDir(), asUid, `${sha}.json`);
+  }
+
+  /** Keep the newest snapshots of `asUid`; sidecar first, then the folder. */
+  private async pruneOlder(asUid: string): Promise<void> {
+    const fsp = nodeFsPromises();
+    const path = nodePath();
+    const entries = await this.snapshotsOf(asUid);
+    entries.sort((a, b) => b.cachedAt.localeCompare(a.cachedAt));
+    for (const old of entries.slice(SNAPSHOTS_KEPT_PER_ASSET_SPACE)) {
+      await fsp.rm(this.sidecarPath(asUid, old.sha), { force: true });
+      await fsp.rm(path.join(this.vaultDir(), asUid, old.sha), {
+        recursive: true,
+        force: true,
+      });
+    }
   }
 
   /** Snapshots of one asset space whose folder is in place. */
