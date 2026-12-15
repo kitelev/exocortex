@@ -88,8 +88,12 @@ export interface StoreDeps {
 
 // The GitHub address is derived from the platform constant, never spelled
 // out (RFC abf58840 §Ч4, req 7bc5b61e).
+const GITHUB_HOST_PATTERN = DEFAULT_STORE_HOST.replace(
+  /[.*+?^${}()|[\]\\]/g,
+  "\\$&",
+);
 const GITHUB_REPO = new RegExp(
-  `^(?:https://${DEFAULT_STORE_HOST.replace(/\./g, "\\.")}/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\\.git)?/?$`,
+  `^(?:https://${GITHUB_HOST_PATTERN}/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\\.git)?/?$`,
 );
 
 /** Where `repo` lives: a GitHub `owner/repo` or URL, or a GitLab project URL. */

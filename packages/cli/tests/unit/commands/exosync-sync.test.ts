@@ -714,6 +714,10 @@ describe("CLI git calls are isolated from the enclosing repository's env (req 91
     "mcp/cliRunner.ts": { kind: "no-git", spawns: "the exocortex CLI itself" },
     "services/RestPushService.ts": { kind: "no-git", spawns: "gh auth token" },
     "services/SpawnService.ts": { kind: "no-git", spawns: "tmux" },
+    "services/store/cliStore.ts": {
+      kind: "no-git",
+      spawns: "cp -Rc (the device store's copy-on-write tree clone, RFC daa1988f)",
+    },
   };
 
   function sourceFiles(dir: string): string[] {
