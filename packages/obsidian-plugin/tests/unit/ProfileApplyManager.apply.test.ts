@@ -33,6 +33,10 @@ import {
   type SwitchJournalEntry,
   type SwitchSettings,
 } from "../../src/infrastructure/adapters/ProfileApplyManager";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { StoreSnapshotCacheLayer } from "../../src/infrastructure/adapters/StoreSnapshotCacheLayer";
 import { PluginLockManager } from "../../src/infrastructure/adapters/PluginLockManager";
 import {
   TS_FLOOR_AS_UID_EXO,
@@ -361,6 +365,12 @@ interface SetupOptions {
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   restMountFactory?: () => Promise<any>;
+  /**
+   * req 76106713 — a real cache layer (the store snapshots) and a real vault
+   * root, so recovery restores onto disk instead of into a fake.
+   */
+  cacheLayerOverride?: unknown;
+  vaultRootPathOverride?: string;
 }
 
 function setup(opts: SetupOptions) {
@@ -492,7 +502,7 @@ function setup(opts: SetupOptions) {
     settingsStore,
     /* eslint-disable @typescript-eslint/no-explicit-any */
     assetSpaceManager: assetSpaceManager as any,
-    cacheLayer: cacheLayer as any,
+    cacheLayer: (opts.cacheLayerOverride ?? cacheLayer) as any,
     gitOps: gitOps as any,
     uncommittedGuard: uncommittedGuard as any,
     confirmGate,
@@ -500,7 +510,7 @@ function setup(opts: SetupOptions) {
     restMount: (opts.wireRestMount ? restMount : undefined) as any,
     /* eslint-enable @typescript-eslint/no-explicit-any */
     notify: (m: string) => notifyMessages.push(m),
-    vaultRootPath: "/fake/vault",
+    vaultRootPath: opts.vaultRootPathOverride ?? "/fake/vault",
     ...(opts.isSyncBusy !== undefined ? { isSyncBusy: opts.isSyncBusy } : {}),
     ...(opts.applyTimeoutMs !== undefined
       ? { applyTimeoutMs: opts.applyTimeoutMs }
@@ -1549,6 +1559,39 @@ describe("ProfileApplyManager.recoverIncompleteSwitch", () => {
     expect(cacheLayer.restoreCalls.map((r) => r.asUid).sort()).toEqual(
       ["ems-uid", "kpc-uid"].sort(),
     );
+  });
+
+  it("R1 restores a destroyed asset space onto disk from the newest store snapshot @req:76106713-4c09-4b45-b16f-1551f766dce2", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "exo-recover-snap-"));
+    try {
+      const vaultRoot = path.join(tmp, "vault");
+      const folder = path.join(vaultRoot, "assetspaces/kitelev/exoas-kpc");
+      fs.mkdirSync(path.join(folder, "kpc"), { recursive: true });
+      fs.writeFileSync(path.join(folder, "kpc/note.md"), "# unpushed\n");
+      const snapshots = new StoreSnapshotCacheLayer({
+        vaultRootPath: vaultRoot,
+        storeRoot: path.join(tmp, "store"),
+      });
+      await snapshots.cache("kpc-uid", folder, "c".repeat(40));
+      fs.rmSync(folder, { recursive: true, force: true });
+      const { mgr, app } = setup({
+        targetUid: "target",
+        sourceUid: null,
+        targetIncludes: [TS_FLOOR_AS_UID_EXO, TS_FLOOR_AS_UID_EXOCMD, TS_FLOOR_AS_UID_SHARED_IDENTITIES],
+        materialized: [TS_FLOOR_AS_UID_EXO, TS_FLOOR_AS_UID_EXOCMD, TS_FLOOR_AS_UID_SHARED_IDENTITIES],
+        cacheLayerOverride: snapshots,
+        vaultRootPathOverride: vaultRoot,
+      });
+      await app.vault.adapter.write(
+        ".exocortex/switch-journal.jsonl",
+        JSON.stringify({ phase: "phase2-destroy-cached", targetUid: "t", as: "kpc-uid", ts: "2026-12-15T00:00:00Z" }) + "\n",
+      );
+      const result = await mgr.recoverIncompleteSwitch();
+      expect(result.restored).toEqual(["kpc-uid"]);
+      expect(fs.readFileSync(path.join(folder, "kpc/note.md"), "utf8")).toBe("# unpushed\n");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it("skips AS that have both destroy-cached AND materialized events (= already completed)", async () => {

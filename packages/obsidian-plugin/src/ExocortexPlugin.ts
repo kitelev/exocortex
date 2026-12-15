@@ -223,6 +223,7 @@ import {
   buildRestAssetSpaceMount,
   type ApplyDeps,
 } from "./infrastructure/adapters/ApplyDepsFactory";
+import { StoreSnapshotCacheLayer } from "./infrastructure/adapters/StoreSnapshotCacheLayer";
 import {
   checkGitHubMountHost,
   pinnedGitLabHost,
@@ -3568,7 +3569,17 @@ export default class ExocortexPlugin extends Plugin {
         }),
       uncommittedGuard: applyDeps?.uncommittedGuard,
       confirmGate,
-      cacheLayer: applyDeps?.cacheLayer,
+      // RFC daa1988f Ф1 (req 76106713): recovery copies are snapshots in the
+      // device store; the archive cache of an earlier version (the wired
+      // SwitchCacheLayer) is still read, so a copy taken before the upgrade
+      // restores.
+      cacheLayer:
+        applyDeps === null
+          ? undefined
+          : new StoreSnapshotCacheLayer({
+              vaultRootPath: applyDeps.vaultRootPath,
+              legacy: applyDeps.cacheLayer,
+            }),
       vaultRootPath: applyDeps?.vaultRootPath,
       localDataStore,
       // ExoSync D11 composition — apply refuses to start mid-sync OR

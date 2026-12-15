@@ -1,0 +1,113 @@
+{
+  "_doc": "Revert-verify for req 76106713 (the plugin's desktop recovery copies are snapshots in the device store), subject = packages/obsidian-plugin/src/infrastructure/adapters/StoreSnapshotCacheLayer.ts; axes C1-C8 in tests/unit/StoreSnapshotCacheLayer.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/StoreSnapshotCacheLayer.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && npx jest tests/unit/StoreSnapshotCacheLayer.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "mutants": {
+    "MC1_snapshot_not_compared": {
+      "from": "      const files = await this.assertSameTree(sourceDir, tmp);",
+      "to": "      const files = await this.listTree(tmp);",
+      "expect": ["C2"],
+      "_note": "The sidecar is written for a copy nobody compared with the folder."
+    },
+    "MC2_bytes_not_compared": {
+      "from": "      if (!x.equals(y)) {",
+      "to": "      if ((false as boolean) && !x.equals(y)) {",
+      "expect": ["C2"],
+      "_note": "Same paths, other bytes: only C2's same-length alteration sees it."
+    },
+    "MC3_lookup_ignores_sha": {
+      "from": "      : entries.some((e) => e.sha === expectedSha);",
+      "to": "      : entries.length > 0;",
+      "expect": ["C12", "C3", "C9"],
+      "_note": "C12 checks retention through has(uid, sha); C9 asks has(uid, \"..\") of a planted sidecar."
+    },
+    "MC4_oldest_restored": {
+      "from": "    entries.sort((a, b) => b.cachedAt.localeCompare(a.cachedAt));\n    const failures",
+      "to": "    entries.sort((a, b) => a.cachedAt.localeCompare(b.cachedAt));\n    const failures",
+      "expect": ["C4"]
+    },
+    "MC4b_newest_by_sha": {
+      "from": "    entries.sort((a, b) => b.cachedAt.localeCompare(a.cachedAt));\n    const failures",
+      "to": "    entries.sort((a, b) => b.sha.localeCompare(a.sha));\n    const failures",
+      "expect": ["C4"],
+      "_note": "C4 takes the newer snapshot under the lexically smaller sha."
+    },
+    "MC5_no_legacy_fallback": {
+      "from": "    if (this.legacy !== null) {\n      try {\n        return await this.legacy.restore(asUid, targetDir);",
+      "to": "    if (false as boolean) {\n      try {\n        return await this.legacy!.restore(asUid, targetDir);",
+      "expect": ["C5", "C11"]
+    },
+    "MC12_uid_and_sha_unchecked": {
+      "from": "    assertSegment(\"asset space uid\", asUid);\n    assertSegment(\"sha\", sha);\n",
+      "to": "",
+      "expect": ["C9"]
+    },
+    "MC13_sidecar_sha_unchecked": {
+      "from": "      Array.isArray(v.files) &&\n      SEGMENT.test(v.sha) &&\n      v.sha !== \".\" &&\n      v.sha !== \"..\"\n",
+      "to": "      Array.isArray(v.files)\n",
+      "expect": ["C9"],
+      "_note": "The whole check of the sidecar's sha: its two halves (the segment pattern and the explicit '.'/'..') each refuse '..' on their own, so removing one alone is defensive; the file-name match already rules out a '/'."
+    },
+    "MC14_no_fallback_to_older": {
+      "from": "        failures.push(errorMessage(err));\n        if (err instanceof CacheWriteError) throw err;",
+      "to": "        failures.push(errorMessage(err));\n        throw err;",
+      "expect": ["C11"]
+    },
+    "MC15_target_link_followed": {
+      "from": "    if (target !== null && !target.isDirectory()) {",
+      "to": "    if ((false as boolean) && target !== null) {",
+      "expect": ["C10"]
+    },
+    "MC16_no_retention": {
+      "from": "      await this.pruneOlder(asUid);\n",
+      "to": "",
+      "expect": ["C12"]
+    },
+    "MC17_restore_not_checked": {
+      "from": "        if (st === null || !st.isFile() || st.size !== f.size) {",
+      "to": "        if (false as boolean) {",
+      "expect": ["C10"],
+      "_note": "On an empty target the set comparison catches a damaged copy too; the file-by-file check carries the non-empty target (C10)."
+    },
+    "MC6_clear_keeps_snapshots": {
+      "from": "    await nodeFsPromises().rm(this.vaultDir(), {\n",
+      "to": "    if (false as boolean) await nodeFsPromises().rm(this.vaultDir(), {\n",
+      "expect": ["C6"]
+    },
+    "MC7_mobile_stats_read_disk": {
+      "from": "    if (Platform.isMobile) return { count: 0, totalSize: 0, oldestEntry: null };\n",
+      "to": "",
+      "expect": ["C7"]
+    },
+    "MC8_mobile_not_refused": {
+      "from": "    if (Platform.isMobile) {\n      throw new Error(",
+      "to": "    if (false as boolean) {\n      throw new Error(",
+      "expect": ["C7"]
+    },
+    "MC9_link_in_folder_accepted": {
+      "from": "        else\n          throw new CacheWriteError(",
+      "to": "        else if (false as boolean)\n          throw new CacheWriteError(",
+      "expect": ["C8"]
+    },
+    "MC10_linked_folder_accepted": {
+      "from": "    if (!source.isDirectory()) {",
+      "to": "    if (false as boolean) {",
+      "expect": ["C8"]
+    },
+    "MC11_vault_id_ignored": {
+      "from": "        .update(this.vaultRootPath)",
+      "to": "        .update(\"\")",
+      "expect": ["C1"]
+    }
+  }
+}

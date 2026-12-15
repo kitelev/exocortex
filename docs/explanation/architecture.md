@@ -585,16 +585,16 @@ describe("PropertyCleanupService with DI", () => {
 Roughly 60 service modules, plus the `assetspace/`, `profile/`, and `sync/`
 subdirectories. Main clusters:
 
-| Cluster                            | Representative modules                                                                                                                                              |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Vault-driven command machinery** | `CommandResolver`, `PreconditionEvaluator`, `GroundingExecutor`, `CommandExecutionFlow`, `WorkflowEngine`/`WorkflowResolver`                                        |
-| **Asset creation**                 | `GenericAssetCreationService`, `AreaCreationService`, `ClassCreationService`, `SupervisionCreationService`, `DynamicFrontmatterGenerator` |
-| **Status & effort lifecycle**      | `EffortStatusWorkflow`, `TaskStatusService`, `StatusTimestampService`, `EffortVotingService`, `PlanningService`, `SessionEventService`                              |
-| **RDF & schema resolution**        | `NoteToRDFConverter`, `PrototypeChainMaterializer`, `PropertySchemaResolver`, `InstantiationRuleResolver`, `IRICanonicalizer`, `SourceAnnotator`                    |
-| **Validation (SHACL-lite)**        | `ShaclLiteValidator`, `ShapeLoader`, `ShapeRegistry`, `ValidatorDaemon`                                                                                             |
-| **Maintenance & repair**           | `FolderRepairService`, `PropertyCleanupService`, `RenameToUidService`, `FixMissingLabelService`, `ArchiveAssetService`                                              |
-| **Profiles & AssetSpaces**         | `services/profile/`, `services/assetspace/` (see [Profiles & AssetSpace Mounting](#profiles--assetspace-mounting))                                                  |
-| **Sync**                           | `services/sync/` (see [ExoSync](#exosync))                                                                                                                          |
+| Cluster                            | Representative modules                                                                                                                           |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Vault-driven command machinery** | `CommandResolver`, `PreconditionEvaluator`, `GroundingExecutor`, `CommandExecutionFlow`, `WorkflowEngine`/`WorkflowResolver`                     |
+| **Asset creation**                 | `GenericAssetCreationService`, `AreaCreationService`, `ClassCreationService`, `SupervisionCreationService`, `DynamicFrontmatterGenerator`        |
+| **Status & effort lifecycle**      | `EffortStatusWorkflow`, `TaskStatusService`, `StatusTimestampService`, `EffortVotingService`, `PlanningService`, `SessionEventService`           |
+| **RDF & schema resolution**        | `NoteToRDFConverter`, `PrototypeChainMaterializer`, `PropertySchemaResolver`, `InstantiationRuleResolver`, `IRICanonicalizer`, `SourceAnnotator` |
+| **Validation (SHACL-lite)**        | `ShaclLiteValidator`, `ShapeLoader`, `ShapeRegistry`, `ValidatorDaemon`                                                                          |
+| **Maintenance & repair**           | `FolderRepairService`, `PropertyCleanupService`, `RenameToUidService`, `FixMissingLabelService`, `ArchiveAssetService`                           |
+| **Profiles & AssetSpaces**         | `services/profile/`, `services/assetspace/` (see [Profiles & AssetSpace Mounting](#profiles--assetspace-mounting))                               |
+| **Sync**                           | `services/sync/` (see [ExoSync](#exosync))                                                                                                       |
 
 ### Core Utilities (`packages/core/src/utilities/`)
 
@@ -843,7 +843,13 @@ set are materialized on disk, the rest are unmounted.
   coordinates the switch — persistent lock, journal entries, 2-phase commit
   (phase 1 materializes everything into staging and aborts on failure leaving the
   vault intact; phase 2 caches, verifies, destroys, and moves staging into place),
-  and crash recovery on plugin load from the journal + `SwitchCacheLayer`.
+  and crash recovery on plugin load from the journal. On the desktop git path
+  (legacy wiring without the REST mount) recovery restores recovery copies
+  (`StoreSnapshotCacheLayer`: snapshots in the device store
+  `<store>/snapshots/<vault id>/<asset space uid>/<sha>/`, cloned copy-on-write
+  where the volume supports it; archives left by an earlier version in the
+  `SwitchCacheLayer` folder still restore — RFC daa1988f phase 1); the
+  production REST path takes no copy and recovers by re-running the apply.
 - **Transports**: desktop uses git submodule operations (`GitSubmoduleOps`);
   mobile (no git binary) uses a REST/tarball path (`RestAssetSpaceMount`).
 - **Per-device state** (`activeProfileUid`, `_switchInProgress`) lives in
