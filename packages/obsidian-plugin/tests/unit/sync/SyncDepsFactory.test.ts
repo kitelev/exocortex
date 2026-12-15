@@ -559,6 +559,33 @@ describe("vaultMaterializationCheck", () => {
     expect((await check.check(spec())).fullyMaterialized).toBe(false);
   });
 
+  it("P1 vetoes a repo whose CLI mount is in progress or was interrupted @req:5822b8f4-9779-4f28-a6d9-5f2783ea0be4", async () => {
+    const adapter = new InMemoryAdapter();
+    adapter.seedFile("assetspaces/o/r/a.md", "x");
+    adapter.seedFile(".exocortex/staging/o/r.json", "{}");
+    const verdict = await vaultMaterializationCheck(base(adapter)).check(spec());
+    expect(verdict.fullyMaterialized).toBe(false);
+    expect(verdict.reason).toContain("in progress or was interrupted");
+    // another repository's marker does not veto this one
+    const other = new InMemoryAdapter();
+    other.seedFile("assetspaces/o/r/a.md", "x");
+    other.seedFile(".exocortex/staging/o/r2.json", "{}");
+    expect((await vaultMaterializationCheck(base(other)).check(spec())).fullyMaterialized).toBe(true);
+  });
+
+  it("P2 fails closed when the mount marker cannot be checked @req:5822b8f4-9779-4f28-a6d9-5f2783ea0be4", async () => {
+    const adapter = new InMemoryAdapter();
+    adapter.seedFile("assetspaces/o/r/a.md", "x");
+    const realExists = adapter.exists.bind(adapter);
+    adapter.exists = async (p: string) => {
+      if (p.startsWith(".exocortex/")) throw new Error("adapter unavailable");
+      return realExists(p);
+    };
+    const verdict = await vaultMaterializationCheck(base(adapter)).check(spec());
+    expect(verdict.fullyMaterialized).toBe(false);
+    expect(verdict.reason).toContain("could not be checked");
+  });
+
   it("passes a non-empty mount folder with no apply/staging in flight", async () => {
     const adapter = new InMemoryAdapter();
     adapter.seedFile("assetspaces/o/r/a.md", "x");

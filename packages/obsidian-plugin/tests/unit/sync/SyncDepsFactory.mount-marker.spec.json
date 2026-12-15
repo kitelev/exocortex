@@ -1,0 +1,28 @@
+{
+  "_doc": "Revert-verify for req 5822b8f4 (the plugin sync gate skips a repository whose CLI mount is in progress or was interrupted), subject = packages/obsidian-plugin/src/infrastructure/adapters/SyncDepsFactory.ts; axes P1, P2 in tests/unit/sync/SyncDepsFactory.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/SyncDepsFactory.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && npx jest tests/unit/sync/SyncDepsFactory.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "mutants": {
+    "MP1_marker_not_checked": {
+      "from": "        if (await opts.adapter.exists(mountMarkerPath(spec.owner, spec.repo))) {",
+      "to": "        if ((false as boolean) && (await opts.adapter.exists(mountMarkerPath(spec.owner, spec.repo)))) {",
+      "expect": ["P1", "P2"],
+      "_note": "No marker check at all: P1 finds the repository passed; P2 injects its failure into that very check, so the failure it expects never happens."
+    },
+    "MP2_marker_check_fails_open": {
+      "from": "      } catch {\n        // Fail closed: an unanswerable marker check must not let a delete be",
+      "to": "      } catch {\n        if (true as boolean) return { fullyMaterialized: true };\n        // Fail closed: an unanswerable marker check must not let a delete be",
+      "expect": ["P2"]
+    }
+  }
+}
