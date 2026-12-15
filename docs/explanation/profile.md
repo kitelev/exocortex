@@ -206,13 +206,13 @@ phases:
 ```
 Phase 1 — Pull all to-materialize AssetSpaces to staging dirs
    For each AS in toMaterialize:
-     - If SwitchCacheLayer.has(AS, validSha) → restore from cache to staging.
+     - If the cache layer has (AS, validSha) → restore from cache to staging.
      - Else: GitHubRestClient.pullTarball() → TarExtractor.extract() to staging.
    ABORT IF any pull fails (no destruction has happened yet — vault is intact).
 
 Phase 2 — Atomic destroy + extract (only after Phase 1 fully succeeds)
    For each AS in toDestroy:
-     - SwitchCacheLayer.cache(AS) — tar -czf, verified non-empty + parseable.
+     - cacheLayer.cache(AS) — snapshot in the device store, verified file-for-file and byte-for-byte.
      - git submodule deinit + rm <vault>/assetspaces/<AS>  (.gitmodules entry preserved).
    For each AS in toMaterialize:
      - mv staging/<AS> → vault/assetspaces/<AS>; re-init or `git submodule add`.
@@ -223,7 +223,7 @@ The key invariant: **no AssetSpace is destroyed before every AssetSpace in
 the vault is identical to before the attempt. If the plugin crashes mid-Phase-2
 (between destroy and materialize), a per-AssetSpace journal lets
 `recoverIncompleteSwitch()` read which AssetSpaces were destroyed-but-not-yet-materialized
-and restore them from `SwitchCacheLayer`.
+and restore them from their recovery copies (see below).
 
 The `.gitmodules` entry of an unmounted AssetSpace is **preserved** (Vision Lock
 #9 amendment) — it serves as a per-vault URL registry so re-applying a profile
@@ -231,10 +231,20 @@ can re-init the submodule from the known URL. Materialization state therefore is
 **not** `.gitmodules` membership; the source of truth for "is currently
 materialized" is the working-tree directory existing on disk.
 
-The cache verification gate — `SwitchCacheLayer.cache()` validates the archive is
-non-empty and parseable before allowing destroy — closes the silent-data-loss
-footgun: a disk-full mid-tar can produce a zero-byte archive that "succeeds" with
-exit 0. The verification step refuses the destroy if the tar is not whole.
+The recovery copies are snapshots in the device store (RFC daa1988f phase 1,
+`StoreSnapshotCacheLayer`): `<store>/snapshots/<vault id>/<asset space uid>/<sha>/`
+plus a sidecar `<sha>.json` written last. The folder is cloned copy-on-write where
+the volume supports it (APFS on macOS: no time and no disk on a normal switch),
+otherwise copied. A snapshot holds what was on disk, unpushed edits included — it
+is not a revision of the remote and never enters the revision store. Archives
+left by an earlier version in the old `SwitchCacheLayer` folder
+(`~/Library/Caches/exocortex/switch-cache/`) still restore when an asset space
+has no snapshot.
+
+The cache verification gate — `cache()` compares the snapshot with the folder
+file-for-file and byte-for-byte before the sidecar is written, and only then
+allows the destroy — closes the silent-data-loss footgun: a copy that dropped or
+changed a file (a full disk mid-copy) fails the call, and the folder stays.
 
 ```
                               ┌─────────────────────────┐
@@ -270,7 +280,8 @@ when `_switchInProgress=true` is detected:
 
 1. Reads journal tail.
 2. Identifies destroyed-but-not-materialized AssetSpace UIDs.
-3. Restores each from `SwitchCacheLayer` to vault.
+3. Restores each from its newest recovery copy (store snapshot; an archive of an
+   earlier version when there is none) to the vault.
 4. Logs recovery outcome. Clears `_switchInProgress` flag.
 
 ### Partial-failure boundary — what the 2-phase commit does and does NOT cover
@@ -305,8 +316,8 @@ fully atomic** on every partial failure. Know the exact boundary
   reorder provides the guarantee instead.
 - A **crash** mid-Phase-2 on the git path is reconciled on next onload:
   `recoverIncompleteSwitch()` restores every destroyed-but-not-materialized
-  AssetSpace from `SwitchCacheLayer`. A cache-verify gate prevents a
-  corrupt/zero-byte archive from authorizing a destroy.
+  AssetSpace from its recovery copy. A cache-verify gate prevents an
+  incomplete or altered copy from authorizing a destroy.
 
 **Legacy git path only — not fully atomic:** if a step **fails** mid-Phase-2 on
 the git-binary fallback (e.g. a `git submodule add` errors out on the 2nd of
@@ -324,7 +335,7 @@ Apply is destructive, so treat a failed/interrupted apply like an interrupted
 database write. In order:
 
 1. **Don't panic — nothing is silently corrupted.** AssetSpace content is either
-   on disk, in `SwitchCacheLayer` (desktop), or re-pullable from GitHub.
+   on disk, in a recovery copy in the device store (desktop), or re-pullable from GitHub.
 2. **Reload Obsidian** (`Reload app without saving`). On load, the recovery worker
    restores any destroyed-but-not-materialized AssetSpaces from cache and clears the
    in-progress flag.
@@ -546,9 +557,10 @@ implementation. Key ones:
 
 - **Atomic intent.** Destroy depends on cache success. Cache write verification
   gates destroy.
-- **Cache retention indefinite by default.** `SwitchCacheLayer` holds prior
-  AssetSpace tarballs (LRU eviction is a future follow-up). Re-applying a prior
-  profile is instant; disk cost is bounded by ontology growth rate.
+- **Cache retention indefinite by default.** The device store holds prior
+  AssetSpace snapshots per vault (clearing is manual; eviction is a future
+  follow-up). On APFS a snapshot shares blocks with the folder it was cloned
+  from until either changes.
 - **Materialization is runtime-derived.** `exo__AssetSpace_materialized` is
   computed from filesystem, not persisted. Manual `rm`/`cp` cannot create stale
   state in SPARQL or UI.
