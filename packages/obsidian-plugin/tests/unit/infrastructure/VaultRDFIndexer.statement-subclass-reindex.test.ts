@@ -115,12 +115,17 @@ describe("req ebbe3db4 — a SUBCLASS statement's incremental re-index purges it
 
     mockConverter = {
       convertVault: jest.fn().mockImplementation(async () => currentFull),
-      convertVaultWithValidation: jest.fn().mockImplementation(async () => ({
+      convertVaultWithValidation: jest.fn().mockImplementation(async (opts) => {
+        // The converter fake emits the source contribution just like production.
+        const path = (currentFull[0]?.subject as DomainIRI | undefined)?.value.replace("obsidian://vault/", "") ?? STMT_PATH;
+        opts.onFileTriples?.(makeFile(path), currentFull);
+        return {
         triples: currentFull,
         skippedFiles: [],
         summary: { total: 1, indexed: 1, skipped: 0 },
         fileSpaces: { prefixes: [], declarationPaths: [], warnings: [] },
-      })),
+        };
+      }),
       // Only reached on the incremental (pre-fix) path — returns the NEW note.
       convertNote: jest.fn().mockImplementation(async () => stmtTriples(objBIRI)),
     } as any;

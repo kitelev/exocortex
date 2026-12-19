@@ -1,0 +1,28 @@
+{
+  "_doc": "Issue #4554: production SyncCommands \u2192 disk reindex \u2192 shared-store SPARQL; mutations restore the broken mechanisms independently.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/FileTripleContributionIndex.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "\u203a (S8[a-z]) ",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/sync/ExoSyncPostSyncReindex.test.ts --runInBand --bail=0 --verbose 2>&1",
+  "mutants": {
+    "SM9_remove_shared_assertion": {
+      "_note": "Remove a set assertion even while another file supports it.",
+      "from": "if (count === 1) {",
+      "to": "if (count >= 1) {",
+      "expect": ["S8h", "S8j"]
+    },
+    "SM10_overcount_repeated_source": {
+      "_note": "Repeated identical source replacement increments ownership.",
+      "from": "if (previous?.has(key)) continue;",
+      "to": "if (false) continue;",
+      "expect": ["S8m", "S8s"]
+    }
+  }
+}

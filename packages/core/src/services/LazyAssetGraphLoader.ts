@@ -102,6 +102,8 @@ export class LazyAssetGraphLoader {
     private readonly converter: INoteConverter,
     private readonly fileResolver: IFileResolver,
     private readonly store: ITripleStore,
+    /** Optional owner of the actual file contribution (plugin indexer). */
+    private readonly loadContribution?: (file: IFile) => Promise<Triple[]>,
   ) {
     // Pre-compute the three predicate IRIs we filter triples by.
     this.instanceClassPredicate = Namespace.EXO.term("Instance_class");
@@ -129,7 +131,9 @@ export class LazyAssetGraphLoader {
     // `convertNote` calls for the same asset.
     this.loadedIRIs.add(iri);
     try {
-      const triples = await this.converter.convertNote(file);
+      const triples = this.loadContribution
+        ? await this.loadContribution(file)
+        : await this.converter.convertNote(file);
       // Race detection: if `forget(iri)` or `clearAll()` fired during
       // the await window, OUR specific load-mark is gone. Don't write
       // the triples — the indexer's own `updateFile()` / `refresh()`
@@ -149,7 +153,9 @@ export class LazyAssetGraphLoader {
       // bail when OUR mark is gone, which naturally covers all three
       // invalidation shapes (forget-self, clearAll, forget-other).
       if (!this.loadedIRIs.has(iri)) return;
-      await this.store.addAll(triples);
+      // The indexer callback has already committed the contribution under
+      // its writer lock. Adding again here could race a newer sync/delete.
+      if (!this.loadContribution) await this.store.addAll(triples);
       // Second check after addAll-await window. Same rationale —
       // forget might fire during the addAll itself (theoretically
       // possible if the store backend is async-batched in the future).

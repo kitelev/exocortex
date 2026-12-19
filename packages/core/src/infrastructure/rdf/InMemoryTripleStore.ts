@@ -23,6 +23,37 @@ const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 /** Default graph key for named graph storage */
 const DEFAULT_GRAPH_KEY = "__default__";
 
+function rdfNodeKey(node: Subject | Predicate | RDFObject): NodeKey {
+  if (node instanceof IRI) {
+    return `i:${node.value}`;
+  } else if (node instanceof BlankNode) {
+    return `b:${node.id}`;
+  } else if (node instanceof Literal) {
+    let key = `l:${node.value}`;
+    // Per RDF 1.1 semantics, xsd:string typed literals are equivalent to
+    // plain literals (simple literals). We normalize by omitting xsd:string
+    // from the key to ensure consistent matching.
+    // See: https://www.w3.org/TR/rdf11-concepts/#section-Graph-Literal
+    if (node.datatype && node.datatype.value !== XSD_STRING) {
+      key += `^^${node.datatype.value}`;
+    } else if (node.language) {
+      key += `@${node.language}`;
+      // The base direction is part of the term: "x"@ar--rtl and "x"@ar are two
+      // nodes (RDF 1.2; ems__Bug 0b24c745).
+      if (node.direction) key += `--${node.direction}`;
+    }
+    return key;
+  }
+  return "";
+}
+
+/** Identity used by the default graph and source-contribution indexes.
+ * Keep RDF term normalization identical to the actual store.
+ */
+export function rdfTripleKey(triple: Triple): string {
+  return [rdfNodeKey(triple.subject), rdfNodeKey(triple.predicate), rdfNodeKey(triple.object)].join("|");
+}
+
 export class InMemoryTripleStore implements ITripleStore {
   private triples: Map<TripleKey, Triple> = new Map();
   private spo: Map<NodeKey, Map<NodeKey, Set<NodeKey>>> = new Map();
@@ -55,9 +86,9 @@ export class InMemoryTripleStore implements ITripleStore {
 
     this.triples.set(key, triple);
 
-    const s = this.getNodeKey(triple.subject);
-    const p = this.getNodeKey(triple.predicate);
-    const o = this.getNodeKey(triple.object);
+    const s = rdfNodeKey(triple.subject);
+    const p = rdfNodeKey(triple.predicate);
+    const o = rdfNodeKey(triple.object);
 
     this.addToIndex(this.spo, s, p, o);
     this.addToIndex(this.sop, s, o, p);
@@ -81,9 +112,9 @@ export class InMemoryTripleStore implements ITripleStore {
 
     this.triples.delete(key);
 
-    const s = this.getNodeKey(triple.subject);
-    const p = this.getNodeKey(triple.predicate);
-    const o = this.getNodeKey(triple.object);
+    const s = rdfNodeKey(triple.subject);
+    const p = rdfNodeKey(triple.predicate);
+    const o = rdfNodeKey(triple.object);
 
     this.removeFromIndex(this.spo, s, p, o);
     this.removeFromIndex(this.sop, s, o, p);
@@ -268,9 +299,9 @@ export class InMemoryTripleStore implements ITripleStore {
   }
 
   private matchSPO(s: Subject, p: Predicate, o: RDFObject): Triple[] {
-    const sKey = this.getNodeKey(s);
-    const pKey = this.getNodeKey(p);
-    const oKey = this.getNodeKey(o);
+    const sKey = rdfNodeKey(s);
+    const pKey = rdfNodeKey(p);
+    const oKey = rdfNodeKey(o);
 
     const pMap = this.spo.get(sKey);
     if (!pMap) return [];
@@ -288,8 +319,8 @@ export class InMemoryTripleStore implements ITripleStore {
   }
 
   private matchSP(s: Subject, p: Predicate): Triple[] {
-    const sKey = this.getNodeKey(s);
-    const pKey = this.getNodeKey(p);
+    const sKey = rdfNodeKey(s);
+    const pKey = rdfNodeKey(p);
 
     const pMap = this.spo.get(sKey);
     if (!pMap) return [];
@@ -301,8 +332,8 @@ export class InMemoryTripleStore implements ITripleStore {
   }
 
   private matchSO(s: Subject, o: RDFObject): Triple[] {
-    const sKey = this.getNodeKey(s);
-    const oKey = this.getNodeKey(o);
+    const sKey = rdfNodeKey(s);
+    const oKey = rdfNodeKey(o);
 
     const oMap = this.sop.get(sKey);
     if (!oMap) return [];
@@ -314,8 +345,8 @@ export class InMemoryTripleStore implements ITripleStore {
   }
 
   private matchPO(p: Predicate, o: RDFObject): Triple[] {
-    const pKey = this.getNodeKey(p);
-    const oKey = this.getNodeKey(o);
+    const pKey = rdfNodeKey(p);
+    const oKey = rdfNodeKey(o);
 
     const oMap = this.pos.get(pKey);
     if (!oMap) return [];
@@ -327,7 +358,7 @@ export class InMemoryTripleStore implements ITripleStore {
   }
 
   private matchS(s: Subject): Triple[] {
-    const sKey = this.getNodeKey(s);
+    const sKey = rdfNodeKey(s);
     const pMap = this.spo.get(sKey);
     if (!pMap) return [];
 
@@ -342,7 +373,7 @@ export class InMemoryTripleStore implements ITripleStore {
   }
 
   private matchP(p: Predicate): Triple[] {
-    const pKey = this.getNodeKey(p);
+    const pKey = rdfNodeKey(p);
     const sMap = this.pso.get(pKey);
     if (!sMap) return [];
 
@@ -357,7 +388,7 @@ export class InMemoryTripleStore implements ITripleStore {
   }
 
   private matchO(o: RDFObject): Triple[] {
-    const oKey = this.getNodeKey(o);
+    const oKey = rdfNodeKey(o);
     const sMap = this.osp.get(oKey);
     if (!sMap) return [];
 
@@ -425,48 +456,22 @@ export class InMemoryTripleStore implements ITripleStore {
   }
 
   private getTripleKey(triple: Triple): TripleKey {
-    const s = this.getNodeKey(triple.subject);
-    const p = this.getNodeKey(triple.predicate);
-    const o = this.getNodeKey(triple.object);
-    return this.buildTripleKey(s, p, o);
+    return rdfTripleKey(triple);
   }
 
   private buildTripleKey(s: NodeKey, p: NodeKey, o: NodeKey): TripleKey {
     return `${s}|${p}|${o}`;
   }
 
-  private getNodeKey(node: Subject | Predicate | RDFObject): NodeKey {
-    if (node instanceof IRI) {
-      return `i:${node.value}`;
-    } else if (node instanceof BlankNode) {
-      return `b:${node.id}`;
-    } else if (node instanceof Literal) {
-      let key = `l:${node.value}`;
-      // Per RDF 1.1 semantics, xsd:string typed literals are equivalent to
-      // plain literals (simple literals). We normalize by omitting xsd:string
-      // from the key to ensure consistent matching.
-      // See: https://www.w3.org/TR/rdf11-concepts/#section-Graph-Literal
-      if (node.datatype && node.datatype.value !== XSD_STRING) {
-        key += `^^${node.datatype.value}`;
-      } else if (node.language) {
-        key += `@${node.language}`;
-        // The base direction is part of the term: "x"@ar--rtl and "x"@ar are two
-        // nodes (RDF 1.2; ems__Bug 0b24c745).
-        if (node.direction) key += `--${node.direction}`;
-      }
-      return key;
-    }
-    return "";
-  }
 
   private getMatchCacheKey(
     subject?: Subject,
     predicate?: Predicate,
     object?: RDFObject
   ): string {
-    const s = subject ? this.getNodeKey(subject) : "?";
-    const p = predicate ? this.getNodeKey(predicate) : "?";
-    const o = object ? this.getNodeKey(object) : "?";
+    const s = subject ? rdfNodeKey(subject) : "?";
+    const p = predicate ? rdfNodeKey(predicate) : "?";
+    const o = object ? rdfNodeKey(object) : "?";
     return `${s}|${p}|${o}`;
   }
 
