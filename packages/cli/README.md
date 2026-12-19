@@ -640,6 +640,29 @@ npx @kitelev/exocortex-cli scaffold validation-settings \
 
 Audit the vault for regression patterns. Parent command with subcommands.
 
+#### audit cycles
+
+Check direct declarations in one local vault. Run the full audit on a materialized vault containing all three populations. For a descriptor registry, select the level present there.
+
+```sh
+exocortex-cli audit cycles --vault ~/vault
+exocortex-cli audit cycles --vault ./registry --level assetspace --check
+exocortex-cli audit cycles --vault ~/vault --level profile --output json
+```
+
+Each level uses its own predicate. The default `all` checks `assetspace` (`exo__AssetSpace_dependsOn`), `profile` (`exo__Profile_imports`) and `ontology` (`exo__Ontology_imports`) in order. Every declared import counts, including self-imports. Body links and derived dependencies are ignored. This command reads local Markdown only and makes no repairs.
+
+The report shows one real closed path per cyclic strongly connected component. The members and internal edges identify the entire group even when the path visits a subset. Use `--check` for compact text in CI. It preserves the verdict and JSON. Successful text goes to stdout, failures to stderr. `--output json` writes one document to stdout with `schemaVersion: 1`, `vaultPath`, `verdict`, `clean`, `levels` and `diagnostics`. Each level includes counts, diagnostics and components with UID/label/path members, UID witnesses and source/target edges.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | OK. Every selected level has descriptors and is acyclic. |
+| 1 | FAIL. At least one cycle was found in a complete audit. |
+| 2 | BROKEN. A selected population is empty, a declaration cannot be resolved uniquely, or input could not be read or parsed. Known cycles remain visible. |
+| 3 / 4 / 5 | Fatal vault path, access or operation error respectively. |
+
+Invalid option values exit 2. Usage errors can exit before an audit starts. Gate CI on zero and inspect the JSON verdict for completed audits.
+
 #### audit co-location
 
 Detect asset–ontology co-location violations: any asset not located in the folder of its `exo__Asset_isDefinedBy` ontology file. Fail-open with skip accounting — exits `0` when there are no violations (skips are still reported), `1` when one or more violations exist.
