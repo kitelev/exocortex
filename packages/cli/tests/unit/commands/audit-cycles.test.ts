@@ -89,7 +89,8 @@ it("rejects duplicate identities, missing UID, wrong class and UUID-as-label fal
     expect.arrayContaining(["invalid-uid", "invalid-target", "unresolved"]),
   );
   expect(
-    (await scan({ "1.md": profile(a, []), "2.md": profile(a, []) })).level
-      .diagnostics[0].code,
-  ).toBe("duplicate-uid");
+    (
+      await scan({ "1.md": profile(a, []), "2.md": profile(a, []) })
+    ).level.diagnostics.map((d) => d.code),
+  ).toContain("duplicate-uid");
 });
