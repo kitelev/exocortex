@@ -334,6 +334,32 @@ export function missingRequiredInputError(key: string): string {
 }
 
 /**
+ * ems__Bug d849f92c — see the call site in `executeServiceCall`: returns the
+ * first `userInput` key that would override a key hard-wired by the
+ * `serviceCallPayload` (after substitution), unless the grounding's own
+ * `inputSchema` declares that key or the input repeats the payload's value.
+ * Exported for the unit axes.
+ */
+export function findPayloadKeyOverride(
+  defaults: Record<string, unknown>,
+  userInput: UserInput | undefined,
+  inputSchema: readonly InputSchemaField[] | undefined,
+): string | null {
+  if (!userInput) return null;
+  const declared = new Set((inputSchema ?? []).map((f) => f.name));
+  const provided = userInput as Record<string, unknown>;
+  for (const key of Object.keys(provided)) {
+    if (!Object.prototype.hasOwnProperty.call(defaults, key)) continue;
+    if (declared.has(key)) continue;
+    const value = provided[key];
+    if (value === undefined) continue;
+    if (JSON.stringify(value) === JSON.stringify(defaults[key])) continue;
+    return key;
+  }
+  return null;
+}
+
+/**
  * req 656bd2d9 — pre-flight a call against the command's OWN declared input
  * contract (`exocmd__Grounding_inputSchema`), WITHOUT executing it.
  *
@@ -2193,6 +2219,28 @@ export class GroundingExecutor {
           );
         }
         if (typeof defaults === "object" && defaults !== null) {
+          // ems__Bug d849f92c — a key the payload hard-wires (`property` of
+          // updateProperty, `folder` / `prototype` of createAsset) is the
+          // command's ADDRESS, not an input: `--input '{"property":…}'` used to
+          // win the spread below and re-point set-scheduled-date & co. at any
+          // property, guarded ones included (ems__Effort_status), bypassing
+          // set-property's refusal. An input key colliding with a payload key
+          // is refused unless the grounding's own inputSchema declares it (the
+          // author opted into overriding) or it carries the very same value.
+          const override = findPayloadKeyOverride(
+            defaults as Record<string, unknown>,
+            userInput,
+            grounding.inputSchema,
+          );
+          if (override) {
+            return {
+              success: false,
+              error:
+                `service_call input key "${override}" overrides a value the ` +
+                `command's payload fixes; it is not declared in the command's ` +
+                `inputSchema — drop it from the input`,
+            };
+          }
           // Spread the already-merged `mergedInput` (which may carry the
           // standalone `Grounding_isDefinedBy` default from the block above),
           // so JSON-derived defaults stack on top without erasing it.

@@ -692,6 +692,9 @@ describe("GroundingExecutor", () => {
         type: GroundingType.SERVICE_CALL,
         targetProperty: "testService",
         serviceCallPayload: '{"direction":"forward","extra":"default"}',
+        // ems__Bug d849f92c — overriding a payload key requires the grounding
+        // to declare it as an input; an undeclared override is refused.
+        inputSchema: [{ name: "direction" }],
       });
 
       const userInput = { direction: "backward" };
@@ -811,6 +814,9 @@ describe("GroundingExecutor", () => {
         type: GroundingType.SERVICE_CALL,
         targetProperty: "createAsset",
         serviceCallPayload: '{"prototype":"$target","folder":"03 Knowledge/inbox"}',
+        // ems__Bug d849f92c — the explicit prototype is an override the
+        // grounding opts into by declaring it.
+        inputSchema: [{ name: "prototype" }, { name: "label" }],
       });
 
       const userInput = { prototype: "explicit-prototype-uid", label: "Lunch 2026-05-02" };
@@ -981,6 +987,102 @@ describe("GroundingExecutor", () => {
         });
         expect((input as { polluted?: unknown }).polluted).toBeUndefined();
         expect(input.a).toBe("b");
+      });
+    });
+
+    // ems__Bug d849f92c — a key the payload hard-wires is the command's
+    // address; an input may override it only when the grounding declares it.
+    describe("payload keys are not overridable by undeclared input (ems__Bug d849f92c)", () => {
+      const register = (id: string) => {
+        const svc = { execute: jest.fn().mockResolvedValue(undefined) };
+        registry.register(id, svc);
+        return svc;
+      };
+      const setScheduledDate = () =>
+        makeGrounding({
+          type: GroundingType.SERVICE_CALL,
+          targetProperty: "updateProperty",
+          serviceCallPayload: '{"property":"ems__Effort_scheduledDate"}',
+          inputSchema: [{ name: "value", required: true }],
+        });
+
+      it("K1 an undeclared `property` in the input is refused, the service is not called", async () => {
+        const svc = register("updateProperty");
+        const result = await executor.execute(setScheduledDate(), TARGET_IRI, FILE_PATH, {
+          value: '"[[7b9b3116-7c3c-438c-9618-94fe301320a6]]"',
+          property: "ems__Effort_status",
+        });
+        expect(result.success).toBe(false);
+        expect(result.error).toContain('"property"');
+        expect(svc.execute).not.toHaveBeenCalled();
+      });
+
+      it("K2 repeating the payload's own value is allowed", async () => {
+        const svc = register("updateProperty");
+        const result = await executor.execute(setScheduledDate(), TARGET_IRI, FILE_PATH, {
+          value: "2026-12-21",
+          property: "ems__Effort_scheduledDate",
+        });
+        expect(result.success).toBe(true);
+        expect(svc.execute).toHaveBeenCalledWith(TARGET_IRI, {
+          property: "ems__Effort_scheduledDate",
+          value: "2026-12-21",
+        });
+      });
+
+      it("K3 create-note shape: an undeclared `folder` is refused, the declared `label` passes", async () => {
+        const svc = register("createAsset");
+        const grounding = makeGrounding({
+          type: GroundingType.SERVICE_CALL,
+          targetProperty: "createAsset",
+          serviceCallPayload: '{"prototype":"$target","folder":"03 Knowledge/inbox"}',
+          inputSchema: [{ name: "label" }],
+        });
+        const refused = await executor.execute(grounding, TARGET_IRI, FILE_PATH, {
+          label: "n",
+          folder: "assetspaces/kitelev/exoas-public/ems",
+        });
+        expect(refused.success).toBe(false);
+        expect(refused.error).toContain('"folder"');
+        const ok = await executor.execute(grounding, TARGET_IRI, FILE_PATH, { label: "n" });
+        expect(ok.success).toBe(true);
+        expect(svc.execute).toHaveBeenCalledTimes(1);
+        expect(svc.execute).toHaveBeenCalledWith(TARGET_IRI, {
+          prototype: TARGET_IRI,
+          folder: "03 Knowledge/inbox",
+          label: "n",
+        });
+      });
+
+      it("K4 input keys the payload does not set pass through untouched", async () => {
+        const svc = register("updateProperty");
+        await executor.execute(setScheduledDate(), TARGET_IRI, FILE_PATH, {
+          value: "2026-12-21",
+          extra: "x",
+        });
+        expect(svc.execute).toHaveBeenCalledWith(TARGET_IRI, {
+          property: "ems__Effort_scheduledDate",
+          value: "2026-12-21",
+          extra: "x",
+        });
+      });
+
+      it("K5 an override with a substituted payload value compares against the substituted value", async () => {
+        const svc = register("createAsset");
+        const grounding = makeGrounding({
+          type: GroundingType.SERVICE_CALL,
+          targetProperty: "createAsset",
+          serviceCallPayload: '{"prototype":"$target"}',
+        });
+        const same = await executor.execute(grounding, TARGET_IRI, FILE_PATH, {
+          prototype: TARGET_IRI,
+        });
+        expect(same.success).toBe(true);
+        const other = await executor.execute(grounding, TARGET_IRI, FILE_PATH, {
+          prototype: "obsidian://vault/other.md",
+        });
+        expect(other.success).toBe(false);
+        expect(svc.execute).toHaveBeenCalledTimes(1);
       });
     });
 
