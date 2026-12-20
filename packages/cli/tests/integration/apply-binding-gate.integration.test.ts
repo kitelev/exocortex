@@ -60,6 +60,11 @@ const BINDING_DUP = "bbbbbbbb-0000-0000-0000-000000000205";
 
 const NOT_BOUND = /is not bound to the target's class/;
 
+const GND_NOISY = "6537d181-0000-4000-8000-000000000001";
+const CMD_NOISY = "6537d181-0000-4000-8000-000000000002";
+const BINDING_NOISY = "6537d181-0000-4000-8000-000000000003";
+const MISSING_PROPERTY = "6537d181-0000-4000-8000-0000000000ff";
+
 function fm(lines: string[]): string {
   return ["---", ...lines, "---", ""].join("\n");
 }
@@ -110,7 +115,45 @@ function buildVault(): string {
   write(CMD_BOUND, command(CMD_BOUND, "Bound command", "bg-bound"));
   write(CMD_UNBOUND, command(CMD_UNBOUND, "Unbound command", "bg-unbound"));
 
-  // The ONLY binding in the fixture: CMD_BOUND ⇢ test__Widget.
+  // ems__Bug 6537d181 — a NEIGHBOUR command bound to the same class whose
+  // grounding names a property UID this vault does not have (the shape of the
+  // founder-acceptance groundings in vaults without exoas-flow). Loading it
+  // prints "… grounding skipped"; the gate for ANOTHER command must not load it.
+  write(
+    GND_NOISY,
+    fm([
+      `exo__Asset_uid: ${GND_NOISY}`,
+      `exo__Asset_label: "Noisy grounding"`,
+      `exo__Instance_class: ["[[exocmd__Grounding]]"]`,
+      `exocmd__Grounding_type: "[[cf3bb923-f1f1-40be-b728-782844402426]]"`,
+      `exocmd__Grounding_targetProperty: "[[${MISSING_PROPERTY}]]"`,
+      `exocmd__Grounding_targetValue: x`,
+    ]),
+  );
+  write(
+    CMD_NOISY,
+    fm([
+      `exo__Asset_uid: ${CMD_NOISY}`,
+      `exo__Asset_label: "Noisy neighbour"`,
+      `exo__Instance_class: ["[[exocmd__Command]]"]`,
+      `exocmd__Command_cliName: bg-noisy`,
+      `exocmd__Command_grounding: "[[${GND_NOISY}]]"`,
+    ]),
+  );
+  write(
+    BINDING_NOISY,
+    fm([
+      `exo__Asset_uid: ${BINDING_NOISY}`,
+      `exo__Asset_label: "binding bg-noisy → test__Widget"`,
+      `exo__Instance_class: ["[[exocmd__CommandBinding]]"]`,
+      `exocmd__CommandBinding_command: "[[${CMD_NOISY}]]"`,
+      `exocmd__CommandBinding_targetClass: test__Widget`,
+      `exocmd__CommandBinding_position: inline`,
+      `exocmd__CommandBinding_order: 20`,
+    ]),
+  );
+
+  // The primary binding of the fixture: CMD_BOUND ⇢ test__Widget.
   write(
     BINDING,
     fm([
@@ -279,6 +322,52 @@ describe("ticket e96eb614 — CLI apply honours the command's binding scope", ()
 
   const errors = (): string =>
     consoleErrorSpy.mock.calls.map((c) => String(c[0])).join("\n");
+
+  it("A11 the gate does not load a neighbour command: its grounding warning is not printed (ems__Bug 6537d181)", async () => {
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const stderrSpy = jest
+      .spyOn(process.stderr, "write")
+      .mockImplementation((() => true) as never);
+    try {
+      await runApply("bg-bound", TARGET_WIDGET);
+      const seen = [
+        ...warnSpy.mock.calls,
+        ...consoleErrorSpy.mock.calls,
+        ...consoleLogSpy.mock.calls,
+        ...stderrSpy.mock.calls,
+      ]
+        .map((c) => String(c[0]))
+        .join("\n");
+      expect(errors()).not.toMatch(NOT_BOUND);
+      expect(seen).not.toContain("grounding skipped");
+      expect(seen).not.toContain(MISSING_PROPERTY);
+    } finally {
+      warnSpy.mockRestore();
+      stderrSpy.mockRestore();
+    }
+  });
+
+  it("A11b control: the neighbour's own apply does print its grounding warning", async () => {
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const stderrSpy = jest
+      .spyOn(process.stderr, "write")
+      .mockImplementation((() => true) as never);
+    try {
+      await runApply("bg-noisy", TARGET_WIDGET);
+      const seen = [
+        ...warnSpy.mock.calls,
+        ...consoleErrorSpy.mock.calls,
+        ...consoleLogSpy.mock.calls,
+        ...stderrSpy.mock.calls,
+      ]
+        .map((c) => String(c[0]))
+        .join("\n");
+      expect(seen).toContain(MISSING_PROPERTY);
+    } finally {
+      warnSpy.mockRestore();
+      stderrSpy.mockRestore();
+    }
+  });
 
   it("A1 bound command on a target of the bound class is NOT refused by the gate", async () => {
     await runApply("bg-bound", TARGET_WIDGET);
