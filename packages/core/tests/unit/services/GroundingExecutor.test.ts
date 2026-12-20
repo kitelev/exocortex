@@ -1084,6 +1084,51 @@ describe("GroundingExecutor", () => {
         expect(other.success).toBe(false);
         expect(svc.execute).toHaveBeenCalledTimes(1);
       });
+
+      it("K6 a synonym the service reads as the same slot (prototypeUID ⇄ prototype) is refused too", async () => {
+        const svc = register("createAsset");
+        const grounding = makeGrounding({
+          type: GroundingType.SERVICE_CALL,
+          targetProperty: "createAsset",
+          serviceCallPayload: '{"prototype":"ztlk__FleetingNotePrototype","folder":"inbox"}',
+          inputSchema: [{ name: "label" }],
+        });
+        const result = await executor.execute(grounding, TARGET_IRI, FILE_PATH, {
+          label: "n",
+          prototypeUID: "ems__TaskPrototype",
+        });
+        expect(result.success).toBe(false);
+        expect(result.error).toContain('"prototypeUID"');
+        expect(svc.execute).not.toHaveBeenCalled();
+      });
+
+      it("K7 the grounding's own isDefinedBy default is not mistaken for an input override", async () => {
+        const svc = register("createAsset");
+        const grounding = makeGrounding({
+          type: GroundingType.SERVICE_CALL,
+          targetProperty: "createAsset",
+          serviceCallPayload: '{"isDefinedBy":"[[payload-anchor]]","folder":"inbox"}',
+          isDefinedBy: "[[grounding-anchor]]",
+        });
+        const result = await executor.execute(grounding, TARGET_IRI, FILE_PATH, { label: "n" });
+        expect(result.success).toBe(true);
+        expect(svc.execute).toHaveBeenCalledTimes(1);
+      });
+
+      it("K8 `constructor` / `__proto__` input keys neither crash the guard nor collide", async () => {
+        const svc = register("updateProperty");
+        const userInput = JSON.parse(
+          '{"value":"2026-12-21","constructor":"x","__proto__":{"y":1}}',
+        ) as Record<string, unknown>;
+        const result = await executor.execute(setScheduledDate(), TARGET_IRI, FILE_PATH, userInput);
+        expect(result.success).toBe(true);
+        expect(svc.execute).toHaveBeenCalledTimes(1);
+        // The payload defaults still reached the service: a throw inside the
+        // guard would be swallowed by the surrounding catch and silently drop
+        // them (the call would still "succeed").
+        const passed = svc.execute.mock.calls[0][1] as Record<string, unknown>;
+        expect(passed.property).toBe("ems__Effort_scheduledDate");
+      });
     });
 
     it("should use targetValue as sole input when no userInput", async () => {

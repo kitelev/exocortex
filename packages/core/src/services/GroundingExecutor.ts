@@ -334,6 +334,18 @@ export function missingRequiredInputError(key: string): string {
 }
 
 /**
+ * ems__Bug d849f92c — input keys a registered service reads as the same slot
+ * as another key (`createAsset`: `prototypeUID ?? prototype`). A payload that
+ * fixes one of them is overridden by an input carrying the other, so the
+ * override guard treats them as one key. Keep in sync with the services'
+ * `userInput.a ?? userInput.b` reads (`packages/services`).
+ */
+const PAYLOAD_KEY_SYNONYMS: Readonly<Record<string, readonly string[]>> = {
+  prototype: ["prototypeUID"],
+  prototypeUID: ["prototype"],
+};
+
+/**
  * ems__Bug d849f92c — see the call site in `executeServiceCall`: returns the
  * first `userInput` key that would override a key hard-wired by the
  * `serviceCallPayload` (after substitution), unless the grounding's own
@@ -349,12 +361,25 @@ export function findPayloadKeyOverride(
   const declared = new Set((inputSchema ?? []).map((f) => f.name));
   const provided = userInput as Record<string, unknown>;
   for (const key of Object.keys(provided)) {
-    if (!Object.prototype.hasOwnProperty.call(defaults, key)) continue;
     if (declared.has(key)) continue;
     const value = provided[key];
+    // Defensive: JSON input never carries `undefined`, a programmatic caller
+    // may — an absent value overrides nothing.
     if (value === undefined) continue;
-    if (JSON.stringify(value) === JSON.stringify(defaults[key])) continue;
-    return key;
+    // The key itself and every synonym a service reads it under (review of
+    // #4761: createAsset takes `prototypeUID ?? prototype`, so an input
+    // `prototypeUID` overrode a payload `prototype` without colliding by name).
+    // Own-property lookup: `constructor` / `__proto__` as an input key must
+    // not resolve to Object.prototype members.
+    const synonyms = Object.prototype.hasOwnProperty.call(PAYLOAD_KEY_SYNONYMS, key)
+      ? PAYLOAD_KEY_SYNONYMS[key]
+      : [];
+    const names = [key, ...synonyms];
+    for (const name of names) {
+      if (!Object.prototype.hasOwnProperty.call(defaults, name)) continue;
+      if (JSON.stringify(value) === JSON.stringify(defaults[name])) continue;
+      return key;
+    }
   }
   return null;
 }
@@ -2227,6 +2252,12 @@ export class GroundingExecutor {
           // set-property's refusal. An input key colliding with a payload key
           // is refused unless the grounding's own inputSchema declares it (the
           // author opted into overriding) or it carries the very same value.
+          // Only the STEP's schema counts: a composite root declaring a key
+          // does not license a step to have its fixed payload overridden (no
+          // live composite does; the composite rolls the earlier steps back
+          // when this step refuses). It is checked against the caller's
+          // `userInput`, not `mergedInput`, which already carries the
+          // grounding's own `isDefinedBy` default.
           const override = findPayloadKeyOverride(
             defaults as Record<string, unknown>,
             userInput,
