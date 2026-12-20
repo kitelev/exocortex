@@ -917,15 +917,36 @@ describe("GroundingExecutor", () => {
         });
       });
 
-      it("P4 a template that is not JSON on its own keeps the text-substitution path", async () => {
+      it("P4 a non-JSON template with $input outside a string fails loud, the service is not called", async () => {
         const svc = register("numbered");
         const grounding = makeGrounding({
           type: GroundingType.SERVICE_CALL,
           targetProperty: "numbered",
-          serviceCallPayload: '{"count":$input.n}',
+          serviceCallPayload: '{"property":"p","count":$input.n}',
         });
-        await executor.execute(grounding, TARGET_IRI, FILE_PATH, { n: "5" });
-        expect(svc.execute).toHaveBeenCalledWith(TARGET_IRI, { count: 5, n: "5" });
+        const result = await executor.execute(grounding, TARGET_IRI, FILE_PATH, {
+          n: '1,"property":"evil"',
+        });
+        expect(result.success).toBe(false);
+        expect(result.error).toContain("outside a JSON string");
+        expect(svc.execute).not.toHaveBeenCalled();
+      });
+
+      it("P4b a non-JSON template without user tokens keeps the text path", async () => {
+        const svc = register("dated");
+        const grounding = makeGrounding({
+          type: GroundingType.SERVICE_CALL,
+          targetProperty: "dated",
+          // Not JSON before substitution (`$target` unquoted); after
+          // substitution it is still not JSON, so the defaults are ignored
+          // exactly as before the fix and the call still succeeds.
+          serviceCallPayload: '{"p":$target}',
+        });
+        const result = await executor.execute(grounding, TARGET_IRI, FILE_PATH, {
+          label: "x",
+        });
+        expect(result.success).toBe(true);
+        expect(svc.execute).toHaveBeenCalledWith(TARGET_IRI, { label: "x" });
       });
 
       it("P5 a `__proto__` key stays an own property, the prototype is untouched", async () => {

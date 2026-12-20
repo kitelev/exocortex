@@ -2149,24 +2149,36 @@ export class GroundingExecutor {
       mergedInput = { isDefinedBy: grounding.isDefinedBy, ...(mergedInput ?? {}) };
     }
     if (grounding.serviceCallPayload) {
+      // ems__Bug cb0e8c14 — parse the TEMPLATE first and substitute inside
+      // its string values only. Substituting into the raw JSON text let a
+      // `$input.<key>` value carrying `"` rewrite the payload structure:
+      // `x","property":"ems__Bug_filedInTurn` turned
+      // `{"property":"A","value":"$input.start"}` into a second `property`
+      // key (JSON.parse keeps the last one), so the service wrote a property
+      // the grounding never named. Keys are never substituted.
+      let template: unknown;
+      let templateParsed = true;
       try {
-        // ems__Bug cb0e8c14 — parse the TEMPLATE first and substitute inside
-        // its string values only. Substituting into the raw JSON text let a
-        // `$input.<key>` value carrying `"` rewrite the payload structure:
-        // `x","property":"ems__Bug_filedInTurn` turned
-        // `{"property":"A","value":"$input.start"}` into a second `property`
-        // key (JSON.parse keeps the last one), so the service wrote a property
-        // the grounding never named. Keys are never substituted. A template
-        // that is not valid JSON on its own (a token outside a string
-        // position) keeps the previous text-substitution path.
+        template = JSON.parse(grounding.serviceCallPayload);
+      } catch {
+        templateParsed = false;
+      }
+      // A template that is not valid JSON on its own puts a token outside a
+      // string position; the text path is kept for vault/clock tokens, but a
+      // user-supplied value (`$input…` / `$value`) there would still rewrite
+      // the structure — refuse loudly instead of injecting or silently
+      // dropping the defaults (review of PR #4758).
+      if (!templateParsed && /\$(?:input|value)\b/.test(grounding.serviceCallPayload)) {
+        return {
+          success: false,
+          error:
+            "service_call payload references $input/$value outside a JSON string " +
+            "(the template is not valid JSON before substitution); put the token " +
+            "inside a quoted string value",
+        };
+      }
+      try {
         let defaults: unknown;
-        let template: unknown;
-        let templateParsed = true;
-        try {
-          template = JSON.parse(grounding.serviceCallPayload);
-        } catch {
-          templateParsed = false;
-        }
         if (templateParsed) {
           defaults = this.substitutePayloadStrings(template, (s) =>
             this.substituteVariables(s, targetIRI, userInput),
@@ -4084,6 +4096,38 @@ export class GroundingExecutor {
   // -- Private: Variable Substitution --
 
   /**
+   * ems__Bug cb0e8c14 — apply `substitute` to every STRING value of a parsed
+   * JSON template (recursively through arrays and objects). Object keys and
+   * non-string scalars are returned unchanged, so a substituted value can never
+   * add, rename or drop a key of the payload.
+   */
+  private substitutePayloadStrings(
+    node: unknown,
+    substitute: (s: string) => string,
+  ): unknown {
+    if (typeof node === "string") return substitute(node);
+    if (Array.isArray(node)) {
+      return node.map((item) => this.substitutePayloadStrings(item, substitute));
+    }
+    if (node !== null && typeof node === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries(node as Record<string, unknown>)) {
+        // defineProperty, not assignment: a `__proto__` key from JSON.parse is
+        // an own data property and must stay one (assignment would set the
+        // prototype instead).
+        Object.defineProperty(out, key, {
+          value: this.substitutePayloadStrings(item, substitute),
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+      return out;
+    }
+    return node;
+  }
+
+  /**
    * Substitute custom variables in grounding values.
    * Same variables as PreconditionEvaluator for consistency.
    *
@@ -4120,38 +4164,6 @@ export class GroundingExecutor {
    *   undefined/null is left untouched so executePropertySet's placeholder
    *   gate fails loud rather than persisting a half-substituted literal.
    */
-  /**
-   * ems__Bug cb0e8c14 — apply `substitute` to every STRING value of a parsed
-   * JSON template (recursively through arrays and objects). Object keys and
-   * non-string scalars are returned unchanged, so a substituted value can never
-   * add, rename or drop a key of the payload.
-   */
-  private substitutePayloadStrings(
-    node: unknown,
-    substitute: (s: string) => string,
-  ): unknown {
-    if (typeof node === "string") return substitute(node);
-    if (Array.isArray(node)) {
-      return node.map((item) => this.substitutePayloadStrings(item, substitute));
-    }
-    if (node !== null && typeof node === "object") {
-      const out: Record<string, unknown> = {};
-      for (const [key, item] of Object.entries(node as Record<string, unknown>)) {
-        // defineProperty, not assignment: a `__proto__` key from JSON.parse is
-        // an own data property and must stay one (assignment would set the
-        // prototype instead).
-        Object.defineProperty(out, key, {
-          value: this.substitutePayloadStrings(item, substitute),
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
-      }
-      return out;
-    }
-    return node;
-  }
-
   substituteVariables(
     value: string,
     targetIRI: string,

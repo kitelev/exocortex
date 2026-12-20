@@ -220,7 +220,8 @@ export interface GroundingDefinition {
    */
   readonly createWhenEmpty?: GroundingDefinition;
   /** RFC 918a2b65 Phase 1: Opaque JSON config payload for `service_call`
-   *  groundings. Resolved through `substituteVariables` before `JSON.parse`;
+   *  groundings. Parsed first; `substituteVariables` then resolves tokens inside
+   *  its string values only (ems__Bug cb0e8c14 — keys are never substituted);
    *  merged into `userInput` defaults at `GroundingExecutor.executeServiceCall`.
    *  Replaces legacy `targetValue` for service_call semantics. Disjoint with
    *  `appendExpression`. */
