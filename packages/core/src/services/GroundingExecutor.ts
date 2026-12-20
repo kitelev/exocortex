@@ -2172,9 +2172,9 @@ export class GroundingExecutor {
         return {
           success: false,
           error:
-            "service_call payload references $input/$value outside a JSON string " +
-            "(the template is not valid JSON before substitution); put the token " +
-            "inside a quoted string value",
+            "service_call payload is not valid JSON before substitution and it " +
+            "references $input/$value; a template with user tokens must parse as " +
+            "JSON on its own, with each token inside a quoted string value",
         };
       }
       try {

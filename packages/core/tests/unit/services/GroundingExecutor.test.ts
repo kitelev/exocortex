@@ -928,7 +928,7 @@ describe("GroundingExecutor", () => {
           n: '1,"property":"evil"',
         });
         expect(result.success).toBe(false);
-        expect(result.error).toContain("outside a JSON string");
+        expect(result.error).toContain("must parse as JSON on its own");
         expect(svc.execute).not.toHaveBeenCalled();
       });
 
@@ -941,6 +941,20 @@ describe("GroundingExecutor", () => {
           // substitution it is still not JSON, so the defaults are ignored
           // exactly as before the fix and the call still succeeds.
           serviceCallPayload: '{"p":$target}',
+        });
+        const result = await executor.execute(grounding, TARGET_IRI, FILE_PATH, {
+          label: "x",
+        });
+        expect(result.success).toBe(true);
+        expect(svc.execute).toHaveBeenCalledWith(TARGET_IRI, { label: "x" });
+      });
+
+      it("P4c the refusal matches whole tokens only: $inputs / $valueFoo keep the text path", async () => {
+        const svc = register("lookalike");
+        const grounding = makeGrounding({
+          type: GroundingType.SERVICE_CALL,
+          targetProperty: "lookalike",
+          serviceCallPayload: '{"a":$inputs,"b":$valueFoo}',
         });
         const result = await executor.execute(grounding, TARGET_IRI, FILE_PATH, {
           label: "x",
