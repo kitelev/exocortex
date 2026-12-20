@@ -1129,6 +1129,17 @@ describe("GroundingExecutor", () => {
         const passed = svc.execute.mock.calls[0][1] as Record<string, unknown>;
         expect(passed.property).toBe("ems__Effort_scheduledDate");
       });
+
+      it("K9 a guard that cannot compare (a value JSON.stringify rejects) fails closed", async () => {
+        const svc = register("updateProperty");
+        const result = await executor.execute(setScheduledDate(), TARGET_IRI, FILE_PATH, {
+          value: "2026-12-21",
+          property: BigInt(1) as unknown as string,
+        });
+        expect(result.success).toBe(false);
+        expect(result.error).toContain("could not be checked");
+        expect(svc.execute).not.toHaveBeenCalled();
+      });
     });
 
     it("should use targetValue as sole input when no userInput", async () => {

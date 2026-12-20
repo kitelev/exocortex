@@ -338,7 +338,10 @@ export function missingRequiredInputError(key: string): string {
  * as another key (`createAsset`: `prototypeUID ?? prototype`). A payload that
  * fixes one of them is overridden by an input carrying the other, so the
  * override guard treats them as one key. Keep in sync with the services'
- * `userInput.a ?? userInput.b` reads (`packages/services`).
+ * `userInput.a ?? userInput.b` reads (`packages/services`). Priority chains
+ * that fall back across DIFFERENT meanings (createAsset: input `isDefinedBy`
+ * → parent's isDefinedBy → `ownerIdentity`) are not synonyms and are not
+ * covered — no live payload fixes those keys.
  */
 const PAYLOAD_KEY_SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   prototype: ["prototypeUID"],
@@ -2254,15 +2257,30 @@ export class GroundingExecutor {
           // author opted into overriding) or it carries the very same value.
           // Only the STEP's schema counts: a composite root declaring a key
           // does not license a step to have its fixed payload overridden (no
-          // live composite does; the composite rolls the earlier steps back
-          // when this step refuses). It is checked against the caller's
+          // live composite does; on refusal the composite restores the click
+          // target and removes files created by create_instance steps — a file
+          // an earlier service_call step created is not removed). It is checked against the caller's
           // `userInput`, not `mergedInput`, which already carries the
           // grounding's own `isDefinedBy` default.
-          const override = findPayloadKeyOverride(
-            defaults as Record<string, unknown>,
-            userInput,
-            grounding.inputSchema,
-          );
+          // Fail CLOSED: the surrounding catch swallows any throw and drops
+          // the payload defaults, which would hand the service the raw input —
+          // exactly the bypass this guard exists for (review of #4761: a
+          // BigInt value made JSON.stringify throw).
+          let override: string | null;
+          try {
+            override = findPayloadKeyOverride(
+              defaults as Record<string, unknown>,
+              userInput,
+              grounding.inputSchema,
+            );
+          } catch (e) {
+            return {
+              success: false,
+              error: `service_call input could not be checked against the payload: ${
+                e instanceof Error ? e.message : String(e)
+              }`,
+            };
+          }
           if (override) {
             return {
               success: false,
