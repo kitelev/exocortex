@@ -334,6 +334,60 @@ export function missingRequiredInputError(key: string): string {
 }
 
 /**
+ * ems__Bug d849f92c — input keys a registered service reads as the same slot
+ * as another key (`createAsset`: `prototypeUID ?? prototype`). A payload that
+ * fixes one of them is overridden by an input carrying the other, so the
+ * override guard treats them as one key. Keep in sync with the services'
+ * `userInput.a ?? userInput.b` reads (`packages/services`). Priority chains
+ * that fall back across DIFFERENT meanings (createAsset: input `isDefinedBy`
+ * → parent's isDefinedBy → `ownerIdentity`) are not synonyms and are not
+ * covered — no live payload fixes those keys.
+ */
+const PAYLOAD_KEY_SYNONYMS: Readonly<Record<string, readonly string[]>> = {
+  prototype: ["prototypeUID"],
+  prototypeUID: ["prototype"],
+};
+
+/**
+ * ems__Bug d849f92c — see the call site in `executeServiceCall`: returns the
+ * first `userInput` key that would override a key hard-wired by the
+ * `serviceCallPayload` (after substitution), unless the grounding's own
+ * `inputSchema` declares that key or the input repeats the payload's value.
+ * Exported for the unit axes.
+ */
+export function findPayloadKeyOverride(
+  defaults: Record<string, unknown>,
+  userInput: UserInput | undefined,
+  inputSchema: readonly InputSchemaField[] | undefined,
+): string | null {
+  if (!userInput) return null;
+  const declared = new Set((inputSchema ?? []).map((f) => f.name));
+  const provided = userInput as Record<string, unknown>;
+  for (const key of Object.keys(provided)) {
+    if (declared.has(key)) continue;
+    const value = provided[key];
+    // Defensive: JSON input never carries `undefined`, a programmatic caller
+    // may — an absent value overrides nothing.
+    if (value === undefined) continue;
+    // The key itself and every synonym a service reads it under (review of
+    // #4761: createAsset takes `prototypeUID ?? prototype`, so an input
+    // `prototypeUID` overrode a payload `prototype` without colliding by name).
+    // Own-property lookup: `constructor` / `__proto__` as an input key must
+    // not resolve to Object.prototype members.
+    const synonyms = Object.prototype.hasOwnProperty.call(PAYLOAD_KEY_SYNONYMS, key)
+      ? PAYLOAD_KEY_SYNONYMS[key]
+      : [];
+    const names = [key, ...synonyms];
+    for (const name of names) {
+      if (!Object.prototype.hasOwnProperty.call(defaults, name)) continue;
+      if (JSON.stringify(value) === JSON.stringify(defaults[name])) continue;
+      return key;
+    }
+  }
+  return null;
+}
+
+/**
  * req 656bd2d9 — pre-flight a call against the command's OWN declared input
  * contract (`exocmd__Grounding_inputSchema`), WITHOUT executing it.
  *
@@ -2193,6 +2247,49 @@ export class GroundingExecutor {
           );
         }
         if (typeof defaults === "object" && defaults !== null) {
+          // ems__Bug d849f92c — a key the payload hard-wires (`property` of
+          // updateProperty, `folder` / `prototype` of createAsset) is the
+          // command's ADDRESS, not an input: `--input '{"property":…}'` used to
+          // win the spread below and re-point set-scheduled-date & co. at any
+          // property, guarded ones included (ems__Effort_status), bypassing
+          // set-property's refusal. An input key colliding with a payload key
+          // is refused unless the grounding's own inputSchema declares it (the
+          // author opted into overriding) or it carries the very same value.
+          // Only the STEP's schema counts: a composite root declaring a key
+          // does not license a step to have its fixed payload overridden (no
+          // live composite does; on refusal the composite restores the click
+          // target and removes files created by create_instance steps — a file
+          // an earlier service_call step created is not removed). It is checked against the caller's
+          // `userInput`, not `mergedInput`, which already carries the
+          // grounding's own `isDefinedBy` default.
+          // Fail CLOSED: the surrounding catch swallows any throw and drops
+          // the payload defaults, which would hand the service the raw input —
+          // exactly the bypass this guard exists for (review of #4761: a
+          // BigInt value made JSON.stringify throw).
+          let override: string | null;
+          try {
+            override = findPayloadKeyOverride(
+              defaults as Record<string, unknown>,
+              userInput,
+              grounding.inputSchema,
+            );
+          } catch (e) {
+            return {
+              success: false,
+              error: `service_call input could not be checked against the payload: ${
+                e instanceof Error ? e.message : String(e)
+              }`,
+            };
+          }
+          if (override) {
+            return {
+              success: false,
+              error:
+                `service_call input key "${override}" overrides a value the ` +
+                `command's payload fixes; it is not declared in the command's ` +
+                `inputSchema — drop it from the input`,
+            };
+          }
           // Spread the already-merged `mergedInput` (which may carry the
           // standalone `Grounding_isDefinedBy` default from the block above),
           // so JSON-derived defaults stack on top without erasing it.
