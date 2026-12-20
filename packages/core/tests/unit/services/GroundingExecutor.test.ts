@@ -853,6 +853,137 @@ describe("GroundingExecutor", () => {
       });
     });
 
+    // ems__Bug cb0e8c14 — a `$input.<key>` value is substituted into the
+    // payload's STRING values, never into the JSON text: a value carrying `"`
+    // must not add or override a key of the payload.
+    describe("serviceCallPayload substitution keeps the payload structure (ems__Bug cb0e8c14)", () => {
+      const register = (id: string) => {
+        const svc = { execute: jest.fn().mockResolvedValue(undefined) };
+        registry.register(id, svc);
+        return svc;
+      };
+
+      it("P1 an injected `\",\"property\":…` value cannot override the property key", async () => {
+        const svc = register("updateProperty");
+        const injected = 'x","property":"ems__Bug_filedInTurn';
+        const grounding = makeGrounding({
+          type: GroundingType.SERVICE_CALL,
+          targetProperty: "updateProperty",
+          serviceCallPayload:
+            '{"property":"ems__Effort_startTimestamp","value":"$input.start"}',
+        });
+        const result = await executor.execute(grounding, TARGET_IRI, FILE_PATH, {
+          start: injected,
+        });
+        expect(result.success).toBe(true);
+        expect(svc.execute).toHaveBeenCalledWith(TARGET_IRI, {
+          property: "ems__Effort_startTimestamp",
+          value: injected,
+          start: injected,
+        });
+      });
+
+      it("P2 a value with a lone quote keeps the payload defaults", async () => {
+        const svc = register("updateProperty");
+        const grounding = makeGrounding({
+          type: GroundingType.SERVICE_CALL,
+          targetProperty: "updateProperty",
+          serviceCallPayload:
+            '{"property":"ems__Effort_result","value":"$input.text"}',
+        });
+        await executor.execute(grounding, TARGET_IRI, FILE_PATH, {
+          text: 'say "hi" \\ done',
+        });
+        expect(svc.execute).toHaveBeenCalledWith(TARGET_IRI, {
+          property: "ems__Effort_result",
+          value: 'say "hi" \\ done',
+          text: 'say "hi" \\ done',
+        });
+      });
+
+      it("P3 keys are never substituted; nested string values are", async () => {
+        const svc = register("nested");
+        const grounding = makeGrounding({
+          type: GroundingType.SERVICE_CALL,
+          targetProperty: "nested",
+          serviceCallPayload:
+            '{"$target":"k","list":["$target",1,true,null],"obj":{"p":"$target"}}',
+        });
+        await executor.execute(grounding, TARGET_IRI, FILE_PATH);
+        expect(svc.execute).toHaveBeenCalledWith(TARGET_IRI, {
+          $target: "k",
+          list: [TARGET_IRI, 1, true, null],
+          obj: { p: TARGET_IRI },
+        });
+      });
+
+      it("P4 a non-JSON template with $input outside a string fails loud, the service is not called", async () => {
+        const svc = register("numbered");
+        const grounding = makeGrounding({
+          type: GroundingType.SERVICE_CALL,
+          targetProperty: "numbered",
+          serviceCallPayload: '{"property":"p","count":$input.n}',
+        });
+        const result = await executor.execute(grounding, TARGET_IRI, FILE_PATH, {
+          n: '1,"property":"evil"',
+        });
+        expect(result.success).toBe(false);
+        expect(result.error).toContain("must parse as JSON on its own");
+        expect(svc.execute).not.toHaveBeenCalled();
+      });
+
+      it("P4b a non-JSON template without user tokens keeps the text path", async () => {
+        const svc = register("dated");
+        const grounding = makeGrounding({
+          type: GroundingType.SERVICE_CALL,
+          targetProperty: "dated",
+          // Not JSON before substitution (`$target` unquoted); after
+          // substitution it is still not JSON, so the defaults are ignored
+          // exactly as before the fix and the call still succeeds.
+          serviceCallPayload: '{"p":$target}',
+        });
+        const result = await executor.execute(grounding, TARGET_IRI, FILE_PATH, {
+          label: "x",
+        });
+        expect(result.success).toBe(true);
+        expect(svc.execute).toHaveBeenCalledWith(TARGET_IRI, { label: "x" });
+      });
+
+      it("P4c the refusal matches whole tokens only: $inputs / $valueFoo keep the text path", async () => {
+        const svc = register("lookalike");
+        const grounding = makeGrounding({
+          type: GroundingType.SERVICE_CALL,
+          targetProperty: "lookalike",
+          serviceCallPayload: '{"a":$inputs,"b":$valueFoo}',
+        });
+        const result = await executor.execute(grounding, TARGET_IRI, FILE_PATH, {
+          label: "x",
+        });
+        expect(result.success).toBe(true);
+        expect(svc.execute).toHaveBeenCalledWith(TARGET_IRI, { label: "x" });
+      });
+
+      it("P5 a `__proto__` key stays an own property, the prototype is untouched", async () => {
+        const svc = register("proto");
+        const grounding = makeGrounding({
+          type: GroundingType.SERVICE_CALL,
+          targetProperty: "proto",
+          serviceCallPayload: '{"__proto__":{"polluted":"$target"},"a":"b"}',
+        });
+        await executor.execute(grounding, TARGET_IRI, FILE_PATH);
+        const input = svc.execute.mock.calls[0][1] as Record<string, unknown>;
+        expect(Object.getPrototypeOf(input)).toBe(Object.prototype);
+        // The key survives as an own property (same as the pre-fix JSON.parse
+        // result) and its string value is substituted like any other.
+        expect(Object.prototype.hasOwnProperty.call(input, "__proto__")).toBe(true);
+        expect(Object.getOwnPropertyDescriptor(input, "__proto__")?.value).toEqual({
+          polluted: TARGET_IRI,
+        });
+        expect((input as { polluted?: unknown }).polluted).toBeUndefined();
+        expect(input.a).toBe("b");
+      });
+    });
+
     it("should use targetValue as sole input when no userInput", async () => {
       const mockService = {
         execute: jest.fn().mockResolvedValue(undefined),
