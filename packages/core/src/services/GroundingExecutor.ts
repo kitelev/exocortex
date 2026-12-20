@@ -753,8 +753,9 @@ const EMPTY_TARGET_REREAD_DELAYS_MS: readonly number[] = [10, 40, 150];
  *
  * Substitution applies to `property_set` raw values and to `service_call`
  * JSON `serviceCallPayload` defaults (Issue #2999 / RFC 5a61a359 Phase C.0,
- * service_call the substitution is performed before `JSON.parse`, so any
- * string position inside the JSON object can reference a token, e.g.
+ * service_call the template is parsed first and every string value is
+ * substituted (ems__Bug cb0e8c14; keys never), so any string position inside
+ * the JSON object can reference a token, e.g.
  * `{"prototype":"$target"}` resolves to `{prototype: <targetIRI>}`.
  *
  * Issue #2430, #2999
@@ -2128,16 +2129,15 @@ export class GroundingExecutor {
     // Merge grounding.serviceCallPayload (JSON) as defaults into userInput.
     //
     // Issue #2999 (RFC 5a61a359 Phase C.0) + RFC 918a2b65 Phase 4: apply
-    // substituteVariables BEFORE JSON.parse so vault groundings can reference
+    // substituteVariables to the payload's string values so vault groundings can reference
     // $target / $now / $today / $nowLocal / $input / $value inside JSON
     // string values. This unlocks the create-instance-from-prototype pattern:
     // a Grounding with
     //   serviceCallPayload: '{"prototype":"$target"}'
     // resolves $target to the current asset IRI, which `createAsset` then
     // writes as exo__Asset_prototype on the new instance. Substitution is
-    // identical to the property_set path (substituteVariables already escapes
-    // nothing — JSON safety relies on caller-supplied IRIs being safe; UUID
-    // and URL IRIs in the vault contain no `"` or `\\`).
+    // identical to the property_set path; JSON safety comes from substituting
+    // into parsed string values, not into the JSON text (ems__Bug cb0e8c14).
     let mergedInput = userInput;
     // Standalone `Grounding_isDefinedBy` wikilink: inject as a default so
     // `createAsset` (or any service_call that consumes userInput.isDefinedBy)
@@ -2150,12 +2150,36 @@ export class GroundingExecutor {
     }
     if (grounding.serviceCallPayload) {
       try {
-        const substituted = this.substituteVariables(
-          grounding.serviceCallPayload,
-          targetIRI,
-          userInput,
-        );
-        const defaults = JSON.parse(substituted);
+        // ems__Bug cb0e8c14 — parse the TEMPLATE first and substitute inside
+        // its string values only. Substituting into the raw JSON text let a
+        // `$input.<key>` value carrying `"` rewrite the payload structure:
+        // `x","property":"ems__Bug_filedInTurn` turned
+        // `{"property":"A","value":"$input.start"}` into a second `property`
+        // key (JSON.parse keeps the last one), so the service wrote a property
+        // the grounding never named. Keys are never substituted. A template
+        // that is not valid JSON on its own (a token outside a string
+        // position) keeps the previous text-substitution path.
+        let defaults: unknown;
+        let template: unknown;
+        let templateParsed = true;
+        try {
+          template = JSON.parse(grounding.serviceCallPayload);
+        } catch {
+          templateParsed = false;
+        }
+        if (templateParsed) {
+          defaults = this.substitutePayloadStrings(template, (s) =>
+            this.substituteVariables(s, targetIRI, userInput),
+          );
+        } else {
+          defaults = JSON.parse(
+            this.substituteVariables(
+              grounding.serviceCallPayload,
+              targetIRI,
+              userInput,
+            ),
+          );
+        }
         if (typeof defaults === "object" && defaults !== null) {
           // Spread the already-merged `mergedInput` (which may carry the
           // standalone `Grounding_isDefinedBy` default from the block above),
@@ -4096,6 +4120,38 @@ export class GroundingExecutor {
    *   undefined/null is left untouched so executePropertySet's placeholder
    *   gate fails loud rather than persisting a half-substituted literal.
    */
+  /**
+   * ems__Bug cb0e8c14 — apply `substitute` to every STRING value of a parsed
+   * JSON template (recursively through arrays and objects). Object keys and
+   * non-string scalars are returned unchanged, so a substituted value can never
+   * add, rename or drop a key of the payload.
+   */
+  private substitutePayloadStrings(
+    node: unknown,
+    substitute: (s: string) => string,
+  ): unknown {
+    if (typeof node === "string") return substitute(node);
+    if (Array.isArray(node)) {
+      return node.map((item) => this.substitutePayloadStrings(item, substitute));
+    }
+    if (node !== null && typeof node === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries(node as Record<string, unknown>)) {
+        // defineProperty, not assignment: a `__proto__` key from JSON.parse is
+        // an own data property and must stay one (assignment would set the
+        // prototype instead).
+        Object.defineProperty(out, key, {
+          value: this.substitutePayloadStrings(item, substitute),
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+      return out;
+    }
+    return node;
+  }
+
   substituteVariables(
     value: string,
     targetIRI: string,
