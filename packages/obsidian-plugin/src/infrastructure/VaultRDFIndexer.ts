@@ -21,9 +21,12 @@ import {
   type IFile,
   IRI,
   frontmatterBlockBody,
+  type DomainTriple,
+  rdfTripleKey,
 } from "@kitelev/exocortex-core";
 import { ObsidianVaultAdapter } from '@plugin/adapters/ObsidianVaultAdapter';
 import { LoggerFactory } from '@plugin/adapters/logging/LoggerFactory';
+import { FileTripleContributionIndex } from './FileTripleContributionIndex';
 
 /**
  * Outcome of the last FULL vault walk (Issue #3472).
@@ -53,8 +56,16 @@ export interface VaultWalkStats {
 export class VaultRDFIndexer {
   private tripleStore: InMemoryTripleStore;
   private converter: NoteToRDFConverter;
+  private contributions = new FileTripleContributionIndex();
+  /** All mutations of the store and its source ledger share one writer. */
+  private mutationTail: Promise<void> = Promise.resolve();
+  /** Disk wins over metadataCache for synced paths, including later refreshes. */
+  private readonly diskAuthoritativePaths = new Set<string>();
+  /** Inference writes to the default graph as well as named graphs. */
+  private readonly inferredTriples = new Map<string, DomainTriple>();
   private vaultAdapter: ObsidianVaultAdapter;
   private isInitialized = false;
+  private initializationInFlight: Promise<void> | null = null;
   private eventRefs: EventRef[] = [];
   private errorHandler: ApplicationErrorHandler;
   private logger: ILogger;
@@ -159,33 +170,103 @@ export class VaultRDFIndexer {
   }
 
   async initialize(): Promise<void> {
+    if (this.isInitialized) return;
+    if (this.initializationInFlight !== null) return this.initializationInFlight;
+    // Prepare the cold walk outside the writer: command-binding lazy loads
+    // must remain available before the full vault is indexed.
+    const run = this.initializeFromWalk();
+    this.initializationInFlight = run;
+    try {
+      await run;
+    } finally {
+      this.initializationInFlight = null;
+    }
+  }
+
+  private async initializeFromWalk(): Promise<void> {
     if (this.isInitialized) {
       return;
     }
 
     try {
       const startedAt = this.now();
+      const walkConverter = new NoteToRDFConverter(this.vaultAdapter, this.logger);
       const result = await this.errorHandler.executeWithRetry(
-        async () => this.converter.convertVaultWithValidation({
-          excludedFolders: this.excludedFolders,
-          onProgress: this.onIndexProgress,
-        }),
+        () => this.walkWithContributions([], walkConverter, false),
         { context: "VaultRDFIndexer.initialize", operation: "convertVault" }
       );
-      this.applyFileSpaceDiscovery(result.fileSpaces);
-      await this.tripleStore.addAll(result.triples);
-      await this.runInference();
-      this.recordWalkStats(result.summary, startedAt);
-
-      this.registerEventListeners();
-
-      this.isInitialized = true;
+      await this.serializeMutation(async () => {
+        // Re-read synced paths at commit time: a sync may finish during walk.
+        await this.replayDiskContributions(result.contributions, result.walk.fileSpaces.prefixes);
+        this.applyFileSpaceDiscovery(result.walk.fileSpaces);
+        if (this.contributions.size > 0) {
+          // Discard only obsolete explicit assertions from early lazy loads,
+          // not independent runtime status triples in the shared store.
+          await this.tripleStore.removeAll(
+            this.contributions.allTriples().filter((triple) => !result.contributions.hasSource(triple)),
+          );
+        }
+        await this.tripleStore.addAll(result.contributions.allTriples());
+        this.contributions = result.contributions;
+        await this.runInference();
+        this.recordWalkStats(result.walk.summary, startedAt);
+        this.registerEventListeners();
+        this.isInitialized = true;
+      });
     } catch (error) {
       throw new ServiceError("failed to initialize vault rdf indexer", {
         service: "VaultRDFIndexer",
         operation: "initialize",
         originalError: error instanceof Error ? error.message : String(error),
       });
+    }
+  }
+
+  private serializeMutation<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.mutationTail.then(operation);
+    this.mutationTail = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private async walkWithContributions(
+    additionalDiskPaths: readonly string[] = [],
+    converter = this.converter,
+    replayDisk = true,
+  ) {
+    const contributions = new FileTripleContributionIndex();
+    let observed = 0;
+    const result = await converter.convertVaultWithValidation({
+      excludedFolders: this.excludedFolders,
+      onProgress: this.onIndexProgress,
+      onFileTriples: (file, triples) => {
+        contributions.replace(file.path, triples);
+        observed += triples.length;
+      },
+    });
+    // onFileTriples is a best-effort observer for other callers. Here its
+    // completeness is mandatory: otherwise a later purge could leak edges.
+    if (observed !== result.triples.length) {
+      throw new Error("Incomplete file triple provenance after vault walk");
+    }
+    // Prepare the authoritative replay before mutating the visible store.
+    // If reading a synced file fails, the prior complete store and ledger
+    // remain intact rather than publishing a stale cache-only rebuild.
+    if (replayDisk) {
+      await this.replayDiskContributions(contributions, result.fileSpaces.prefixes, additionalDiskPaths);
+    }
+    return { walk: result, contributions };
+  }
+
+  private async replayDiskContributions(
+    contributions: FileTripleContributionIndex,
+    prefixes: string[],
+    additionalDiskPaths: readonly string[] = [],
+  ): Promise<void> {
+    const paths = new Set([...this.diskAuthoritativePaths, ...additionalDiskPaths]);
+    for (const path of paths) {
+      if (!path.endsWith(".md")) continue;
+      const triples = await this.convertDiskContribution(path, prefixes);
+      contributions.replace(path, triples);
     }
   }
 
@@ -267,15 +348,15 @@ export class VaultRDFIndexer {
   }
 
   async updateFile(file: TFile): Promise<void> {
-    if (file.extension !== "md") {
-      return;
-    }
-
-    // A full reindex is rebuilding the store right now — adding this
-    // file's triples concurrently would race clear()/addAll(); the
-    // refresh re-reads the current vault state, so just wait it out.
     if (this.refreshInFlight !== null) {
       await this.refreshInFlight;
+      return;
+    }
+    return this.serializeMutation(() => this.updateFileUnderLock(file));
+  }
+
+  private async updateFileUnderLock(file: TFile): Promise<void> {
+    if (file.extension !== "md") {
       return;
     }
 
@@ -289,9 +370,17 @@ export class VaultRDFIndexer {
       this.isFileSpaceDeclaration(file)
     ) {
       if (await this.rediscoverFileSpaces()) {
-        await this.refresh();
+        await this.refreshUnderLock();
         return;
       }
+    }
+
+    // The low-level adapter may have advanced beyond metadataCache. Subsequent
+    // live edits to a synced path must not regress to cached frontmatter.
+    if (this.diskAuthoritativePaths.has(file.path)) {
+      await this.updateFileFromDisk(file.path);
+      await this.runInference();
+      return;
     }
 
     // Honour folder-exclusion settings for live-edit events too. Without
@@ -333,7 +422,7 @@ export class VaultRDFIndexer {
     // symbolic superclass edges the issue also cited do not exist on this
     // branch — their PR #3935 was closed, not merged.)
     if (await this.wasReifiedStatement(file.path)) {
-      await this.refresh();
+      await this.refreshUnderLock();
       return;
     }
 
@@ -342,9 +431,8 @@ export class VaultRDFIndexer {
         const fileIRI = new IRI(`obsidian://vault/${encodeURI(file.path)}`);
         const isPrototype = await this.hasInstances(fileIRI);
 
-        await this.removeFileTriples(file.path);
         const triples = await this.converter.convertNote(file as IFile);
-        await this.tripleStore.addAll(triples);
+        await this.replaceFileContribution(file.path, triples);
 
         if (isPrototype) {
           await this.runInference();
@@ -429,11 +517,15 @@ export class VaultRDFIndexer {
         return false;
       }
     }
+    return this.serializeMutation(() => this.removeFileUnderLock(file));
+  }
+
+  private async removeFileUnderLock(file: TFile): Promise<boolean> {
     // Deleting a FileSpace declaration un-excludes its mount — previously
     // skipped files must be indexed, which only a full reindex can do.
     if (this.fileSpaceDeclarations.has(file.path)) {
       if (await this.rediscoverFileSpaces()) {
-        await this.refresh();
+        await this.refreshUnderLock();
         return true;
       }
     }
@@ -441,14 +533,17 @@ export class VaultRDFIndexer {
     // logical edge (non-file-IRI subject) stale — subject-scoped
     // removeFileTriples cannot evict it. Full refresh purges it (same rationale
     // as updateFile).
-    if (await this.wasReifiedStatement(file.path)) {
-      await this.refresh();
+    if (!this.diskAuthoritativePaths.has(file.path) && await this.wasReifiedStatement(file.path)) {
+      await this.refreshUnderLock();
       return true;
     }
     const removed = await this.errorHandler.executeWithRetry(
       async () => this.removeFileTriples(file.path),
       { context: "VaultRDFIndexer.removeFile", filePath: file.path }
     );
+    if (this.diskAuthoritativePaths.has(file.path) && removed > 0) {
+      await this.runInference();
+    }
     return removed > 0;
   }
 
@@ -457,18 +552,23 @@ export class VaultRDFIndexer {
       await this.refreshInFlight;
       return; // the refresh saw the current (post-rename) vault state
     }
+    return this.serializeMutation(() => this.renameFileUnderLock(file, oldPath));
+  }
+
+  private async renameFileUnderLock(file: TFile, oldPath: string): Promise<void> {
     // A renamed declaration changes the declaration set (and possibly the
     // exclusion set, e.g. moved into its own mount) — recompute first.
     if (this.fileSpaceDeclarations.has(oldPath)) {
       if (await this.rediscoverFileSpaces()) {
-        await this.refresh();
+        await this.refreshUnderLock();
         return;
       }
     }
     await this.errorHandler.executeWithRetry(
       async () => {
         await this.removeFileTriples(oldPath);
-        await this.updateFile(file);
+        if (this.diskAuthoritativePaths.has(oldPath)) this.diskAuthoritativePaths.add(file.path);
+        await this.updateFileUnderLock(file);
       },
       { context: "VaultRDFIndexer.renameFile", filePath: file.path, oldPath }
     );
@@ -490,8 +590,8 @@ export class VaultRDFIndexer {
    * store, so a mid-batch failure leaves a partial-but-non-empty store (no
    * blank-Layout risk); the command layer surfaces an explicit Notice on throw.
    *
-   * Guards mirror {@link updateFile}: a full reindex in flight is waited out
-   * (it re-reads the current vault state, covering these paths), and a mutated
+   * A full reindex in flight is waited out, then the batch is replayed from
+   * disk (the full walk might have read stale metadataCache). A mutated
    * KNOWN FileSpace declaration falls back to a full {@link refresh} (a changed
    * mount set must purge/admit content a targeted update cannot).
    *
@@ -504,31 +604,36 @@ export class VaultRDFIndexer {
       return;
     }
 
-    // A full reindex is rebuilding the store right now — targeted adds would
-    // race clear()/addAll(); the refresh re-reads the current vault state, so
-    // these paths are already covered.
-    if (this.refreshInFlight !== null) {
-      await this.refreshInFlight;
-      return;
-    }
+    // Wait for every earlier writer, including a full refresh; it may have
+    // read cached frontmatter, so the disk batch must still be replayed.
+    return this.serializeMutation(async () => {
+      await this.reindexBatchUnderLock(unique);
+    });
+  }
 
+  private async reindexBatchUnderLock(unique: string[]): Promise<void> {
     // A mutated KNOWN FileSpace declaration changes the mount set (newly
-    // excluded content must be purged, previously-excluded admitted) — only a
-    // full reindex does that correctly. (A brand-new declaration arriving via
-    // sync is a Tier-1 gap covered by the next full walk / restart.)
+    // excluded content must be purged, previously-excluded admitted); only a
+    // full rebuild does that correctly. New declarations remain Tier-1 gap.
     if (unique.some((p) => this.fileSpaceDeclarations.has(p))) {
       if (await this.rediscoverFileSpaces()) {
-        await this.refresh();
+        await this.refreshUnderLock(unique);
         return;
       }
     }
 
-    for (const path of unique) {
-      await this.updateFileFromDisk(path);
+    // Do not mark a failed read authoritative: it would poison future full
+    // refreshes. Successful earlier paths remain valid if a later path fails.
+    try {
+      for (const path of unique) {
+        if (!path.endsWith(".md")) continue;
+        await this.updateFileFromDisk(path);
+        this.diskAuthoritativePaths.add(path);
+      }
+    } finally {
+      // A partially successful batch still needs its derived graph updated.
+      await this.runInference();
     }
-    // One global inference for the whole batch — covers inherited / subClass /
-    // prototype-chain triples the per-file targeted update skips.
-    await this.runInference();
   }
 
   /**
@@ -543,50 +648,34 @@ export class VaultRDFIndexer {
    * the batch driver {@link reindexPathsFromDisk} runs it once afterwards.
    */
   private async updateFileFromDisk(path: string): Promise<void> {
-    if (!path.endsWith(".md")) {
-      return;
-    }
-
-    // Honour folder-exclusion + FileSpace mount skips for synced paths too
-    // (mirrors updateFile): excluded content must never (re-)enter the store,
-    // and a stale triple for a now-excluded path is purged.
-    if (
-      isPathExcluded(path, this.excludedFolders) ||
-      isPathExcluded(path, this.fileSpacePrefixes)
-    ) {
-      await this.removeFileTriples(path);
-      return;
-    }
-
-    const content = await this.readFromDisk(path);
-    // Always drop the path's prior triples first (overwrite-on-reindex). For a
-    // synced deletion (no content on disk) this is the whole operation.
-    await this.removeFileTriples(path);
-    if (content === null) {
-      return;
-    }
-
-    const frontmatter = this.parseFrontmatterFromContent(content);
-    if (frontmatter === null) {
-      return; // no/invalid frontmatter → nothing to index
-    }
-    const triples = await this.converter.convertNoteFromFrontmatter(
-      this.syntheticFile(path),
-      frontmatter,
-    );
-    await this.tripleStore.addAll(triples);
+    if (!path.endsWith(".md")) return;
+    const triples = await this.convertDiskContribution(path);
+    // Conversion can fail. Do not discard the last good contribution first.
+    await this.replaceFileContribution(path, triples);
   }
 
-  /**
-   * Low-level disk read by path (DataAdapter — mobile-safe, bypasses the
-   * `TFile` registry and metadataCache). Returns `null` on miss/unreadable so
-   * the caller treats a vanished path as a deletion.
-   */
+  private async convertDiskContribution(
+    path: string,
+    fileSpacePrefixes = this.fileSpacePrefixes,
+  ): Promise<DomainTriple[]> {
+    if (
+      isPathExcluded(path, this.excludedFolders) ||
+      isPathExcluded(path, fileSpacePrefixes)
+    ) return [];
+    const content = await this.readFromDisk(path);
+    const frontmatter = content === null ? null : this.parseFrontmatterFromContent(content);
+    return frontmatter === null
+      ? []
+      : this.converter.convertNoteFromFrontmatter(this.syntheticFile(path), frontmatter);
+  }
+
+  /** Disk absence is a deletion; I/O failure on a present path is not. */
   private async readFromDisk(path: string): Promise<string | null> {
     try {
       return await this.app.vault.adapter.read(path);
-    } catch {
-      return null;
+    } catch (error) {
+      if (!(await this.app.vault.adapter.exists(path))) return null;
+      throw error;
     }
   }
 
@@ -609,8 +698,7 @@ export class VaultRDFIndexer {
    * `\r\n` as a line break, so the mapping is the same — pinned by an axis.
    *
    * This is the SOLE frontmatter parser on the post-sync reindex path (no
-   * metadataCache fallback), and `updateFileFromDisk` removes the path's prior
-   * triples BEFORE calling here — so a CRLF/BOM asset that failed to parse
+   * metadataCache fallback). A CRLF/BOM asset that failed to parse
    * would not just stay stale, it would silently VANISH from the store until
    * restart. Plugin/CLI/Obsidian write LF, so this is defensive against
    * foreign-tool edits, not the common case.
@@ -678,11 +766,56 @@ export class VaultRDFIndexer {
     return frontmatterDeclaresFileSpace(fm);
   }
 
-  /** Removes the file's subject triples; returns how many were removed. */
+  /** Updates the source ledger and removes assertions with no remaining source. */
+  private async replaceFileContribution(
+    path: string,
+    triples: DomainTriple[],
+    cleanupUnowned = true,
+  ): Promise<number> {
+    const obsolete = this.contributions.replace(path, triples);
+    // Retain the legacy subject cleanup for unowned runtime/inferred triples,
+    // but do not evict any explicit assertion that another file supports.
+    const fileIRI = new IRI(`obsidian://vault/${encodeURI(path)}`);
+    const unowned = cleanupUnowned
+      ? (await this.tripleStore.match(fileIRI)).filter((triple) => !this.contributions.hasSource(triple))
+      : [];
+    const removed = await this.tripleStore.removeAll([...obsolete, ...unowned]);
+    await this.tripleStore.addAll(triples);
+    return removed;
+  }
+
   private async removeFileTriples(filePath: string): Promise<number> {
-    const fileIRI = new IRI(`obsidian://vault/${encodeURI(filePath)}`);
-    const triples = await this.tripleStore.match(fileIRI);
-    return this.tripleStore.removeAll(triples);
+    return this.replaceFileContribution(filePath, []);
+  }
+
+  /** The lazy loader shares the authoritative, serialized file contribution. */
+  async ensureFileContribution(file: IFile): Promise<DomainTriple[]> {
+    return this.serializeMutation(async () => {
+      // For synced paths, the latest contribution (including a deletion
+      // tombstone) is more authoritative than Obsidian's metadataCache.
+      if (this.diskAuthoritativePaths.has(file.path)) {
+        const existing = this.contributions.get(file.path);
+        if (existing !== undefined) return existing;
+        await this.updateFileFromDisk(file.path);
+        return this.contributions.get(file.path) ?? [];
+      }
+      // Ordinary lazy loads still refresh on metadataCache.changed: a live
+      // modify event can precede metadata parsing. Do not freeze that cache.
+      const triples =
+        isPathExcluded(file.path, this.excludedFolders) ||
+        isPathExcluded(file.path, this.fileSpacePrefixes)
+          ? []
+          : await this.converter.convertNote(file);
+      const previous = this.contributions.get(file.path);
+      const before = new Set(previous?.map(rdfTripleKey));
+      const after = new Set(triples.map(rdfTripleKey));
+      const changed = before.size !== after.size || [...after].some((key) => !before.has(key));
+      // Lazy reads must not drop runtime triples or inferred defaults that
+      // happen to have this file as subject.
+      await this.replaceFileContribution(file.path, triples, false);
+      if (changed && this.isInitialized) await this.runInference();
+      return triples;
+    });
   }
 
   /**
@@ -696,52 +829,74 @@ export class VaultRDFIndexer {
    * currently materialised on disk.
    */
   async refresh(): Promise<void> {
-    // Coalesce concurrent refreshes (latch) — two rapid declaration edits
-    // must not interleave two clear()/addAll() rebuilds.
-    if (this.refreshInFlight !== null) {
-      return this.refreshInFlight;
-    }
+    if (this.refreshInFlight !== null) return this.refreshInFlight;
+    return this.trackRefresh(this.serializeMutation(() => this.rebuild()));
+  }
+
+  /** Internal callers already hold the writer; do not enqueue behind ourselves. */
+  private async refreshUnderLock(additionalDiskPaths: readonly string[] = []): Promise<void> {
+    const run = this.rebuild(additionalDiskPaths);
+    return this.refreshInFlight === null ? this.trackRefresh(run) : run;
+  }
+
+  private trackRefresh(run: Promise<void>): Promise<void> {
+    const tracked = run.finally(() => {
+      if (this.refreshInFlight === latch) this.refreshInFlight = null;
+    });
+    const latch = tracked.then(() => undefined, () => undefined);
+    this.refreshInFlight = latch;
+    return tracked;
+  }
+
+  private async rebuild(additionalDiskPaths: readonly string[] = []): Promise<void> {
     const startedAt = this.now();
-    const run = this.errorHandler
-      .executeWithRetry(
-        async () => {
-          await this.tripleStore.clear();
-          const result = await this.converter.convertVaultWithValidation({
-            excludedFolders: this.excludedFolders,
-            onProgress: this.onIndexProgress,
-          });
-          this.applyFileSpaceDiscovery(result.fileSpaces);
-          await this.tripleStore.addAll(result.triples);
-          await this.runInference();
-          this.recordWalkStats(result.summary, startedAt);
-          this.completedRefreshes += 1;
-        },
-        { context: "VaultRDFIndexer.refresh", operation: "refresh" }
-      )
-      .finally(() => {
-        this.refreshInFlight = null;
-      });
-    this.refreshInFlight = run.then(
-      () => undefined,
-      () => undefined,
+    await this.errorHandler.executeWithRetry(
+      async () => {
+        const result = await this.walkWithContributions(additionalDiskPaths);
+        await this.tripleStore.clear();
+        this.inferredTriples.clear();
+        this.applyFileSpaceDiscovery(result.walk.fileSpaces);
+        await this.tripleStore.addAll(result.contributions.allTriples());
+        this.contributions = result.contributions;
+        for (const path of additionalDiskPaths) {
+          if (path.endsWith(".md")) this.diskAuthoritativePaths.add(path);
+        }
+        await this.runInference();
+        this.recordWalkStats(result.walk.summary, startedAt);
+        this.completedRefreshes += 1;
+      },
+      { context: "VaultRDFIndexer.refresh", operation: "refresh" }
     );
-    return run;
   }
 
   private async runInference(): Promise<void> {
     if (this.tripleStore.clearGraph) {
       await this.tripleStore.clearGraph(INFERRED_GRAPH);
+      for (const graph of await (this.tripleStore.getNamedGraphs?.() ?? Promise.resolve([]))) {
+        if (graph.value.startsWith(INFERRED_GRAPH.value + "/")) {
+          await this.tripleStore.clearGraph(graph);
+        }
+      }
     }
+    if (this.inferredTriples.size > 0) {
+      await this.tripleStore.removeAll([...this.inferredTriples.values()].filter((triple) => !this.contributions.hasSource(triple)));
+    }
+    this.inferredTriples.clear();
+    // Record the actual inference emissions, not a global before/after scan
+    // (which can also mistake a concurrent runtime status write for inference).
+    const onDerived = (triple: DomainTriple) => {
+      this.inferredTriples.set(rdfTripleKey(triple), triple);
+    };
 
     const engine = new RDFSInferenceEngine();
-    await engine.materialize(this.tripleStore);
+    await engine.materialize(this.tripleStore, onDerived);
 
     const registry = new NonInheritablePropertyRegistry();
     await registry.initialize(this.tripleStore);
     const cardinalityRegistry = new PropertyCardinalityRegistry();
     await cardinalityRegistry.initialize(this.tripleStore);
     const materializer = new PrototypeChainMaterializer(registry, cardinalityRegistry);
-    await materializer.materialize(this.tripleStore);
+    await materializer.materialize(this.tripleStore, onDerived);
   }
 
   getTripleStore(): InMemoryTripleStore {
@@ -801,5 +956,6 @@ export class VaultRDFIndexer {
     }
     this.eventRefs = [];
     this.isInitialized = false;
+    this.diskAuthoritativePaths.clear();
   }
 }

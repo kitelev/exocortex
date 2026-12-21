@@ -255,7 +255,7 @@ describe("VaultRDFIndexer", () => {
 
       expect(callOrder).toEqual(["rdfs", "registry", "prototype"]);
       expect(mockRegistryInitialize).toHaveBeenCalledWith(mockTripleStore);
-      expect(mockPrototypeMaterialize).toHaveBeenCalledWith(mockTripleStore);
+      expect(mockPrototypeMaterialize).toHaveBeenCalledWith(mockTripleStore, expect.any(Function));
     });
 
     it("should clear inferred graph before re-materialization on updateFile when file is prototype", async () => {
@@ -271,8 +271,8 @@ describe("VaultRDFIndexer", () => {
       await indexer.updateFile(mockFile);
 
       expect(mockTripleStore.clearGraph).toHaveBeenCalledWith(INFERRED_GRAPH);
-      expect(mockRdfsMaterialize).toHaveBeenCalledWith(mockTripleStore);
-      expect(mockPrototypeMaterialize).toHaveBeenCalledWith(mockTripleStore);
+      expect(mockRdfsMaterialize).toHaveBeenCalledWith(mockTripleStore, expect.any(Function));
+      expect(mockPrototypeMaterialize).toHaveBeenCalledWith(mockTripleStore, expect.any(Function));
     });
 
     it("should clear inferred graph before re-materialization on refresh", async () => {
@@ -284,8 +284,8 @@ describe("VaultRDFIndexer", () => {
       await indexer.refresh();
 
       expect(mockTripleStore.clearGraph).toHaveBeenCalledWith(INFERRED_GRAPH);
-      expect(mockRdfsMaterialize).toHaveBeenCalledWith(mockTripleStore);
-      expect(mockPrototypeMaterialize).toHaveBeenCalledWith(mockTripleStore);
+      expect(mockRdfsMaterialize).toHaveBeenCalledWith(mockTripleStore, expect.any(Function));
+      expect(mockPrototypeMaterialize).toHaveBeenCalledWith(mockTripleStore, expect.any(Function));
     });
 
     it("should clear inferred graph before RDFS inference runs", async () => {
@@ -340,8 +340,8 @@ describe("VaultRDFIndexer", () => {
       await indexer.updateFile(mockFile);
 
       expect(mockTripleStore.clearGraph).toHaveBeenCalledWith(INFERRED_GRAPH);
-      expect(mockRdfsMaterialize).toHaveBeenCalledWith(mockTripleStore);
-      expect(mockPrototypeMaterialize).toHaveBeenCalledWith(mockTripleStore);
+      expect(mockRdfsMaterialize).toHaveBeenCalledWith(mockTripleStore, expect.any(Function));
+      expect(mockPrototypeMaterialize).toHaveBeenCalledWith(mockTripleStore, expect.any(Function));
     });
 
     it("should NOT trigger re-materialization when updating a non-prototype file", async () => {
@@ -388,8 +388,8 @@ describe("VaultRDFIndexer", () => {
       await indexer.refresh();
 
       expect(mockTripleStore.clearGraph).toHaveBeenCalledWith(INFERRED_GRAPH);
-      expect(mockRdfsMaterialize).toHaveBeenCalledWith(mockTripleStore);
-      expect(mockPrototypeMaterialize).toHaveBeenCalledWith(mockTripleStore);
+      expect(mockRdfsMaterialize).toHaveBeenCalledWith(mockTripleStore, expect.any(Function));
+      expect(mockPrototypeMaterialize).toHaveBeenCalledWith(mockTripleStore, expect.any(Function));
     });
   });
 
@@ -406,7 +406,7 @@ describe("VaultRDFIndexer", () => {
     it("should run RDFS inference after initialize addAll", async () => {
       await indexer.initialize();
 
-      expect(mockMaterialize).toHaveBeenCalledWith(mockTripleStore);
+      expect(mockMaterialize).toHaveBeenCalledWith(mockTripleStore, expect.any(Function));
     });
 
     it("should run RDFS inference after updateFile re-converts a prototype note", async () => {
@@ -419,7 +419,7 @@ describe("VaultRDFIndexer", () => {
 
       await indexer.updateFile(mockFile);
 
-      expect(mockMaterialize).toHaveBeenCalledWith(mockTripleStore);
+      expect(mockMaterialize).toHaveBeenCalledWith(mockTripleStore, expect.any(Function));
     });
 
     it("should run RDFS inference after refresh addAll", async () => {
@@ -428,7 +428,7 @@ describe("VaultRDFIndexer", () => {
 
       await indexer.refresh();
 
-      expect(mockMaterialize).toHaveBeenCalledWith(mockTripleStore);
+      expect(mockMaterialize).toHaveBeenCalledWith(mockTripleStore, expect.any(Function));
     });
   });
 });

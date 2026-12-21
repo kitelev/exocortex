@@ -26,7 +26,7 @@ export class RDFSInferenceEngine {
    * @param store - The triple store to read from and write inferred triples into
    * @returns Number of new inferred triples added (excludes duplicates)
    */
-  async materialize(store: ITripleStore): Promise<number> {
+  async materialize(store: ITripleStore, onDerived?: (triple: Triple) => void): Promise<number> {
     const allPredicates = await store.predicates();
 
     const superClassPredicate = allPredicates.find((p) =>
@@ -80,6 +80,7 @@ export class RDFSInferenceEngine {
     }
 
     if (inferredTriples.length > 0) {
+      if (onDerived) inferredTriples.forEach(onDerived);
       await store.addAll(inferredTriples);
     }
 

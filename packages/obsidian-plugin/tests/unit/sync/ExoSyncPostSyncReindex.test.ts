@@ -40,6 +40,8 @@ import type {
   BuiltSyncEngine,
   SyncSpecCollection,
 } from "../../../src/infrastructure/adapters/SyncDepsFactory";
+import { DomainIRI, INFERRED_GRAPH, LazyAssetGraphLoader, NoteToRDFConverter } from "@kitelev/exocortex-core";
+import { ObsidianVaultAdapter } from "../../../src/adapters/ObsidianVaultAdapter";
 import type {
   RepoSyncResult,
   SyncEngine,
@@ -82,12 +84,13 @@ function buildApp(seed: SeedFile[]) {
   const files: TFile[] = [];
   const fmByPath = new Map<string, Record<string, unknown>>();
   const diskByPath = new Map<string, string>();
+  const unreadable = new Set<string>();
 
   const add = (
     f: SeedFile,
-    opts: { metadataStale?: boolean; bomCrlf?: boolean } = {},
+    opts: { metadataStale?: boolean; registryStale?: boolean; bomCrlf?: boolean } = {},
   ): void => {
-    if (!files.some((t) => t.path === f.path)) files.push(new TFile(f.path));
+    if (!opts.registryStale && !files.some((t) => t.path === f.path)) files.push(new TFile(f.path));
     if (!opts.metadataStale) fmByPath.set(f.path, f.frontmatter);
     let disk = renderYaml(f.frontmatter);
     // Simulate a foreign-tool edit: leading BOM + CRLF line endings. The
@@ -111,7 +114,9 @@ function buildApp(seed: SeedFile[]) {
     read: async (f: TFile) => diskByPath.get(f.path) ?? "",
     // The disk-read seam used by VaultRDFIndexer.readFromDisk — DataAdapter.
     adapter: {
+      exists: async (p: string) => diskByPath.has(p),
       read: async (p: string): Promise<string> => {
+        if (unreadable.has(p)) throw new Error(`EIO: ${p}`);
         const c = diskByPath.get(p);
         if (c === undefined) throw new Error(`ENOENT: ${p}`);
         return c;
@@ -142,10 +147,14 @@ function buildApp(seed: SeedFile[]) {
     /** ExoSync pull of a new/changed asset: on disk, NO event. */
     syncWrite: (
       f: SeedFile,
-      opts?: { metadataStale?: boolean; bomCrlf?: boolean },
+      opts?: { metadataStale?: boolean; registryStale?: boolean; bomCrlf?: boolean },
     ) => add(f, opts),
     /** ExoSync pull of a deletion: off disk, NO event. */
-    syncDelete: (path: string) => del(path),
+    failRead: (path: string) => unreadable.add(path),
+    syncDelete: (path: string, metadataStale = false) => {
+      if (metadataStale) diskByPath.delete(path);
+      else del(path);
+    },
   };
 }
 
@@ -236,6 +245,53 @@ async function labelsInStore(service: SPARQLQueryService): Promise<string[]> {
   return (await service.query(LAYOUT_QUERY)).map((b) => lex(b.get("label"))).sort();
 }
 
+// #4554: real UUID-canon class and predicate files, not mocked converter output.
+const ROOT = "assetspaces/o/r";
+const STMT_UID = "7920028c-8613-4756-9761-95846155ce9c";
+const THESIS_UID = "22222222-0000-4000-8000-0000000000b0";
+const S_UID = "a0000000-0000-4000-8000-000000000001";
+const A_UID = "b0000000-0000-4000-8000-000000000002";
+const P_UID = "c0000000-0000-4000-8000-000000000003";
+const B_UID = "d0000000-0000-4000-8000-000000000004";
+const T_UID = "90000000-0000-4000-8000-000000000001";
+const T2_UID = "90000000-0000-4000-8000-000000000002";
+const pathOf = (uid: string) => `${ROOT}/${uid}.md`;
+const iriOf = (uid: string) => `obsidian://vault/${pathOf(uid)}`;
+const note = (uid: string, fm: Record<string, unknown>): SeedFile => ({
+  path: pathOf(uid),
+  frontmatter: { exo__Asset_uid: uid, exo__Instance_class: ["[[exo__Asset]]"], ...fm },
+});
+const baseStatements = [
+  note(STMT_UID, { exo__Asset_label: "exo__Statement", exo__Instance_class: ["[[exo__Class]]"] }),
+  note(THESIS_UID, {
+    exo__Asset_label: "test__Thesis",
+    exo__Instance_class: ["[[exo__Class]]"],
+    exo__Class_superClass: `[[${STMT_UID}]]`,
+  }),
+  note(S_UID, { exo__Asset_label: "Concept S" }),
+  note(A_UID, { exo__Asset_label: "Concept A" }),
+  note(B_UID, { exo__Asset_label: "Concept B" }),
+  note(P_UID, { exo__Asset_label: "test__Concept_leadsTo" }),
+];
+const statement = (objectUid: string, uid = T_UID, classUid = THESIS_UID) => note(uid, {
+  exo__Instance_class: [`[[${classUid}]]`],
+  exo__Statement_subject: `[[${S_UID}]]`,
+  exo__Statement_predicate: `[[${P_UID}]]`,
+  exo__Statement_object: `[[${objectUid}]]`,
+});
+const statementObjects = async (service: SPARQLQueryService) =>
+  (await service.query(`SELECT ?o WHERE { <${iriOf(S_UID)}> <https://exocortex.my/ontology/test#Concept_leadsTo> ?o }`))
+    .map((b) => lex(b.get("o"))).sort();
+
+async function syncPaths(service: SPARQLQueryService, paths: string[]) {
+  const { cmds, notices } = makeSyncCommands({
+    results: [result("synced", { pulledCount: paths.length, pulledPaths: paths })],
+    reindex: realReindex(service),
+  });
+  await cmds.invokeSync();
+  return notices;
+}
+
 describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
   let service: SPARQLQueryService | undefined;
 
@@ -243,6 +299,258 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     await service?.dispose();
     service = undefined;
     jest.clearAllMocks();
+  });
+
+  it("S8c @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 replaces a Thesis edge after disk-only edit with stale nonempty metadataCache", async () => {
+    const harness = buildApp([...baseStatements, statement(A_UID), EXISTING_TASK]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    expect(await statementObjects(service)).toEqual([iriOf(A_UID)]);
+    const store = service.getTripleStore();
+    const clear = jest.spyOn(store, "clear");
+    harness.syncWrite(statement(B_UID), { metadataStale: true });
+    harness.syncWrite({ ...EXISTING_TASK, frontmatter: { ...EXISTING_TASK.frontmatter, exo__Asset_label: "Updated Task" } }, { metadataStale: true });
+    harness.syncWrite(SYNCED_TASK, { metadataStale: true, registryStale: true });
+    await syncPaths(service, [pathOf(T_UID), EXISTING_TASK.path, SYNCED_TASK.path]);
+    expect(await statementObjects(service)).toEqual([iriOf(B_UID)]);
+    expect(await labelsInStore(service)).toEqual(expect.arrayContaining(["Updated Task", "Synced Task"]));
+    expect(await labelsInStore(service)).not.toContain("Existing Task");
+    expect(service.getTripleStore()).toBe(store);
+    expect(clear).not.toHaveBeenCalled();
+  });
+
+  it("S8d @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 removes a deleted Thesis even if registry and cache still contain it", async () => {
+    const harness = buildApp([...baseStatements, statement(A_UID)]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    expect(await statementObjects(service)).toEqual([iriOf(A_UID)]);
+    harness.syncDelete(pathOf(T_UID), true);
+    await syncPaths(service, [pathOf(T_UID)]);
+    expect(await statementObjects(service)).toEqual([]);
+  });
+
+  it("S8h @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 preserves an independently asserted edge until its last source is removed", async () => {
+    const harness = buildApp([...baseStatements, statement(A_UID), statement(A_UID, T2_UID)]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    expect(await statementObjects(service)).toEqual([iriOf(A_UID)]);
+    harness.syncWrite(statement(B_UID), { metadataStale: true });
+    await syncPaths(service, [pathOf(T_UID)]);
+    expect(await statementObjects(service)).toEqual([iriOf(A_UID), iriOf(B_UID)]);
+    harness.syncDelete(pathOf(T2_UID), true);
+    await syncPaths(service, [pathOf(T2_UID)]);
+    expect(await statementObjects(service)).toEqual([iriOf(B_UID)]);
+  });
+
+  it("S8j @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 retains a direct property after deleting an identical Statement", async () => {
+    const direct = note(S_UID, { exo__Asset_label: "Concept S", test__Concept_leadsTo: `[[${A_UID}]]` });
+    const harness = buildApp([...baseStatements.filter((f) => f.path !== direct.path), direct]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    expect(await statementObjects(service)).toEqual([iriOf(A_UID)]);
+    harness.syncWrite(statement(A_UID), { metadataStale: true });
+    await syncPaths(service, [pathOf(T_UID)]);
+    harness.syncDelete(pathOf(T_UID), true);
+    await syncPaths(service, [pathOf(T_UID)]);
+    expect(await statementObjects(service)).toEqual([iriOf(A_UID)]);
+    // Remove the remaining direct assertion, too.
+    harness.syncWrite(note(S_UID, { exo__Asset_label: "Concept S" }), { metadataStale: true });
+    await syncPaths(service, [pathOf(S_UID)]);
+    expect(await statementObjects(service)).toEqual([]);
+  });
+
+  it("S8e @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 also reindexes an exact Statement", async () => {
+    const harness = buildApp([...baseStatements, statement(A_UID, T_UID, STMT_UID)]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    expect(await statementObjects(service)).toEqual([iriOf(A_UID)]);
+    harness.syncWrite(statement(B_UID, T_UID, STMT_UID), { metadataStale: true });
+    await syncPaths(service, [pathOf(T_UID)]);
+    expect(await statementObjects(service)).toEqual([iriOf(B_UID)]);
+  });
+
+  it("S8f @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 removes an edge when a Thesis becomes an ordinary note", async () => {
+    const harness = buildApp([...baseStatements, statement(A_UID)]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    expect(await statementObjects(service)).toEqual([iriOf(A_UID)]);
+    harness.syncWrite(note(T_UID, { exo__Asset_label: "No longer a Thesis" }), { metadataStale: true });
+    await syncPaths(service, [pathOf(T_UID)]);
+    expect(await statementObjects(service)).toEqual([]);
+    expect(await labelsInStore(service)).toContain("No longer a Thesis");
+  });
+
+  it("S8g @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 removes an obsolete edge when the Statement subject changes", async () => {
+    const harness = buildApp([...baseStatements, statement(A_UID)]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    expect(await statementObjects(service)).toEqual([iriOf(A_UID)]);
+    const old = statement(A_UID);
+    harness.syncWrite({ ...old, frontmatter: { ...old.frontmatter, exo__Statement_subject: `[[${B_UID}]]` } }, { metadataStale: true });
+    await syncPaths(service, [pathOf(T_UID)]);
+    expect(await statementObjects(service)).toEqual([]);
+    const objects = await service.query(`SELECT ?o WHERE { <${iriOf(B_UID)}> <https://exocortex.my/ontology/test#Concept_leadsTo> ?o }`);
+    expect(objects.map((row) => lex(row.get("o")))).toEqual([iriOf(A_UID)]);
+  });
+
+  it("S8m @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 does not overcount duplicate or repeated reindexes", async () => {
+    const harness = buildApp([...baseStatements, statement(A_UID)]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    harness.syncWrite(statement(B_UID), { metadataStale: true });
+    await syncPaths(service, [pathOf(T_UID), pathOf(T_UID)]);
+    await syncPaths(service, [pathOf(T_UID)]);
+    expect(await statementObjects(service)).toEqual([iriOf(B_UID)]);
+    harness.syncDelete(pathOf(T_UID), true);
+    await syncPaths(service, [pathOf(T_UID)]);
+    expect(await statementObjects(service)).toEqual([]);
+  });
+
+  it("S8n @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 lazy load cannot resurrect a replaced or deleted Statement", async () => {
+    const harness = buildApp([...baseStatements, statement(A_UID)]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    const adapter = new ObsidianVaultAdapter(harness.app.vault, harness.app.metadataCache, harness.app);
+    const converter = new NoteToRDFConverter(adapter);
+    const file = adapter.getAllFiles().find((f) => f.path === pathOf(T_UID))!;
+    const currentService = service;
+    const loader = new LazyAssetGraphLoader(converter, { resolveByIRI: () => null }, service.getTripleStore(), (f) => currentService.ensureFileContribution(f));
+    harness.syncWrite(statement(B_UID), { metadataStale: true });
+    await syncPaths(service, [pathOf(T_UID)]);
+    loader.clearAll();
+    await loader.ensureFileLoaded(file);
+    expect(await statementObjects(service)).toEqual([iriOf(B_UID)]);
+    harness.syncDelete(pathOf(T_UID), true);
+    await syncPaths(service, [pathOf(T_UID)]);
+    loader.clearAll();
+    await loader.ensureFileLoaded(file);
+    expect(await statementObjects(service)).toEqual([]);
+  });
+
+  it("S8o @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 sync waits for refresh and later cache-backed refresh cannot undo it", async () => {
+    const harness = buildApp([...baseStatements, statement(A_UID)]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    const refresh = service.getIndexer().refresh();
+    harness.syncWrite(statement(B_UID), { metadataStale: true });
+    await Promise.all([refresh, syncPaths(service, [pathOf(T_UID)])]);
+    expect(await statementObjects(service)).toEqual([iriOf(B_UID)]);
+    await service.getIndexer().refresh();
+    expect(await statementObjects(service)).toEqual([iriOf(B_UID)]);
+  });
+
+  it("S8p @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 invalidates inherited edges in both default and named inference graphs", async () => {
+    const child = note(T2_UID, { exo__Asset_prototype: `[[${S_UID}]]` });
+    const harness = buildApp([...baseStatements, statement(A_UID), child]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    const query = `SELECT ?o WHERE { <${iriOf(T2_UID)}> <https://exocortex.my/ontology/test#Concept_leadsTo> ?o }`;
+    const values = async () => (await service!.query(query)).map((row) => lex(row.get("o")));
+    expect(await values()).toEqual([iriOf(A_UID)]);
+    harness.syncWrite(statement(B_UID), { metadataStale: true });
+    await syncPaths(service, [pathOf(T_UID)]);
+    expect(await values()).toEqual([iriOf(B_UID)]);
+    const store = service.getTripleStore();
+    const subject = new DomainIRI(iriOf(T2_UID));
+    const predicate = new DomainIRI("https://exocortex.my/ontology/test#Concept_leadsTo");
+    const graphValues = async (graph: InstanceType<typeof DomainIRI>) => (await store.matchInGraph(subject, predicate, undefined, graph)).map((t) => t.object.toString());
+    expect(await graphValues(INFERRED_GRAPH)).toEqual([new DomainIRI(iriOf(B_UID)).toString()]);
+    expect(await graphValues(new DomainIRI(INFERRED_GRAPH.value + "/1"))).toEqual([new DomainIRI(iriOf(B_UID)).toString()]);
+  });
+
+  it("S8q @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 retains the previous fact when a present file cannot be read", async () => {
+    const harness = buildApp([...baseStatements, statement(A_UID)]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    harness.failRead(pathOf(T_UID));
+    await expect(service.getIndexer().reindexPathsFromDisk([pathOf(T_UID)])).rejects.toThrow("EIO");
+    expect(await statementObjects(service)).toEqual([iriOf(A_UID)]);
+  });
+
+  it("S8r @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 failed full refresh retains the last valid synced graph", async () => {
+    const harness = buildApp([...baseStatements, statement(A_UID)]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    harness.syncWrite(statement(B_UID), { metadataStale: true });
+    await syncPaths(service, [pathOf(T_UID)]);
+    harness.failRead(pathOf(T_UID));
+    await expect(service.getIndexer().refresh()).rejects.toThrow("EIO");
+    expect(await statementObjects(service)).toEqual([iriOf(B_UID)]);
+  });
+
+  it("S8s @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 ordinary lazy reload reflects fresh metadata", async () => {
+    const harness = buildApp([EXISTING_TASK]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    const adapter = new ObsidianVaultAdapter(harness.app.vault, harness.app.metadataCache, harness.app);
+    const file = adapter.getAllFiles()[0];
+    const currentService = service;
+    const loader = new LazyAssetGraphLoader(new NoteToRDFConverter(adapter), { resolveByIRI: () => null }, service.getTripleStore(), (f) => currentService.ensureFileContribution(f));
+    await loader.ensureFileLoaded(file);
+    harness.syncWrite({ ...EXISTING_TASK, frontmatter: { ...EXISTING_TASK.frontmatter, exo__Asset_label: "Updated Task" } });
+    loader.clearAll();
+    await loader.ensureFileLoaded(file);
+    expect(await labelsInStore(service)).toEqual(["Updated Task"]);
+  });
+
+  it("S8t @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 ordinary lazy loading preserves inherited edges", async () => {
+    const child = note(T2_UID, { exo__Asset_prototype: `[[${S_UID}]]` });
+    const harness = buildApp([...baseStatements, statement(A_UID), child]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    const query = `SELECT ?o WHERE { <${iriOf(T2_UID)}> <https://exocortex.my/ontology/test#Concept_leadsTo> ?o }`;
+    const values = async () => (await service!.query(query)).map((row) => lex(row.get("o")));
+    const adapter = new ObsidianVaultAdapter(harness.app.vault, harness.app.metadataCache, harness.app);
+    const file = adapter.getAllFiles().find((f) => f.path === child.path)!;
+    const currentService = service;
+    const loader = new LazyAssetGraphLoader(new NoteToRDFConverter(adapter), { resolveByIRI: () => null }, service.getTripleStore(), (f) => currentService.ensureFileContribution(f));
+    expect(await values()).toEqual([iriOf(A_UID)]);
+    await loader.ensureFileLoaded(file);
+    expect(await values()).toEqual([iriOf(A_UID)]);
+  });
+
+  it("S8u @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 cold lazy loading need not wait for the full walk", async () => {
+    const harness = buildApp([EXISTING_TASK]);
+    service = new SPARQLQueryService(harness.app);
+    const adapter = new ObsidianVaultAdapter(harness.app.vault, harness.app.metadataCache, harness.app);
+    const file = adapter.getAllFiles()[0];
+    const originalWalk = NoteToRDFConverter.prototype.convertVaultWithValidation;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const walk = jest.spyOn(NoteToRDFConverter.prototype, "convertVaultWithValidation").mockImplementation(async function (this: NoteToRDFConverter, opts) {
+      await gate;
+      return originalWalk.call(this, opts);
+    });
+    const initialization = service.initialize();
+    try {
+      const lazy = service.ensureFileContribution(file);
+      const completed = await Promise.race([lazy.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 100))]);
+      expect(completed).toBe(true);
+      const triples = await service.getTripleStore().match(undefined, new DomainIRI(EXO + "Asset_label"));
+      expect(triples.map((t) => lex(t.object))).toContain("Existing Task");
+    } finally {
+      release();
+      await initialization;
+      walk.mockRestore();
+    }
+    expect(await labelsInStore(service)).toEqual(["Existing Task"]);
+  });
+
+  it("S8v @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 a live deletion of a previously synced statement removes inherited facts", async () => {
+    const child = note(T2_UID, { exo__Asset_prototype: `[[${S_UID}]]` });
+    const harness = buildApp([...baseStatements, statement(A_UID), child]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    harness.syncWrite(statement(B_UID), { metadataStale: true });
+    await syncPaths(service, [pathOf(T_UID)]);
+    const query = `SELECT ?o WHERE { <${iriOf(T2_UID)}> <https://exocortex.my/ontology/test#Concept_leadsTo> ?o }`;
+    const values = async () => (await service!.query(query)).map((row) => lex(row.get("o")));
+    expect(await values()).toEqual([iriOf(B_UID)]);
+    const deleted = harness.app.vault.getAbstractFileByPath(pathOf(T_UID));
+    if (!(deleted instanceof TFile)) throw new Error("Missing indexed statement");
+    harness.syncDelete(pathOf(T_UID));
+    await service.getIndexer().removeFile(deleted);
+    expect(await values()).toEqual([]);
   });
 
   it("makes a pulled asset visible in the shared store after a real SyncCommands sync (no restart)", async () => {

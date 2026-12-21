@@ -1,5 +1,5 @@
 import type { TFile } from "obsidian";
-import type { InMemoryTripleStore, SolutionMapping, Triple } from "@kitelev/exocortex-core";
+import type { InMemoryTripleStore, SolutionMapping, Triple, IFile, DomainTriple } from "@kitelev/exocortex-core";
 import { SPARQLQueryService } from '@plugin/application/services/SPARQLQueryService';
 import type { VaultWalkStats } from '@plugin/infrastructure/VaultRDFIndexer';
 import type ExocortexPlugin from '@plugin/ExocortexPlugin';
@@ -382,6 +382,11 @@ export class SPARQLApi {
    */
   async reindexPathsFromDisk(paths: string[]): Promise<void> {
     await this.queryService.reindexPathsFromDisk(paths);
+  }
+
+  /** Shared source-aware contribution for the render-time lazy loader. */
+  async ensureFileContribution(file: IFile): Promise<DomainTriple[]> {
+    return this.queryService.ensureFileContribution(file);
   }
 
   /**

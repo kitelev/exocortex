@@ -694,6 +694,7 @@ export default class ExocortexPlugin extends Plugin {
         lazyConverter,
         obsidianFileResolver,
         tripleStore,
+        (file) => this.sparql.ensureFileContribution(file),
       );
 
       // RFC c7da0bca Phase 3b-main — wire forget() into metadataCache

@@ -1,0 +1,84 @@
+{
+  "_doc": "Issue #4554: production SyncCommands \u2192 disk reindex \u2192 shared-store SPARQL; mutations restore the broken mechanisms independently.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/VaultRDFIndexer.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "\u203a (S8[a-z]) ",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/sync/ExoSyncPostSyncReindex.test.ts --runInBand --bail=0 --verbose 2>&1",
+  "mutants": {
+    "SM1_subject_only_purge": {
+      "_note": "Drop external-subject obsolete assertions from the removal set.",
+      "from": "const obsolete = this.contributions.replace(path, triples);",
+      "to": "this.contributions.replace(path, triples);\n    const obsolete: DomainTriple[] = [];",
+      "expect": [
+        "S8c",
+        "S8d",
+        "S8e",
+        "S8f",
+        "S8g",
+        "S8h",
+        "S8m",
+        "S8n",
+        "S8o",
+        "S8p",
+        "S8r",
+        "S8s",
+        "S8v"
+      ]
+    },
+    "SM2_replay_skipped": {
+      "_note": "A later full cache walk resurrects the old edge.",
+      "from": "await this.replayDiskContributions(contributions, result.fileSpaces.prefixes, additionalDiskPaths);",
+      "to": "void additionalDiskPaths;",
+      "expect": ["S8o", "S8r"]
+    },
+    "SM3_read_failure_is_deletion": {
+      "_note": "A read failure on a present path destroys a valid contribution.",
+      "from": "if (!(await this.app.vault.adapter.exists(path))) return null;\n      throw error;",
+      "to": "return null;",
+      "expect": ["S8q", "S8r"]
+    },
+    "SM4_lazy_ignores_disk": {
+      "_note": "Lazy reload reads stale metadata.",
+      "from": "if (this.diskAuthoritativePaths.has(file.path)) {\n        const existing",
+      "to": "if (false) {\n        const existing",
+      "expect": ["S8n"]
+    },
+    "SM5_inference_default_not_invalidated": {
+      "_note": "Old derived triples in the default graph survive.",
+      "from": "await this.tripleStore.removeAll([...this.inferredTriples.values()].filter((triple) => !this.contributions.hasSource(triple)));",
+      "to": "void this.inferredTriples;",
+      "expect": ["S8p", "S8v"]
+    },
+    "SM6_lazy_unowned_cleanup": {
+      "_note": "Lazy reads erase inherited defaults that do not belong to the file.",
+      "from": "await this.replaceFileContribution(file.path, triples, false);",
+      "to": "await this.replaceFileContribution(file.path, triples, true);",
+      "expect": ["S8t"]
+    },
+    "SM7_lazy_freezes_ordinary_metadata": {
+      "_note": "Ordinary lazy reload uses the old cached contribution.",
+      "from": "const previous = this.contributions.get(file.path);\n      const before",
+      "to": "const previous = this.contributions.get(file.path);\n      if (previous !== undefined) return previous;\n      const before",
+      "expect": ["S8s"]
+    },
+    "SM8_eager_writer_lock": {
+      "_note": "Holding the writer while staging the walk prevents cold lazy loading.",
+      "from": "() => this.walkWithContributions([], walkConverter, false),",
+      "to": "() => this.serializeMutation(() => this.walkWithContributions([], walkConverter, false)),",
+      "expect": ["S8u"]
+    },
+    "SM11_synced_live_delete_no_inference": {
+      "_note": "Deleting a previously synced statement must also evict its inferred consequences.",
+      "from": "if (this.diskAuthoritativePaths.has(file.path) && removed > 0) {\n      await this.runInference();\n    }",
+      "to": "if (this.diskAuthoritativePaths.has(file.path) && removed > 0) {\n      void removed;\n    }",
+      "expect": ["S8v"]
+    }
+  }
+}

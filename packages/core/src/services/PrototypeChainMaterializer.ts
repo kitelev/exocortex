@@ -65,7 +65,7 @@ export class PrototypeChainMaterializer {
    * @param store - The triple store to read from and write materialized triples into
    * @returns Number of new materialized triples added
    */
-  async materialize(store: ITripleStore): Promise<number> {
+  async materialize(store: ITripleStore, onDerived?: (triple: Triple) => void): Promise<number> {
     const allPredicates = await store.predicates();
 
     // Find the prototype predicate (exo:Asset_prototype)
@@ -195,6 +195,7 @@ export class PrototypeChainMaterializer {
               protoTriple.predicate,
               protoTriple.object,
             );
+            onDerived?.(materializedTriple);
             await store.add(materializedTriple);
             if (store.addToGraph) {
               await store.addToGraph(materializedTriple, INFERRED_GRAPH);
@@ -217,6 +218,7 @@ export class PrototypeChainMaterializer {
           );
 
           // Add to default graph (for match() visibility)
+          onDerived?.(materializedTriple);
           await store.add(materializedTriple);
 
           // Add to named graphs (for own/inherited distinction + depth annotation)

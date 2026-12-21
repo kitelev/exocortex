@@ -1,3 +1,4 @@
+import type { IFile, DomainTriple } from "@kitelev/exocortex-core";
 import type { App, TFile } from "obsidian";
 import {
   ExoQLParser,
@@ -284,6 +285,10 @@ export class SPARQLQueryService {
       async () => this.indexer.reindexPathsFromDisk(paths),
       { context: "SPARQLQueryService.reindexPathsFromDisk" }
     );
+  }
+
+  async ensureFileContribution(file: IFile): Promise<DomainTriple[]> {
+    return this.indexer.ensureFileContribution(file);
   }
 
   async dispose(): Promise<void> {
