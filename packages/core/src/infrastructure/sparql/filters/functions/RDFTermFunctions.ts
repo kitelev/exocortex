@@ -228,6 +228,60 @@ export class RDFTermFunctions {
     return new Literal(String(num), new IRI("http://www.w3.org/2001/XMLSchema#decimal"));
   }
 
+  /**
+   * XSD double constructor/cast function (SPARQL 1.1 §17.5, XPath casting).
+   * Accepts a numeric lexical form, `INF`, `-INF`, `NaN`, and the boolean lexical forms
+   * (`true` → 1, `false` → 0). Anything else is a cast error ⇒ the variable stays unbound.
+   */
+  static xsdDouble(value: string): Literal {
+    return new Literal(RDFTermFunctions.floatingLexical("xsd:double", value), new IRI("http://www.w3.org/2001/XMLSchema#double"));
+  }
+
+  /** XSD float constructor/cast function — same lexical rules as {@link xsdDouble}. */
+  static xsdFloat(value: string): Literal {
+    return new Literal(RDFTermFunctions.floatingLexical("xsd:float", value), new IRI("http://www.w3.org/2001/XMLSchema#float"));
+  }
+
+  private static floatingLexical(name: string, value: string): string {
+    const v = String(value).trim();
+    if (v === "INF" || v === "+INF" || v === "-INF" || v === "NaN") return v === "+INF" ? "INF" : v;
+    if (v === "true") return "1";
+    if (v === "false") return "0";
+    // ⛔ Number(), а не parseFloat: «1.5abc» — ошибка приведения, а не 1.5 (ems__Bug ecb79d14).
+    if (v === "" || !/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(v)) {
+      throw new Error(`${name}: cannot convert '${value}'`);
+    }
+    const n = Number(v);
+    // XSD spellings, not JavaScript's: an overflow is INF/-INF ("1e400" → INF, never "Infinity"),
+    // and negative zero keeps its sign.
+    if (n === Infinity) return "INF";
+    if (n === -Infinity) return "-INF";
+    if (Object.is(n, -0)) return "-0";
+    return String(n);
+  }
+
+  /**
+   * XSD boolean constructor/cast function. `true`/`1` → true, `false`/`0` → false; another numeric
+   * lexical form → false for 0 and NaN, otherwise true (XPath numeric → boolean); anything else is
+   * a cast error. Returns a JS boolean, like the engine's comparison operators.
+   */
+  static xsdBoolean(value: string): boolean {
+    const v = String(value).trim();
+    if (v === "true" || v === "1") return true;
+    if (v === "false" || v === "0") return false;
+    if (v === "NaN") return false;
+    if (/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(v) || v === "INF" || v === "-INF") {
+      const n = Number(v === "INF" ? Infinity : v === "-INF" ? -Infinity : v);
+      return n !== 0;
+    }
+    throw new Error(`xsd:boolean: cannot convert '${value}'`);
+  }
+
+  /** XSD string constructor/cast function — the lexical form, like STR(). */
+  static xsdString(value: string): string {
+    return String(value);
+  }
+
   // SPARQL 1.1 RDF Term Functions
   // https://www.w3.org/TR/sparql11-query/#func-sameTerm
 
