@@ -160,7 +160,7 @@ describe("CONSTRUCT Query Support", () => {
       expect(algebra.type).toBe("construct");
     });
 
-    it("should throw error for CONSTRUCT without WHERE clause", () => {
+    it("translates CONSTRUCT with an empty WHERE {} to an empty BGP (ems__Bug 38f11cb4)", () => {
       const query = `
         CONSTRUCT {
           ?s <http://example.org/p> ?o .
@@ -168,7 +168,9 @@ describe("CONSTRUCT Query Support", () => {
         WHERE { }
       `;
       const ast = parser.parse(query);
-      expect(() => translator.translate(ast)).toThrow("CONSTRUCT query must have WHERE clause");
+      const algebra = translator.translate(ast) as { type: string; where: { type: string; triples: unknown[] } };
+      expect(algebra.type).toBe("construct");
+      expect(algebra.where).toEqual({ type: "bgp", triples: [] });
     });
   });
 

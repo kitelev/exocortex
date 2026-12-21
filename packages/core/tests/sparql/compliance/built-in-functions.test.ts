@@ -96,8 +96,7 @@ describe("SPARQL 1.1 Compliance - Built-in Functions", () => {
 
   describe("String Functions", () => {
     describe("STR", () => {
-      it.skip("should convert IRI to string", async () => {
-        // Empty WHERE clause not supported
+      it("should convert IRI to string", async () => {
         const query = `
           PREFIX ex: <http://example.org/>
           SELECT (STR(ex:alice) AS ?str) WHERE {}
@@ -304,7 +303,7 @@ describe("SPARQL 1.1 Compliance - Built-in Functions", () => {
 
     describe("ENCODE_FOR_URI", () => {
       it.skip("should encode special characters for URI", async () => {
-        // Empty WHERE clause not supported
+        // ENCODE_FOR_URI leaves !'()* unencoded (encodeURIComponent) — ems__Bug 7419bede
         const query = `
           SELECT (ENCODE_FOR_URI("Hello World!") AS ?encoded) WHERE {}
         `;
@@ -588,8 +587,7 @@ describe("SPARQL 1.1 Compliance - Built-in Functions", () => {
     });
 
     describe("RAND", () => {
-      it.skip("should return random number between 0 and 1", async () => {
-        // Empty WHERE clause not supported
+      it("should return random number between 0 and 1", async () => {
         const query = `
           SELECT (RAND() AS ?random) WHERE {}
         `;
@@ -608,8 +606,7 @@ describe("SPARQL 1.1 Compliance - Built-in Functions", () => {
 
   describe("Date/Time Functions", () => {
     describe("NOW", () => {
-      it.skip("should return current date/time", async () => {
-        // Empty WHERE clause not supported
+      it("should return current date/time", async () => {
         const query = `
           SELECT (NOW() AS ?now) WHERE {}
         `;
@@ -715,8 +712,7 @@ describe("SPARQL 1.1 Compliance - Built-in Functions", () => {
     });
   });
 
-  describe.skip("Hash Functions", () => {
-    // Empty WHERE clause not supported - skipping hash function tests
+  describe("Hash Functions", () => {
     it("should compute MD5 hash", async () => {
       const query = `
         SELECT (MD5("hello") AS ?hash) WHERE {}
@@ -830,8 +826,7 @@ describe("SPARQL 1.1 Compliance - Built-in Functions", () => {
     });
 
     describe("IRI / URI", () => {
-      it.skip("should construct IRI from string", async () => {
-        // Empty WHERE clause not supported
+      it("should construct IRI from string", async () => {
         const query = `
           SELECT (IRI("http://example.org/new") AS ?iri) WHERE {}
         `;
@@ -846,8 +841,7 @@ describe("SPARQL 1.1 Compliance - Built-in Functions", () => {
     });
 
     describe("BNODE", () => {
-      it.skip("should generate blank node", async () => {
-        // Empty WHERE clause not supported
+      it("should generate blank node", async () => {
         const query = `
           SELECT (BNODE() AS ?bn1) (BNODE() AS ?bn2) WHERE {}
         `;
@@ -865,8 +859,7 @@ describe("SPARQL 1.1 Compliance - Built-in Functions", () => {
     });
 
     describe("STRDT / STRLANG", () => {
-      it.skip("should create typed literal with STRDT", async () => {
-        // Empty WHERE clause not supported
+      it("should create typed literal with STRDT", async () => {
         const query = `
           PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
           SELECT (STRDT("42", xsd:integer) AS ?typed) WHERE {}
@@ -880,8 +873,7 @@ describe("SPARQL 1.1 Compliance - Built-in Functions", () => {
         expect(getValue(results[0].get("typed"))).toBe("42");
       });
 
-      it.skip("should create language-tagged literal with STRLANG", async () => {
-        // Empty WHERE clause not supported
+      it("should create language-tagged literal with STRLANG", async () => {
         const query = `
           SELECT (STRLANG("bonjour", "fr") AS ?french) WHERE {}
         `;
@@ -1038,8 +1030,7 @@ describe("SPARQL 1.1 Compliance - Built-in Functions", () => {
     });
 
     describe("sameTerm", () => {
-      it.skip("should return true for identical terms", async () => {
-        // Empty WHERE clause not supported
+      it("should return true for identical terms", async () => {
         const query = `
           PREFIX ex: <http://example.org/>
           SELECT (sameTerm(ex:alice, ex:alice) AS ?same) WHERE {}
@@ -1053,8 +1044,7 @@ describe("SPARQL 1.1 Compliance - Built-in Functions", () => {
         expect(getValue(results[0].get("same"))).toBe("true");
       });
 
-      it.skip("should return false for different terms", async () => {
-        // Empty WHERE clause not supported
+      it("should return false for different terms", async () => {
         const query = `
           PREFIX ex: <http://example.org/>
           SELECT (sameTerm(ex:alice, ex:bob) AS ?same) WHERE {}
