@@ -122,8 +122,8 @@
     },
     "M19_counter_reset_per_level": {
       "_note": "Review R4: the aggregate-name counter is reset in translateSelect again. A subquery inside EXISTS in HAVING is translated while the outer level still collects, so the ORDER BY aggregate gets the name of the HAVING one (A22).",
-      "from": "    let operation: AlgebraOperation = this.patternTranslator.translateWhere(query.where);\n\n    const aggregateVarMap",
-      "to": "    let operation: AlgebraOperation = this.patternTranslator.translateWhere(query.where);\n\n    this.aggregateTranslator.resetCounter();\n    const aggregateVarMap",
+      "from": "    let operation: AlgebraOperation = this.patternTranslator.translateWhere(query.where ?? []);\n\n    const aggregateVarMap",
+      "to": "    let operation: AlgebraOperation = this.patternTranslator.translateWhere(query.where ?? []);\n\n    this.aggregateTranslator.resetCounter();\n    const aggregateVarMap",
       "expect": ["A22"]
     },
     "M20_order_expression_over_aggregate_accepted": {

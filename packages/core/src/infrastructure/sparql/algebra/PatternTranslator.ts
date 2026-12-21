@@ -65,8 +65,11 @@ export class PatternTranslator {
   }
 
   translateWhere(patterns: SparqljsPattern[]): AlgebraOperation {
+    // An empty group pattern — top level `WHERE {}` or nested `{ }`, `OPTIONAL { }`,
+    // `MINUS { }`, `UNION { }`, `EXISTS { }` — is one empty solution (SPARQL 1.1 §18.2.2):
+    // the empty BGP, which BGPExecutor answers with exactly that (ems__Bug 38f11cb4).
     if (patterns.length === 0) {
-      throw new AlgebraTranslatorError("Empty WHERE clause");
+      return { type: "bgp", triples: [] } as BGPOperation;
     }
 
     // FILTERs are collected and applied to the WHOLE group at the end (SPARQL 1.1

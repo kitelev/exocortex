@@ -1624,9 +1624,9 @@ describe("AlgebraTranslator", () => {
   });
 
   describe("Error Handling", () => {
-    it("throws error for empty WHERE clause", () => {
+    it("translates an empty WHERE clause to an empty BGP (ems__Bug 38f11cb4)", () => {
       const ast = parser.parse("SELECT ?s WHERE { }");
-      expect(() => translator.translate(ast)).toThrow(AlgebraTranslatorError);
+      expect(() => translator.translate(ast)).not.toThrow();
     });
 
     it("throws error for unsupported query types", () => {
@@ -1743,14 +1743,14 @@ describe("AlgebraTranslator", () => {
       expect(algebra.type).toBe("construct");
     });
 
-    it("throws error for CONSTRUCT without WHERE clause", () => {
+    it("translates CONSTRUCT with an empty WHERE to an empty BGP (ems__Bug 38f11cb4)", () => {
       const ast: any = {
         type: "query",
         queryType: "CONSTRUCT",
         template: [],
         where: [],
       };
-      expect(() => translator.translate(ast)).toThrow("CONSTRUCT query must have WHERE clause");
+      expect((translator.translate(ast) as any).where).toEqual({ type: "bgp", triples: [] });
     });
 
     it("handles empty template gracefully", () => {

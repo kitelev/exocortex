@@ -32,8 +32,8 @@ describe("PatternTranslator", () => {
   });
 
   describe("translateWhere", () => {
-    it("throws on empty patterns", () => {
-      expect(() => translator.translateWhere([])).toThrow("Empty WHERE clause");
+    it("translates an empty group pattern to an empty BGP (ems__Bug 38f11cb4)", () => {
+      expect(translator.translateWhere([])).toEqual({ type: "bgp", triples: [] });
     });
 
     it("returns empty BGP when only filters and binds are present", () => {

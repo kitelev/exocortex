@@ -108,11 +108,9 @@ export class ExoQLAlgebraTranslator {
   // ----------------------------------------------------------------
 
   private translateSelect(query: SelectQuery): AlgebraOperation {
-    if (!query.where || query.where.length === 0) {
-      throw new AlgebraTranslatorError("SELECT query must have WHERE clause");
-    }
-
-    let operation: AlgebraOperation = this.patternTranslator.translateWhere(query.where);
+    // An empty group pattern `WHERE {}` (or `{}`) is legal SPARQL 1.1 and evaluates to one
+    // empty solution (§18.2.2) — translateWhere turns it into an empty BGP (ems__Bug 38f11cb4).
+    let operation: AlgebraOperation = this.patternTranslator.translateWhere(query.where ?? []);
 
     const aggregateVarMap = new Map<SparqljsExpression, string>();
 
@@ -212,10 +210,8 @@ export class ExoQLAlgebraTranslator {
   private translateConstruct(query: ConstructQuery): ConstructOperation {
     const template = this.tripleTranslator.translateConstructTemplate(query.template ?? []);
 
-    if (!query.where || query.where.length === 0) {
-      throw new AlgebraTranslatorError("CONSTRUCT query must have WHERE clause");
-    }
-    let where: AlgebraOperation = this.patternTranslator.translateWhere(query.where);
+    // `WHERE {}` — one empty solution, so the template is instantiated once (ems__Bug 38f11cb4).
+    let where: AlgebraOperation = this.patternTranslator.translateWhere(query.where ?? []);
 
     const queryAny = query as unknown as { limit?: number; offset?: number };
     if (queryAny.limit !== undefined || queryAny.offset !== undefined) {
