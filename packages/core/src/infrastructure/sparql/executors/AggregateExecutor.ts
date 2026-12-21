@@ -339,7 +339,15 @@ export class AggregateExecutor {
 
     const values: unknown[] = [];
     for (const solution of solutions) {
-      const value = this.evaluateExpression(expr.expression, solution);
+      let value = this.evaluateExpression(expr.expression, solution);
+      // A function or cast argument (SUM(xsd:decimal(?v)), AVG(xsd:double(?v))) evaluates to
+      // an RDF term object, while a variable argument is already unwrapped to its lexical
+      // value above. Unwrap the term the same way: computeSum/computeAvg parse
+      // String(value), and String(Literal) is `"1.5"^^<…#decimal>` — parseFloat gave NaN,
+      // the value was dropped, and SUM answered 0 (ems__Bug 2da02a2a).
+      if (value !== null && typeof value === "object" && "value" in value) {
+        value = (value as { value: unknown }).value;
+      }
       if (value !== undefined && value !== null) {
         values.push(value);
       }
@@ -442,13 +450,34 @@ export class AggregateExecutor {
     return values.length;
   }
 
+  /**
+   * ⛔ Number(), not parseFloat: parseFloat takes the numeric PREFIX, so a sum over
+   * xsd:dateTime values answered the sum of their YEARS — a plausible wrong number rather
+   * than no number (review of ems__Bug 2da02a2a; the same rule asAllNumeric applies to
+   * MIN/MAX). A non-numeric value is skipped, an empty string is not a zero.
+   */
+  private numericValues(values: unknown[]): number[] {
+    const nums: number[] = [];
+    for (const v of values) {
+      if (typeof v === "number") {
+        if (!isNaN(v)) nums.push(v);
+        continue;
+      }
+      const text = String(v).trim();
+      if (text === "") continue;
+      const parsed = Number(text);
+      if (!isNaN(parsed)) nums.push(parsed);
+    }
+    return nums;
+  }
+
   private computeSum(values: unknown[]): number {
-    const nums = values.map((v) => parseFloat(String(v))).filter((n) => !isNaN(n));
+    const nums = this.numericValues(values);
     return nums.reduce((acc, n) => acc + n, 0);
   }
 
   private computeAvg(values: unknown[]): number {
-    const nums = values.map((v) => parseFloat(String(v))).filter((n) => !isNaN(n));
+    const nums = this.numericValues(values);
     if (nums.length === 0) return 0;
     return nums.reduce((acc, n) => acc + n, 0) / nums.length;
   }
