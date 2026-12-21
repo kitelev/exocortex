@@ -206,10 +206,17 @@ export class RDFTermFunctions {
    * @returns Literal with xsd:integer datatype
    */
   static xsdInteger(value: string): Literal {
-    const num = parseInt(value, 10);
-    if (isNaN(num)) {
-      throw new Error(`xsd:integer: cannot convert '${value}' to integer`);
-    }
+    // ⛔ Not parseInt: it takes the numeric PREFIX, so xsd:integer("2026-11-11 Сводка") answered
+    // 2026 instead of a cast error (ems__Bug f4821091). The whole text must be an integer or a
+    // decimal lexical form or a boolean (true → 1, false → 0); anything else is a cast error ⇒
+    // unbound. ⚠ Softer than XPath for a STRING argument ("42.9" → 42, "true" → 1): the handler
+    // only sees the lexical value, not the source datatype, and both forms worked before.
+    const v = String(value).trim();
+    let num: number;
+    if (v === "true") num = 1;
+    else if (v === "false") num = 0;
+    else if (/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(v)) num = Math.trunc(Number(v));
+    else throw new Error(`xsd:integer: cannot convert '${value}' to integer`);
     return new Literal(String(num), new IRI("http://www.w3.org/2001/XMLSchema#integer"));
   }
 
