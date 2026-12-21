@@ -465,8 +465,8 @@ export class AggregateExecutor {
       }
       const text = String(v).trim();
       if (text === "") continue;
-      const n = Number(text);
-      if (!isNaN(n)) nums.push(n);
+      const parsed = Number(text);
+      if (!isNaN(parsed)) nums.push(parsed);
     }
     return nums;
   }
