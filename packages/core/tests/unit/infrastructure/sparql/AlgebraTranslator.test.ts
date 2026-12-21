@@ -1626,7 +1626,9 @@ describe("AlgebraTranslator", () => {
   describe("Error Handling", () => {
     it("translates an empty WHERE clause to an empty BGP (ems__Bug 38f11cb4)", () => {
       const ast = parser.parse("SELECT ?s WHERE { }");
-      expect(() => translator.translate(ast)).not.toThrow();
+      const algebra = translator.translate(ast) as any;
+      expect(algebra.type).toBe("project");
+      expect(algebra.input).toEqual({ type: "bgp", triples: [] });
     });
 
     it("throws error for unsupported query types", () => {

@@ -34,6 +34,14 @@ describe("empty group pattern (ems__Bug 38f11cb4)", () => {
     }
   });
 
+  it("E10 MINUS { } that opens the group removes nothing", async () => {
+    expect(await rows("SELECT (1 AS ?x) WHERE { MINUS { } }")).toHaveLength(1);
+  });
+
+  it("E11 FILTER NOT EXISTS { } removes every solution", async () => {
+    expect(await rows("SELECT (1 AS ?x) WHERE { VALUES ?one { 1 } FILTER NOT EXISTS { } }")).toHaveLength(0);
+  });
+
   it("E8 SELECT * WHERE {} is one solution with no bindings", async () => {
     const result = await rows("SELECT * WHERE {}");
     expect(result).toHaveLength(1);

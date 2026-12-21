@@ -267,21 +267,21 @@ describe("PatternTranslator", () => {
   });
 
   describe("translateOptional (via translatePattern)", () => {
-    it("throws for OPTIONAL with empty patterns", () => {
+    it("translates OPTIONAL with empty patterns to a left join over the empty BGP (ems__Bug 38f11cb4)", () => {
       const pattern = {
         type: "optional",
         patterns: [],
       } as unknown as SparqljsPattern;
 
-      expect(() => translator.translatePattern(pattern)).toThrow("OPTIONAL pattern must have patterns");
+      expect((translator.translatePattern(pattern) as any).right).toEqual({ type: "bgp", triples: [] });
     });
 
-    it("throws for OPTIONAL without patterns", () => {
+    it("translates OPTIONAL without patterns the same way", () => {
       const pattern = {
         type: "optional",
       } as unknown as SparqljsPattern;
 
-      expect(() => translator.translatePattern(pattern)).toThrow("OPTIONAL pattern must have patterns");
+      expect((translator.translatePattern(pattern) as any).right).toEqual({ type: "bgp", triples: [] });
     });
   });
 
@@ -365,13 +365,13 @@ describe("PatternTranslator", () => {
   });
 
   describe("translateMinus (via translatePattern)", () => {
-    it("throws for MINUS with empty patterns", () => {
+    it("translates MINUS with empty patterns to a minus over the empty BGP (ems__Bug 38f11cb4)", () => {
       const pattern = {
         type: "minus",
         patterns: [],
       } as unknown as SparqljsPattern;
 
-      expect(() => translator.translatePattern(pattern)).toThrow("MINUS pattern must have patterns");
+      expect((translator.translatePattern(pattern) as any).right).toEqual({ type: "bgp", triples: [] });
     });
   });
 
