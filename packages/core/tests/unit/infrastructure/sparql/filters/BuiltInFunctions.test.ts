@@ -2520,6 +2520,12 @@ describe("BuiltInFunctions", () => {
       it("should encode percent sign", () => {
         expect(BuiltInFunctions.encodeForUri("100%")).toBe("100%25");
       });
+
+      it("encodes !'()* which encodeURIComponent leaves alone (ems__Bug 7419bede)", () => {
+        expect(BuiltInFunctions.encodeForUri("Hello World!")).toBe("Hello%20World%21");
+        expect(BuiltInFunctions.encodeForUri("it's (a)*")).toBe("it%27s%20%28a%29%2A");
+        expect(BuiltInFunctions.encodeForUri("a-b_c.d~e")).toBe("a-b_c.d~e");
+      });
     });
 
     describe("unreserved characters (should NOT be encoded)", () => {
@@ -2558,7 +2564,7 @@ describe("BuiltInFunctions", () => {
       });
 
       it("should encode parentheses", () => {
-        expect(BuiltInFunctions.encodeForUri("(value)")).toBe("(value)");
+        expect(BuiltInFunctions.encodeForUri("(value)")).toBe("%28value%29");
       });
 
       it("should encode plus sign", () => {
@@ -2566,7 +2572,7 @@ describe("BuiltInFunctions", () => {
       });
 
       it("should encode exclamation mark", () => {
-        expect(BuiltInFunctions.encodeForUri("hello!")).toBe("hello!");
+        expect(BuiltInFunctions.encodeForUri("hello!")).toBe("hello%21");
       });
     });
 
