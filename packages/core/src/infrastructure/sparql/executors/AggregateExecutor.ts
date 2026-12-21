@@ -339,7 +339,15 @@ export class AggregateExecutor {
 
     const values: unknown[] = [];
     for (const solution of solutions) {
-      const value = this.evaluateExpression(expr.expression, solution);
+      let value = this.evaluateExpression(expr.expression, solution);
+      // A function or cast argument (SUM(xsd:decimal(?v)), AVG(xsd:double(?v))) evaluates to
+      // an RDF term object, while a variable argument is already unwrapped to its lexical
+      // value above. Unwrap the term the same way: computeSum/computeAvg parse
+      // String(value), and String(Literal) is `"1.5"^^<…#decimal>` — parseFloat gave NaN,
+      // the value was dropped, and SUM answered 0 (ems__Bug 2da02a2a).
+      if (value !== null && typeof value === "object" && "value" in value) {
+        value = (value as { value: unknown }).value;
+      }
       if (value !== undefined && value !== null) {
         values.push(value);
       }
