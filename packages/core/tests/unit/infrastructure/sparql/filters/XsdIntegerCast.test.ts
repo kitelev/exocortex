@@ -16,6 +16,8 @@ describe("xsd:integer cast (ems__Bug f4821091)", () => {
     expect(RDFTermFunctions.xsdInteger(" -7 ").value).toBe("-7");
     expect(RDFTermFunctions.xsdInteger("42.9").value).toBe("42");
     expect(RDFTermFunctions.xsdInteger("-0.5").value).toBe("0");
+    expect(RDFTermFunctions.xsdInteger("+5").value).toBe("5");
+    expect(RDFTermFunctions.xsdInteger(".5").value).toBe("0");
   });
 
   it("I3 boolean lexical forms", () => {
