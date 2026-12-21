@@ -41,9 +41,26 @@ describe("aggregate over a function argument (ems__Bug 2da02a2a)", () => {
     expect((await one("(SUM(xsd:decimal(?v) * 2) AS ?s)")).s).toBe("20");
   });
 
-  it("A4 control: GROUP_CONCAT of a term-valued function (already unwrapped by computeGroupConcat)", async () => {
-    const parts = (await one('(GROUP_CONCAT(STRLANG(?v, "en"); SEPARATOR=",") AS ?g)')).g.split(",").sort();
+  it("A4 GROUP_CONCAT of a cast is the lexical forms, not N-Triples", async () => {
+    const parts = (await one('(GROUP_CONCAT(xsd:decimal(?v); SEPARATOR=",") AS ?g)')).g.split(",").sort();
     expect(parts).toEqual(["1.5", "2.5", "6"]);
+  });
+
+  it("A6 HAVING over SUM of a cast keeps the group", async () => {
+    const executor = new QueryExecutor(new InMemoryTripleStore());
+    const ast = parser.parse(`PREFIX xsd: <${XSD}>
+      SELECT (SUM(xsd:decimal(?v)) AS ?s) WHERE { VALUES ?v { "1.5" "2.5" "6" } } HAVING (SUM(xsd:decimal(?v)) > 3)`);
+    const rows = await executor.executeAll(translator.translate(ast));
+    expect(rows).toHaveLength(1);
+    expect((rows[0].get("s") as Literal).value).toBe("10");
+  });
+
+  it("A7 SUM over dateTime casts is not the sum of their years", async () => {
+    const executor = new QueryExecutor(new InMemoryTripleStore());
+    const ast = parser.parse(`PREFIX xsd: <${XSD}>
+      SELECT (SUM(xsd:dateTime(?d)) AS ?s) WHERE { VALUES ?d { "2026-01-01T00:00:00" "2023-05-05T00:00:00" } }`);
+    const rows = await executor.executeAll(translator.translate(ast));
+    expect((rows[0].get("s") as Literal).value).toBe("0");
   });
 
   it("A5 control: SUM of a variable is unchanged", async () => {
