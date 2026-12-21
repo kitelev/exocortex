@@ -255,6 +255,24 @@ const iriHandler: FunctionHandler = (args, ctx) => {
 functionHandlers.set("iri", iriHandler);
 functionHandlers.set("uri", iriHandler);
 
+// SPARQL 1.1 §17.4.2.9 BNODE, §17.4.3.12 STRDT, §17.4.3.13 STRLANG (ems__Bug e739587b). The
+// implementations existed (RDFTermFunctions) but were never registered: every call threw
+// «Unknown function», and the projection left the variable unbound. A string function
+// (STR, CONCAT …) yields a plain JS string here, so that is read as a simple literal.
+const termArgument = (expr: Expression, ctx: FunctionContext): RDFTerm | undefined => {
+  const value = ctx.evaluateExpression(expr, ctx.solution);
+  return typeof value === "string" ? new Literal(value) : (value as RDFTerm | undefined);
+};
+functionHandlers.set("bnode", (args, ctx) =>
+  BuiltInFunctions.bnode(args.length === 0 ? undefined : termArgument(args[0], ctx))
+);
+functionHandlers.set("strdt", (args, ctx) =>
+  BuiltInFunctions.strdt(termArgument(args[0], ctx), termArgument(args[1], ctx))
+);
+functionHandlers.set("strlang", (args, ctx) =>
+  BuiltInFunctions.strlang(termArgument(args[0], ctx), termArgument(args[1], ctx))
+);
+
 functionHandlers.set("isblank", (args, ctx) => {
   const term = ctx.getTermFromExpression(args[0], ctx.solution) as
     | RDFTerm
