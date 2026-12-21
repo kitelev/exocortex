@@ -602,6 +602,23 @@ const decimalHandler: FunctionHandler = (args, ctx) => {
 functionHandlers.set("decimal", decimalHandler);
 functionHandlers.set("xsd:decimal", decimalHandler);
 
+// double, float, boolean, string — XPath constructor functions of SPARQL 1.1 §17.5 (ems__Bug ecb79d14).
+// Голое имя обязательно: вызов `xsd:double(…)` приходит IRI-функцией, и extractFunctionName
+// (FilterExecutor) оставляет от неё локальное имя «double» — так же, как у integer/decimal выше.
+const castHandler = (cast: (v: string) => unknown): FunctionHandler => (args, ctx) => {
+  const value = ctx.evaluateExpression(args[0], ctx.solution);
+  return cast(ctx.getStringValue(value));
+};
+for (const [name, cast] of [
+  ["double", (v: string) => BuiltInFunctions.xsdDouble(v)],
+  ["float", (v: string) => BuiltInFunctions.xsdFloat(v)],
+  ["boolean", (v: string) => BuiltInFunctions.xsdBoolean(v)],
+  ["string", (v: string) => BuiltInFunctions.xsdString(v)],
+] as const) {
+  functionHandlers.set(name, castHandler(cast));
+  functionHandlers.set(`xsd:${name}`, castHandler(cast));
+}
+
 // daytimeduration/xsd:daytimeduration
 const dayTimeDurationHandler: FunctionHandler = (args, ctx) => {
   const value = ctx.evaluateExpression(args[0], ctx.solution);
