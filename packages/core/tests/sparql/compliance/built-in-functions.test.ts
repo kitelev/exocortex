@@ -302,8 +302,7 @@ describe("SPARQL 1.1 Compliance - Built-in Functions", () => {
     });
 
     describe("ENCODE_FOR_URI", () => {
-      it.skip("should encode special characters for URI", async () => {
-        // ENCODE_FOR_URI leaves !'()* unencoded (encodeURIComponent) — ems__Bug 7419bede
+      it("should encode special characters for URI", async () => {
         const query = `
           SELECT (ENCODE_FOR_URI("Hello World!") AS ?encoded) WHERE {}
         `;
