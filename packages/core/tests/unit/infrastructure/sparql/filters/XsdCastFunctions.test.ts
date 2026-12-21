@@ -77,6 +77,23 @@ describe("xsd constructor casts (ems__Bug ecb79d14)", () => {
     expect(lit(await bind('xsd:double("NaN")')).value).toBe("NaN");
   });
 
+  it("X10 xsd:float compares with a number by value, like xsd:double", async () => {
+    const eq = await bind('IF(xsd:float("2.5") = 2.5, "eq", "ne")');
+    expect(eq instanceof Literal ? (eq as Literal).value : eq).toBe("eq");
+    const ne = await bind('IF(xsd:float("2.5") != 3, "ne", "eq")');
+    expect(ne instanceof Literal ? (ne as Literal).value : ne).toBe("ne");
+  });
+
+  it("X11 overflow is spelled INF, negative zero keeps its sign, INF orders above numbers", async () => {
+    expect(lit(await bind('xsd:double("1e400")')).value).toBe("INF");
+    expect(lit(await bind('xsd:double("-1e400")')).value).toBe("-INF");
+    expect(lit(await bind('xsd:double("-0")')).value).toBe("-0");
+    const gt = await bind('IF(xsd:double("INF") > 1, "gt", "no")');
+    expect(gt instanceof Literal ? (gt as Literal).value : gt).toBe("gt");
+    const lt = await bind('IF(xsd:double("-INF") < -1, "lt", "no")');
+    expect(lt instanceof Literal ? (lt as Literal).value : lt).toBe("lt");
+  });
+
   it("X9 control: xsd:decimal and xsd:integer unchanged", async () => {
     expect(lit(await bind('xsd:decimal("1.5")'))).toEqual({ value: "1.5", dt: `${XSD}decimal` });
     expect(lit(await bind('xsd:integer("7")'))).toEqual({ value: "7", dt: `${XSD}integer` });

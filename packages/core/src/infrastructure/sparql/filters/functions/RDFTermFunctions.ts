@@ -251,7 +251,13 @@ export class RDFTermFunctions {
     if (v === "" || !/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(v)) {
       throw new Error(`${name}: cannot convert '${value}'`);
     }
-    return String(Number(v));
+    const n = Number(v);
+    // XSD spellings, not JavaScript's: an overflow is INF/-INF ("1e400" → INF, never "Infinity"),
+    // and negative zero keeps its sign.
+    if (n === Infinity) return "INF";
+    if (n === -Infinity) return "-INF";
+    if (Object.is(n, -0)) return "-0";
+    return String(n);
   }
 
   /**
