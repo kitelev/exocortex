@@ -916,7 +916,7 @@ export class CliApplyProfileService {
         );
       } else if (host !== GITHUB_HOST) {
         hints.push(
-          `on ${host} only a complete stored revision shows such a file is on the remote — the remote tree is read on github.com only (\`exocortex-cli store fetch ${fetchArg} --vault ${this.vaultPath}\`)`,
+          `on ${host} only a complete stored revision shows such a file is on the remote — the remote tree is read on ${GITHUB_HOST} only (\`exocortex-cli store fetch ${fetchArg} --vault ${this.vaultPath}\`)`,
         );
       }
     }

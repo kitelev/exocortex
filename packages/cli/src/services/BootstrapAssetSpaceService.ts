@@ -39,6 +39,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname, basename, resolve, sep } from "node:path";
 import {
+  GITHUB_API_BASE,
   GITHUB_HOST,
   GitHubRemoteRepository,
   appendGitmodulesEntry,
@@ -170,7 +171,7 @@ export class BootstrapAssetSpaceService {
             // an abbreviated one (an ambiguous prefix fails the request).
             const resp = await rest({
               method: "GET",
-              url: `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(full)}`,
+              url: `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(full)}`,
             });
             const json = resp?.json as { sha?: unknown } | undefined;
             const got = typeof json?.sha === "string" ? json.sha.toLowerCase() : "";
