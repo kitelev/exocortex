@@ -10,13 +10,14 @@
     "packages/test-utils/node_modules"
   ],
   "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
-  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts -t '(O|U)[0-9]+[a-z]? @req' --maxWorkers=2 --verbose 2>&1",
+  "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts -t '(O|U)[0-9]+[a-z]? @req' --maxWorkers=2 --verbose 2>&1",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/store/cliStore.ts",
   "mutants": {
     "F1_incomplete_revision_is_a_hit": {
       "from": "  if (held !== null && held.complete) {",
       "to": "  if (held !== null) {",
-      "expect": ["O14"]
+      "expect": ["O14", "O15"],
+      "_note": "Measured by the driver 24.12 on 1fa61c25, one thread (the harness reached jest only after its cd was fixed to ../../.. — the subject lies under store/; before, the control stopped with rc=1 in seconds): an incomplete held revision is a hit, so the mount never leaves the store path — O14 (downloaded once, stored complete) and O15 (the archive taken while another process reads the incomplete revision) go red."
     }
   }
 }
