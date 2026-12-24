@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for bug 48199d43 — the rollback of a failed REST apply removes only what the run downloaded: an unparked folder goes back to .exocortex/parked/ with its bytes (left in place and named when the move fails), a refused unpark leaves the occupant of the mount path alone, and a network mount refuses a path that became occupied after the plan. Axes RB1..RB5 in ProfileApplyManager.restRollbackKeepsLocal.test.ts (real RestAssetSpaceMount over an in-memory vault.adapter). Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "_doc": "Revert-verify for bug 48199d43 — the rollback of a failed REST apply removes only what the run downloaded: an unparked folder goes back to .exocortex/parked/ with its bytes (left in place and named when the move fails), a refused unpark leaves the occupant of the mount path alone, a network mount refuses a path occupied after the plan (before the download and again before the first write), a failed download joins the rollback only once it began writing, one rollback runs whatever threw, and a run abandoned by the watchdog rolls nothing back. Axes RB1..RB19 in ProfileApplyManager.restRollbackKeepsLocal.test.ts (real RestAssetSpaceMount over an in-memory vault.adapter, real tarballs). Review round 1 of #4774 added RB5..RB19 and the X* mutants. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -15,13 +15,19 @@
   "red_re": "› (RB\\d+b?) ",
   "mutants": {
     "RB_M1_unmount_instead_of_park": {
-      "_note": "The pre-fix behaviour: the rollback unmounts (deletes) an unparked folder instead of moving it back to parking. RB2/RB2b redden too: the delete succeeds, so nothing is left in place to name.",
+      "_note": "The pre-fix behaviour: the rollback unmounts (deletes) an unparked folder instead of moving it back to parking.",
       "from": "          await restMount.park(target.submodulePath);",
       "to": "          await restMount.unmount(target.submodulePath);",
       "expect": [
         "RB1",
+        "RB10",
+        "RB11",
+        "RB17",
+        "RB18",
         "RB2",
-        "RB2b"
+        "RB2b",
+        "RB8",
+        "RB9"
       ]
     },
     "RB_M2_left_in_place_not_named": {
@@ -32,56 +38,135 @@
         "RB2b"
       ]
     },
-    "RB_M3_refused_unpark_rolled_back": {
-      "_note": "The pre-fix behaviour of branch (а): a refused unpark puts its own path into the rollback, which deletes the folder occupying it.",
-      "from": "              ...(await this.rollbackRestMounts(restMount, mountedThisRun, targetProfileUid)),\n            );\n            throw unparkErr;",
-      "to": "              ...(await this.rollbackRestMounts(\n                restMount,\n                [...mountedThisRun, { asUid: target.asUid, submodulePath: target.submodulePath, source: \"pull\" }],\n                targetProfileUid,\n              )),\n            );\n            throw unparkErr;",
+    "RB_M3_refused_unpark_counted_as_moved": {
+      "_note": "Branch (а): a refused unpark is treated as a move. With the parked copy still present the move back is itself refused (RB3 stays green), so only RB20 — the parked copy gone, the mount path taken by someone else — shows the occupant being parked away.",
+      "from": "              !(unparkErr instanceof ParkingConflictError) &&\n              !(await this.app.vault.adapter.exists(parkedPathFor(target.submodulePath))) &&\n              (await this.app.vault.adapter.exists(target.submodulePath))",
+      "to": "              true",
       "expect": [
-        "RB3"
+        "RB20"
       ]
     },
-    "RB_M4_no_occupied_check": {
-      "_note": "The pre-fix behaviour of branch (б): the network mount runs over a path that became occupied after the plan; it fails at the client and the rollback deletes the occupant. RB4b: the generic connection message is shown.",
-      "from": "        if (await this.app.vault.adapter.exists(target.submodulePath)) {",
-      "to": "        if (false) {",
+    "RB_M3b_moved_unpark_not_rolled_back": {
+      "_note": "Probe P4: a rename that moved the folder and then threw leaves it on the mount path.",
+      "from": "              !(unparkErr instanceof ParkingConflictError) &&\n              !(await this.app.vault.adapter.exists(parkedPathFor(target.submodulePath))) &&\n              (await this.app.vault.adapter.exists(target.submodulePath))",
+      "to": "              false",
       "expect": [
-        "RB4",
-        "RB4b"
+        "RB8"
+      ]
+    },
+    "RB_M4_no_occupied_check_before_download": {
+      "_note": "The check before the download is gone; the check before the first write still refuses, but only after a wasted download (RB4: a request is made). RB11 reddens too: its injected failure sits in this check, so without it the run fails on the network instead.",
+      "from": "        if (await this.app.vault.adapter.exists(target.submodulePath)) {\n          throw new MountPathOccupiedError",
+      "to": "        if (false) {\n          throw new MountPathOccupiedError",
+      "expect": [
+        "RB11",
+        "RB4"
+      ]
+    },
+    "RB_M4b_written_over_during_download": {
+      "_note": "Review HIGH-1 (probe P2): a folder that appeared during the download is written over.",
+      "from": "            { intoFreePathOnly: true },",
+      "to": "            { intoFreePathOnly: false },",
+      "expect": [
+        "RB7"
       ]
     },
     "RB_M5_occupied_message_generic": {
       "_note": "The occupied path is refused correctly, but the message blames the connection instead of naming it.",
-      "from": "          : e instanceof MountPathOccupiedError",
-      "to": "          : false",
+      "from": "    } else if (e instanceof MountPathOccupiedError) {",
+      "to": "    } else if (false) {",
       "expect": [
         "RB4b"
       ]
     },
     "RB_M6_failed_download_not_rolled_back": {
-      "_note": "Control of the narrowing: the failed network mount itself must still be rolled back when its path was free — dropping it from the rollback list leaves its partial download.",
-      "from": "                { asUid: target.asUid, submodulePath: target.submodulePath, source: \"pull\" },\n              ],",
-      "to": "              ],",
+      "_note": "A download that failed part-way through its writes is left behind (and, when it cannot be deleted, not named).",
+      "from": "          if (startedWriting && !(mountErr instanceof MountPathOccupiedError)) {",
+      "to": "          if (false) {",
       "expect": [
+        "RB15",
         "RB5"
       ]
     },
+    "RB_M6b_failed_download_always_rolled_back": {
+      "_note": "Review HIGH-1 (probe P1): a download that failed before writing takes the folder written onto its path with it.",
+      "from": "          if (startedWriting && !(mountErr instanceof MountPathOccupiedError)) {",
+      "to": "          if (true) {",
+      "expect": [
+        "RB6",
+        "RB7"
+      ]
+    },
     "RB_M7_unpark_recorded_as_pull": {
-      "_note": "The bookkeeping half of RB_M1: the unparked entry is labelled as a download, so the rollback branch unmounts it. Same red set as RB_M1 by construction — the label is read only by that branch, so no input separates the two.",
-      "from": "            source: \"unpark\",",
-      "to": "            source: \"pull\",",
+      "_note": "The bookkeeping half of RB_M1: the unparked entry is labelled as a download, so the rollback deletes it.",
+      "from": "          stopIfAbandoned();\n          mountedThisRun.push({\n            asUid: target.asUid,\n            submodulePath: target.submodulePath,\n            source: \"unpark\",",
+      "to": "          stopIfAbandoned();\n          mountedThisRun.push({\n            asUid: target.asUid,\n            submodulePath: target.submodulePath,\n            source: \"pull\",",
       "expect": [
         "RB1",
+        "RB10",
+        "RB11",
+        "RB17",
+        "RB18",
         "RB2",
-        "RB2b"
+        "RB2b",
+        "RB9"
       ]
     },
     "RB_M8_move_back_journalled_as_unmount": {
-      "_note": "The move back (and its failure) is journalled under the unmount phase, so the activity log and a reader of the journal see a delete where a rename happened. RB2: the failed move back is no longer journalled as one.",
-      "from": "            phase: \"rest-rollback-parked\",\n            targetUid: targetProfileUid,\n            as: target.asUid,\n            ts: this.now().toISOString(),\n            ...(moveBackError",
-      "to": "            phase: \"rest-rollback-unmounted\",\n            targetUid: targetProfileUid,\n            as: target.asUid,\n            ts: this.now().toISOString(),\n            ...(moveBackError",
+      "_note": "The move back (and its failure) is journalled under the unmount phase.",
+      "from": "          phase: \"rest-rollback-parked\",\n          targetUid: targetProfileUid,\n          as: target.asUid,\n          ts: this.now().toISOString(),\n          ...(moveBackError",
+      "to": "          phase: \"rest-rollback-unmounted\",\n          targetUid: targetProfileUid,\n          as: target.asUid,\n          ts: this.now().toISOString(),\n          ...(moveBackError",
       "expect": [
         "RB1",
         "RB2"
+      ]
+    },
+    "RB_X1_rollback_stops_after_first_unpark": {
+      "_note": "Review mutant X1: the rollback returns after its first unpark, leaving every later arrival behind (RB17 orders the unpark first).",
+      "from": "        continue;\n      }\n      let removeError",
+      "to": "        return { notParked: leftInPlace, notRemoved };\n      }\n      let removeError",
+      "expect": [
+        "RB17"
+      ]
+    },
+    "RB_X2X3_catch_rolls_back_nothing": {
+      "_note": "Review mutants X2/X3: on the reviewed head the occupied-path branch and the refused unpark each rolled back their own list; review MEDIUM-5 merged every rollback into this one call, so the two mutants share this anchor now.",
+      "from": "            failedDownload === null ? mountedThisRun : [...mountedThisRun, failedDownload],",
+      "to": "            [],",
+      "expect": [
+        "RB1",
+        "RB10",
+        "RB11",
+        "RB15",
+        "RB17",
+        "RB18",
+        "RB19",
+        "RB2",
+        "RB2b",
+        "RB5",
+        "RB8",
+        "RB9"
+      ]
+    },
+    "RB_X4_download_never_removed": {
+      "_note": "Review mutant X4: the rollback never deletes a download.",
+      "from": "        await restMount.unmount(target.submodulePath);\n      } catch (err) {\n        removeError = err;",
+      "to": "      } catch (err) {\n        removeError = err;",
+      "expect": [
+        "RB10",
+        "RB15",
+        "RB17",
+        "RB18",
+        "RB19",
+        "RB5"
+      ]
+    },
+    "RB_H2_abandoned_run_rolls_back": {
+      "_note": "Review HIGH-2 (probe P7): a run the watchdog gave up on rolls back the newer apply's mounts when its stuck step fails late.",
+      "from": "      if (abandoned()) throw e;",
+      "to": "      void abandoned;",
+      "expect": [
+        "RB12"
       ]
     }
   }

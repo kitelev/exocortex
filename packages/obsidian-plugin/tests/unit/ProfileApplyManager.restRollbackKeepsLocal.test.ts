@@ -125,9 +125,12 @@ async function tarball(repo: string, files: Record<string, string>): Promise<Arr
       data: new TextEncoder().encode(text),
     })),
   );
-  const stream = new ReadableStream<Uint8Array>({
+  // A copy backed by a plain ArrayBuffer: CompressionStream's typing accepts
+  // no other buffer kind.
+  const bytes = new Uint8Array(tar);
+  const stream = new ReadableStream<Uint8Array<ArrayBuffer>>({
     start(c) {
-      c.enqueue(tar);
+      c.enqueue(bytes);
       c.close();
     },
   }).pipeThrough(new CompressionStream("gzip"));
@@ -178,6 +181,8 @@ function setup(opts: {
   remote?: Record<string, Remote>;
   /** Written to disk while the confirm card is open (after the plan). */
   duringConfirm?: Array<{ path: string; content: string }>;
+  /** Run while the confirm card is open, after `duringConfirm`. */
+  duringConfirmDo?: (fs: MemFs) => Promise<void>;
   /** SOFT starts parked with PARKED_EDIT. */
   parked?: boolean;
   /** Descriptors present in the vault (default: floor + A + SOFT + NEW). */
@@ -284,6 +289,7 @@ function setup(opts: {
     confirmGate: {
       confirmApply: async () => {
         for (const w of opts.duringConfirm ?? []) await write(fs, w.path, w.content);
+        if (opts.duringConfirmDo !== undefined) await opts.duringConfirmDo(fs);
         return true;
       },
     },
@@ -580,7 +586,14 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
   });
 
   it("RB17 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a failed download rolls back every earlier arrival: the download removed, the unpark parked again", async () => {
-    const h = setup({ includes: [A.uid, SOFT.uid, NEW.uid], parked: true, remote: { "exoas-a": REMOTE_A } });
+    // SOFT arrives BEFORE A: a rollback that stopped after its first unpark
+    // (review mutant X1) would leave A's download behind.
+    const h = setup({
+      includes: [A.uid, SOFT.uid, NEW.uid],
+      parked: true,
+      remote: { "exoas-a": REMOTE_A },
+      descriptors: [...FLOOR, SOFT, A, NEW],
+    });
 
     const error = await h.run();
 
@@ -603,6 +616,25 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     expect(gone(h.fs, A.folder)).toBe(true);
     expect(parkedIntact(h.fs)).toBe(true);
     expect(filesUnder(h.fs, NEW.folder)).toEqual({ "occupant.md": OCCUPANT });
+  });
+
+  it("RB20 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an unpark refused because the parked copy is gone leaves the folder on the mount path alone", async () => {
+    // The parked copy vanished and someone else's folder took the mount path
+    // while the confirm card was open: nothing was moved, so nothing is ours.
+    const h = setup({
+      includes: [SOFT.uid],
+      parked: true,
+      duringConfirmDo: async (fs) => {
+        await (fs.adapter.rmdir as unknown as (p: string, r: boolean) => Promise<void>)(PARKED, true);
+        await write(fs, `${SOFT.folder}/occupant.md`, OCCUPANT);
+      },
+    });
+
+    const error = await h.run();
+
+    expect(error).toMatch(/nothing parked/);
+    expect(filesUnder(h.fs, SOFT.folder)).toEqual({ "occupant.md": OCCUPANT });
+    expect(gone(h.fs, PARKED)).toBe(true);
   });
 
   it("RB19 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a refused unpark rolls back every earlier arrival and leaves both copies", async () => {
