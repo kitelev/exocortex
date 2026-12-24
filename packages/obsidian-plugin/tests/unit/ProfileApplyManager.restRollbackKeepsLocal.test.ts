@@ -598,9 +598,26 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
   });
 
   it("RB15 a partial download the rollback cannot delete is named (P11)", async () => {
+    // RFC daa1988f Ч2 — the removal now goes through `.exocortex/removing/`:
+    // a delete that fails leaves the CHECKED copy there, the mount path free
+    // (a re-run no longer takes the partial folder for a mounted AssetSpace).
     const h = setup({ includes: [NEW.uid], remote: { "exoas-new": TWO_FILES } });
     failSecondWrite(h.fs);
     wrap(h.fs, "rmdir", async () => {
+      throw new Error("EBUSY (injected)");
+    });
+
+    await h.run();
+
+    const notes = h.notes.join("\n");
+    expect(notes).toMatch(/could not be deleted from \.exocortex\/removing\/; the next switch deletes them: "\.exocortex\/removing\/kitelev\/exoas-new\.checked-\d+-\d+"/);
+    expect(gone(h.fs, NEW.folder)).toBe(true);
+  });
+
+  it("RB15b a partial download the rollback cannot even move is named on its mount path (P11)", async () => {
+    const h = setup({ includes: [NEW.uid], remote: { "exoas-new": TWO_FILES } });
+    failSecondWrite(h.fs);
+    wrap(h.fs, "rename", async () => {
       throw new Error("EBUSY (injected)");
     });
 
@@ -659,7 +676,9 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
   it("RB21 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an abandoned run whose unmount returns late writes no journal entry for its old profile (N1)", async () => {
     const h = setup({ includes: [], profiles: { one: [], two: [A.uid] }, timeoutMs: 40, remote: { "exoas-a": R_X } });
     await write(h.fs, `${A.folder}/x.md`, "remote\n");
-    const release = hold(h.fs, "rmdir", (p) => p === A.folder);
+    // RFC daa1988f Ч2 — the first change of a removal is the move to
+    // `.exocortex/removing/`; it is the step that returns late here.
+    const release = hold(h.fs, "rename", (p) => p === A.folder);
     expect(await h.run("one")).toMatch(/timed out/);
     expect(await h.run("two")).toBeNull();
 
@@ -670,6 +689,12 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     // ("two" finds nothing to change, so the active profile is not rewritten.)
     expect(h.state().active).not.toBe("one");
     expect(h.state().inProgress).toBe(false);
+    // The late move left a PENDING copy (no step after it ran); the next
+    // switch's sweep moves it back onto the free mount path.
+    expect(gone(h.fs, A.folder)).toBe(true);
+    expect(await h.run("two")).toBeNull();
+    expect(filesUnder(h.fs, A.folder)).toEqual({ "x.md": "remote\n" });
+    expect(h.notes.join("\n")).toMatch(/an interrupted removal was undone: \.exocortex\/removing\/kitelev\/exoas-a\.pending-\d+-\d+ was moved back to assetspaces\/kitelev\/exoas-a/);
   });
 
   it("RB22 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an abandoned run whose first journal write returns late leaves the in-progress flag down (N2)", async () => {

@@ -18,6 +18,18 @@ import {
   readSpacePlatform,
   classifyMountTransition,
   parkedPathFor,
+  checkRemoval,
+  formatRemovalRefusal,
+  gitBlobSha,
+  hashRemovalFolder,
+  removalFolderLosses,
+  removalLossesOf,
+  removalOwnerRepoOf,
+  sourceHostOf,
+  type RemovalCheck,
+  type RemovalCheckPorts,
+  type RemovalLoss,
+  type RemovalWording,
 } from "@kitelev/exocortex-core";
 
 import {
@@ -31,7 +43,14 @@ import type { AssetSpaceManager, AssetSpaceInfo } from "./AssetSpaceManager";
 import type { ICacheLayer } from "./SwitchCacheLayer";
 import type { GitSubmoduleOps } from "./GitSubmoduleOps";
 import type { RestAssetSpaceMount } from "./RestAssetSpaceMount";
-import { MountPathOccupiedError, ParkingConflictError } from "./RestAssetSpaceMount";
+import {
+  MountPathOccupiedError,
+  ParkingConflictError,
+  RemovalChangedError,
+  RemovalMoveError,
+  RemovalPathReappearedError,
+  removerAlive,
+} from "./RestAssetSpaceMount";
 import type { UncommittedChangesGuard } from "./UncommittedChangesGuard";
 import type { PluginLocalDataStore } from "./PluginLocalDataStore";
 
@@ -221,7 +240,7 @@ export type ApplyProgressEvent =
        * ~23 ms local rename indistinguishable from a multi-second download or a
        * deletion in the only running commentary the apply produces.
        */
-      op: "pull" | "mount" | "unmount" | "park" | "unpark";
+      op: "pull" | "mount" | "unmount" | "park" | "unpark" | "check";
       /**
        * Optional sub-phase WITHIN the per-AS op (#al-activitylog-progress).
        * Absent = the 4b2bc60f baseline "starting op N of M" marker (emitted
@@ -340,6 +359,22 @@ export interface ProfileApplyManagerOptions {
    */
   isSyncBusy?: () => boolean;
   /**
+   * RFC daa1988f Ч2 (req 9000c1d8, leaf b34d65de) — the ports of the core
+   * removal check, built per switch (a token set after onload is honoured).
+   * Wired on BOTH platforms. With them, a REST switch refuses — before the
+   * confirm card and any change — to remove a folder that holds a file not on
+   * the remote, checks each folder again right before its removal, and a
+   * rollback keeps a folder this run downloaded once it holds an edit.
+   * Absent (tests, legacy wiring): nothing is checked.
+   */
+  removalCheckPorts?: () => Promise<RemovalCheckPorts>;
+  /**
+   * Whether a sync has started in this session. A copy an interrupted removal
+   * left pending under `.exocortex/removing/` is moved back onto its mount path
+   * only before the first one; after it, the copy is named and left.
+   */
+  hasSyncStarted?: () => boolean;
+  /**
    * Overall deadline (ms) for the post-confirm apply critical section — lock
    * acquire → Phase 1 pull → Phase 2 destroy/materialize → git commit → RDF
    * refresh (and the REST/reindex equivalents).
@@ -444,6 +479,36 @@ interface RestApplyMutationContext {
   }>;
   restMount: RestAssetSpaceMount;
   localDataStore: PluginLocalDataStore;
+  /**
+   * RFC daa1988f Ч2 — the removal check's ports and, per mount folder of
+   * `toDestroy`, the check that allowed it (for the recheck right before the
+   * removal). `null` — not wired: nothing is checked.
+   */
+  removal: { ports: RemovalCheckPorts; checks: ReadonlyMap<string, RemovalCheck> } | null;
+}
+
+/**
+ * RFC daa1988f Ч2 — the plugin's words in a removal refusal (decision 1a of
+ * the leaf's design gate): the plugin has no store, so a file sync never sends
+ * is shown to be on the remote only by the remote tree.
+ */
+export const PLUGIN_REMOVAL_WORDING: RemovalWording = {
+  syncFirst: 'run "Exocortex: Sync" first, then repeat the switch',
+  pushFirst: 'push the edits first ("Exocortex: Sync")',
+  notSynced: "move away the files sync never sends",
+  notSyncedExtra: () => [],
+};
+
+/**
+ * RFC daa1988f Ч2 (req 9000c1d8) — a REST switch refused before the confirm
+ * card and any change: a folder it would remove holds a file not on the
+ * remote, or has no base that shows it holds none.
+ */
+export class RemovalRefusedError extends Error {
+  constructor(readonly refusals: string[]) {
+    super(`Apply refused — no asset space changed: ${refusals.join("; ")}`);
+    this.name = "RemovalRefusedError";
+  }
 }
 
 /**
@@ -543,6 +608,12 @@ interface RestMountedThisRun {
   asUid: string;
   submodulePath: string;
   source: "pull" | "unpark";
+  /**
+   * RFC daa1988f Ч2 (review MEDIUM-3 of PR #4774) — the files this run's
+   * download wrote (path, blob sha): the base the rollback compares the folder
+   * with. Absent when the removal check is not wired.
+   */
+  written?: Array<{ path: string; blobSha: string }>;
 }
 
 /** bug 48199d43 — defined next to the mount that throws them; re-exported here. */
@@ -569,6 +640,13 @@ interface RestRollbackLeftovers {
   notParked: string[];
   /** Downloads of this run that could not be deleted (part of a download remains). */
   notRemoved: string[];
+  /**
+   * RFC daa1988f Ч2 (review MEDIUM-3) — downloads of this run kept because a
+   * file in them changed after the download (an edit made meanwhile).
+   */
+  keptEdited: Array<{ path: string; losses: RemovalLoss[] }>;
+  /** Checked copies under `.exocortex/removing/` the rollback could not delete. */
+  leftCopies: string[];
 }
 
 export class ProfileApplyManager {
@@ -603,6 +681,8 @@ export class ProfileApplyManager {
   private readonly localDataStore?: PluginLocalDataStore;
   private readonly vaultRootPath?: string;
   private readonly isSyncBusy?: () => boolean;
+  private readonly removalCheckPorts?: () => Promise<RemovalCheckPorts>;
+  private readonly hasSyncStarted?: () => boolean;
   private readonly applyTimeoutMs: number;
   /**
    * Monotonic apply-attempt token (Issue #3532 watchdog, code-review LOW). Each
@@ -637,6 +717,8 @@ export class ProfileApplyManager {
     this.localDataStore = options.localDataStore;
     this.vaultRootPath = options.vaultRootPath;
     this.isSyncBusy = options.isSyncBusy;
+    this.removalCheckPorts = options.removalCheckPorts;
+    this.hasSyncStarted = options.hasSyncStarted;
     // Negative is meaningless — clamp to 0 (disabled). `0` keeps the unbounded
     // behaviour (tests that assert pre-watchdog semantics).
     this.applyTimeoutMs = Math.max(
@@ -823,7 +905,13 @@ export class ProfileApplyManager {
     const materialized = new Set<string>();
     const parked = new Set<string>();
     for (const e of events) {
-      if (e.phase === "apply-completed" || e.phase === "recovery-completed") {
+      // Review LOW-9 of PR #4774 — a REST run writes `apply-failed` after it
+      // settled its own failure (rolled back, flag cleared, the user told):
+      // nothing is left to resume, and a resume without the confirm card would
+      // take whatever now sits on a mount path (a folder someone else put
+      // there) for the AssetSpace. The git path keeps its cache-restore.
+      const restFailed = e.phase === "apply-failed" && !gitMutation;
+      if (e.phase === "apply-completed" || e.phase === "recovery-completed" || restFailed) {
         // Terminal — anything before was a finished/recovered switch; reset.
         applyStarted = reindexStarted = restMutation = gitMutation = false;
         targetUid = null;
@@ -1736,6 +1824,9 @@ export class ProfileApplyManager {
     const restMount = this.restMountFactory
       ? await this.restMountFactory()
       : (this.restMount as RestAssetSpaceMount);
+    // RFC daa1988f Ч2 — what an interrupted removal left under
+    // `.exocortex/removing/` is settled before the plan reads the mount state.
+    await this.sweepRemovalLeftovers(restMount);
     const startedAt = this.now().getTime();
     const prevActiveProfileUid = localDataStore.getActiveProfileUid();
     const targetProfileLabel = await this.profileLabel(targetProfileUid);
@@ -1874,6 +1965,13 @@ export class ProfileApplyManager {
       }
     }
 
+    // RFC daa1988f Ч2 (req 9000c1d8) — every folder this switch would remove
+    // is shown to hold no file that is not on the remote, before the confirm
+    // card and before any change; one that does refuses the whole switch.
+    // Desktop and iPhone alike (the ports read `vault.adapter`): the guard
+    // above sees only uncommitted git edits, and canonical vaults have no git.
+    const removal = await this.checkRemovals(toDestroy, infoBySubmodulePath);
+
     // 3. Build plan + ConfirmGate (destructive — unmount removes folders).
     const filesToDestroyMap = new Map<string, string[]>();
     for (const target of toDestroy) {
@@ -1965,6 +2063,7 @@ export class ProfileApplyManager {
           toMaterialize,
           restMount,
           localDataStore,
+          removal,
           activeFolders: new Set(
             allInfos.filter((i) => currentAsUids.has(i.uid)).map((i) => i.folderName),
           ),
@@ -2008,6 +2107,7 @@ export class ProfileApplyManager {
       restMount,
       localDataStore,
       activeFolders,
+      removal,
     } = ctx;
     // Review round 3 B1 — the generation is read BEFORE the first await. A run
     // the watchdog gave up on while it waited for `.exocortex/` or for the lock
@@ -2065,7 +2165,10 @@ export class ProfileApplyManager {
       guarded(() => this.appendJournal(entry));
     const notifyStep = (message: string): Promise<void> =>
       guarded(async () => this.notify(message));
-    let leftovers: RestRollbackLeftovers = { notParked: [], notRemoved: [] };
+    let leftovers: RestRollbackLeftovers = { notParked: [], notRemoved: [], keptEdited: [], leftCopies: [] };
+    // RFC daa1988f Ч2 — checked copies whose delete failed (the folder already
+    // left its mount path; the next sweep deletes them).
+    const leftCopies: string[] = [];
     let mountsComplete = false;
     try {
       // ExoSync D11 re-check (code-reviewer MEDIUM, PR #3461) — same
@@ -2175,6 +2278,12 @@ export class ProfileApplyManager {
         // Review round 3 B2 — set once the mount itself has returned: a run
         // abandoned right after a COMPLETE download has nothing partial to name.
         let mountReturned = false;
+        // RFC daa1988f Ч2 (review MEDIUM-3) — what the download wrote, hashed as
+        // it goes: the base a rollback compares the folder with.
+        const hashing: Array<Promise<{ path: string; blobSha: string }>> = [];
+        const sha1 = removal?.ports.sha1;
+        const writtenBase = async (): Promise<Array<{ path: string; blobSha: string }>> =>
+          (await Promise.allSettled(hashing)).flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
         try {
           // Finer within-AS progress (#al-activitylog-progress) — the mount core
           // reports fetch → extract → materialize so a slow mount shows its
@@ -2208,6 +2317,13 @@ export class ProfileApplyManager {
               onWriteStart: () => {
                 startedWriting = true;
               },
+              ...(sha1 !== undefined
+                ? {
+                    onFileWritten: (relPath: string, content: Uint8Array) => {
+                      hashing.push(gitBlobSha(content, sha1).then((blobSha) => ({ path: relPath, blobSha })));
+                    },
+                  }
+                : {}),
             },
             ).then(() => {
               mountReturned = true;
@@ -2222,6 +2338,7 @@ export class ProfileApplyManager {
               asUid: target.asUid,
               submodulePath: target.submodulePath,
               source: "pull",
+              ...(sha1 !== undefined ? { written: await writtenBase() } : {}),
             };
           }
           throw mountErr;
@@ -2230,6 +2347,7 @@ export class ProfileApplyManager {
           asUid: target.asUid,
           submodulePath: target.submodulePath,
           source: "pull",
+          ...(sha1 !== undefined ? { written: await writtenBase() } : {}),
         });
         await journalStep({
           phase: "phase2-materialized",
@@ -2254,7 +2372,20 @@ export class ProfileApplyManager {
           index: i + 1,
           total: toDestroy.length,
         });
-        await guarded(() => restMount.unmount(target.submodulePath));
+        // RFC daa1988f Ч2 — checked again with no request right before the
+        // removal (the confirm card and the earlier removals sat in between),
+        // and the moved copy once more; the removal goes through
+        // `.exocortex/removing/` (see RestAssetSpaceMount.unmount).
+        const check = removal?.checks.get(target.submodulePath);
+        const outcome = await guarded(() =>
+          restMount.unmount(target.submodulePath, {
+            ...(removal !== null && check !== undefined
+              ? { lossesOf: (dir: string) => removalFolderLosses(removal.ports, dir, check) }
+              : {}),
+            shouldContinue: () => !abandoned(),
+          }),
+        );
+        if (outcome?.leftCopy) leftCopies.push(outcome.leftCopy);
         await journalStep({
           phase: "phase2-destroyed",
           targetUid: targetProfileUid,
@@ -2335,7 +2466,10 @@ export class ProfileApplyManager {
       const parkedSuffix =
         toPark.length > 0 ? `, ${toPark.length} parked` : "";
       await notifyStep(
-        `Applied "${targetProfileLabel}": ${mountedThisRun.length} mounted, ${toDestroy.length} unmounted${parkedSuffix} (${elapsedMs}ms, REST).`,
+        `Applied "${targetProfileLabel}": ${mountedThisRun.length} mounted, ${toDestroy.length} unmounted${parkedSuffix} (${elapsedMs}ms, REST).` +
+          (leftCopies.length > 0
+            ? ` These removed folders could not be deleted from .exocortex/removing/ and are deleted by the next switch: ${leftCopies.map((c) => `"${c}"`).join(", ")}.`
+            : ""),
       );
     } catch (e) {
       // Review HIGH-2 — a run the watchdog gave up on, whose late failure (or
@@ -2366,6 +2500,8 @@ export class ProfileApplyManager {
             failedDownload === null ? mountedThisRun : [...mountedThisRun, failedDownload],
             targetProfileUid,
             guarded,
+            removal?.ports ?? null,
+            () => !abandoned(),
           );
         } catch {
           // rollbackRestMounts journals best-effort and does not throw; this
@@ -2411,6 +2547,120 @@ export class ProfileApplyManager {
   }
 
   /**
+   * RFC daa1988f Ч2 (req 9000c1d8) — the core removal check for every folder
+   * the switch would remove, before the confirm card and any change. Returns
+   * the ports and the checks that allowed each removal (kept for the recheck
+   * right before it), or `null` when the check is not wired.
+   *
+   * @throws RemovalRefusedError naming every folder that may not be removed.
+   */
+  private async checkRemovals(
+    toDestroy: ReadonlyArray<{ asUid: string; submodulePath: string; label: string }>,
+    infoBySubmodulePath: ReadonlyMap<string, AssetSpaceInfo>,
+  ): Promise<RestApplyMutationContext["removal"]> {
+    if (this.removalCheckPorts === undefined) return null;
+    const ports = await this.removalCheckPorts();
+    const checks = new Map<string, RemovalCheck>();
+    const refusals: string[] = [];
+    for (let i = 0; i < toDestroy.length; i++) {
+      const target = toDestroy[i];
+      // Visible progress: on a large folder the read takes seconds (iPhone).
+      this.emitProgress({ op: "check", as: target.asUid, label: target.label, index: i + 1, total: toDestroy.length });
+      const git = infoBySubmodulePath.get(target.submodulePath)?.git ?? "";
+      const host = sourceHostOf(git.replace(/\.git$/i, ""));
+      if (host === null) {
+        const { owner, repo } = removalOwnerRepoOf(target.submodulePath);
+        refusals.push(
+          `remove-refused: ${owner}/${repo} — its descriptor (${target.asUid}) names no source address whose host can be read, so no watermark can be matched to it; correct the address in the descriptor first`,
+        );
+        continue;
+      }
+      const { refusal, check } = await checkRemoval(ports, {
+        folderName: target.submodulePath,
+        host: host.toLowerCase(),
+      });
+      if (refusal !== null) refusals.push(formatRemovalRefusal(refusal, PLUGIN_REMOVAL_WORDING));
+      else if (check !== null) checks.set(target.submodulePath, check);
+    }
+    if (refusals.length > 0) throw new RemovalRefusedError(refusals);
+    return { ports, checks };
+  }
+
+  /**
+   * RFC daa1988f Ч2 — settle what an interrupted removal left under
+   * `.exocortex/removing/`, at plugin load and before every REST switch, under
+   * the switch lock (busy ⇒ left for the next time):
+   *
+   *   - a checked copy (checked right before its removal) is deleted;
+   *   - a pending copy (moved, not yet checked) is moved back onto its mount
+   *     path while that is free and no sync has started in this session — the
+   *     repair of the interrupted removal; otherwise it is named and kept, and
+   *     never deleted (it may hold work no check saw);
+   *   - a copy whose remover still runs (the CLI, on the desktop) is left alone.
+   *
+   * Every outcome is named in one notice. Never throws: a failure is named and
+   * the rest goes on.
+   */
+  async sweepRemovalLeftovers(restMountArg?: RestAssetSpaceMount): Promise<string[]> {
+    const notes: string[] = [];
+    try {
+      const restMount =
+        restMountArg ??
+        (this.restMountFactory !== undefined ? await this.restMountFactory() : this.restMount);
+      if (restMount === undefined) return notes;
+      // The lock is taken only when there is something to look at: an empty
+      // vault never waits for it (LOW r3 (c) of PR #4772, plugin side).
+      const copies = await restMount.listRemovalCopies();
+      if (copies.length === 0) {
+        await restMount.pruneRemovingRoot().catch(() => undefined);
+        return notes;
+      }
+      await this.ensureExocortexDir();
+      if (!(await this.lockMgr.acquireLock("sweep-removals"))) return notes;
+      try {
+        const returnPending = this.hasSyncStarted?.() !== true;
+        for (const copy of await restMount.listRemovalCopies()) {
+          if (removerAlive(copy.pid)) {
+            notes.push(`${copy.path} belongs to a removal still running (process ${copy.pid}); it is left as it is`);
+            continue;
+          }
+          const mountPath = `assetspaces/${copy.owner}/${copy.repo}`;
+          try {
+            if (copy.state === "checked") {
+              await restMount.deleteRemovalCopy(copy.path);
+              notes.push(`removed the rest of an interrupted removal: ${copy.path}`);
+            } else if (returnPending && !(await this.app.vault.adapter.exists(mountPath))) {
+              await restMount.restoreRemoval(mountPath, copy.path);
+              notes.push(`an interrupted removal was undone: ${copy.path} was moved back to ${mountPath}`);
+            } else if (await this.app.vault.adapter.exists(mountPath)) {
+              notes.push(
+                `an interrupted removal left ${copy.path} unchecked while ${mountPath} also exists; both are kept — one of the two may hold work the other does not; resolve by hand`,
+              );
+            } else {
+              notes.push(
+                `an interrupted removal left ${copy.path} unchecked — it was moved there before its last check; move it back to ${mountPath} or delete it by hand`,
+              );
+            }
+          } catch (err) {
+            notes.push(
+              `could not settle the rest of an interrupted removal ${copy.path} (${this.redactError(err instanceof Error ? err.message : String(err))}); it is left as it is`,
+            );
+          }
+        }
+        await restMount.pruneRemovingRoot().catch(() => undefined);
+      } finally {
+        await this.lockMgr.releaseLock().catch(() => undefined);
+      }
+    } catch (err) {
+      notes.push(
+        `could not read .exocortex/removing/ (${this.redactError(err instanceof Error ? err.message : String(err))})`,
+      );
+    }
+    if (notes.length > 0) this.notify(`Exocortex: ${notes.join("; ")}.`);
+    return notes;
+  }
+
+  /**
    * #3548 — classify an {@link UncommittedChangesGuard} failure: was git simply
    * UNAVAILABLE (the vault is not a git repo, or no `git` binary on PATH), in
    * which case "uncommitted relative to HEAD" is undefined and the REST apply
@@ -2439,7 +2689,16 @@ export class ProfileApplyManager {
     const both =
       "Both were left as they are; resolve by hand — one of the two may hold work the other does not.";
     let head: string;
-    if (mountsComplete) {
+    if (mountsComplete && e instanceof RemovalChangedError) {
+      // RFC daa1988f Ч2 — the recheck right before a removal (or of the moved
+      // copy) found a file not on the remote: that folder stays, nothing after
+      // it ran; folders removed before it were each checked right before.
+      head =
+        `Apply stopped during cleanup of "${targetProfileLabel}" — ${e.message}; ` +
+        `push the edits first ("Exocortex: Sync"), then repeat the switch. The new AssetSpaces are mounted; nothing after this folder was removed.`;
+    } else if (mountsComplete && (e instanceof RemovalMoveError || e instanceof RemovalPathReappearedError)) {
+      head = `Apply stopped during cleanup of "${targetProfileLabel}" — ${e.message}. The new AssetSpaces are mounted; nothing after this folder was removed.`;
+    } else if (mountsComplete) {
       head =
         e instanceof ParkingConflictError && e.reason === "parked-copy-exists"
           ? `Apply failed during cleanup of "${targetProfileLabel}" — "${e.mountPath}" could not be parked: a parked copy already exists at "${e.parkedPath}". ${both}`
@@ -2470,6 +2729,14 @@ export class ProfileApplyManager {
         : "") +
       (leftovers.notRemoved.length > 0
         ? ` These folders could not be removed and hold part of a download: ${quote(leftovers.notRemoved)} — delete them before re-running Apply.`
+        : "") +
+      (leftovers.keptEdited.length > 0
+        ? ` These folders were downloaded by this switch and kept, because a file in them changed after the download: ${leftovers.keptEdited
+            .map((k) => `"${k.path}" (${k.losses.map((l) => `${l.path} (${l.kind})`).slice(0, 5).join(", ")})`)
+            .join(", ")} — keep your edits elsewhere before re-running Apply.`
+        : "") +
+      (leftovers.leftCopies.length > 0
+        ? ` These downloads left their mount path but could not be deleted from .exocortex/removing/; the next switch deletes them: ${quote(leftovers.leftCopies)}.`
         : "")
     );
   }
@@ -2494,9 +2761,13 @@ export class ProfileApplyManager {
     mounted: ReadonlyArray<RestMountedThisRun>,
     targetProfileUid: string,
     guarded: <T>(op: () => Promise<T>) => Promise<T>,
+    ports: RemovalCheckPorts | null = null,
+    shouldContinue: () => boolean = () => true,
   ): Promise<RestRollbackLeftovers> {
     const leftInPlace: string[] = [];
     const notRemoved: string[] = [];
+    const keptEdited: Array<{ path: string; losses: RemovalLoss[] }> = [];
+    const leftCopies: string[] = [];
     const journal = async (entry: SwitchJournalEntry): Promise<void> => {
       try {
         await guarded(() => this.appendJournal(entry));
@@ -2536,14 +2807,39 @@ export class ProfileApplyManager {
         continue;
       }
       let removeError: unknown;
+      // RFC daa1988f Ч2 (review MEDIUM-3 of PR #4774) — a folder this run
+      // downloaded is removed only while it holds exactly what the download
+      // wrote: an edit made in it meanwhile (while a later AssetSpace was
+      // downloading) keeps it, named. Every file counts (file-space rule), a
+      // file that cannot be read or a link keeps it too.
+      const written = target.written;
       try {
-        await guarded(() => restMount.unmount(target.submodulePath));
+        const outcome = await guarded(() =>
+          restMount.unmount(target.submodulePath, {
+            ...(ports !== null && written !== undefined
+              ? {
+                  lossesOf: async (dir: string) =>
+                    removalLossesOf(await hashRemovalFolder(ports.folder, ports.sha1, dir), {
+                      base: written,
+                      fileMode: true,
+                      proven: written,
+                    }),
+                }
+              : {}),
+            shouldContinue,
+          }),
+        );
+        if (outcome?.leftCopy) leftCopies.push(outcome.leftCopy);
       } catch (err) {
         if (err instanceof ApplyAbandonedError) throw err;
         removeError = err;
-        // Review LOW-7 — part of a download stays on the mount path; a re-run
-        // would take it for a mounted AssetSpace, so the message names it.
-        notRemoved.push(target.submodulePath);
+        if (err instanceof RemovalChangedError) {
+          keptEdited.push({ path: target.submodulePath, losses: err.losses });
+        } else if (await this.app.vault.adapter.exists(target.submodulePath).catch(() => true)) {
+          // Review LOW-7 — part of a download stays on the mount path; a re-run
+          // would take it for a mounted AssetSpace, so the message names it.
+          notRemoved.push(target.submodulePath);
+        }
       }
       await journal({
         phase: "rest-rollback-unmounted",
@@ -2553,7 +2849,7 @@ export class ProfileApplyManager {
         ...(removeError !== undefined ? { error: this.redactError(String(removeError)) } : {}),
       });
     }
-    return { notParked: leftInPlace, notRemoved };
+    return { notParked: leftInPlace, notRemoved, keptEdited, leftCopies };
   }
 
   /**

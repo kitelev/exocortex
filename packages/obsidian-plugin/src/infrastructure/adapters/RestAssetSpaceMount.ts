@@ -9,6 +9,12 @@ import {
   mountAssetSpaceFiles,
   stripGitmodulesEntry,
   parkedPathFor,
+  REMOVAL_TAIL,
+  REMOVING_ROOT,
+  removalCopyPath,
+  removalOwnerRepoOf,
+  describeRemovalLosses,
+  type RemovalLoss,
   deriveUrl,
   SYNC_BRANCH,
   type FileSystemPort,
@@ -152,7 +158,17 @@ export class RestAssetSpaceMount {
      * occupied-path check — so the caller knows the path holds this mount's
      * bytes from then on.
      */
-    opts?: { intoFreePathOnly?: boolean; shouldContinue?: () => boolean; onWriteStart?: () => void },
+    opts?: {
+      intoFreePathOnly?: boolean;
+      shouldContinue?: () => boolean;
+      onWriteStart?: () => void;
+      /**
+       * RFC daa1988f Ч2 (review MEDIUM-3 of PR #4774) — called with each file
+       * right after it is written, so the caller knows what this mount put in
+       * the folder (the base a rollback compares the folder with).
+       */
+      onFileWritten?: (relPath: string, content: Uint8Array) => void;
+    },
   ): Promise<RestMountResult> {
     const safePath = validateVaultPathArg(submodulePath);
     // Allowlist + owner/repo extraction (throws on traversal / non-github).
@@ -261,12 +277,55 @@ export class RestAssetSpaceMount {
    * A subsequent {@link mount} of the same path self-heals either way (the
    * `.gitmodules` append is idempotent on the path key).
    */
-  public async unmount(submodulePath: string): Promise<void> {
+  public async unmount(submodulePath: string, opts: RemovalOptions = {}): Promise<RemovalOutcome> {
     const safePath = validateVaultPathArg(submodulePath);
-    await this.removeGitmodulesEntry(safePath);
-    if (await this.adapter.exists(safePath)) {
-      await this.adapter.rmdir(safePath, true);
+    // RFC daa1988f Ч2 (req 9000c1d8) — the removal goes through
+    // `.exocortex/removing/`: check → move (`.pending-…`) → check the moved
+    // copy → strip the stanza → mark it checked (`.checked-…`) → delete. A
+    // stop at any step leaves either the folder on its mount path or a copy no
+    // sync and no vault loader sees — never a partial folder a sync would read
+    // as deletions. `shouldContinue` is asked before every change.
+    const goOn = (): void => {
+      if (opts.shouldContinue !== undefined && !opts.shouldContinue()) {
+        throw new MountAbortedError(safePath, 0);
+      }
+    };
+    if (opts.lossesOf !== undefined) {
+      const losses = await opts.lossesOf(safePath);
+      if (losses.length > 0) throw new RemovalChangedError(safePath, losses, "kept");
     }
+    goOn();
+    let staged: string | null;
+    try {
+      staged = await this.stageRemoval(safePath, opts.pid ?? removerPid(), opts.time ?? Date.now());
+    } catch (err) {
+      throw new RemovalMoveError(safePath, err);
+    }
+    if (staged === null) {
+      // Gone before its removal: nothing to lose, only the stanza remains.
+      goOn();
+      await this.removeGitmodulesEntry(safePath);
+      return { leftCopy: null };
+    }
+    if (opts.lossesOf !== undefined) {
+      const moved = await opts.lossesOf(staged);
+      if (moved.length > 0) {
+        goOn();
+        await this.restoreRemoval(safePath, staged);
+        throw new RemovalChangedError(safePath, moved, "moved-back");
+      }
+    }
+    goOn();
+    const checked = await this.markRemovalChecked(safePath, staged);
+    goOn();
+    try {
+      await this.deleteRemovalCopy(checked);
+    } catch {
+      // The mount path is already free; the checked copy is deleted by the
+      // next sweep (it was checked before its removal).
+      return { leftCopy: checked };
+    }
+    return { leftCopy: null };
   }
 
   /**
@@ -341,6 +400,123 @@ export class RestAssetSpaceMount {
     }
     await this.ensureParentDir(safePath);
     await this.adapter.rename(parkedPath, safePath);
+  }
+
+  /**
+   * RFC daa1988f Ч2 — the first step of a removal: MOVE the mount folder to
+   * `.exocortex/removing/<owner>/<repo>.pending-<pid>-<time>` with one rename.
+   * Neither a sync nor the vault loader looks there (both skip `.`-folders), so
+   * an interrupted removal never leaves a partial folder on the mount path,
+   * which a sync would read as deletions to send to the remote. The rename is
+   * the first change: if it fails, the folder is where it was.
+   *
+   * @returns the moved copy's path, or `null` when nothing is mounted.
+   */
+  public async stageRemoval(submodulePath: string, pid: number, time: number): Promise<string | null> {
+    const safePath = validateVaultPathArg(submodulePath);
+    if (!(await this.adapter.exists(safePath))) return null;
+    const { owner, repo } = removalOwnerRepoOf(safePath);
+    const staged = validateVaultPathArg(removalCopyPath(owner, repo, "pending", pid, time));
+    await this.ensureParentDir(staged);
+    await this.adapter.rename(safePath, staged);
+    return staged;
+  }
+
+  /**
+   * RFC daa1988f Ч2 — undo {@link stageRemoval}: move the copy back onto its
+   * mount path. Refuses — overwriting nothing — when a folder appeared there
+   * in the meantime: both are kept ({@link RemovalPathReappearedError}).
+   */
+  public async restoreRemoval(submodulePath: string, staged: string): Promise<void> {
+    const safePath = validateVaultPathArg(submodulePath);
+    const copy = validateVaultPathArg(staged);
+    if (await this.adapter.exists(safePath)) throw new RemovalPathReappearedError(safePath, copy);
+    await this.ensureParentDir(safePath);
+    await this.adapter.rename(copy, safePath);
+  }
+
+  /**
+   * RFC daa1988f Ч2 — the copy passed its check: strip the `.gitmodules`
+   * stanza of the mount path (legacy hygiene) and mark the copy checked (a
+   * rename). A folder that appeared at the mount path meanwhile stops it before
+   * any change: the copy stays pending ({@link RemovalPathReappearedError}).
+   *
+   * @returns the checked copy's path.
+   */
+  public async markRemovalChecked(submodulePath: string, staged: string): Promise<string> {
+    const safePath = validateVaultPathArg(submodulePath);
+    const copy = validateVaultPathArg(staged);
+    const tail = REMOVAL_TAIL.exec(copy);
+    if (tail === null || tail[1] !== "pending") {
+      throw new Error(`markRemovalChecked: ${copy} is not a copy moved for a removal`);
+    }
+    if (await this.adapter.exists(safePath)) throw new RemovalPathReappearedError(safePath, copy);
+    await this.removeGitmodulesEntry(safePath);
+    const checked = `${copy.slice(0, tail.index)}.checked-${tail[2]}-${tail[3]}`;
+    await this.adapter.rename(copy, checked);
+    return checked;
+  }
+
+  /**
+   * RFC daa1988f Ч2 — delete a moved copy under `.exocortex/removing/`, then
+   * the owner folder and `.exocortex/removing` itself when they are left empty
+   * (an empty folder there is no leftover and no reason for a later sweep).
+   */
+  public async deleteRemovalCopy(copyPath: string): Promise<void> {
+    const copy = validateVaultPathArg(copyPath);
+    if (!copy.startsWith(`${REMOVING_ROOT}/`) || REMOVAL_TAIL.exec(copy) === null) {
+      throw new Error(`deleteRemovalCopy: ${copy} is not a copy moved for a removal`);
+    }
+    if (await this.adapter.exists(copy)) await this.adapter.rmdir(copy, true);
+    // Cosmetic: an empty owner folder left behind costs nothing and never
+    // turns a done delete into "a copy was left".
+    await this.pruneRemovingRoot().catch(() => undefined);
+  }
+
+  /** Remove empty owner folders under `.exocortex/removing/`, then the root if empty. */
+  public async pruneRemovingRoot(): Promise<void> {
+    if (!(await this.adapter.exists(REMOVING_ROOT))) return;
+    const owners = await this.adapter.list(REMOVING_ROOT);
+    for (const owner of owners.folders) {
+      const inside = await this.adapter.list(owner);
+      if (inside.files.length === 0 && inside.folders.length === 0) await this.adapter.rmdir(owner, false);
+    }
+    const left = await this.adapter.list(REMOVING_ROOT);
+    if (left.files.length === 0 && left.folders.length === 0) await this.adapter.rmdir(REMOVING_ROOT, false);
+  }
+
+  /**
+   * RFC daa1988f Ч2 — the copies an interrupted removal left under
+   * `.exocortex/removing/<owner>/`: each named with its state, the remover's
+   * pid and time (only the TAIL of the name is read). Anything else is not a
+   * removal's and is not listed.
+   */
+  public async listRemovalCopies(): Promise<
+    Array<{ path: string; owner: string; repo: string; state: "pending" | "checked"; pid: number }>
+  > {
+    if (!(await this.adapter.exists(REMOVING_ROOT))) return [];
+    const out: Array<{ path: string; owner: string; repo: string; state: "pending" | "checked"; pid: number }> = [];
+    for (const ownerDir of (await this.adapter.list(REMOVING_ROOT)).folders) {
+      const owner = ownerDir.slice(ownerDir.lastIndexOf("/") + 1);
+      for (const copy of (await this.adapter.list(ownerDir)).folders) {
+        const name = copy.slice(copy.lastIndexOf("/") + 1);
+        const tail = REMOVAL_TAIL.exec(name);
+        if (tail === null) continue;
+        out.push({
+          path: `${REMOVING_ROOT}/${owner}/${name}`,
+          owner,
+          repo: name.slice(0, tail.index),
+          state: tail[1] as "pending" | "checked",
+          pid: Number(tail[2]),
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Strip the legacy `.gitmodules` stanza of a mount path (a folder already gone). */
+  public async stripStanza(submodulePath: string): Promise<void> {
+    await this.removeGitmodulesEntry(validateVaultPathArg(submodulePath));
   }
 
   /** Create the parent chain of a vault-relative path (rename needs it present). */
@@ -436,7 +612,12 @@ export class RestAssetSpaceMount {
    * mount folder + each parent chain, then `writeBinary` each file).
    */
   private fsPort(
-    guard: { intoFreePathOnly?: boolean; shouldContinue?: () => boolean; onWriteStart?: () => void } = {},
+    guard: {
+      intoFreePathOnly?: boolean;
+      shouldContinue?: () => boolean;
+      onWriteStart?: () => void;
+      onFileWritten?: (relPath: string, content: Uint8Array) => void;
+    } = {},
   ): FileSystemPort {
     const adapter = this.adapter;
     return {
@@ -490,6 +671,7 @@ export class RestAssetSpaceMount {
           const parent = parentDir(target);
           if (parent.length > 0) await ensureDirChain(parent);
           await adapter.writeBinary(target, toArrayBuffer(file.content));
+          guard.onFileWritten?.(file.relPath, file.content);
           count++;
           // Per-file install progress tick (al-mount-observability) — the core
           // throttles this to every N files for a large AssetSpace.
@@ -515,6 +697,105 @@ export class RestAssetSpaceMount {
     const rewritten = stripGitmodulesEntry(original, submodulePath);
     if (rewritten === original) return;
     await this.adapter.write(GITMODULES, rewritten);
+  }
+}
+
+/** iPhone: no process id — a value no live process has (the CLI reads it as gone). */
+export const NO_PROCESS_REMOVER_PID = 2147483647;
+
+/**
+ * RFC daa1988f Ч2 — the pid a removal writes into its moved copy's name: the
+ * renderer's on the desktop (the CLI leaves the copy alone while Obsidian
+ * runs), {@link NO_PROCESS_REMOVER_PID} where there is no process id. Never 0
+ * or 1: the CLI reads pid 0 as alive.
+ */
+export function removerPid(): number {
+  const pid = (globalThis as { process?: { pid?: unknown } }).process?.pid;
+  return typeof pid === "number" && Number.isInteger(pid) && pid > 1 ? pid : NO_PROCESS_REMOVER_PID;
+}
+
+/**
+ * Whether the remover `pid` still runs: a copy of a live process is a removal
+ * in progress (the CLI's, on the desktop). This process and the iPhone value
+ * are never "another live remover"; without `process.kill` (iPhone) nothing is.
+ */
+export function removerAlive(pid: number): boolean {
+  if (pid === removerPid() || pid === NO_PROCESS_REMOVER_PID) return false;
+  const kill = (globalThis as { process?: { kill?: (pid: number, signal: number) => unknown } }).process?.kill;
+  if (typeof kill !== "function") return false;
+  try {
+    kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as { code?: unknown }).code === "EPERM";
+  }
+}
+
+/** How {@link RestAssetSpaceMount.unmount} checks and stops. */
+export interface RemovalOptions {
+  /**
+   * What a removal of the folder would lose right now (no request) — asked
+   * before the move and of the moved copy. Absent: nothing is checked.
+   */
+  lossesOf?: (dir: string) => Promise<RemovalLoss[]>;
+  /** Asked before every change; `false` stops with {@link MountAbortedError}. */
+  shouldContinue?: () => boolean;
+  /** Test seams — the pid and time written into the moved copy's name. */
+  pid?: number;
+  time?: number;
+}
+
+/** What a removal left behind. */
+export interface RemovalOutcome {
+  /** A checked copy under `.exocortex/removing/` whose delete failed (the next sweep deletes it). */
+  leftCopy: string | null;
+}
+
+/**
+ * RFC daa1988f Ч2 — a file not on the remote was found right before the
+ * removal (`kept`: nothing moved) or in the moved copy (`moved-back`: the
+ * folder is back on its mount path). Nothing after it runs.
+ */
+export class RemovalChangedError extends Error {
+  constructor(
+    readonly mountPath: string,
+    readonly losses: RemovalLoss[],
+    readonly stage: "kept" | "moved-back",
+  ) {
+    super(
+      `"${mountPath}" was ${stage === "kept" ? "not removed" : "moved back"}: ${losses.length} file(s) not on the remote ${stage === "kept" ? "appeared after the check" : "appeared while it was being removed"} — ${describeRemovalLosses(losses)}`,
+    );
+    this.name = "RemovalChangedError";
+  }
+}
+
+/** RFC daa1988f Ч2 — the folder could not be moved to `.exocortex/removing/`: it is where it was. */
+export class RemovalMoveError extends Error {
+  constructor(
+    readonly mountPath: string,
+    readonly reason: unknown,
+  ) {
+    super(
+      `"${mountPath}" could not be moved to ${REMOVING_ROOT}/ (${reason instanceof Error ? reason.message : String(reason)}); it is where it was and nothing was deleted`,
+    );
+    this.name = "RemovalMoveError";
+  }
+}
+
+/**
+ * RFC daa1988f Ч2 — a folder appeared at the mount path while its moved copy
+ * under `.exocortex/removing/` was being checked. Both are kept: a sync of the
+ * vault would delete on the remote every file the new folder lacks.
+ */
+export class RemovalPathReappearedError extends Error {
+  constructor(
+    readonly mountPath: string,
+    readonly copyPath: string,
+  ) {
+    super(
+      `a new folder appeared at "${mountPath}" while its copy at "${copyPath}" was being checked; both are kept — do not sync the vault until this is resolved by hand: a sync would delete on the remote every file the new folder lacks`,
+    );
+    this.name = "RemovalPathReappearedError";
   }
 }
 

@@ -140,6 +140,8 @@ export interface SyncCommandsDeps {
 export class SyncCommands {
   private readonly deps: SyncCommandsDeps;
   private running = false;
+  /** Set once the first sync / pull / push of this session starts ({@link hasStarted}). */
+  private started = false;
   /**
    * Masking of the current run — the engine's `redact` once it is built (on
    * GitLab it masks the stored token VALUE, req de7e45bc п. 5); identity
@@ -163,6 +165,15 @@ export class SyncCommands {
   /** Apply→sync exclusion input for `ProfileApplyManager.isSyncBusy`. */
   isBusy(): boolean {
     return this.running;
+  }
+
+  /**
+   * RFC daa1988f Ч2 — whether a sync (sync / pull / push) has started in this
+   * session: a copy an interrupted removal left pending is moved back onto its
+   * mount path only before the first one (`ProfileApplyManager.hasSyncStarted`).
+   */
+  hasStarted(): boolean {
+    return this.started;
   }
 
   /**
@@ -298,6 +309,7 @@ export class SyncCommands {
       return;
     }
     this.running = true;
+    this.started = true;
     this.runningLabel = label;
     this.runRedact = (m) => m;
     try {

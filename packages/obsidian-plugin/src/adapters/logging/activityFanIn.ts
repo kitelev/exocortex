@@ -77,10 +77,13 @@ export function journalEntryToActivity(
 
 /** Present-tense verbs for the live per-AssetSpace progress feed. */
 const PROGRESS_VERBS: Record<
-  "pull" | "mount" | "unmount" | "park" | "unpark",
+  "pull" | "mount" | "unmount" | "park" | "unpark" | "check",
   string
 > = {
   pull: "Pulling",
+  // RFC daa1988f Ч2 — the removal check reads every file of a folder before the
+  // switch changes anything; on the iPhone it must not look like a hang.
+  check: "Checking for edits not on the remote",
   mount: "Mounting",
   unmount: "Unmounting",
   // req `d4ccc901` — a park must never read as an unmount here. The activity log

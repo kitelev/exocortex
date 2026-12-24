@@ -42,7 +42,10 @@ import {
   GITHUB_API_BASE,
   GITHUB_HOST,
   GitHubRemoteRepository,
+  REMOVAL_TAIL,
+  REMOVING_ROOT,
   appendGitmodulesEntry,
+  gitHubRemovalTreeReader,
   redactTokens,
   stripGitmodulesEntry as coreStripGitmodulesEntry,
   parkedPathFor,
@@ -107,16 +110,11 @@ export interface BootstrapServiceOptions {
   offline?: boolean;
 }
 
-/** RFC daa1988f Ч2 — where a removal moves a mount folder before deleting it. */
-export const REMOVING_ROOT = ".exocortex/removing";
+// RFC daa1988f Ч2 — where a removal moves a mount folder before deleting it,
+// and the tail of a moved copy's name: shared with the plugin through the core.
+export { REMOVING_ROOT };
 const PENDING_INFIX = ".pending-";
 const CHECKED_INFIX = ".checked-";
-/**
- * The state, pid and time a removal appends to a moved copy's name. Only the
- * TAIL of the name is read: a repository may itself be named `x.checked-y`
- * or `x.pending-y`, and the vault's path may hold either word.
- */
-const REMOVAL_TAIL = /\.(pending|checked)-(\d+)-(\d+)$/;
 
 /** RFC daa1988f Ч2 — a folder appeared at the mount path next to its moved copy. */
 function reappearedMessage(submodulePath: string, stagedRel: string): string {
@@ -174,37 +172,16 @@ export class BootstrapAssetSpaceService {
    * for another host.
    */
   remoteTreeReader(owner: string, repo: string): RemoteTreeReader {
-    const remote = this.pipelineGitHubRemote(owner, repo);
-    const rest = new RestPushService({
-      ...(this.token.length > 0 ? { token: this.token } : {}),
-      fetchImpl: this.fetchImpl,
-    }).transport();
-    return {
-      treeOf: async (sha, treeId) => {
-        let tree = treeId ?? "";
-        if (tree.length === 0) {
-          let full = sha.toLowerCase();
-          if (!/^[0-9a-f]{40}$/.test(full)) {
-            // The git data API takes only a full sha; the commits API resolves
-            // an abbreviated one (an ambiguous prefix fails the request).
-            const resp = await rest({
-              method: "GET",
-              url: `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(full)}`,
-            });
-            const json = resp?.json as { sha?: unknown } | undefined;
-            const got = typeof json?.sha === "string" ? json.sha.toLowerCase() : "";
-            if (!/^[0-9a-f]{40}$/.test(got) || !got.startsWith(full)) {
-              throw new Error(
-                `the abbreviated commit ${sha} does not resolve to one commit of ${owner}/${repo}`,
-              );
-            }
-            full = got;
-          }
-          tree = (await remote.commit(full)).treeId;
-        }
-        return (await remote.listTree(tree)).map((e) => ({ path: e.path, blobSha: e.blobSha }));
-      },
-    };
+    return gitHubRemovalTreeReader({
+      remote: this.pipelineGitHubRemote(owner, repo),
+      transport: new RestPushService({
+        ...(this.token.length > 0 ? { token: this.token } : {}),
+        fetchImpl: this.fetchImpl,
+      }).transport(),
+      owner,
+      repo,
+      baseURL: GITHUB_API_BASE,
+    });
   }
 
   /**

@@ -876,8 +876,12 @@ export {
 // RFC daa1988f Ч2 — the removal check of a profile switch, shared by the CLI
 // and the plugin (desktop and iPhone).
 export {
+  REMOVAL_TAIL,
+  REMOVING_ROOT,
   UNSENT_PATHS_SHOWN,
   checkRemoval,
+  gitHubRemovalTreeReader,
+  removalCopyPath,
   describeRemovalLosses,
   formatRemovalRefusal,
   hashRemovalFolder,

@@ -18,7 +18,10 @@
  * behaviour; the sentences of a refusal are the CLI's, and each surface names
  * its own commands through {@link RemovalWording}.
  */
+import type { RestCommitTransport } from "../../infrastructure/github/restCommit";
 import { gitBlobSha } from "../sync/gitBlobSha";
+import { GITHUB_API_BASE } from "../sync/platformApiBase";
+import type { RemoteRepository } from "../sync/remote/RemoteRepository";
 import { GITHUB_HOST, SYNC_BRANCH } from "../sync/spaceSpecCore";
 import type { MountBaseStorePort, Sha1Fn, WatermarkStorePort } from "../sync/syncTypes";
 import { redactTokens } from "../sync/tokenRedaction";
@@ -115,6 +118,69 @@ export interface RemovalWording {
   notSynced: string;
   /** Further hints for files sync never sends on this host (offline, another host). */
   notSyncedExtra(host: string, name: string): string[];
+}
+
+/**
+ * The GitHub reader of remote trees for the removal check: paths and blob
+ * shas of one revision through the git data API (`remote`), an abbreviated
+ * sha first resolved through the commits API (`transport`). Built for
+ * github.com only, so the token of `transport` never leaves for another host.
+ * Shared by the CLI and the plugin (desktop and iPhone).
+ */
+export function gitHubRemovalTreeReader(opts: {
+  remote: Pick<RemoteRepository, "commit" | "listTree">;
+  transport: RestCommitTransport;
+  owner: string;
+  repo: string;
+  baseURL?: string;
+}): RemovalRemoteTreeReader {
+  const { remote, transport, owner, repo } = opts;
+  const base = opts.baseURL ?? GITHUB_API_BASE;
+  return {
+    treeOf: async (sha, treeId) => {
+      let tree = treeId ?? "";
+      if (tree.length === 0) {
+        let full = sha.toLowerCase();
+        if (!/^[0-9a-f]{40}$/.test(full)) {
+          // The git data API takes only a full sha; the commits API resolves
+          // an abbreviated one (an ambiguous prefix fails the request).
+          const resp = await transport({
+            method: "GET",
+            url: `${base}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(full)}`,
+          });
+          const json = resp?.json as { sha?: unknown } | undefined;
+          const got = typeof json?.sha === "string" ? json.sha.toLowerCase() : "";
+          if (!/^[0-9a-f]{40}$/.test(got) || !got.startsWith(full)) {
+            throw new Error(`the abbreviated commit ${sha} does not resolve to one commit of ${owner}/${repo}`);
+          }
+          full = got;
+        }
+        tree = (await remote.commit(full)).treeId;
+      }
+      return (await remote.listTree(tree)).map((e) => ({ path: e.path, blobSha: e.blobSha }));
+    },
+  };
+}
+
+/** Where a removal moves a mount folder before deleting it (vault-relative). */
+export const REMOVING_ROOT = ".exocortex/removing";
+
+/**
+ * The state, pid and time a removal appends to a moved copy's name. Only the
+ * TAIL of the name is read: a repository may itself be named `x.checked-y` or
+ * `x.pending-y`.
+ */
+export const REMOVAL_TAIL = /\.(pending|checked)-(\d+)-(\d+)$/;
+
+/** The moved copy of `owner/repo` in `state`, named for the remover `pid` at `time`. */
+export function removalCopyPath(
+  owner: string,
+  repo: string,
+  state: "pending" | "checked",
+  pid: number,
+  time: number,
+): string {
+  return `${REMOVING_ROOT}/${owner}/${repo}.${state}-${pid}-${time}`;
 }
 
 /** `assetspaces/<owner>/<repo>` → owner and repo (the derived mount folder). */
