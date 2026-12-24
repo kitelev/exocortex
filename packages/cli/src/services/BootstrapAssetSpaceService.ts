@@ -53,7 +53,7 @@ import {
   type RestCommitTransport,
 } from "@kitelev/exocortex-core";
 import { RestPushService } from "./RestPushService.js";
-import { mountThroughStaging, type MountPipelineContext } from "./store/mountPipeline.js";
+import { OfflineMountError, mountThroughStaging, type MountPipelineContext } from "./store/mountPipeline.js";
 
 const REPO_URL_REGEX = /^https:\/\/github\.com\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?$/;
 
@@ -93,16 +93,49 @@ export interface BootstrapServiceOptions {
    * callers without a vault).
    */
   pipeline?: Omit<MountPipelineContext, "mountBaseStore">;
+  /**
+   * RFC daa1988f Ч2 — `apply-profile --offline`: every mount takes its
+   * revision from the store (the pipeline's), the remote is never asked.
+   * Without an injected `fetchImpl` the transport refuses every request —
+   * defence in depth: a path that still reached for the network fails loud
+   * instead of downloading.
+   */
+  offline?: boolean;
 }
+
+/**
+ * Reads the blobs of one revision from the remote — paths and blob shas only,
+ * never an archive or a blob (RFC daa1988f Ч2: the removal check of
+ * `apply-profile` proves with it that a file sync never sends is on the
+ * remote as it is).
+ */
+export interface RemoteTreeReader {
+  /**
+   * Every blob of the revision `sha` — a full commit sha, or an abbreviated
+   * one that is first resolved through the commits API. `treeId`, when known
+   * (a watermark records it), saves the commit request. Throws on a failed
+   * request, a listing the remote truncated, or an abbreviated sha that does
+   * not resolve to one commit.
+   */
+  treeOf(sha: string, treeId?: string): Promise<Array<{ path: string; blobSha: string }>>;
+}
+
+/** The transport of an offline service: no request leaves the process. */
+const refuseNetwork: typeof fetch = async (input) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  throw new Error(`offline: network request refused (${redactTokens(url)})`);
+};
 
 export class BootstrapAssetSpaceService {
   private readonly fetchImpl: typeof fetch;
   private readonly token: string;
   private readonly mountBaseStore?: MountBaseStorePort;
   private readonly pipeline?: Omit<MountPipelineContext, "mountBaseStore">;
+  private readonly offline: boolean;
 
   constructor(opts: BootstrapServiceOptions = {}) {
-    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
+    this.offline = opts.offline === true;
+    this.fetchImpl = opts.fetchImpl ?? (this.offline ? refuseNetwork : globalThis.fetch);
     this.token = opts.token ?? "";
     this.mountBaseStore = opts.mountBaseStore;
     this.pipeline = opts.pipeline;
@@ -114,6 +147,40 @@ export class BootstrapAssetSpaceService {
    * actionable 403/404 messages), every other read — the branch head and the
    * commit, asked only when the full sha is needed — the CLI REST transport.
    */
+  remoteTreeReader(owner: string, repo: string): RemoteTreeReader {
+    const remote = this.pipelineGitHubRemote(owner, repo);
+    const rest = new RestPushService({
+      ...(this.token.length > 0 ? { token: this.token } : {}),
+      fetchImpl: this.fetchImpl,
+    }).transport();
+    return {
+      treeOf: async (sha, treeId) => {
+        let tree = treeId ?? "";
+        if (tree.length === 0) {
+          let full = sha.toLowerCase();
+          if (!/^[0-9a-f]{40}$/.test(full)) {
+            // The git data API takes only a full sha; the commits API resolves
+            // an abbreviated one (an ambiguous prefix fails the request).
+            const resp = await rest({
+              method: "GET",
+              url: `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(full)}`,
+            });
+            const json = resp?.json as { sha?: unknown } | undefined;
+            const got = typeof json?.sha === "string" ? json.sha.toLowerCase() : "";
+            if (!/^[0-9a-f]{40}$/.test(got) || !got.startsWith(full)) {
+              throw new Error(
+                `the abbreviated commit ${sha} does not resolve to one commit of ${owner}/${repo}`,
+              );
+            }
+            full = got;
+          }
+          tree = (await remote.commit(full)).treeId;
+        }
+        return (await remote.listTree(tree)).map((e) => ({ path: e.path, blobSha: e.blobSha }));
+      },
+    };
+  }
+
   private pipelineGitHubRemote(owner: string, repo: string): RemoteRepository {
     const tarball = this.tarballTransport();
     const rest = new RestPushService({
@@ -140,9 +207,19 @@ export class BootstrapAssetSpaceService {
       ...(this.mountBaseStore !== undefined ? { mountBaseStore: this.mountBaseStore } : {}),
     };
     try {
-      const r = await mountThroughStaging(ctx, { remote, host, owner, repo, ref, targetDir, maxBytes: MAX_TARBALL_BYTES });
+      const r = await mountThroughStaging(ctx, {
+        remote,
+        host,
+        owner,
+        repo,
+        ref,
+        targetDir,
+        maxBytes: MAX_TARBALL_BYTES,
+        ...(this.offline ? { offline: true } : {}),
+      });
       return { sha: r.sha, fileCount: r.fileCount };
     } catch (err) {
+      if (err instanceof OfflineMountError) throw err;
       throw new Error(this.redact(err instanceof Error ? err.message : String(err)));
     }
   }
@@ -209,6 +286,12 @@ export class BootstrapAssetSpaceService {
       }
     }
 
+    if (this.offline && this.pipeline === undefined) {
+      throw new OfflineMountError(
+        `${GITHUB_HOST}/${owner}/${repo}`,
+        "no device store is wired for this mount, so nothing can be mounted without the network",
+      );
+    }
     if (this.pipeline !== undefined) {
       return this.mountViaPipeline(
         this.pipelineGitHubRemote(owner, repo),

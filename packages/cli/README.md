@@ -658,14 +658,14 @@ Apply the specified `exo__Profile` (mount-state filesystem mutation): materializ
 npx @kitelev/exocortex-cli apply-profile <profile-uid> --vault ~/vault --yes --verbose
 ```
 
-| Argument / Option | Default      | Description                                                                      |
-| ----------------- | ------------ | -------------------------------------------------------------------------------- |
-| `<profile-uid>`   | **required** | Target Profile UID                                                               |
-| `--vault <path>`  | **required** | Path to Obsidian vault                                                           |
-| `--yes`           | off          | Confirm apply (headless safety override)                                         |
-| `--verbose`       | off          | Print the plan summary to stderr before deciding                                 |
-| `--ref <branch>`  | `main`       | Git ref to pull when materializing AssetSpaces                                   |
-| `--token <pat>`   | —            | GitHub PAT for private-repo materialization (or env `GITHUB_TOKEN` / `GH_TOKEN`) |
+| Argument / Option | Default      | Description                                                                       |
+| ----------------- | ------------ | --------------------------------------------------------------------------------- |
+| `<profile-uid>`   | **required** | Target Profile UID                                                                |
+| `--vault <path>`  | **required** | Path to Obsidian vault                                                            |
+| `--yes`           | off          | Confirm apply (headless safety override)                                          |
+| `--verbose`       | off          | Print the plan summary to stderr before deciding                                  |
+| `--ref <branch>`  | `main`       | Git ref to pull when materializing AssetSpaces                                    |
+| `--token <pat>`   | —            | GitHub PAT for private-repo materialization (or env `GITHUB_TOKEN` / `GH_TOKEN`)  |
 | `--offline`       | off          | Make no network request: every AssetSpace comes from the device store (see below) |
 
 Refuses (exit `5`) when profile resolution is degraded or the plan would strip the TS-floor AssetSpaces. Use `find --class exo__Profile` to list available profiles.

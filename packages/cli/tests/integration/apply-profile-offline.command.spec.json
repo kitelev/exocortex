@@ -10,40 +10,33 @@
     "packages/req-audit/node_modules",
     "packages/test-utils/node_modules"
   ],
-  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts --verbose 2>&1",
+  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts -t '(O|U)[0-9]+[a-z]? @req' --maxWorkers=2 --verbose 2>&1",
   "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
   "mutants": {
     "AP1_offline_not_given_to_service": {
       "from": "        offline,\n        store: pipeline.store,",
       "to": "        store: pipeline.store,",
-      "expect": [
-        "O3"
-      ]
+      "expect": ["O3"]
     },
     "AP2_mount_online": {
       "from": "          ...(offline ? { offline: true } : { token }),",
       "to": "          ...({ token }),",
-      "expect": [
-        "O1",
-        "O7"
-      ]
+      "expect": ["O1", "O7"]
     },
     "AP3_store_not_given_to_service": {
       "from": "        store: pipeline.store,\n",
       "to": "",
-      "expect": [
-        "O1",
-        "O3",
-        "O4",
-        "O7"
-      ]
+      "expect": ["O1", "O3", "O4", "O7"]
     },
     "AP4_refusal_not_reported": {
-      "from": "    if (e instanceof ApplyProfileRefusedError) {\n      for (const reason of e.reasons) err(`[apply-profile] Refused: ${reason}`);\n      return { exitCode: ExitCodes.OPERATION_FAILED, stdout, stderr };\n    }\n    err(",
-      "to": "    err(",
-      "expect": [
-        "U1"
-      ]
+      "from": "    if (e instanceof ApplyProfileRefusedError) {\n      for (const reason of e.reasons) err(`[apply-profile] Refused: ${reason}`);\n      return { exitCode: ExitCodes.OPERATION_FAILED, stdout, stderr };\n    }\n",
+      "to": "",
+      "expect": ["U1"]
+    },
+    "AP5_stop_not_reported": {
+      "from": "    if (e instanceof ApplyProfileStoppedError) {",
+      "to": "    if ((false as boolean)) {",
+      "expect": ["U15"]
     }
   }
 }

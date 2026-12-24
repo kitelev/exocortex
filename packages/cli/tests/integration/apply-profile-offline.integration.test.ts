@@ -9,7 +9,7 @@
  * (branch head, commit, archive) — so a path that silently reached for the
  * network would succeed, and only the request count tells it apart.
  */
-import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
+import { describe, it, expect, beforeEach, afterEach, jest } from "@jest/globals";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -268,6 +268,9 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 describe("apply-profile --offline (RFC daa1988f Ч2)", () => {
+  // Each axis builds a vault, a store and a tarball mount: seconds under load.
+  jest.setTimeout(30_000);
+
   it("O1 @req:afc17753-8fc2-49c0-adb5-70a06d458bc7 an asset space the vault held before comes back from the store with no request, equal to a network mount of that commit", async () => {
     // The network mount of HEAD, into a vault outside the store.
     const net = await newVault("net");

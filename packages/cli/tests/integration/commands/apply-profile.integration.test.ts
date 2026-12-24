@@ -1068,11 +1068,7 @@ describe("CLI — apply-profile removes an asset space only without unsent edits
     expect(existsSync(testlib)).toBe(false);
   });
 
-  it("U9 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a file sync never sends is not lost when a complete stored revision holds it as it is", async () => {
-    const testlib = await setup();
-    const ci = path.join(testlib, ".github", "workflows", "ci.yml");
-    fs.ensureDirSync(path.dirname(ci));
-    writeFileSync(ci, "on: push\n");
+  async function storeWith(revisions: Array<{ sha: string; text: string; complete: boolean }>): Promise<AssetSpaceStore> {
     const store = new AssetSpaceStore({
       root: path.join(vaultRoot, ".store-for-test"),
       audience: "personal",
@@ -1080,32 +1076,49 @@ describe("CLI — apply-profile removes an asset space only without unsent edits
       sha1: nodeStoreSha1,
       pid: process.pid,
     });
-    await store.putFiles(
-      { host: "github.com", owner: "kitelev", repo: "exoas-testlib", sha: "5".repeat(40) },
-      [{ path: ".github/workflows/ci.yml", content: new TextEncoder().encode("on: push\n") }],
-      { treeId: "", complete: true, source: "archive" },
-    );
-    const factory = (_o: unknown, vp: string) =>
-      new CliApplyProfileService({ vaultPath: vp, store, mount: new BootstrapAssetSpaceService({ fetchImpl: spyFetch }) });
+    for (const r of revisions) {
+      await store.putFiles(
+        { host: "github.com", owner: "kitelev", repo: "exoas-testlib", sha: r.sha },
+        [{ path: ".github/workflows/ci.yml", content: new TextEncoder().encode(r.text) }],
+        { treeId: "", complete: r.complete, source: r.complete ? "archive" : "vault" },
+      );
+    }
+    return store;
+  }
 
-    // A revision stored from a vault folder (not complete) proves nothing.
-    await store.putFiles(
-      { host: "github.com", owner: "kitelev", repo: "exoas-testlib", sha: "6".repeat(40) },
-      [{ path: ".github/workflows/ci.yml", content: new TextEncoder().encode("on: pull_request\n") }],
-      { treeId: "", complete: false, source: "vault" },
-    );
-    writeFileSync(ci, "on: pull_request\n"); // not what a complete revision holds
-    const refused = await narrow({ applyServiceFactory: factory });
-    expect(refused.exitCode).toBe(ExitCodes.OPERATION_FAILED);
-    expect(refused.errText).toContain(".github/workflows/ci.yml (not-synced)");
+  function withCi(testlib: string, text: string): void {
+    const ci = path.join(testlib, ".github", "workflows", "ci.yml");
+    fs.ensureDirSync(path.dirname(ci));
+    writeFileSync(ci, text);
+  }
 
-    writeFileSync(ci, "on: push\n");
-    calls.length = 0;
-    const removed = await narrow({ applyServiceFactory: factory });
+  it("U9 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a file sync never sends is not lost when a complete stored revision holds it as it is; the remote is not asked", async () => {
+    const testlib = await setup();
+    withCi(testlib, "on: push\n");
+    const store = await storeWith([{ sha: "5".repeat(40), text: "on: push\n", complete: true }]);
+    const removed = await narrow({
+      applyServiceFactory: (_o: unknown, vp: string) =>
+        new CliApplyProfileService({ vaultPath: vp, store, mount: new BootstrapAssetSpaceService({ fetchImpl: spyFetch }) }),
+    });
     expect(removed.exitCode).toBe(ExitCodes.SUCCESS);
     expect(existsSync(testlib)).toBe(false);
-    // The store proved it: the remote is not asked.
     expect(calls).toEqual([]);
+  });
+
+  it("U9b @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a revision stored from a vault folder (not complete) proves nothing", async () => {
+    const testlib = await setup();
+    withCi(testlib, "on: pull_request\n");
+    const store = await storeWith([
+      { sha: "5".repeat(40), text: "on: push\n", complete: true },
+      { sha: "6".repeat(40), text: "on: pull_request\n", complete: false },
+    ]);
+    const refused = await narrow({
+      applyServiceFactory: (_o: unknown, vp: string) =>
+        new CliApplyProfileService({ vaultPath: vp, store, mount: new BootstrapAssetSpaceService({ fetchImpl: spyFetch }) }),
+    });
+    expect(refused.exitCode).toBe(ExitCodes.OPERATION_FAILED);
+    expect(refused.errText).toContain("holds 1 file(s) not on the remote: .github/workflows/ci.yml (not-synced)");
+    expect(existsSync(testlib)).toBe(true);
   });
 
   const W = "a".repeat(40); // the commit the fixture's watermark records

@@ -10,67 +10,48 @@
     "packages/req-audit/node_modules",
     "packages/test-utils/node_modules"
   ],
-  "harness": "cd \"$(dirname {subject})/../../../../cli\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts --verbose 2>&1",
+  "harness": "cd \"$(dirname {subject})/../../../../cli\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts -t '(O|U)[0-9]+[a-z]? @req' --maxWorkers=2 --verbose 2>&1",
   "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
   "mutants": {
     "MS1_deletes_not_counted": {
       "from": "  for (const p of base.keys()) {\n    if (!seen.has(p)) out.push({ path: p, kind: \"deleted\" });\n  }\n",
       "to": "",
-      "expect": [
-        "U2"
-      ]
+      "expect": ["U2"]
     },
     "MS2_edits_not_counted": {
       "from": "    if ((await gitBlobSha(f.content, params.sha1)) !== baseSha) {",
       "to": "    if ((false as boolean)) {",
-      "expect": [
-        "U1",
-        "U4"
-      ]
+      "expect": ["U1", "U4", "U15"]
     },
     "MS3_adds_not_counted": {
       "from": "      out.push({ path: f.path, kind: \"added\" });\n",
       "to": "",
-      "expect": [
-        "U2",
-        "U7"
-      ]
+      "expect": ["U2", "U7"]
     },
     "MS5_unsynced_base_entries_counted": {
       "from": "    if (synced(e.path)) base.set(e.path, e.blobSha.toLowerCase());",
       "to": "    base.set(e.path, e.blobSha.toLowerCase());",
-      "expect": [
-        "U4"
-      ]
+      "expect": ["U4"]
     },
     "MS4_non_synced_files_ignored": {
       "from": "      if (REMOVAL_IGNORED_NAMES.has(name)) continue;",
       "to": "      continue;",
-      "expect": [
-        "U6",
-        "U9"
-      ]
+      "expect": ["U6", "U9b", "U11", "U12", "U12b", "U13", "U14b", "U14c"]
     },
     "MS6_litter_counted": {
       "from": "      if (REMOVAL_IGNORED_NAMES.has(name)) continue;",
       "to": "",
-      "expect": [
-        "U8"
-      ]
+      "expect": ["U8"]
     },
     "MS7_remote_proof_ignored": {
       "from": "      if (!onRemote.has(`${f.path}\\0${sha}`)) {",
       "to": "      if ((true as boolean)) {",
-      "expect": [
-        "U9"
-      ]
+      "expect": ["U9", "U10", "U14"]
     },
     "MS8_remote_proof_by_path_only": {
       "from": "      const sha = await gitBlobSha(f.content, params.sha1);",
       "to": "      const sha = [...onRemote].find((k) => k.startsWith(`${f.path}\\0`))?.split(\"\\0\")[1] ?? \"\";",
-      "expect": [
-        "U9"
-      ]
+      "expect": ["U9b", "U11", "U14b", "U14c"]
     }
   }
 }

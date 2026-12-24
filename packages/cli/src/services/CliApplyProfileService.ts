@@ -23,7 +23,8 @@
  */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import * as fsp from "node:fs/promises";
+import { join, relative, sep } from "node:path";
 
 import type { ApplyPlan } from "@kitelev/exocortex-core";
 import {
@@ -39,7 +40,15 @@ import {
   GITHUB_HOST,
   readSpacePlatform,
   sourceHostOf,
+  SYNC_BRANCH,
+  unsentLocalChanges,
+  redactTokens,
+  type AssetSpaceStore,
+  type MountBaseStorePort,
+  type MountedTreeFile,
   type MountState,
+  type UnsentLocalChange,
+  type WatermarkStorePort,
 } from "@kitelev/exocortex-core";
 
 import {
@@ -48,7 +57,14 @@ import {
   parseWikilinkArray,
   type ResolveFilterResult,
 } from "./CliProfileResolver.js";
-import { BootstrapAssetSpaceService } from "./BootstrapAssetSpaceService.js";
+import { BootstrapAssetSpaceService, type RemoteTreeReader } from "./BootstrapAssetSpaceService.js";
+import {
+  OfflineMountError,
+  chooseOfflineRevision,
+} from "./store/mountPipeline.js";
+import { nodeStoreSha1 } from "./store/cliStore.js";
+import { nodeWatermarkStore } from "./store/mountContext.js";
+import { nodeMountBaseStore } from "../commands/exosync-sync.js";
 
 /**
  * R24 TS-floor guard error. Re-exported from the `exocortex` core
@@ -139,6 +155,51 @@ export function nonGitHubReasonOf(
   return undefined;
 }
 
+/**
+ * RFC daa1988f Ч2 — the switch is refused as a whole, before its first
+ * change: an asset space it would remove holds edits that have not reached
+ * the remote (or no base shows it holds none), or — offline — an asset space
+ * it would mount has no revision in the store.
+ */
+export class ApplyProfileRefusedError extends Error {
+  constructor(readonly reasons: string[]) {
+    super(`no asset space changed: ${reasons.join("; ")}`);
+    this.name = "ApplyProfileRefusedError";
+  }
+}
+
+/** Paths named in a refusal for unsent edits; the count names the rest. */
+/**
+ * RFC daa1988f Ч2 — the check repeated right before a removal found a file
+ * not on the remote that appeared after the first check: that folder is kept
+ * and nothing after it runs. `done` lists what the switch had already
+ * changed (it is not rolled back — re-running reconciles).
+ */
+export class ApplyProfileStoppedError extends Error {
+  constructor(
+    readonly reason: string,
+    readonly done: { destroyed: string[] },
+  ) {
+    super(`stopped: ${reason}`);
+  }
+}
+
+/** A file of a mount folder a removal would lose. */
+interface FolderLoss {
+  path: string;
+  kind: UnsentLocalChange["kind"] | "unreadable";
+}
+
+/** What the first removal check established, reused right before the removal. */
+interface RemovalCheck {
+  base: ReadonlyArray<{ path: string; blobSha: string }>;
+  fileMode: boolean;
+  /** Files shown to be on the remote: complete stored revisions + remote trees read. */
+  proven: Array<{ path: string; blobSha: string }>;
+}
+
+const UNSENT_PATHS_SHOWN = 5;
+
 /** A single AssetSpace scheduled for tear-down. */
 export interface TearDownTarget {
   asUid: string;
@@ -196,6 +257,24 @@ export interface CliApplyProfileServiceOptions {
   mount?: BootstrapAssetSpaceService;
   /** Git ref to pull on materialise. Default `main`. */
   ref?: string;
+  /**
+   * RFC daa1988f Ч2 — `--offline`: every AssetSpace the switch mounts must
+   * have a revision in the store ({@link chooseOfflineRevision}); checked
+   * for the whole plan before the first change. The mount itself is told by
+   * the `mount` service (built with `offline: true`).
+   */
+  offline?: boolean;
+  /** The store of the vault's audience; `null`/absent — the vault is outside the store. */
+  store?: AssetSpaceStore | null;
+  /** The vault's watermark store; default — the vault's own file. */
+  watermarkStore?: WatermarkStorePort;
+  /**
+   * The reader of remote trees for the removal check; default — the `mount`
+   * service's, never used with `offline`.
+   */
+  remoteTrees?: (owner: string, repo: string) => RemoteTreeReader;
+  /** The vault's mount-base store; default — the vault's own file. */
+  mountBaseStore?: MountBaseStorePort;
 }
 
 /**
@@ -238,11 +317,27 @@ export class CliApplyProfileService {
   private readonly vaultPath: string;
   private readonly mount: BootstrapAssetSpaceService;
   private readonly ref: string;
+  private readonly offline: boolean;
+  private readonly store: AssetSpaceStore | null;
+  private readonly watermarkStore: WatermarkStorePort;
+  private readonly mountBaseStore: MountBaseStorePort;
+  private readonly remoteTrees: ((owner: string, repo: string) => RemoteTreeReader) | null;
+  /** The first removal check of each folder (by folder name), kept for the recheck. */
+  private readonly removalChecks = new Map<string, RemovalCheck>();
 
   constructor(opts: CliApplyProfileServiceOptions) {
     this.vaultPath = opts.vaultPath;
     this.mount = opts.mount ?? new BootstrapAssetSpaceService();
     this.ref = opts.ref ?? "main";
+    this.offline = opts.offline === true;
+    this.store = opts.store ?? null;
+    this.watermarkStore =
+      opts.watermarkStore ?? nodeWatermarkStore(opts.vaultPath);
+    this.mountBaseStore =
+      opts.mountBaseStore ?? nodeMountBaseStore(opts.vaultPath);
+    this.remoteTrees = this.offline
+      ? null
+      : (opts.remoteTrees ?? ((owner, repo) => this.mount.remoteTreeReader(owner, repo)));
   }
 
   /**
@@ -561,11 +656,26 @@ export class CliApplyProfileService {
    * state would not appear in the diff.
    */
   async execute(diff: ApplyProfileDiff): Promise<ApplyProfileExecResult> {
+    // RFC daa1988f Ч2 — every refusal before the first change.
+    await this.preflight(diff);
     const destroyed: string[] = [];
     const parked: string[] = [];
     const materialized: string[] = [];
 
     for (const target of diff.toDestroy) {
+      // RFC daa1988f Ч2 — the folder may have changed since the first check:
+      // check it again against the same base and proofs, with no request.
+      const check = this.removalChecks.get(target.folderName);
+      const losses =
+        check === undefined ? [] : await this.folderLosses(target.folderName, check);
+      if (check === undefined || losses.length > 0) {
+        const { owner, repo } = ownerRepoOf(target.folderName);
+        const why =
+          check === undefined
+            ? `${owner}/${repo} was not checked before its removal`
+            : `${owner}/${repo} holds ${losses.length} file(s) not on the remote since the first check: ${describeChanges(losses)}`;
+        throw new ApplyProfileStoppedError(why, { destroyed: [...destroyed] });
+      }
       this.mount.unmountAssetSpace(this.vaultPath, target.folderName);
       destroyed.push(target.asUid);
     }
@@ -597,6 +707,216 @@ export class CliApplyProfileService {
     }
 
     return { destroyed, parked, materialized };
+  }
+
+  /**
+   * RFC daa1988f Ч2 — the checks that refuse the whole switch before any
+   * change: (1) every AssetSpace it removes holds zero unsent edits against
+   * its base (with or without `--offline`); (2) offline, every AssetSpace it
+   * mounts from the network has a revision in the store. Reads only.
+   *
+   * @throws {ApplyProfileRefusedError} with one reason per refused AssetSpace.
+   */
+  async preflight(diff: ApplyProfileDiff): Promise<void> {
+    const reasons: string[] = [];
+    this.removalChecks.clear();
+    for (const target of diff.toDestroy) {
+      const { reason, check } = await this.removalRefusal(target.folderName);
+      if (reason !== null) reasons.push(reason);
+      else if (check !== null) this.removalChecks.set(target.folderName, check);
+    }
+    if (this.offline) {
+      for (const target of diff.toMaterialize) {
+        if (target.source !== "pull") continue;
+        const { owner, repo } = ownerRepoOf(target.folderName);
+        try {
+          await chooseOfflineRevision({
+            store: this.store,
+            watermarkStore: this.watermarkStore,
+            mountBaseStore: this.mountBaseStore,
+            host: GITHUB_HOST,
+            owner,
+            repo,
+          });
+        } catch (err) {
+          if (!(err instanceof OfflineMountError)) throw err;
+          reasons.push(err.message);
+        }
+      }
+    }
+    if (reasons.length > 0) throw new ApplyProfileRefusedError(reasons);
+  }
+
+  /**
+   * Why `folderName` may not be removed (`reason`), or the check that allows
+   * it (`check`, kept for the recheck right before the removal). Every file
+   * of the folder is looked at:
+   *
+   *   - a synced file against the base — the vault's watermark of the
+   *     repository, else the stored revision its mount base records — with no
+   *     request; no base ⇒ refused;
+   *   - a file sync never sends (not operating-system litter) must be shown to
+   *     be on the remote as it is: by a complete stored revision; else, online
+   *     only, by the remote tree of the base's commit, then — for paths still
+   *     unproven — of the mount base's commit (at most two trees; a failed
+   *     request or a truncated listing proves nothing); offline ⇒ refused with
+   *     a hint to store the revision;
+   *   - a file that cannot be read and a symbolic link are never proven.
+   */
+  private async removalRefusal(
+    folderName: string,
+  ): Promise<{ reason: string | null; check: RemovalCheck | null }> {
+    const { owner, repo } = ownerRepoOf(folderName);
+    const name = `${owner}/${repo}`;
+    const repoKey = `${owner}/${repo}#${SYNC_BRANCH}`;
+    const wm = await this.watermarkStore.get(repoKey);
+    const watermark =
+      wm !== null && (wm.host === undefined || wm.host.toLowerCase() === GITHUB_HOST)
+        ? wm
+        : null;
+    const fileMode = watermark?.spaceKind === "file";
+    // Stored revisions of the repository: the base without a watermark, and —
+    // the complete ones — the proof that a file sync never sends is on the
+    // remote as it is.
+    const stored =
+      this.store === null
+        ? []
+        : (await this.store.listManifests()).filter(
+            (m) =>
+              m.host === GITHUB_HOST &&
+              m.owner === owner.toLowerCase() &&
+              m.repo === repo.toLowerCase(),
+          );
+    const mb = await this.mountBaseStore.get(repoKey).catch(() => null);
+    const mountBase = mb !== null && mb.length >= 7 ? mb.toLowerCase() : null;
+    let base: ReadonlyArray<{ path: string; blobSha: string }> | null = null;
+    let baseRev: { sha: string; treeId?: string } | null = null;
+    if (watermark !== null) {
+      base = watermark.files;
+      baseRev = {
+        sha: watermark.lastSyncedSha,
+        ...(watermark.rootTreeSha ? { treeId: watermark.rootTreeSha } : {}),
+      };
+    } else if (mountBase !== null) {
+      const hits = stored.filter((m) => m.sha.startsWith(mountBase));
+      if (hits.length === 1) {
+        base = hits[0].files;
+        baseRev = { sha: hits[0].sha, ...(hits[0].treeId ? { treeId: hits[0].treeId } : {}) };
+      }
+    }
+    if (base === null || baseRev === null) {
+      return {
+        reason: `remove-refused: ${name} — no watermark and no stored revision of its mount base, so nothing shows it holds no unsent edits; sync it first (\`exocortex-cli exosync sync\`)`,
+        check: null,
+      };
+    }
+    const check: RemovalCheck = {
+      base,
+      fileMode,
+      proven: stored.filter((m) => m.complete).flatMap((m) => m.files),
+    };
+    let losses = await this.folderLosses(folderName, check);
+    let remoteFailure: string | null = null;
+    // Online, the remote proves what the store did not — lazily, at most two
+    // trees: the base's commit, then the mount base's.
+    const unproven = (): boolean => losses.some((l) => l.kind === "not-synced");
+    if (unproven() && this.remoteTrees !== null) {
+      const reader = this.remoteTrees(owner, repo);
+      const revisions: Array<{ sha: string; treeId?: string }> = [baseRev];
+      if (mountBase !== null && !baseRev.sha.toLowerCase().startsWith(mountBase)) {
+        revisions.push({ sha: mountBase });
+      }
+      for (const rev of revisions) {
+        if (!unproven()) break;
+        try {
+          check.proven.push(...(await reader.treeOf(rev.sha, rev.treeId)));
+        } catch (err) {
+          remoteFailure = `the remote tree of ${rev.sha.slice(0, 12)} could not be read (${redactTokens(err instanceof Error ? err.message : String(err)).slice(0, 200)})`;
+          break;
+        }
+        losses = await this.folderLosses(folderName, check);
+      }
+    }
+    if (losses.length === 0) return { reason: null, check };
+    const notSynced = losses.some((l) => l.kind === "not-synced");
+    const hints = [
+      "push edits first (`exocortex-cli exosync sync`) and move away files sync never sends",
+    ];
+    if (remoteFailure !== null) hints.push(remoteFailure);
+    if (notSynced && this.offline) {
+      hints.push(
+        "offline, only a complete stored revision shows such a file is on the remote (`exocortex-cli store fetch " +
+          name +
+          "`, or run the switch online)",
+      );
+    }
+    return {
+      reason: `remove-refused: ${name} holds ${losses.length} file(s) not on the remote: ${describeChanges(losses)}; ${hints.join("; ")}`,
+      check: null,
+    };
+  }
+
+  /** The files of a mount folder a removal would lose, against `check`. No request. */
+  private async folderLosses(folderName: string, check: RemovalCheck): Promise<FolderLoss[]> {
+    const { files, unreadable } = await this.readFolderFiles(folderName);
+    const changes: FolderLoss[] = await unsentLocalChanges({
+      files,
+      base: check.base,
+      remoteFiles: check.proven,
+      fileMode: check.fileMode,
+      sha1: nodeStoreSha1,
+    });
+    for (const p of unreadable) changes.push({ path: p, kind: "unreadable" });
+    changes.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
+    return changes;
+  }
+
+  /**
+   * Every file of a mount folder (tree-relative paths, bytes), and the paths
+   * that could not be read — a symbolic link, a special file, an unreadable
+   * file or directory.
+   */
+  private async readFolderFiles(
+    folderName: string,
+  ): Promise<{ files: MountedTreeFile[]; unreadable: string[] }> {
+    const root = join(this.vaultPath, folderName);
+    const files: MountedTreeFile[] = [];
+    const unreadable: string[] = [];
+    const rel = (abs: string): string => relative(root, abs).split(sep).join("/");
+    const stack = [root];
+    for (;;) {
+      const dir = stack.pop();
+      if (dir === undefined) return { files, unreadable };
+      let entries: import("node:fs").Dirent[];
+      try {
+        entries = await fsp.readdir(dir, { withFileTypes: true });
+      } catch (err) {
+        // The folder itself gone is nothing to lose; anything else is unproven.
+        if (dir === root && (err as NodeJS.ErrnoException).code === "ENOENT") continue;
+        unreadable.push(dir === root ? "." : rel(dir));
+        continue;
+      }
+      for (const e of entries) {
+        const abs = join(dir, e.name);
+        if (e.isDirectory()) {
+          stack.push(abs);
+          continue;
+        }
+        if (!e.isFile()) {
+          unreadable.push(rel(abs));
+          continue;
+        }
+        try {
+          const b = await fsp.readFile(abs);
+          files.push({
+            path: rel(abs),
+            content: new Uint8Array(b.buffer, b.byteOffset, b.byteLength),
+          });
+        } catch {
+          unreadable.push(rel(abs));
+        }
+      }
+    }
   }
 
   // ───────────────────────────── internals ─────────────────────────────
@@ -660,6 +980,22 @@ function relativeVaultPath(absPath: string, vaultRoot: string): string {
     ? absPath.slice(normRoot.length)
     : absPath;
   return rel.split("\\").join("/");
+}
+
+/** `assetspaces/<owner>/<repo>` → owner and repo (the derived mount folder). */
+function ownerRepoOf(folderName: string): { owner: string; repo: string } {
+  const parts = folderName.split("/").filter((s) => s.length > 0);
+  return { owner: parts[parts.length - 2] ?? "", repo: parts[parts.length - 1] ?? "" };
+}
+
+/** Up to {@link UNSENT_PATHS_SHOWN} changes, then the count of the rest. */
+function describeChanges(changes: ReadonlyArray<FolderLoss>): string {
+  const shown = changes
+    .slice(0, UNSENT_PATHS_SHOWN)
+    .map((c) => `${c.path} (${c.kind})`)
+    .join(", ");
+  const rest = changes.length - UNSENT_PATHS_SHOWN;
+  return rest > 0 ? `${shown} and ${rest} more` : shown;
 }
 
 /** Last `/`-segment of a vault-relative folder (used as a label fallback). */

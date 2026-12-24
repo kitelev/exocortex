@@ -14,9 +14,10 @@
   "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
   "mutants": {
     "MP1_mount_step_bypasses_the_pipeline": {
-      "from": "        pipeline: await mountPipelineContext(vaultPath, { log: (l) => err(l) }),\n",
-      "to": "",
-      "expect": ["E1"]
+      "from": "          mountBaseStore,\n          pipeline,\n        }),",
+      "to": "          mountBaseStore,\n        }),",
+      "expect": ["E1"],
+      "_note": "Re-anchored 2026-12-24 (RFC daa1988f Ч2): the context is now built once and shared with the removal check, so the mutant drops the `pipeline` the mount service receives rather than the line that built it."
     }
   }
 }

@@ -4,6 +4,8 @@ import { resolve } from "path";
 import type { IConfirmGate } from "@kitelev/exocortex-core";
 import { CliProfileResolver } from "../services/CliProfileResolver.js";
 import {
+  ApplyProfileRefusedError,
+  ApplyProfileStoppedError,
   CliApplyProfileService,
   NonGitHubAssetSpaceError,
   TsFloorViolationError,
@@ -30,6 +32,12 @@ export interface ApplyProfileCommandOptions {
   ref?: string;
   /** GitHub PAT for private-repo materialisation (or env GITHUB_TOKEN/GH_TOKEN). */
   token?: string;
+  /**
+   * RFC daa1988f Ч2 — no network request: every AssetSpace the switch mounts
+   * comes from the device store; the switch is refused up front when one has
+   * no stored revision. `--ref` and the token are not used.
+   */
+  offline?: boolean;
 }
 
 /**
@@ -63,6 +71,17 @@ export interface ApplyProfileActionDeps {
   out?: (msg: string) => void;
   /** Override stderr sink — same capture-once contract as `out`. */
   err?: (msg: string) => void;
+  /**
+   * Environment the store root is read from (`EXOCORTEX_STORE_ROOT`); default
+   * `process.env`. Test seam, like `assetspace add`.
+   */
+  env?: NodeJS.ProcessEnv;
+  /**
+   * Transport of every mount request; default the global `fetch` (offline:
+   * a transport that refuses every request). Test seam — a spy proves the
+   * offline switch makes no request.
+   */
+  fetchImpl?: typeof fetch;
 }
 
 /**
@@ -159,21 +178,35 @@ export async function runApplyProfile(
   // env var falls through.
   const token =
     opts.token || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined;
+  const offline = opts.offline === true;
   const service =
     deps.applyServiceFactory?.(opts, vaultPath) ??
-    new CliApplyProfileService({
-      vaultPath,
-      ref: opts.ref ?? "main",
+    (await (async () => {
+      // RFC daa1988f Ф1 — staging, vault lock, watermark last; the device
+      // store when the vault is registered in it.
+      const pipeline = await mountPipelineContext(vaultPath, {
+        log: (l) => err(l),
+        ...(deps.env !== undefined ? { env: deps.env } : {}),
+      });
       // #3590 — record each mounted AssetSpace's commit SHA as the first-sync
       // 3-way merge base (same device-local file `exosync sync` reads).
-      mount: new BootstrapAssetSpaceService({
-        token,
-        mountBaseStore: nodeMountBaseStore(vaultPath),
-        // RFC daa1988f Ф1 — staging, vault lock, watermark last; the device
-        // store when the vault is registered in it.
-        pipeline: await mountPipelineContext(vaultPath, { log: (l) => err(l) }),
-      }),
-    });
+      const mountBaseStore = nodeMountBaseStore(vaultPath);
+      return new CliApplyProfileService({
+        vaultPath,
+        ref: opts.ref ?? "main",
+        offline,
+        store: pipeline.store,
+        watermarkStore: pipeline.watermarkStore,
+        mountBaseStore,
+        mount: new BootstrapAssetSpaceService({
+          // Offline needs no token: nothing is requested.
+          ...(offline ? { offline: true } : { token }),
+          ...(deps.fetchImpl !== undefined ? { fetchImpl: deps.fetchImpl } : {}),
+          mountBaseStore,
+          pipeline,
+        }),
+      });
+    })());
 
   const { infos, profileLabels } = service.scanVault();
   // The resolver does NOT surface the profile label (Issue #3416 keeps it
@@ -238,6 +271,18 @@ export async function runApplyProfile(
   try {
     execResult = await service.execute(diff);
   } catch (e) {
+    if (e instanceof ApplyProfileRefusedError) {
+      for (const reason of e.reasons) err(`[apply-profile] Refused: ${reason}`);
+      return { exitCode: ExitCodes.OPERATION_FAILED, stdout, stderr };
+    }
+    if (e instanceof ApplyProfileStoppedError) {
+      err(
+        `[apply-profile] Stopped: ${e.reason}; it was not removed, and nothing after it ran (already removed: ${
+          e.done.destroyed.length > 0 ? e.done.destroyed.join(", ") : "none"
+        }; run the switch again once the files are on the remote)`,
+      );
+      return { exitCode: ExitCodes.OPERATION_FAILED, stdout, stderr };
+    }
     err(
       `[apply-profile] Execution failed: ${
         e instanceof Error ? e.message : String(e)
@@ -273,6 +318,11 @@ export function applyProfileCommand(): Command {
     .option(
       "--token <pat>",
       "GitHub PAT for private-repo materialisation (or env GITHUB_TOKEN / GH_TOKEN)",
+    )
+    .option(
+      "--offline",
+      "Make no network request: mount every AssetSpace from the device store (refused up front when one has no stored revision); --ref and the token are not used",
+      false,
     )
     .action(async (profileUid: string, opts: ApplyProfileCommandOptions) => {
       try {

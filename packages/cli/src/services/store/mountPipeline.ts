@@ -41,6 +41,7 @@ import {
   type AssetSpaceStore,
   type MountBaseStorePort,
   type MountFile,
+  type RevisionManifest,
   type MountMarker,
   type MountedTreeFile,
   type RemoteRepository,
@@ -79,6 +80,12 @@ export interface PipelineMountRequest {
   /** Absolute mount folder (inside the vault). */
   targetDir: string;
   maxBytes: number;
+  /**
+   * RFC daa1988f Ч2 — no network at all: the revision comes from the store,
+   * chosen by {@link chooseOfflineRevision}; the remote is never asked
+   * (no branch head, no commit, no archive). `ref` is not used.
+   */
+  offline?: boolean;
 }
 
 export interface PipelineMountResult {
@@ -206,6 +213,98 @@ async function plannedWatermark(
   });
 }
 
+/** An offline mount (or switch) cannot be served from the store. */
+export class OfflineMountError extends Error {
+  constructor(readonly repo: string, readonly reason: string) {
+    super(`offline: ${repo} — ${reason}`);
+    this.name = "OfflineMountError";
+  }
+}
+
+/** The revision an offline mount places, and why that one. */
+export interface OfflineRevision {
+  sha: string;
+  treeId: string;
+  /** `watermark` / `mount-base` — the vault's own record; `newest` — most recently stored. */
+  chosenBy: "watermark" | "mount-base" | "newest";
+}
+
+/**
+ * RFC daa1988f Ч2 — the revision of `host/owner/repo` an offline mount takes,
+ * with no network request: the commit the vault's watermark records, when the
+ * store holds it complete; else the commit its mount base records (a short
+ * sha of an anonymous tarball matches one stored revision by prefix); else the
+ * most recently stored complete revision. A vault that holds neither a
+ * watermark nor a mount base of the repository is refused: that record is
+ * what stands in for the token's access check offline (this vault mounted or
+ * synced the repository before; both records survive an unmount).
+ *
+ * @throws {OfflineMountError} naming the repository and the reason.
+ */
+export async function chooseOfflineRevision(params: {
+  store: AssetSpaceStore | null;
+  watermarkStore: WatermarkStorePort;
+  mountBaseStore?: MountBaseStorePort;
+  host: string;
+  owner: string;
+  repo: string;
+}): Promise<OfflineRevision> {
+  const { host, owner, repo } = params;
+  const name = `${host}/${owner}/${repo}`;
+  if (params.store === null) {
+    throw new OfflineMountError(
+      name,
+      "the vault is not registered in the device store, so nothing can be mounted without the network",
+    );
+  }
+  const repoKey = `${owner}/${repo}#${SYNC_BRANCH}`;
+  const wm = await params.watermarkStore.get(repoKey);
+  // A record written for another host is not a record of this repository.
+  const watermark =
+    wm !== null && (wm.host === undefined || wm.host.toLowerCase() === host)
+      ? wm
+      : null;
+  const mountBase =
+    params.mountBaseStore !== undefined
+      ? await params.mountBaseStore.get(repoKey).catch(() => null)
+      : null;
+  if (watermark === null && mountBase === null) {
+    throw new OfflineMountError(
+      name,
+      "this vault holds neither a watermark nor a mount base of the repository; mount it once with the network",
+    );
+  }
+  const lc = (x: string): string => x.toLowerCase();
+  const complete: RevisionManifest[] = (await params.store.listManifests())
+    .filter(
+      (m) =>
+        m.complete &&
+        m.host === lc(host) &&
+        m.owner === lc(owner) &&
+        m.repo === lc(repo),
+    )
+    .sort((a, b) =>
+      a.storedAt < b.storedAt ? 1 : a.storedAt > b.storedAt ? -1 : 0,
+    );
+  const pick = (
+    m: RevisionManifest,
+    chosenBy: OfflineRevision["chosenBy"],
+  ): OfflineRevision => ({ sha: m.sha, treeId: m.treeId, chosenBy });
+  if (watermark !== null) {
+    const hit = complete.find((m) => m.sha === lc(watermark.lastSyncedSha));
+    if (hit !== undefined) return pick(hit, "watermark");
+  }
+  if (mountBase !== null && mountBase.length >= 7) {
+    const hits = complete.filter((m) => m.sha.startsWith(lc(mountBase)));
+    if (hits.length === 1) return pick(hits[0], "mount-base");
+  }
+  if (complete.length > 0) return pick(complete[0], "newest");
+  throw new OfflineMountError(
+    name,
+    "the store holds no complete revision of the repository",
+  );
+}
+
 /**
  * Finish or roll back mounts interrupted on this vault. MUST run under the
  * vault lock: a live mount holds that lock for its whole run, so every marker
@@ -306,7 +405,29 @@ export async function mountThroughStaging(
       let archiveFiles: MountFile[] | null = null;
       let viaStore = false;
       let downloaded = false;
-      if (ctx.store !== null) {
+      if (req.offline === true) {
+        // RFC daa1988f Ч2 — the store only; the remote is never asked.
+        const chosen = await chooseOfflineRevision({
+          store: ctx.store,
+          watermarkStore: ctx.watermarkStore,
+          ...(ctx.mountBaseStore !== undefined
+            ? { mountBaseStore: ctx.mountBaseStore }
+            : {}),
+          host: req.host,
+          owner: req.owner,
+          repo: req.repo,
+        });
+        resolved = { sha: chosen.sha, treeId: chosen.treeId };
+        viaStore = true;
+        ctx.log?.(
+          `[mount] offline: ${req.owner}/${req.repo}@${chosen.sha.slice(0, 12)} from the store (${chosen.chosenBy})`,
+        );
+        if (chosen.chosenBy !== "watermark") {
+          ctx.log?.(
+            `[mount] warning: ${req.owner}/${req.repo}@${chosen.sha.slice(0, 12)} is ${chosen.chosenBy === "mount-base" ? "the revision the vault's mount base records" : "the most recently stored revision"}, not the one its watermark records — the copy may be older than the remote; run \`exocortex-cli exosync sync\` once online`,
+          );
+        }
+      } else if (ctx.store !== null) {
         resolved = await resolveRevision(req.remote, req.ref);
         const fetched = await fetchIntoStore({
           store: ctx.store,

@@ -10,37 +10,42 @@
     "packages/req-audit/node_modules",
     "packages/test-utils/node_modules"
   ],
-  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts --verbose 2>&1",
+  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts -t '(O|U)[0-9]+[a-z]? @req' --maxWorkers=2 --verbose 2>&1",
   "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
   "mutants": {
     "CA1_removal_guard_off": {
-      "from": "      const why = await this.removalRefusal(target.folderName);",
-      "to": "      const why = null as string | null;",
+      "from": "      if (reason !== null) reasons.push(reason);\n",
+      "to": "",
       "expect": [
         "U1",
         "U2",
-        "U4",
         "U5",
-        "U7"
-      ]
+        "U6",
+        "U7",
+        "U9b",
+        "U11",
+        "U12",
+        "U12b",
+        "U13",
+        "U14b",
+        "U14c",
+        "U16"
+      ],
+      "_note": "Prediction: a refused folder gets no stored check, so its removal stops with 'was not checked' instead of the refusal."
     },
     "CA2_offline_preflight_off": {
       "from": "    if (this.offline) {\n      for (const target of diff.toMaterialize) {",
       "to": "    if ((false as boolean)) {\n      for (const target of diff.toMaterialize) {",
-      "expect": [
-        "O3"
-      ]
+      "expect": ["O3"]
     },
     "CA3_unpark_checked_offline": {
       "from": "        if (target.source !== \"pull\") continue;\n",
       "to": "",
-      "expect": [
-        "O9"
-      ]
+      "expect": ["O9"]
     },
     "CA4_watermark_base_ignored": {
-      "from": "      watermark?.files ?? null;",
-      "to": "      null;",
+      "from": "      base = watermark.files;",
+      "to": "      base = [];",
       "expect": [
         "O6",
         "U1",
@@ -49,22 +54,25 @@
         "U6",
         "U7",
         "U8",
-        "U9"
-      ]
+        "U9",
+        "U10",
+        "U11",
+        "U13",
+        "U14",
+        "U15",
+        "U16"
+      ],
+      "_note": "Prediction: every synced file reads as added."
     },
     "CA5_no_base_allowed": {
-      "from": "    if (base === null) {\n      return `remove-refused:",
-      "to": "    if ((false as boolean)) {\n      return `remove-refused:",
-      "expect": [
-        "U5"
-      ]
+      "from": "    if (base === null || baseRev === null) {\n      return {\n        reason: `remove-refused:",
+      "to": "    if ((false as boolean)) {\n      return {\n        reason: `remove-refused:",
+      "expect": ["U5"]
     },
     "CA6_mount_base_store_base_ignored": {
-      "from": "        if (hits.length === 1) base = hits[0].files;",
-      "to": "",
-      "expect": [
-        "U4"
-      ]
+      "from": "      if (hits.length === 1) {\n        base = hits[0].files;",
+      "to": "      if ((false as boolean)) {\n        base = hits[0].files;",
+      "expect": ["U4"]
     },
     "CA7_execute_skips_preflight": {
       "from": "    await this.preflight(diff);\n",
@@ -73,24 +81,78 @@
         "O3",
         "U1",
         "U2",
+        "U3",
         "U4",
         "U5",
-        "U7"
-      ]
+        "U6",
+        "U7",
+        "U8",
+        "U9",
+        "U9b",
+        "U10",
+        "U11",
+        "U12",
+        "U12b",
+        "U13",
+        "U14",
+        "U14b",
+        "U14c",
+        "U15",
+        "U16"
+      ],
+      "_note": "Prediction: without the first check every removal stops as not checked."
     },
     "CA8_remote_proof_not_given": {
-      "from": "      remoteFiles: stored.filter((m) => m.complete).flatMap((m) => m.files),\n",
-      "to": "",
-      "expect": [
-        "U9"
-      ]
+      "from": "      proven: stored.filter((m) => m.complete).flatMap((m) => m.files),",
+      "to": "      proven: [],",
+      "expect": ["U9"]
     },
     "CA9_incomplete_revision_proves": {
       "from": "stored.filter((m) => m.complete).flatMap",
       "to": "stored.flatMap",
-      "expect": [
-        "U9"
-      ]
+      "expect": ["U9b"]
+    },
+    "R1_remote_tree_proves_without_compare": {
+      "from": "        losses = await this.folderLosses(folderName, check);\n      }\n    }",
+      "to": "        losses = losses.filter((l) => l.kind !== \"not-synced\");\n      }\n    }",
+      "expect": ["U11", "U14b", "U14c"]
+    },
+    "R2_failed_request_proves": {
+      "from": "          remoteFailure = `the remote tree of ${rev.sha.slice(0, 12)} could not be read (${redactTokens(err instanceof Error ? err.message : String(err)).slice(0, 200)})`;",
+      "to": "          losses = losses.filter((l) => l.kind !== \"not-synced\");",
+      "expect": ["U6", "U9b", "U12", "U12b", "U14b", "U14c"]
+    },
+    "R4_offline_asks_the_remote": {
+      "from": "    this.remoteTrees = this.offline\n      ? null",
+      "to": "    this.remoteTrees = (false as boolean)\n      ? null",
+      "expect": ["U13"]
+    },
+    "R6_remote_asked_when_the_store_proved": {
+      "from": "    if (unproven() && this.remoteTrees !== null) {",
+      "to": "    if (this.remoteTrees !== null) {",
+      "expect": ["U3", "U4", "U8", "U9", "U15"],
+      "_note": "Prediction: every online removal asks the remote; the axes' remote answers 500 by default, so clean folders are refused."
+    },
+    "R7_second_tree_not_asked": {
+      "from": "        revisions.push({ sha: mountBase });",
+      "to": "        void mountBase;",
+      "expect": ["U14", "U14b", "U14c"]
+    },
+    "R10_recheck_removed": {
+      "from": "      if (check === undefined || losses.length > 0) {",
+      "to": "      if ((false as boolean)) {",
+      "expect": ["U15"]
+    },
+    "R11_unreadable_not_counted": {
+      "from": "    for (const p of unreadable) changes.push({ path: p, kind: \"unreadable\" });\n",
+      "to": "",
+      "expect": ["U16"]
+    },
+    "R12_symlink_skipped": {
+      "from": "        if (!e.isFile()) {\n          unreadable.push(rel(abs));\n          continue;\n        }",
+      "to": "        if (!e.isFile()) continue;",
+      "expect": ["U16"],
+      "_note": "U16 then names one unreadable file instead of two."
     }
   }
 }

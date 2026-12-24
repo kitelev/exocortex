@@ -10,23 +10,18 @@
     "packages/req-audit/node_modules",
     "packages/test-utils/node_modules"
   ],
-  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts --verbose 2>&1",
+  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts -t '(O|U)[0-9]+[a-z]? @req' --maxWorkers=2 --verbose 2>&1",
   "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
   "mutants": {
     "BS1_offline_not_passed_to_pipeline": {
       "from": "        ...(this.offline ? { offline: true } : {}),\n",
       "to": "",
-      "expect": [
-        "O1",
-        "O7"
-      ]
+      "expect": ["O1", "O7"]
     },
     "BS2_no_pipeline_downloads": {
       "from": "    if (this.offline && this.pipeline === undefined) {",
       "to": "    if ((false as boolean)) {",
-      "expect": [
-        "O10"
-      ]
+      "expect": ["O10"]
     },
     "BS3_offline_transport_not_refusing": {
       "from": "    this.fetchImpl = opts.fetchImpl ?? (this.offline ? refuseNetwork : globalThis.fetch);",
@@ -34,6 +29,16 @@
       "expect": [],
       "_canary": "BS1_offline_not_passed_to_pipeline",
       "_note": "Defence in depth: every offline path is served by the store before a transport is used, so no axis can reach the refusing transport; the canary proves the spec's mutants reach the harness."
+    },
+    "R8_short_sha_not_resolved": {
+      "from": "          if (!/^[0-9a-f]{40}$/.test(full)) {",
+      "to": "          if ((false as boolean)) {",
+      "expect": ["U14b", "U14c"]
+    },
+    "R9_resolved_commit_not_checked_against_the_prefix": {
+      "from": "            if (!/^[0-9a-f]{40}$/.test(got) || !got.startsWith(full)) {",
+      "to": "            if (!/^[0-9a-f]{40}$/.test(got)) {",
+      "expect": ["U14c"]
     }
   }
 }
