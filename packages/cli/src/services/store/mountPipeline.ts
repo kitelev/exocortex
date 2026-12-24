@@ -39,6 +39,7 @@ import {
   parseMountMarker,
   watermarkForMountedTree,
   type AssetSpaceStore,
+  StoreRevisionBusyError,
   type MountBaseStorePort,
   type MountFile,
   type RevisionManifest,
@@ -429,27 +430,34 @@ export async function mountThroughStaging(
         }
       } else if (ctx.store !== null) {
         resolved = await resolveRevision(req.remote, req.ref);
-        const fetched = await fetchIntoStore({
-          store: ctx.store,
-          remote: req.remote,
-          host: req.host,
-          owner: req.owner,
-          repo: req.repo,
-          ref: resolved.sha,
-          maxBytes: req.maxBytes,
-          resolved,
-        });
-        viaStore = true;
-        downloaded = fetched.downloaded;
-        if (!fetched.manifest.complete) {
-          // Stored from a vault folder after a pull: its synced files only.
-          // A mount takes the whole revision, so it comes from the archive.
+        try {
+          // A revision held incomplete (stored from a vault folder) is
+          // replaced with the complete one here (req 842520ce).
+          const fetched = await fetchIntoStore({
+            store: ctx.store,
+            remote: req.remote,
+            host: req.host,
+            owner: req.owner,
+            repo: req.repo,
+            ref: resolved.sha,
+            maxBytes: req.maxBytes,
+            resolved,
+          });
+          viaStore = true;
+          downloaded = fetched.downloaded;
+        } catch (err) {
+          if (!(err instanceof StoreRevisionBusyError)) throw err;
+          // RFC daa1988f Ч2 — another live process reads the incomplete
+          // revision, so it is not replaced: the mount takes the archive and
+          // stores nothing, as before the store could upgrade a revision.
           const archive = await req.remote.archive(resolved.sha, {
             maxBytes: req.maxBytes,
           });
           archiveFiles = archive.files;
-          viaStore = false;
           downloaded = true;
+          ctx.log?.(
+            `[mount] ${req.owner}/${req.repo}@${resolved.sha.slice(0, 12)}: the store holds this revision incomplete and another process reads it — mounting from the archive without storing it`,
+          );
         }
       } else {
         if (previous !== null)

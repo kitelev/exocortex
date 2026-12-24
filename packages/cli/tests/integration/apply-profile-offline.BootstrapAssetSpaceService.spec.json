@@ -40,24 +40,58 @@
       "expect": ["U14c"]
     },
     "R16_restore_overwrites": {
-      "from": "    if (existsSync(target)) {\n      throw new Error(\n        `a new folder appeared",
-      "to": "    if ((false as boolean)) {\n      throw new Error(\n        `a new folder appeared",
-      "expect": ["U19b"]
+      "from": "    if (existsSync(target)) throw new Error(reappearedMessage(submodulePath, stagedRel));\n    renameSync(staged, target);",
+      "to": "    renameSync(staged, target);",
+      "expect": ["U19b"],
+      "_note": "Re-anchored after review r2 (the check is one line now)."
     },
     "R17_checked_copy_kept": {
-      "from": "          this.removeTree(join(vaultPath, rel));\n",
-      "to": "",
-      "expect": ["U17"]
+      "from": "            this.removeTree(join(vaultPath, rel));\n            out.push(`removed the rest",
+      "to": "            out.push(`removed the rest",
+      "expect": ["U17", "U28"],
+      "_note": "Re-anchored after review r2 (the delete sits in a try). Prediction: U28 too — its stuck copy is never deleted, so its failure is never named."
     },
     "R18_pending_copy_deleted": {
-      "from": "        if (e.name.includes(CHECKED_INFIX)) {",
-      "to": "        if (e.name.includes(CHECKED_INFIX) || e.name.includes(PENDING_INFIX)) {",
-      "expect": ["U18"]
+      "from": "        if (tail[1] === \"checked\") {",
+      "to": "        if (tail[1] === \"checked\" || tail[1] === \"pending\") {",
+      "expect": ["U18", "U27"],
+      "_note": "Re-anchored after review r2 (the state is read from the tail). Prediction: U27 too — its pending copy is deleted."
     },
     "R30_stanza_kept": {
-      "from": "    this.removeGitmodulesEntry(vaultPath, submodulePath);\n    const checked = staged.replace(PENDING_INFIX, CHECKED_INFIX);",
+      "from": "    if (existsSync(target)) throw new Error(reappearedMessage(submodulePath, stagedRel));\n    this.removeGitmodulesEntry(vaultPath, submodulePath);\n",
+      "to": "    if (existsSync(target)) throw new Error(reappearedMessage(submodulePath, stagedRel));\n",
+      "expect": ["U3", "U17"],
+      "_note": "Re-anchored after review r2."
+    },
+    "BS4_state_read_from_the_whole_name": {
+      "from": "        if (tail[1] === \"checked\") {",
+      "to": "        if (e.name.includes(CHECKED_INFIX)) {",
+      "expect": ["U27"],
+      "_note": "Review r2 MEDIUM-1: a pending copy of a repository named `x.checked-…` is taken for a checked one and deleted."
+    },
+    "BS5_mark_put_on_the_first_infix": {
+      "from": "    const checked = join(\n      dirname(staged),\n      `${basename(staged).slice(0, tail.index)}${CHECKED_INFIX}${tail[2]}-${tail[3]}`,\n    );",
       "to": "    const checked = staged.replace(PENDING_INFIX, CHECKED_INFIX);",
-      "expect": ["U3", "U17"]
+      "expect": ["U27"],
+      "_note": "Review r2 MEDIUM-1: the mark lands on the first `.pending-` of the path, inside a repository named `y.pending-…`."
+    },
+    "BS6_sweep_failure_aborts": {
+      "from": "            out.push(`could not remove the rest of an interrupted removal ${rel} (${messageOf(err)}); it was checked before its removal — delete it by hand`);",
+      "to": "            throw err;",
+      "expect": ["U28"],
+      "_note": "Review r2 MEDIUM-2: a copy that cannot be deleted stops every later run."
+    },
+    "BS7_running_removal_swept": {
+      "from": "        if (pid !== process.pid && this.isRemoverAlive(pid)) {",
+      "to": "        if ((false as boolean)) {",
+      "expect": ["U28"],
+      "_note": "Review r2 MEDIUM-2: the copy of a removal still running is named interrupted and its deletion advised."
+    },
+    "BS8_reappeared_folder_ignored": {
+      "from": "    if (existsSync(target)) throw new Error(reappearedMessage(submodulePath, stagedRel));\n    this.removeGitmodulesEntry(vaultPath, submodulePath);\n",
+      "to": "    this.removeGitmodulesEntry(vaultPath, submodulePath);\n",
+      "expect": ["U29"],
+      "_note": "Review r2 MEDIUM-3: a folder that appeared at the mount path does not stop the removal, so the next sync deletes on the remote what it lacks."
     }
   }
 }

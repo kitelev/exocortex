@@ -826,6 +826,7 @@ export {
 export {
   StoreMissError,
   StoreWriteError,
+  StoreRevisionBusyError,
   DEFAULT_STORE_HOST,
   isFullSha,
   assertAudience,

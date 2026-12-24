@@ -129,10 +129,10 @@
       "expect": ["U13"]
     },
     "R6_remote_asked_when_the_store_proved": {
-      "from": "    if (unproven() && this.remoteTrees !== null && host === GITHUB_HOST) {",
-      "to": "    if (this.remoteTrees !== null && host === GITHUB_HOST) {",
+      "from": "    if (unproven() && this.remoteTrees !== null && host === GITHUB_HOST) {\n      const reader = this.remoteTrees(owner, repo);\n      const revisions: Array<{ sha: string; treeId?: string }> = [];\n      if (baseRev.sha.length >= 7 || (baseRev.treeId ?? \"\").length > 0) revisions.push(baseRev);\n      if (mountBase !== null && !baseRev.sha.toLowerCase().startsWith(mountBase)) {\n        revisions.push({ sha: mountBase });\n      }\n      for (const rev of revisions) {\n        if (!unproven()) break;\n",
+      "to": "    if (this.remoteTrees !== null && host === GITHUB_HOST) {\n      const reader = this.remoteTrees(owner, repo);\n      const revisions: Array<{ sha: string; treeId?: string }> = [];\n      if (baseRev.sha.length >= 7 || (baseRev.treeId ?? \"\").length > 0) revisions.push(baseRev);\n      if (mountBase !== null && !baseRev.sha.toLowerCase().startsWith(mountBase)) {\n        revisions.push({ sha: mountBase });\n      }\n      for (const rev of revisions) {\n",
       "expect": ["U3", "U4", "U8", "U9", "U15", "U22", "U26"],
-      "_note": "Prediction: every online removal asks the remote; the axes' remote answers 500 by default, so clean folders are refused."
+      "_note": "Review r2 MEDIUM-5: both barriers go in one mutant (the outer `unproven()` and the `break` inside the loop) — either alone is masked by the other. Prediction: every online removal asks the remote; the axes' remote answers 500 by default, so clean folders are refused."
     },
     "R7_second_tree_not_asked": {
       "from": "        revisions.push({ sha: mountBase });",
@@ -156,9 +156,10 @@
       "expect": ["U15"]
     },
     "R13_removal_without_the_move": {
-      "from": "      const staged = this.mount.stageRemoval(this.vaultPath, target.folderName);",
-      "to": "      const staged: string | null = null;",
-      "expect": ["U17", "U18", "U19", "U19b"]
+      "from": "        staged = this.mount.stageRemoval(this.vaultPath, target.folderName);",
+      "to": "        staged = null;",
+      "expect": ["U17", "U18", "U19", "U19b"],
+      "_note": "Re-anchored after review r2 (the move sits in a try)."
     },
     "R14_moved_copy_not_checked": {
       "from": "        const after = await this.folderLosses(staged, check as RemovalCheck);",
@@ -224,6 +225,18 @@
       "from": "      if (size !== f.size) return",
       "to": "      if ((false as boolean)) return",
       "expect": ["O12b"]
+    },
+    "R31_removals_without_the_vault_lock": {
+      "from": "        await withVaultLock(\n          this.vaultPath,\n          \"apply-profile (remove)\",\n          () => this.removeAll(diff, destroyed),\n          this.lock,\n        );",
+      "to": "        await this.removeAll(diff, destroyed);",
+      "expect": ["U30"],
+      "_note": "Review r2 MEDIUM-4: the removals run beside a held vault lock (a sync reading the folder)."
+    },
+    "R32_another_repository_proves": {
+      "from": "              m.owner === owner.toLowerCase() &&\n              m.repo === repo.toLowerCase(),",
+      "to": "              m.owner === owner.toLowerCase(),",
+      "expect": ["U31"],
+      "_note": "Review r2 MEDIUM-5: a stored revision of another repository of the same owner proves a file."
     }
   }
 }

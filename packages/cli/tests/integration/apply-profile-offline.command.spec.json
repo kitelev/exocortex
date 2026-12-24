@@ -14,9 +14,10 @@
   "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
   "mutants": {
     "AP1_offline_not_given_to_service": {
-      "from": "        offline,\n        store: pipeline.store,",
-      "to": "        store: pipeline.store,",
-      "expect": ["O3"]
+      "from": "        offline,\n        ...(deps.env !== undefined ? { lock: { env: deps.env } } : {}),",
+      "to": "        ...(deps.env !== undefined ? { lock: { env: deps.env } } : {}),",
+      "expect": ["O3"],
+      "_note": "Re-anchored after review r2 (the lock options follow)."
     },
     "AP2_mount_online": {
       "from": "          ...(offline ? { offline: true } : { token }),",
@@ -39,9 +40,10 @@
       "expect": ["U15"]
     },
     "AP6_sweep_not_run": {
-      "from": "  for (const note of service.sweepRemovals()) err(`[apply-profile] ${note}`);\n",
+      "from": "  for (const note of await service.sweepRemovals()) err(`[apply-profile] ${note}`);\n",
       "to": "",
-      "expect": ["U17", "U18"]
+      "expect": ["U17", "U18"],
+      "_note": "Re-anchored after review r2 (the sweep is awaited)."
     }
   }
 }

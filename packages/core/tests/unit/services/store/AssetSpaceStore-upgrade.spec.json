@@ -14,9 +14,10 @@
   "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
   "mutants": {
     "SU1_incomplete_held_is_final": {
-      "from": "    if (held !== null && (held.complete || !meta.complete))\n      return { manifest: held, created: false, written: 0 };",
+      "from": "    if (held !== null && heldRevisionStays(held, meta))\n      return { manifest: held, created: false, written: 0 };",
       "to": "    if (held !== null)\n      return { manifest: held, created: false, written: 0 };",
-      "expect": ["S20", "S21"]
+      "expect": ["S20", "S21"],
+      "_note": "Re-anchored after review r2."
     },
     "SU2_replaced_tree_left_behind": {
       "from": "      if (replaced !== null) await this.fs.remove(replaced).catch(() => undefined);\n",
@@ -24,15 +25,28 @@
       "expect": ["S21"]
     },
     "SU3_incomplete_build_replaces": {
-      "from": "    if (held !== null && (held.complete || !meta.complete))\n      return { manifest: held, created: false, written: 0 };",
-      "to": "    if (held !== null && held.complete)\n      return { manifest: held, created: false, written: 0 };",
+      "from": "  return held.complete || !meta.complete;",
+      "to": "  return held.complete;",
       "expect": ["S20"],
-      "_note": "S20 then sees the second incomplete build overwrite the first (created true)."
+      "_note": "Review r2 MEDIUM-5: the early check and the one after the build share one rule now, so one mutant takes down both barriers. S20 then sees the second incomplete build overwrite the first (created true)."
     },
     "SU4_replaced_under_a_live_reader": {
-      "from": "        if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {\n          throw new StoreWriteError(\n            `store: ${formatRevisionKey(key)} is being read",
-      "to": "        if ((false as boolean)) {\n          throw new StoreWriteError(\n            `store: ${formatRevisionKey(key)} is being read",
-      "expect": ["S22"]
+      "from": "        if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {\n          await this.fs.remove(tmp);",
+      "to": "        if ((false as boolean)) {\n          await this.fs.remove(tmp);",
+      "expect": ["S22"],
+      "_note": "Re-anchored after review r2."
+    },
+    "SU5_failed_replacement_not_rolled_back": {
+      "from": "          await this.fs.rename(replaced, final);\n",
+      "to": "",
+      "expect": ["S23"],
+      "_note": "Review r2 LOW: a replacement that fails after the held tree moved aside leaves no tree under the manifest."
+    },
+    "SU6_refused_build_left_behind": {
+      "from": "          await this.fs.remove(tmp);\n          throw new StoreRevisionBusyError(",
+      "to": "          throw new StoreRevisionBusyError(",
+      "expect": ["S22"],
+      "_note": "Review r2 LOW: the build refused under a live reader leaves its temp tree."
     }
   }
 }

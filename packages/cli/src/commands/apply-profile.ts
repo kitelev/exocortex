@@ -195,6 +195,7 @@ export async function runApplyProfile(
         vaultPath,
         ref: opts.ref ?? "main",
         offline,
+        ...(deps.env !== undefined ? { lock: { env: deps.env } } : {}),
         store: pipeline.store,
         watermarkStore: pipeline.watermarkStore,
         mountBaseStore,
@@ -254,7 +255,7 @@ export async function runApplyProfile(
 
   // RFC daa1988f Ч2 — what an interrupted earlier removal left (only under
   // `.exocortex/removing/`), before anything else changes.
-  for (const note of service.sweepRemovals()) err(`[apply-profile] ${note}`);
+  for (const note of await service.sweepRemovals()) err(`[apply-profile] ${note}`);
 
   // Idempotent no-op: target already in mount-state ⇒ nothing to mutate.
   // ems__Bug 0057f5c9 — parking (req `d4ccc901`, PR #4033) is a mutation too: it

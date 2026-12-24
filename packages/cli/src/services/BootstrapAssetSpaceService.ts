@@ -34,7 +34,7 @@
  *  - PAT redaction on every error path
  */
 
-import { mkdirSync, writeFileSync, existsSync, renameSync, rmSync, readFileSync, readdirSync, appendFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, renameSync, rmSync, readFileSync, readdirSync, appendFileSync, type Dirent } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname, basename, resolve, sep } from "node:path";
@@ -55,6 +55,7 @@ import {
 } from "@kitelev/exocortex-core";
 import { RestPushService } from "./RestPushService.js";
 import { OfflineMountError, mountThroughStaging, type MountPipelineContext } from "./store/mountPipeline.js";
+import { isProcessAlive } from "./store/cliStore.js";
 
 const REPO_URL_REGEX = /^https:\/\/github\.com\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?$/;
 
@@ -108,6 +109,21 @@ export interface BootstrapServiceOptions {
 export const REMOVING_ROOT = ".exocortex/removing";
 const PENDING_INFIX = ".pending-";
 const CHECKED_INFIX = ".checked-";
+/**
+ * The state, pid and time a removal appends to a moved copy's name. Only the
+ * TAIL of the name is read: a repository may itself be named `x.checked-y`
+ * or `x.pending-y`, and the vault's path may hold either word.
+ */
+const REMOVAL_TAIL = /\.(pending|checked)-(\d+)-(\d+)$/;
+
+/** RFC daa1988f Ч2 — a folder appeared at the mount path next to its moved copy. */
+function reappearedMessage(submodulePath: string, stagedRel: string): string {
+  return `a new folder appeared at ${submodulePath} while its copy at ${stagedRel} was being checked; both are kept — do not sync the vault until this is resolved by hand: a sync would delete on the remote every file the new folder lacks`;
+}
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
 /**
  * Reads the blobs of one revision from the remote — paths and blob shas only,
@@ -670,7 +686,16 @@ export class BootstrapAssetSpaceService {
       requireAssetspacesRoot: false,
     });
     mkdirSync(dirname(staged), { recursive: true });
-    renameSync(target, staged);
+    try {
+      renameSync(target, staged);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EXDEV") {
+        throw new Error(
+          `${submodulePath} cannot be moved to ${REMOVING_ROOT} with one rename: the two are on different volumes (EXDEV), and a removal needs both on the vault's volume`,
+        );
+      }
+      throw err;
+    }
     return stagedRel;
   }
 
@@ -684,11 +709,7 @@ export class BootstrapAssetSpaceService {
     const staged = this.assertSafeVaultTarget(vaultPath, stagedRel, "restoreRemoval", {
       requireAssetspacesRoot: false,
     });
-    if (existsSync(target)) {
-      throw new Error(
-        `a new folder appeared at ${submodulePath} while its copy at ${stagedRel} was being checked; both are kept — resolve by hand`,
-      );
-    }
+    if (existsSync(target)) throw new Error(reappearedMessage(submodulePath, stagedRel));
     renameSync(staged, target);
   }
 
@@ -696,14 +717,24 @@ export class BootstrapAssetSpaceService {
    * RFC daa1988f Ч2 — the last step of a removal whose moved copy passed its
    * check: strip the `.gitmodules` stanza, mark the copy checked (a rename),
    * then delete it. A delete that stops part-way leaves a checked copy, which
-   * the next {@link sweepRemovals} deletes.
+   * the next {@link sweepRemovals} deletes. A folder that appeared at the
+   * mount path meanwhile stops it before any change: the copy stays pending.
    */
   finishRemoval(vaultPath: string, submodulePath: string, stagedRel: string): void {
+    const target = this.assertSafeVaultTarget(vaultPath, submodulePath, "finishRemoval");
     const staged = this.assertSafeVaultTarget(vaultPath, stagedRel, "finishRemoval", {
       requireAssetspacesRoot: false,
     });
+    const tail = REMOVAL_TAIL.exec(basename(staged));
+    if (tail === null || tail[1] !== "pending") {
+      throw new Error(`finishRemoval: ${stagedRel} is not a copy moved for a removal`);
+    }
+    if (existsSync(target)) throw new Error(reappearedMessage(submodulePath, stagedRel));
     this.removeGitmodulesEntry(vaultPath, submodulePath);
-    const checked = staged.replace(PENDING_INFIX, CHECKED_INFIX);
+    const checked = join(
+      dirname(staged),
+      `${basename(staged).slice(0, tail.index)}${CHECKED_INFIX}${tail[2]}-${tail[3]}`,
+    );
     renameSync(staged, checked);
     this.removeTree(checked);
   }
@@ -712,21 +743,49 @@ export class BootstrapAssetSpaceService {
    * RFC daa1988f Ч2 — what an interrupted removal left under
    * `.exocortex/removing/`, and only there: a checked copy is deleted; a
    * pending copy (moved, not yet checked) is kept and named — it may hold
-   * work the check did not see. Returns one line per copy found.
+   * work the check did not see. A copy whose process still runs is a removal
+   * in progress and is left alone. A copy that cannot be deleted is named and
+   * the rest goes on. Returns one line per copy found.
    */
   sweepRemovals(vaultPath: string): string[] {
     const root = join(vaultPath, REMOVING_ROOT);
     const out: string[] = [];
     if (!existsSync(root)) return out;
-    for (const owner of readdirSync(root, { withFileTypes: true })) {
+    let owners: Dirent[];
+    try {
+      owners = readdirSync(root, { withFileTypes: true });
+    } catch (err) {
+      return [`could not read ${REMOVING_ROOT}: ${messageOf(err)}`];
+    }
+    for (const owner of owners) {
       if (!owner.isDirectory()) continue;
-      for (const e of readdirSync(join(root, owner.name), { withFileTypes: true })) {
+      let entries: Dirent[];
+      try {
+        entries = readdirSync(join(root, owner.name), { withFileTypes: true });
+      } catch (err) {
+        out.push(`could not read ${REMOVING_ROOT}/${owner.name}: ${messageOf(err)}`);
+        continue;
+      }
+      for (const e of entries) {
+        const tail = REMOVAL_TAIL.exec(e.name);
+        if (tail === null) continue;
         const rel = `${REMOVING_ROOT}/${owner.name}/${e.name}`;
-        if (e.name.includes(CHECKED_INFIX)) {
-          this.removeTree(join(vaultPath, rel));
-          out.push(`removed the rest of an interrupted removal: ${rel}`);
-        } else if (e.name.includes(PENDING_INFIX)) {
-          const repo = e.name.slice(0, e.name.indexOf(PENDING_INFIX));
+        const pid = Number(tail[2]);
+        // The sweep runs before this process removes anything: a copy named
+        // with its own pid was left by an earlier process that had that pid.
+        if (pid !== process.pid && this.isRemoverAlive(pid)) {
+          out.push(`${rel} belongs to a removal still running (process ${pid}); it is left as it is`);
+          continue;
+        }
+        if (tail[1] === "checked") {
+          try {
+            this.removeTree(join(vaultPath, rel));
+            out.push(`removed the rest of an interrupted removal: ${rel}`);
+          } catch (err) {
+            out.push(`could not remove the rest of an interrupted removal ${rel} (${messageOf(err)}); it was checked before its removal — delete it by hand`);
+          }
+        } else {
+          const repo = e.name.slice(0, tail.index);
           out.push(
             `an interrupted removal left ${rel} unchecked — it was moved there before its last check; move it back to assetspaces/${owner.name}/${repo} or delete it by hand`,
           );
@@ -734,6 +793,11 @@ export class BootstrapAssetSpaceService {
       }
     }
     return out;
+  }
+
+  /** Whether the process that moved a copy still runs (a seam for tests). */
+  protected isRemoverAlive(pid: number): boolean {
+    return isProcessAlive(pid);
   }
 
   /** Delete a moved copy (a seam: tests interrupt a removal here). */

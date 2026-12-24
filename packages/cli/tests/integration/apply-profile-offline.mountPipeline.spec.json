@@ -59,6 +59,12 @@
       "from": "        if (chosen.chosenBy !== \"watermark\") {",
       "to": "        if ((false as boolean)) {",
       "expect": ["O11"]
+    },
+    "MP10_busy_revision_refuses_the_mount": {
+      "from": "          if (!(err instanceof StoreRevisionBusyError)) throw err;",
+      "to": "          throw err;",
+      "expect": ["O15"],
+      "_note": "Review r2 LOW: a revision held incomplete that another process reads fails the mount instead of taking the archive."
     }
   }
 }

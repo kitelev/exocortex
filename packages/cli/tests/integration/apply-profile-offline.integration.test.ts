@@ -477,6 +477,28 @@ describe("apply-profile --offline (RFC daa1988f Ч2)", () => {
     expect(readTree(path.join(v, MOUNT_NOTES))).toEqual(FILES);
   });
 
+  it("O15 @req:5822b8f4-9779-4f28-a6d9-5f2783ea0be4 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 while another live process reads a revision held incomplete, the mount takes the archive and leaves the store as it was", async () => {
+    const v = await newVault("v", { register: true });
+    const store = openStore();
+    await store.putFiles(
+      key(HEAD),
+      ["notes/a.md", "notes/b.md"].map((p) => ({ path: p, content: enc(FILES[p]) })),
+      { treeId: TREE, complete: false, source: "vault" },
+    );
+    await heldBefore(v, HEAD);
+    // A live reader: this test process holds a lease on the revision.
+    const repoDir = path.dirname(store.treeDir(key(HEAD)));
+    fs.writeFileSync(path.join(repoDir, `${HEAD}.lease-${process.pid}`), "live");
+    const calls: string[] = [];
+    const r = await apply(v, P_NOTES, calls, false);
+    expect(r.exitCode).toBe(ExitCodes.SUCCESS);
+    expect(readTree(path.join(v, MOUNT_NOTES))).toEqual(FILES);
+    expect(r.errText).toMatch(/held incomplete|holds this revision incomplete/);
+    const m = await openStore().readManifest(key(HEAD));
+    expect(m?.complete).toBe(false);
+    expect(m?.files.map((f) => f.path).sort()).toEqual(["notes/a.md", "notes/b.md"]);
+  });
+
   it("O8 @req:afc17753-8fc2-49c0-adb5-70a06d458bc7 without --offline the head and the commit are still asked from the remote", async () => {
     const v = await newVault("v", { register: true });
     await storeRevision(HEAD);

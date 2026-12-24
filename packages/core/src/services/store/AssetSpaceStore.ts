@@ -28,6 +28,7 @@ import {
   isFullSha,
   parseRevisionManifest,
   StoreMissError,
+  StoreRevisionBusyError,
   StoreWriteError,
   type ManifestFile,
   type RevisionKey,
@@ -135,6 +136,16 @@ export interface AssetSpaceStoreOptions {
 
 const TEMP_PREFIX = ".tmp-";
 const LEASE_INFIX = ".lease-";
+
+/**
+ * RFC daa1988f Ч2 — whether a revision already held stays as it is: a
+ * complete one always does; an incomplete one gives way only to a complete
+ * build (req 842520ce). One rule for the early check and the one after the
+ * build, so the two can never disagree.
+ */
+function heldRevisionStays(held: RevisionManifest, meta: PutRevisionMeta): boolean {
+  return held.complete || !meta.complete;
+}
 
 function assertTreePath(p: string): void {
   if (
@@ -300,7 +311,7 @@ export class AssetSpaceStore {
     const key = canonicalKey(input);
     assertRevisionKey(key);
     const held = await this.readManifest(key);
-    if (held !== null && (held.complete || !meta.complete))
+    if (held !== null && heldRevisionStays(held, meta))
       return { manifest: held, created: false, written: 0 };
 
     const wanted = new Map<
@@ -655,7 +666,7 @@ export class AssetSpaceStore {
     let replaced: string | null = null;
     if (await this.fs.exists(final)) {
       const raced = await this.readManifest(key);
-      if (raced !== null && (raced.complete || !meta.complete)) {
+      if (raced !== null && heldRevisionStays(raced, meta)) {
         await this.fs.remove(tmp);
         return { manifest: raced, created: false };
       }
@@ -663,21 +674,22 @@ export class AssetSpaceStore {
         // Held incomplete, built complete: the complete tree replaces it. A
         // live lease means a materialisation (or a build) is reading it.
         if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {
-          throw new StoreWriteError(
+          await this.fs.remove(tmp);
+          throw new StoreRevisionBusyError(
             `store: ${formatRevisionKey(key)} is being read by another process — retry`,
           );
         }
         replaced = await this.newTempDir(key);
       } else {
-      if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {
-        // Another live process is between its rename and its manifest.
-        throw new StoreWriteError(
-          `store: ${formatRevisionKey(key)} is being stored by another process — retry`,
-        );
-      }
-      // A tree without a manifest: an earlier commit stopped between the
-      // rename and the manifest — never readable, safe to replace.
-      await this.fs.remove(final);
+        if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {
+          // Another live process is between its rename and its manifest.
+          throw new StoreWriteError(
+            `store: ${formatRevisionKey(key)} is being stored by another process — retry`,
+          );
+        }
+        // A tree without a manifest: an earlier commit stopped between the
+        // rename and the manifest — never readable, safe to replace.
+        await this.fs.remove(final);
       }
     }
     // The build holds a lease from the rename until the manifest exists, so
@@ -687,9 +699,9 @@ export class AssetSpaceStore {
     try {
       // The incomplete tree moves aside under a temp name (gc reclaims it if
       // this process stops), the complete one takes its place, the manifest
-      // follows.
+      // follows. A failed rename or manifest write puts the held tree back:
+      // its manifest was never replaced and still describes it.
       if (replaced !== null) await this.fs.rename(final, replaced);
-      await this.fs.rename(tmp, final);
       const manifest: RevisionManifest = {
         version: 1,
         host: key.host,
@@ -702,10 +714,20 @@ export class AssetSpaceStore {
         storedAt: this.now().toISOString(),
         files: [...files].sort(byPath),
       };
-      await this.fs.writeTextAtomic(
-        this.manifestPath(key),
-        JSON.stringify(manifest),
-      );
+      try {
+        await this.fs.rename(tmp, final);
+        await this.fs.writeTextAtomic(
+          this.manifestPath(key),
+          JSON.stringify(manifest),
+        );
+      } catch (err) {
+        if (replaced !== null) {
+          if (await this.fs.exists(final)) await this.fs.remove(final);
+          await this.fs.rename(replaced, final);
+          await this.fs.remove(tmp).catch(() => undefined);
+        }
+        throw err;
+      }
       if (replaced !== null) await this.fs.remove(replaced).catch(() => undefined);
       return { manifest, created: true };
     } finally {

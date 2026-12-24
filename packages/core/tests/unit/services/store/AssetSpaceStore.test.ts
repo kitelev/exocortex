@@ -520,6 +520,45 @@ describe(`AssetSpaceStore (req ${REQ})`, () => {
       store.putFiles(key(SHA_A), FILES_A, { treeId: "", complete: true, source: "archive" }),
     ).rejects.toThrow(/being read by another process/);
     expect((await store.readManifest(key(SHA_A)))?.complete).toBe(false);
+    // The refused build leaves no temp tree behind.
+    expect(fs.readdirSync(repoDir).filter((n) => n.startsWith(".tmp-"))).toEqual([]);
+  });
+
+  it(`S23 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a replacement that fails half-way puts the held incomplete tree back`, async () => {
+    for (const failAt of ["rename", "manifest"] as const) {
+      fs.rmSync(root, { recursive: true, force: true });
+      const base = nodeFs();
+      let armed = false;
+      const failing: StoreFsPort = {
+        ...base,
+        rename: async (from, to) => {
+          if (armed && failAt === "rename" && path.basename(from).includes(".tmp-")) {
+            armed = false; // one failure: the rollback renames through the same port
+            throw new Error("rename failed");
+          }
+          return base.rename(from, to);
+        },
+        writeTextAtomic: async (p, text) => {
+          if (armed && failAt === "manifest" && p.endsWith(`${SHA_A}.json`)) {
+            armed = false;
+            throw new Error("manifest write failed");
+          }
+          return base.writeTextAtomic(p, text);
+        },
+      };
+      const store = makeStore(failing);
+      await store.putFiles(key(SHA_A), FILES_A.slice(0, 2), { treeId: "", complete: false, source: "vault" });
+      armed = true;
+      await expect(
+        store.putFiles(key(SHA_A), FILES_A, { treeId: "", complete: true, source: "archive" }),
+      ).rejects.toThrow(/failed/);
+      armed = false;
+      expect((await store.readManifest(key(SHA_A)))?.complete).toBe(false);
+      const report = await store.verify(key(SHA_A));
+      expect([failAt, report.ok, report.missing, report.extra]).toEqual([failAt, true, [], []]);
+      const repoDir = path.dirname(store.treeDir(key(SHA_A)));
+      expect(fs.readdirSync(repoDir).filter((n) => n !== SHA_A && !n.endsWith(".json"))).toEqual([]);
+    }
   });
 
   it(`S13 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 host, owner and repository are case-insensitive; a dot-named repository is listed`, async () => {
