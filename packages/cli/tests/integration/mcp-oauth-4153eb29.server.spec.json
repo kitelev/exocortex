@@ -80,7 +80,7 @@
       "_note": "an authorised request announcing 100-continue is never invited to send its body."
     },
     "S10_bearer_any_token": {
-      "from": "      valid = this.store.verifyAccess(match?.[1] ?? \"\", this.resource) !== null;",
+      "from": "      valid = this.store.verifyAccess(match?.[1] ?? \"\", this.resource, this.profile) !== null;",
       "to": "      valid = this.store !== undefined;",
       "expect": [
         "O1",
@@ -114,11 +114,11 @@
         "O63",
         "O88"
       ],
-      "_note": "F2b (public URL with a path): also O134, O137c, O138, O143b (no token must be 401) and O135, O143 (a token for another resource must be refused under a path)."
+      "_note": "F2b (public URL with a path): also O134, O137c, O138, O143b (no token must be 401) and O135, O143 (a token for another resource must be refused under a path). Re-anchored for req bea88451 (realm views: the call carries the realm profile)."
     },
     "S12_path_prefix": {
-      "from": "    if (path === oauth.mcpPath) {",
-      "to": "    if (path.startsWith(oauth.mcpPath)) {",
+      "from": "    if (located.path === realm.mcpPath) {",
+      "to": "    if (located.path.startsWith(realm.mcpPath)) {",
       "expect": [
         "O134",
         "O135",
@@ -152,7 +152,7 @@
         "O144",
         "O6"
       ],
-      "_note": "F2b: re-anchored on `path === oauth.mcpPath`. Under a path the endpoint is `/`, so `startsWith` makes EVERY path the MCP endpoint: discovery, register, authorize and enrol answer 401 (the O134-O143e axes that call them); O6 is the origin layout's own axis. O141 and O143f stay green: they read the link the CLI prints, not an HTTP answer."
+      "_note": "F2b: re-anchored on `path === oauth.mcpPath`. Under a path the endpoint is `/`, so `startsWith` makes EVERY path the MCP endpoint: discovery, register, authorize and enrol answer 401 (the O134-O143e axes that call them); O6 is the origin layout's own axis. O141 and O143f stay green: they read the link the CLI prints, not an HTTP answer. Re-anchored for req bea88451 (realm views: the call carries the realm profile)."
     },
     "S13_prm_resource": {
       "from": "      resource: this.resource,\n      authorization_servers",
@@ -323,10 +323,10 @@
       "_note": "the form and JSON endpoints read bodies of any size."
     },
     "S50_error_details": {
-      "from": "sendJson(res, 500, { error: \"server_error\", error_description: \"internal error\" });",
-      "to": "sendJson(res, 500, { error: \"server_error\", error_description: error instanceof Error ? error.message : String(error) });",
+      "from": "String(error)}`);\n        sendJson(res, 500, { error: \"server_error\", error_description: \"internal error\" });",
+      "to": "String(error)}`);\n        sendJson(res, 500, { error: \"server_error\", error_description: error instanceof Error ? error.message : String(error) });",
       "expect": ["O86"],
-      "_note": "an internal error answers with its message, the state path included (review round 1, LOW)."
+      "_note": "an internal error answers with its message, the state path included (review round 1, LOW). Re-anchored for req bea88451 (realm views: the call carries the realm profile)."
     },
     "S23_per_auth_unlimited": {
       "from": "    if ((this.signInFailures.get(nonce)?.count ?? 0) >= MAX_FAILURES_PER_AUTHORIZATION) return undefined;",
@@ -359,10 +359,10 @@
       "_note": "a broken TOTP failure record turns a verified passkey sign-in into a 500 (review round 2, LOW)."
     },
     "S43_totp_success_keeps_streak": {
-      "from": "      this.endTotpStreak();\n      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\" });",
-      "to": "      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\" });",
+      "from": "      this.endTotpStreak();\n      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\", owner });",
+      "to": "      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\", owner });",
       "expect": ["O79d"],
-      "_note": "a successful TOTP login does not end the streak of failures."
+      "_note": "a successful TOTP login does not end the streak of failures. Re-anchored for req bea88451 (realm views: the call carries the realm profile)."
     },
     "S44_passkey_success_keeps_streak": {
       "from": "    this.endTotpStreak();\n    this.journal({ event: \"login\", method: \"passkey\"",
@@ -455,16 +455,16 @@
       "_note": "an unknown refresh token goes to the security journal (review round 3, LOW)."
     },
     "S38_journal_leaks_totp": {
-      "from": "      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\" });",
-      "to": "      this.journal({ event: \"login\", method: \"totp\", client: `${pending.clientId}:${form.get(\"code\") ?? \"\"}`, outcome: \"ok\" });",
+      "from": "      this.journal({ event: \"login\", method: \"totp\", client: pending.clientId, outcome: \"ok\", owner });",
+      "to": "      this.journal({ event: \"login\", method: \"totp\", client: `${pending.clientId}:${form.get(\"code\") ?? \"\"}`, outcome: \"ok\", owner });",
       "expect": ["O73"],
-      "_note": "the journal line of a TOTP login carries the code."
+      "_note": "the journal line of a TOTP login carries the code. Re-anchored for req bea88451 (realm views: the call carries the realm profile)."
     },
     "S70_replay_journaled_ok": {
-      "from": "outcome: outcome.replay ? \"replay\" : \"ok\" });",
-      "to": "outcome: \"ok\" });",
+      "from": "outcome: outcome.replay ? \"replay\" : \"ok\", owner: outcome.owner });",
+      "to": "outcome: \"ok\", owner: outcome.owner });",
       "expect": ["O72", "O103"],
-      "_note": "a replay is journaled as an ordinary refresh."
+      "_note": "a replay is journaled as an ordinary refresh. Re-anchored for req bea88451 (realm views: the call carries the realm profile)."
     },
     "S2_public_url_query_kept": {
       "from": "  if (url.username !== \"\" || url.password !== \"\" || url.search !== \"\" || url.hash !== \"\") {",
@@ -520,10 +520,10 @@
       "_note": "under a path the TOTP form posts to the host root (another service); O138 follows the form action through the proxy."
     },
     "S76_login_cfg_no_base": {
-      "from": "ids: passkeys.map((passkey) => passkey.id), base: this.basePath })",
-      "to": "ids: passkeys.map((passkey) => passkey.id), base: \"\" })",
+      "from": "rpId: this.rpId, base: this.basePath })",
+      "to": "rpId: this.rpId, base: \"\" })",
       "expect": ["O139b", "O143c"],
-      "_note": "under a path the passkey script posts to the host root (O139b under /mcp, O143c under /exo/v1)."
+      "_note": "under a path the passkey script posts to the host root (O139b under /mcp, O143c under /exo/v1). Re-anchored for req bea88451 (realm views: the call carries the realm profile)."
     },
     "S77_login_script_at_root": {
       "from": "fetch(cfg.base+'/authorize/passkey'",
@@ -701,10 +701,10 @@
       "_note": "review round 1 (W2): under any path the issuer is <origin>/mcp, and with it the resource, the 401 and the page bases. F2b round 2: also O143g-O143l — the issuer drives the resource and every endpoint."
     },
     "S95_page_base_mcp": {
-      "from": "ids: passkeys.map((passkey) => passkey.id), base: this.basePath })",
-      "to": "ids: passkeys.map((passkey) => passkey.id), base: this.basePath === \"\" ? \"\" : \"/mcp\" })",
+      "from": "rpId: this.rpId, base: this.basePath })",
+      "to": "rpId: this.rpId, base: this.basePath === \"\" ? \"\" : \"/mcp\" })",
       "expect": ["O143c"],
-      "_note": "review round 1 (W3): under any path the passkey script's base is /mcp."
+      "_note": "review round 1 (W3): under any path the passkey script's base is /mcp. Re-anchored for req bea88451 (realm views: the call carries the realm profile)."
     },
     "S96_path_decoded_before_check": {
       "from": "  if (!PUBLIC_PATH.test(url.pathname)) {",
@@ -749,16 +749,16 @@
       "_note": "review round 2 (W11): the passkey login expects the public URL minus a trailing /mcp as origin, right only for /mcp."
     },
     "S103_refresh_resource_origin_mcp": {
-      "from": "this.store.refresh(token, clientId, this.resource, requested)",
-      "to": "this.store.refresh(token, clientId, `${this.origin}/mcp`, requested)",
+      "from": "this.store.refresh(token, clientId, this.resource, requested, this.profile)",
+      "to": "this.store.refresh(token, clientId, `${this.origin}/mcp`, requested, this.profile)",
       "expect": ["O143i"],
-      "_note": "review round 2 (W15): a refresh grant is checked against <origin>/mcp."
+      "_note": "review round 2 (W15): a refresh grant is checked against <origin>/mcp. Re-anchored for req bea88451 (realm views: the call carries the realm profile)."
     },
     "S104_issue_binding_origin_mcp": {
-      "from": "this.store.issueTokens(record.clientId, this.resource)",
-      "to": "this.store.issueTokens(record.clientId, `${this.origin}/mcp`)",
+      "from": "this.store.issueTokens(record.clientId, this.resource, grant)",
+      "to": "this.store.issueTokens(record.clientId, `${this.origin}/mcp`, grant)",
       "expect": ["O143h", "O143i"],
-      "_note": "review round 2 (W16): tokens from a code exchange are bound to <origin>/mcp. O143i is red too: the refresh grant names /exo/v1, the family is bound to <origin>/mcp."
+      "_note": "review round 2 (W16): tokens from a code exchange are bound to <origin>/mcp. O143i is red too: the refresh grant names /exo/v1, the family is bound to <origin>/mcp. Re-anchored for req bea88451 (realm views: the call carries the realm profile)."
     },
     "S105_oidc_registration_origin_mcp": {
       "from": "      jwks_uri: `${this.issuer}/.well-known/jwks.json`,",

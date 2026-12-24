@@ -1,0 +1,185 @@
+{
+  "_doc": "Revert-verify mutants for req bea88451 (owners and profiles of the MCP OAuth server, phase F2 of RFC a9bfd970), the access policy (accessPolicy.ts): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (P\\d+[a-z0-9]*) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/oauth/accessPolicy.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-oauth-owners-bea88451.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "D1_unknown_keys": {
+      "from": "if (!allowed.includes(key)) throw",
+      "to": "if (false) throw",
+      "expect": ["P10b", "P10k", "P10l", "P10m", "P9c"],
+      "_note": "unknown keys are accepted."
+    },
+    "D2_missing_keys": {
+      "from": "if (!own(value, key)) throw",
+      "to": "if (false) throw",
+      "expect": ["P10p"],
+      "_note": "a missing key is accepted."
+    },
+    "D3_json_error_raw": {
+      "from": "throw new AccessPolicyError(`it is not valid JSON",
+      "to": "throw new Error(`it is not valid JSON",
+      "expect": ["P10a"],
+      "_note": "a JSON error is not an AccessPolicyError."
+    },
+    "D4_version": {
+      "from": "if (raw.version !== ACCESS_POLICY_VERSION) throw",
+      "to": "if (false) throw",
+      "expect": ["P10c"],
+      "_note": "any version is accepted."
+    },
+    "D5_owners_object": {
+      "from": "if (!isPlainObject(raw.owners)) throw",
+      "to": "if (false) throw",
+      "expect": ["P10w"],
+      "_note": "owners of any type are accepted."
+    },
+    "D6_owner_id": {
+      "from": "if (!POLICY_NAME.test(id)) throw",
+      "to": "if (false) throw",
+      "expect": ["P10g", "P10u", "P10zi"],
+      "_note": "any owner id is accepted. The set is the one the driver measured on 2026-12-24."
+    },
+    "D7_owner_object": {
+      "from": "if (!isPlainObject(value)) throw new AccessPolicyError(`owner",
+      "to": "if (false) throw new AccessPolicyError(`owner",
+      "expect": ["P10z"],
+      "_note": "an owner of any type is accepted."
+    },
+    "D8_owner_name": {
+      "from": "if (typeof value.name !== \"string\" || value.name.trim() === \"\") throw",
+      "to": "if (false) throw",
+      "expect": ["P10q"],
+      "_note": "an owner without a name is accepted."
+    },
+    "D9_owners_empty": {
+      "from": "if (Object.keys(owners).length === 0) throw",
+      "to": "if (false) throw",
+      "expect": ["P10o"],
+      "_note": "an empty owner list is accepted."
+    },
+    "D10_profiles_object": {
+      "from": "if (!isPlainObject(raw.profiles)) throw",
+      "to": "if (false) throw",
+      "expect": ["P10x"],
+      "_note": "profiles of any type are accepted."
+    },
+    "D11_profile_name": {
+      "from": "if (!POLICY_NAME.test(name)) throw",
+      "to": "if (false) throw",
+      "expect": ["P10h"],
+      "_note": "any profile name is accepted."
+    },
+    "D12_profile_object": {
+      "from": "if (!isPlainObject(value)) throw new AccessPolicyError(`profile",
+      "to": "if (false) throw new AccessPolicyError(`profile",
+      "expect": ["P10za"],
+      "_note": "a profile of any type is accepted."
+    },
+    "D13_profile_owners_list": {
+      "from": "if (!Array.isArray(value.owners) || value.owners.length === 0) throw",
+      "to": "if (false) throw",
+      "expect": ["P10e", "P10zb"],
+      "_note": "a profile without owners is accepted."
+    },
+    "D14_profile_unknown_owner": {
+      "from": "if (typeof owner !== \"string\" || !own(owners, owner)) throw",
+      "to": "if (false) throw",
+      "expect": ["P10d", "P9"],
+      "_note": "a profile may name an unknown owner."
+    },
+    "D15_profile_owner_twice": {
+      "from": "if (admitted.includes(owner)) throw",
+      "to": "if (false) throw",
+      "expect": ["P10j"],
+      "_note": "a profile may name an owner twice."
+    },
+    "D16_sensitive_boolean": {
+      "from": "if (typeof value.sensitive !== \"boolean\") throw",
+      "to": "if (false) throw",
+      "expect": ["P10i"],
+      "_note": "sensitive of any type is accepted."
+    },
+    "D17_profiles_empty": {
+      "from": "if (Object.keys(profiles).length === 0) throw",
+      "to": "if (false) throw",
+      "expect": ["P10s"],
+      "_note": "an empty profile list is accepted."
+    },
+    "D18_legacy_object": {
+      "from": "if (!isPlainObject(raw.legacy)) throw",
+      "to": "if (false) throw",
+      "expect": ["P10y"],
+      "_note": "legacy of any type is accepted."
+    },
+    "D19_legacy_owner": {
+      "from": "if (typeof legacyOwner !== \"string\" || !own(owners, legacyOwner)) throw",
+      "to": "if (false) throw",
+      "expect": ["P10r"],
+      "_note": "legacy may name an unknown owner."
+    },
+    "D20_legacy_profile": {
+      "from": "if (typeof legacyProfile !== \"string\" || !own(profiles, legacyProfile)) throw",
+      "to": "if (false) throw",
+      "expect": ["P10n"],
+      "_note": "legacy may name an unknown profile."
+    },
+    "D21_legacy_not_admitted": {
+      "from": "throw new AccessPolicyError(`the legacy owner",
+      "to": "if (false) throw new AccessPolicyError(`the legacy owner",
+      "expect": ["P10f"],
+      "_note": "the legacy owner need not be admitted to the legacy profile."
+    },
+    "D22_admitted_everyone": {
+      "from": "  return policy.profiles[profile].owners.includes(owner);\n",
+      "to": "  return true;\n",
+      "expect": ["P16", "P4", "P4b", "P4c", "P4d", "P4e", "P4h"],
+      "_note": "every owner is admitted to every profile: olya signs in at dev and stays after removal. The set is the one the driver measured on 2026-12-24."
+    },
+    "D24_name_32_refused": {
+      "from": "export const POLICY_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;",
+      "to": "export const POLICY_NAME = /^[a-z0-9][a-z0-9-]{0,30}$/;",
+      "expect": ["P10v"],
+      "_note": "a 32-character name is refused."
+    },
+    "D23_never_sensitive": {
+      "from": "  if (!policy.explicit || profile === undefined || !own(policy.profiles, profile)) return false;\n",
+      "to": "  return false;\n",
+      "expect": ["P6", "P6b", "P6c", "P6e", "P6f", "P6g"],
+      "_note": "no profile is sensitive: every 24-hour axis at a sensitive profile is red. The set is the one the driver measured on 2026-12-24."
+    },
+    "D25_top_level_any_json": {
+      "from": "if (!isPlainObject(raw)) throw new AccessPolicyError(\"it is not a JSON object\");",
+      "to": "if (false) throw new AccessPolicyError(\"it is not a JSON object\");",
+      "expect": ["P10t"],
+      "_note": "a JSON value that is not an object reaches the key checks."
+    },
+    "D26_repeated_keys_accepted": {
+      "from": "if (repeated !== undefined) throw",
+      "to": "if (false) throw",
+      "expect": ["P10zc", "P10zd", "P10zj"],
+      "_note": "a key repeated in one object is accepted. The set is the one the driver measured on 2026-12-24."
+    },
+    "D27_escape_not_skipped": {
+      "from": "end += text[end] === \"\\\\\" ? 2 : 1;",
+      "to": "end += 1;",
+      "expect": ["P10zi"],
+      "_note": "the key scanner stops at an escaped quote. The set is the one the driver measured on 2026-12-24."
+    },
+    "D28_key_not_decoded": {
+      "from": "const key = JSON.parse(text.slice(i, end + 1)) as string;",
+      "to": "const key = text.slice(i + 1, end);",
+      "expect": ["P10zj"],
+      "_note": "keys are compared as written (escapes not decoded), so an escaped spelling of a key is not seen as the same key. The set is the one the driver measured on 2026-12-24."
+    }
+  }
+}
