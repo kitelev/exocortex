@@ -142,3 +142,90 @@ export async function watermarkForMountedTree(params: {
       : {}),
   };
 }
+
+/** One file of a folder that would be lost with it: not on the remote. */
+export interface UnsentLocalChange {
+  /** Tree-relative path, forward slashes. */
+  path: string;
+  /**
+   * `edited` — a synced file whose blob differs from the base; `added` — a
+   * synced file the base lacks; `deleted` — a base file the folder lacks;
+   * `not-synced` — a file sync never sends (outside the allowlist) and no
+   * complete stored revision of the repository holds as it is.
+   */
+  kind: "edited" | "added" | "deleted" | "not-synced";
+}
+
+/**
+ * File names a removal never waits for: operating-system litter that no
+ * repository carries (matched on the last path segment).
+ */
+export const REMOVAL_IGNORED_NAMES: ReadonlySet<string> = new Set([
+  ".DS_Store",
+  "Thumbs.db",
+  "desktop.ini",
+]);
+
+/**
+ * What a removal of a mounted folder would lose (RFC daa1988f Ч2): every file
+ * that has not reached the remote. No network — the remote is not read:
+ *
+ *   - a SYNCED file (the asset-mode allowlist, or the file-mode one of a file
+ *     space) is compared with the BASE — the vault's watermark of the
+ *     repository, or the manifest of a stored revision; base entries outside
+ *     the allowlist are ignored. A file equal to a newer remote head but not
+ *     to the base counts (the safe side — a sync clears it);
+ *   - a file sync NEVER sends (`.local.`, `.conflict.`, a non-`.md` file of an
+ *     asset space) is lost unless the remote holds it: it counts unless
+ *     `remoteFiles` — the files of complete stored revisions of the
+ *     repository — holds the same path with the same blob, or its name is in
+ *     {@link REMOVAL_IGNORED_NAMES}.
+ *
+ * Sorted by path.
+ */
+export function unsentLocalChanges(params: {
+  /** Every file of the folder with its git blob sha (hashed by the caller, file by file). */
+  files: ReadonlyArray<{ path: string; blobSha: string }>;
+  base: ReadonlyArray<{ path: string; blobSha: string }>;
+  /** Files shown to be on the remote (complete stored revisions, remote trees). */
+  remoteFiles?: ReadonlyArray<{ path: string; blobSha: string }>;
+  fileMode: boolean;
+}): UnsentLocalChange[] {
+  const synced = (p: string): boolean =>
+    params.fileMode ? isFileSpaceSyncablePath(p) : isSyncablePath(p);
+  const base = new Map<string, string>();
+  for (const e of params.base) {
+    if (synced(e.path)) base.set(e.path, e.blobSha.toLowerCase());
+  }
+  const onRemote = new Set<string>();
+  for (const e of params.remoteFiles ?? []) {
+    onRemote.add(`${e.path}\0${e.blobSha.toLowerCase()}`);
+  }
+  const out: UnsentLocalChange[] = [];
+  const seen = new Set<string>();
+  for (const f of params.files) {
+    if (!synced(f.path)) {
+      const name = f.path.slice(f.path.lastIndexOf("/") + 1);
+      if (REMOVAL_IGNORED_NAMES.has(name)) continue;
+      const sha = f.blobSha.toLowerCase();
+      if (!onRemote.has(`${f.path}\0${sha}`)) {
+        out.push({ path: f.path, kind: "not-synced" });
+      }
+      continue;
+    }
+    seen.add(f.path);
+    const baseSha = base.get(f.path);
+    if (baseSha === undefined) {
+      out.push({ path: f.path, kind: "added" });
+      continue;
+    }
+    if (f.blobSha.toLowerCase() !== baseSha) {
+      out.push({ path: f.path, kind: "edited" });
+    }
+  }
+  for (const p of base.keys()) {
+    if (!seen.has(p)) out.push({ path: p, kind: "deleted" });
+  }
+  out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return out;
+}

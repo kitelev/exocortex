@@ -55,7 +55,7 @@ export async function mountPipelineContext(
     .audienceOf(registryVaultPath(vaultPath))
     .catch((err: unknown) => {
       opts.log?.(
-        `[mount] store registry unreadable (${err instanceof Error ? err.message : String(err)}) — mounting from the network`,
+        `[mount] store registry unreadable (${err instanceof Error ? err.message : String(err)}) — the vault is treated as outside the store`,
       );
       return null;
     });

@@ -14,9 +14,10 @@
   "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
   "mutants": {
     "MA9_held_revision_refetched": {
-      "from": "  if (held !== null) {\n    return {\n      key,",
-      "to": "  if ((false as boolean) && held !== null) {\n    return {\n      key,",
-      "expect": ["F2"]
+      "from": "  if (held !== null && held.complete) {\n    return {\n      key,",
+      "to": "  if ((false as boolean) && held !== null && held.complete) {\n    return {\n      key,",
+      "expect": ["F2"],
+      "_note": "Re-anchored 2026-12-24 (RFC daa1988f Ч2): a revision held incomplete is now fetched again, so the condition gained `held.complete`."
     },
     "MA10_branch_not_resolved_to_full_sha": {
       "from": "  const sha = isFullSha(ref.toLowerCase())\n    ? ref.toLowerCase()\n    : (await remote.headSha(ref)).toLowerCase();",

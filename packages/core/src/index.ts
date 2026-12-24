@@ -826,6 +826,7 @@ export {
 export {
   StoreMissError,
   StoreWriteError,
+  StoreRevisionBusyError,
   DEFAULT_STORE_HOST,
   isFullSha,
   assertAudience,
@@ -850,8 +851,11 @@ export {
   mountMarkerPath,
   parseMountMarker,
   watermarkForMountedTree,
+  unsentLocalChanges,
+  REMOVAL_IGNORED_NAMES,
   type MountMarker,
   type MountedTreeFile,
+  type UnsentLocalChange,
 } from "./services/store/mountStaging";
 
 // ExoSync A1 — platform-free sync core (RFC 4e4dc453): ChangeDetector

@@ -131,6 +131,18 @@ export class StoreWriteError extends Error {
   }
 }
 
+/**
+ * RFC daa1988f Ч2 — a revision held incomplete was not replaced with the
+ * complete one because another live process is reading it. A mount takes the
+ * archive without storing it instead; `store fetch` asks for a retry.
+ */
+export class StoreRevisionBusyError extends StoreWriteError {
+  constructor(message: string) {
+    super(message);
+    this.name = "StoreRevisionBusyError";
+  }
+}
+
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const NAME = /^[A-Za-z0-9_.-]+$/;
 const HOST =

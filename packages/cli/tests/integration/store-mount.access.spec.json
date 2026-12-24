@@ -17,6 +17,12 @@
       "from": "  const commit = await remote.commit(sha);",
       "to": "  const commit = isFullSha(ref.toLowerCase()) ? { treeId: \"\" } : await remote.commit(sha);",
       "expect": ["B16", "P36"]
+    },
+    "MB8_incomplete_revision_mounted": {
+      "from": "  if (held !== null && held.complete) {",
+      "to": "  if (held !== null) {",
+      "expect": ["B13"],
+      "_note": "Moved here from store-mount.mountPipeline after review r2: the mount's own `!fetched.manifest.complete` branch was dead (fetchIntoStore returns a complete revision only), so the rule that an incomplete revision is not mounted from the store lives in fetchIntoStore now."
     }
   }
 }

@@ -1,0 +1,53 @@
+{
+  "_doc": "Revert-verify for req 842520ce (a complete build replaces a revision held incomplete; RFC daa1988f Ч2, review r1 MEDIUM-1). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/store/AssetSpaceStore.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && node ../../node_modules/jest/bin/jest.js tests/unit/services/store/AssetSpaceStore.test.ts -t 'S[0-9]+ @req' --maxWorkers=2 --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "mutants": {
+    "SU1_incomplete_held_is_final": {
+      "from": "    if (held !== null && heldRevisionStays(held, meta))\n      return { manifest: held, created: false, written: 0 };",
+      "to": "    if (held !== null)\n      return { manifest: held, created: false, written: 0 };",
+      "expect": ["S20", "S22", "S23"],
+      "_note": "Re-anchored after review r2. Measured by the driver 24.12 on 05c20f21 (review r3 N1): a held revision is never replaced — S20 sees the complete build kept out; S22 and S23 expect the replacement to throw (a live reader; a failing rename or manifest) and get a quiet return. S21 stays green: with no replacement nothing is left behind; SU2 keeps S21."
+    },
+    "SU2_replaced_tree_left_behind": {
+      "from": "      if (replaced !== null) await this.fs.remove(replaced).catch(() => undefined);\n",
+      "to": "",
+      "expect": ["S21"]
+    },
+    "SU3_incomplete_build_replaces": {
+      "from": "  return held.complete || !meta.complete;",
+      "to": "  return held.complete;",
+      "expect": ["S20"],
+      "_note": "Review r2 MEDIUM-5: the early check and the one after the build share one rule now, so one mutant takes down both barriers. S20 then sees the second incomplete build overwrite the first (created true)."
+    },
+    "SU4_replaced_under_a_live_reader": {
+      "from": "        if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {\n          await this.fs.remove(tmp);",
+      "to": "        if ((false as boolean)) {\n          await this.fs.remove(tmp);",
+      "expect": ["S22"],
+      "_note": "Re-anchored after review r2."
+    },
+    "SU5_failed_replacement_not_rolled_back": {
+      "from": "          await this.fs.rename(replaced, final);\n",
+      "to": "",
+      "expect": ["S23"],
+      "_note": "Review r2 LOW: a replacement that fails after the held tree moved aside leaves no tree under the manifest."
+    },
+    "SU6_refused_build_left_behind": {
+      "from": "          await this.fs.remove(tmp);\n          throw new StoreRevisionBusyError(",
+      "to": "          throw new StoreRevisionBusyError(",
+      "expect": [],
+      "_note": "Review r2 LOW: the build refused under a live reader leaves its temp tree. Measured by the driver 24.12 on 05c20f21: zero red — both callers of commit (putFiles, putDirectory) remove the temp tree in their own catch, so this removal is a second barrier that no input separates. Declared zero; the canary SU4 (the same busy branch) proves the mutation is delivered. The redundant line is a post-merge LOW.",
+      "_canary": "SU4_replaced_under_a_live_reader"
+    }
+  }
+}

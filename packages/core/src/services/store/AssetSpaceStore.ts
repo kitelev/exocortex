@@ -28,6 +28,7 @@ import {
   isFullSha,
   parseRevisionManifest,
   StoreMissError,
+  StoreRevisionBusyError,
   StoreWriteError,
   type ManifestFile,
   type RevisionKey,
@@ -135,6 +136,16 @@ export interface AssetSpaceStoreOptions {
 
 const TEMP_PREFIX = ".tmp-";
 const LEASE_INFIX = ".lease-";
+
+/**
+ * RFC daa1988f Ч2 — whether a revision already held stays as it is: a
+ * complete one always does; an incomplete one gives way only to a complete
+ * build (req 842520ce). One rule for the early check and the one after the
+ * build, so the two can never disagree.
+ */
+function heldRevisionStays(held: RevisionManifest, meta: PutRevisionMeta): boolean {
+  return held.complete || !meta.complete;
+}
 
 function assertTreePath(p: string): void {
   if (
@@ -288,7 +299,9 @@ export class AssetSpaceStore {
 
   /**
    * Store the revision `key` from its files (an archive). Idempotent: a
-   * revision already held is returned untouched.
+   * revision already held is returned untouched — except a revision held
+   * INCOMPLETE (stored from a vault folder: its synced files only) when this
+   * build is complete: the complete tree replaces it (RFC daa1988f Ч2).
    */
   async putFiles(
     input: RevisionKey,
@@ -298,7 +311,8 @@ export class AssetSpaceStore {
     const key = canonicalKey(input);
     assertRevisionKey(key);
     const held = await this.readManifest(key);
-    if (held !== null) return { manifest: held, created: false, written: 0 };
+    if (held !== null && heldRevisionStays(held, meta))
+      return { manifest: held, created: false, written: 0 };
 
     const wanted = new Map<
       string,
@@ -649,28 +663,45 @@ export class AssetSpaceStore {
   ): Promise<{ manifest: RevisionManifest; created: boolean }> {
     await this.fs.setFilesWritable(tmp, false);
     const final = this.treeDir(key);
+    let replaced: string | null = null;
     if (await this.fs.exists(final)) {
       const raced = await this.readManifest(key);
-      if (raced !== null) {
+      if (raced !== null && heldRevisionStays(raced, meta)) {
         await this.fs.remove(tmp);
         return { manifest: raced, created: false };
       }
-      if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {
-        // Another live process is between its rename and its manifest.
-        throw new StoreWriteError(
-          `store: ${formatRevisionKey(key)} is being stored by another process — retry`,
-        );
+      if (raced !== null) {
+        // Held incomplete, built complete: the complete tree replaces it. A
+        // live lease means a materialisation (or a build) is reading it.
+        if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {
+          await this.fs.remove(tmp);
+          throw new StoreRevisionBusyError(
+            `store: ${formatRevisionKey(key)} is being read by another process — retry`,
+          );
+        }
+        replaced = await this.newTempDir(key);
+      } else {
+        if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {
+          // Another live process is between its rename and its manifest.
+          throw new StoreWriteError(
+            `store: ${formatRevisionKey(key)} is being stored by another process — retry`,
+          );
+        }
+        // A tree without a manifest: an earlier commit stopped between the
+        // rename and the manifest — never readable, safe to replace.
+        await this.fs.remove(final);
       }
-      // A tree without a manifest: an earlier commit stopped between the
-      // rename and the manifest — never readable, safe to replace.
-      await this.fs.remove(final);
     }
     // The build holds a lease from the rename until the manifest exists, so
     // a concurrent gc never takes the fresh tree for an orphan.
     const lease = this.leasePath(key);
     await this.fs.writeTextAtomic(lease, this.now().toISOString());
     try {
-      await this.fs.rename(tmp, final);
+      // The incomplete tree moves aside under a temp name (gc reclaims it if
+      // this process stops), the complete one takes its place, the manifest
+      // follows. A failed rename or manifest write puts the held tree back:
+      // its manifest was never replaced and still describes it.
+      if (replaced !== null) await this.fs.rename(final, replaced);
       const manifest: RevisionManifest = {
         version: 1,
         host: key.host,
@@ -683,10 +714,21 @@ export class AssetSpaceStore {
         storedAt: this.now().toISOString(),
         files: [...files].sort(byPath),
       };
-      await this.fs.writeTextAtomic(
-        this.manifestPath(key),
-        JSON.stringify(manifest),
-      );
+      try {
+        await this.fs.rename(tmp, final);
+        await this.fs.writeTextAtomic(
+          this.manifestPath(key),
+          JSON.stringify(manifest),
+        );
+      } catch (err) {
+        if (replaced !== null) {
+          if (await this.fs.exists(final)) await this.fs.remove(final);
+          await this.fs.rename(replaced, final);
+          await this.fs.remove(tmp).catch(() => undefined);
+        }
+        throw err;
+      }
+      if (replaced !== null) await this.fs.remove(replaced).catch(() => undefined);
       return { manifest, created: true };
     } finally {
       await this.fs.remove(lease).catch(() => undefined);

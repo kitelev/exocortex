@@ -1,0 +1,98 @@
+{
+  "_doc": "Revert-verify for reqs afc17753-8fc2-49c0-adb5-70a06d458bc7 (apply-profile --offline) and 9000c1d8-9d32-47e3-848e-55f1c2cff8c1 (removal only without unsent edits), RFC daa1988f Ч2; axes O1-O10 in tests/integration/apply-profile-offline.integration.test.ts, U1-U7 in tests/integration/commands/apply-profile.integration.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/BootstrapAssetSpaceService.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts -t '(O|U)[0-9]+[a-z]? @req' --maxWorkers=2 --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "mutants": {
+    "BS1_offline_not_passed_to_pipeline": {
+      "from": "        ...(this.offline ? { offline: true } : {}),\n",
+      "to": "",
+      "expect": ["O1", "O11", "O7"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: the mount goes to the network — O1 and O7 see requests, O11 misses the store line that names the revision and its source."
+    },
+    "BS2_no_pipeline_downloads": {
+      "from": "    if (this.offline && this.pipeline === undefined) {",
+      "to": "    if ((false as boolean)) {",
+      "expect": ["O10"]
+    },
+    "BS3_offline_transport_not_refusing": {
+      "from": "    this.fetchImpl = opts.fetchImpl ?? (this.offline ? refuseNetwork : globalThis.fetch);",
+      "to": "    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;",
+      "expect": ["O13"],
+      "_note": "Review r1: the refusing transport is reached by a direct remoteTreeReader call (O13); the canary is no longer needed."
+    },
+    "R8_short_sha_not_resolved": {
+      "from": "          if (!/^[0-9a-f]{40}$/.test(full)) {",
+      "to": "          if ((false as boolean)) {",
+      "expect": ["U14b", "U14c"]
+    },
+    "R9_resolved_commit_not_checked_against_the_prefix": {
+      "from": "            if (!/^[0-9a-f]{40}$/.test(got) || !got.startsWith(full)) {",
+      "to": "            if (!/^[0-9a-f]{40}$/.test(got)) {",
+      "expect": ["U14c"]
+    },
+    "R16_restore_overwrites": {
+      "from": "    if (existsSync(target)) throw new Error(reappearedMessage(submodulePath, stagedRel));\n    renameSync(staged, target);",
+      "to": "    renameSync(staged, target);",
+      "expect": ["U19b"],
+      "_note": "Re-anchored after review r2 (the check is one line now)."
+    },
+    "R17_checked_copy_kept": {
+      "from": "            this.removeTree(join(vaultPath, rel));\n            out.push(`removed the rest",
+      "to": "            out.push(`removed the rest",
+      "expect": ["U17", "U28"],
+      "_note": "Re-anchored after review r2 (the delete sits in a try). Measured by the driver 24.12 on 05c20f21: U28 too — its stuck copy is never deleted, so its failure is never named."
+    },
+    "R18_pending_copy_deleted": {
+      "from": "        if (tail[1] === \"checked\") {",
+      "to": "        if (tail[1] === \"checked\" || tail[1] === \"pending\") {",
+      "expect": ["U18", "U27"],
+      "_note": "Re-anchored after review r2 (the state is read from the tail). Measured by the driver 24.12 on 05c20f21: U27 too — its pending copy is deleted."
+    },
+    "R30_stanza_kept": {
+      "from": "    if (existsSync(target)) throw new Error(reappearedMessage(submodulePath, stagedRel));\n    this.removeGitmodulesEntry(vaultPath, submodulePath);\n",
+      "to": "    if (existsSync(target)) throw new Error(reappearedMessage(submodulePath, stagedRel));\n",
+      "expect": ["U3", "U17"],
+      "_note": "Re-anchored after review r2."
+    },
+    "BS4_state_read_from_the_whole_name": {
+      "from": "        if (tail[1] === \"checked\") {",
+      "to": "        if (e.name.includes(CHECKED_INFIX)) {",
+      "expect": ["U27"],
+      "_note": "Review r2 MEDIUM-1: a pending copy of a repository named `x.checked-…` is taken for a checked one and deleted."
+    },
+    "BS5_mark_put_on_the_first_infix": {
+      "from": "    const checked = join(\n      dirname(staged),\n      `${basename(staged).slice(0, tail.index)}${CHECKED_INFIX}${tail[2]}-${tail[3]}`,\n    );",
+      "to": "    const checked = staged.replace(PENDING_INFIX, CHECKED_INFIX);",
+      "expect": ["U27"],
+      "_note": "Review r2 MEDIUM-1: the mark lands on the first `.pending-` of the path, inside a repository named `y.pending-…`."
+    },
+    "BS6_sweep_failure_aborts": {
+      "from": "            out.push(`could not remove the rest of an interrupted removal ${rel} (${messageOf(err)}); it was checked before its removal — delete it by hand`);",
+      "to": "            throw err;",
+      "expect": ["U28"],
+      "_note": "Review r2 MEDIUM-2: a copy that cannot be deleted stops every later run."
+    },
+    "BS7_running_removal_swept": {
+      "from": "        if (pid !== process.pid && this.isRemoverAlive(pid)) {",
+      "to": "        if ((false as boolean)) {",
+      "expect": ["U28"],
+      "_note": "Review r2 MEDIUM-2: the copy of a removal still running is named interrupted and its deletion advised."
+    },
+    "BS8_reappeared_folder_ignored": {
+      "from": "    if (existsSync(target)) throw new Error(reappearedMessage(submodulePath, stagedRel));\n    this.removeGitmodulesEntry(vaultPath, submodulePath);\n",
+      "to": "    this.removeGitmodulesEntry(vaultPath, submodulePath);\n",
+      "expect": ["U29"],
+      "_note": "Review r2 MEDIUM-3: a folder that appeared at the mount path does not stop the removal, so the next sync deletes on the remote what it lacks."
+    }
+  }
+}

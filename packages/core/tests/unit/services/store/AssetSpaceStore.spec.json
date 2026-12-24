@@ -16,8 +16,8 @@
     "MA1_manifest_before_tree": {
       "from": "      await this.fs.rename(tmp, final);\n",
       "to": "      await this.fs.writeTextAtomic(this.manifestPath(key), \"{}\");\n      await this.fs.rename(tmp, final);\n",
-      "expect": ["S10", "S3b"],
-      "_note": "A manifest written before the tree is in place: the S10 spy sees the write while the tree is missing; S3b (failed rename) finds the early manifest file left behind."
+      "expect": ["S10", "S23", "S3b"],
+      "_note": "A manifest written before the tree is in place: the S10 spy sees the write while the tree is missing; S3b (failed rename) finds the early manifest file left behind. Measured by the driver 24.12 on 05c20f21: S23 too — its failing rename leaves the early empty manifest over the held one."
     },
     "MA3_no_clone_from_previous_revision": {
       "from": "      (m) => m.sha !== key.sha,\n",
@@ -39,8 +39,8 @@
     "MA6_gc_ignores_keep": {
       "from": "if (i < opts.keep || rooted) {",
       "to": "if (rooted) {",
-      "expect": ["L2", "L4", "S6", "S6b"],
-      "_note": "Every unrooted revision goes: L2 and L4 keep revisions only through --keep, S6/S6b assert the newest is kept."
+      "expect": ["L1", "L2", "L4", "S6", "S6b"],
+      "_note": "Every unrooted revision goes: L2 and L4 keep revisions only through --keep, S6/S6b assert the newest is kept. Measured by the driver 24.12 on 05c20f21: L1 too — it keeps the newest revision only through keep: 1 (its dry run expects nothing removed)."
     },
     "MA7_verify_misses_altered_file": {
       "from": "      else if (d.blobSha !== f.blobSha || d.size !== f.size)\n",
@@ -49,10 +49,10 @@
       "_note": "verify compares sizes only; S5 alters a file keeping its length."
     },
     "MA12_held_revision_rebuilt": {
-      "from": "    if (held !== null) return { manifest: held, created: false, written: 0 };\n\n    const wanted",
-      "to": "    if ((false as boolean) && held !== null) return { manifest: held, created: false, written: 0 };\n\n    const wanted",
+      "from": "    if (held !== null && heldRevisionStays(held, meta))\n      return { manifest: held, created: false, written: 0 };\n\n    const wanted",
+      "to": "    if ((false as boolean) && held !== null && heldRevisionStays(held, meta))\n      return { manifest: held, created: false, written: 0 };\n\n    const wanted",
       "expect": ["S1"],
-      "_note": "Without the early return the commit's race check still answers created=false; S1 counts the bytes written by a second put (0)."
+      "_note": "Without the early return the commit's race check still answers created=false; S1 counts the bytes written by a second put (0). Re-anchored 2026-12-24 (RFC daa1988f Ч2): a complete build now replaces a revision held incomplete, so the early return gained that condition. Re-anchored after review r2 (one rule, heldRevisionStays)."
     },
     "MA13_materialized_files_read_only": {
       "from": "      await this.fs.setFilesWritable(dst, true);\n",
@@ -105,9 +105,10 @@
       "expect": ["L4"]
     },
     "MA23_commit_race_ignored": {
-      "from": "      if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {",
-      "to": "      if (false as boolean) {",
-      "expect": ["L5"]
+      "from": "        if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {\n          // Another live process is between its rename and its manifest.",
+      "to": "        if (false as boolean) {\n          // Another live process is between its rename and its manifest.",
+      "expect": ["L5"],
+      "_note": "Re-anchored 2026-12-24 (RFC daa1988f Ч2): a second lease check (the replacement of a revision held incomplete) holds the same call, so the anchor carries the comment that follows it. Re-indented after review r2."
     },
     "MA24_link_stored": {
       "from": "    if (strict && walked.special.length > 0) {",
