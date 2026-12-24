@@ -738,7 +738,7 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     release(new Error("EIO (injected)"));
     await tick(50);
 
-    expect(h.notes.join("\n")).toContain(`"${NEW.folder}" holds part of a download from an apply that timed out`);
+    expect(h.notes.join("\n")).toContain(`"${NEW.folder}" may hold an incomplete download from an apply that timed out`);
     expect(filesUnder(h.fs, NEW.folder)).toEqual({ "1.md": "one\n" });
   });
 
@@ -782,6 +782,74 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
 
     expect(parkedIntact(h.fs)).toBe(true);
     expect(h.notes.join("\n")).not.toMatch(/left in place/);
+  });
+
+  it("RB29 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an abandoned run whose occupied-path check returns late does not start the download", async () => {
+    const h = setup({ includes: [], profiles: { one: [NEW.uid], two: [] }, timeoutMs: 40, remote: { "exoas-new": R_X } });
+    let n = 0;
+    const release = hold(h.fs, "exists", (p) => p === NEW.folder && ++n === 2);
+    expect(await h.run("one")).toMatch(/timed out/);
+    expect(await h.run("two")).toBeNull();
+
+    release();
+    await tick(60);
+
+    expect(h.fetches).toEqual([]);
+  });
+
+  it("RB30 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a download of an abandoned run that completes late is not reported as partial (N8)", async () => {
+    const h = setup({ includes: [NEW.uid], timeoutMs: 40, remote: { "exoas-new": TWO_FILES } });
+    const release = hold(h.fs, "writeBinary", (p) => p.endsWith("2.md"));
+    expect(await h.run()).toMatch(/timed out/);
+    await h.run();
+    await write(h.fs, `${NEW.folder}/mine.md`, OCCUPANT);
+    h.notes.length = 0;
+
+    release();
+    await tick(50);
+
+    expect(h.notes.join("\n")).not.toMatch(/download from an apply that timed out/);
+    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "1.md": "one\n", "2.md": "two\n", "mine.md": OCCUPANT });
+  });
+
+  it("RB31 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a run abandoned while it waited for its lock does not apply its old plan over the newer switch (N9)", async () => {
+    const h = setup({
+      includes: [],
+      profiles: { one: [], two: [A.uid, NEW.uid] },
+      timeoutMs: 40,
+      remote: { "exoas-a": R_X, "exoas-new": R_X },
+    });
+    await write(h.fs, `${A.folder}/x.md`, "remote\n");
+    const release = hold(h.fs, "write", (p) => /lock/.test(p));
+    expect(await h.run("one")).toMatch(/timed out/);
+    expect(await h.run("two")).toBeNull();
+    await write(h.fs, `${A.folder}/mine.md`, OCCUPANT);
+
+    release();
+    await tick(80);
+
+    expect(filesUnder(h.fs, A.folder)).toEqual({ "x.md": "remote\n", "mine.md": OCCUPANT });
+    expect(h.state()).toEqual({ active: "two", inProgress: false });
+  });
+
+  it("RB32 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a run abandoned while it waited for the .exocortex folder does not apply its old plan over the newer switch (N9)", async () => {
+    const h = setup({
+      includes: [],
+      profiles: { one: [], two: [A.uid, NEW.uid] },
+      timeoutMs: 40,
+      remote: { "exoas-a": R_X, "exoas-new": R_X },
+    });
+    await write(h.fs, `${A.folder}/x.md`, "remote\n");
+    const release = hold(h.fs, "exists", (p) => p === ".exocortex");
+    expect(await h.run("one")).toMatch(/timed out/);
+    expect(await h.run("two")).toBeNull();
+    await write(h.fs, `${A.folder}/mine.md`, OCCUPANT);
+
+    release();
+    await tick(80);
+
+    expect(filesUnder(h.fs, A.folder)).toEqual({ "x.md": "remote\n", "mine.md": OCCUPANT });
+    expect(h.state()).toEqual({ active: "two", inProgress: false });
   });
 
   it("RB20 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an unpark refused because the parked copy is gone leaves the folder on the mount path alone", async () => {

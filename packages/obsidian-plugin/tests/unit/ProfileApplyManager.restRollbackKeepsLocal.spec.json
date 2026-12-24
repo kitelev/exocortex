@@ -61,6 +61,7 @@
       "to": "        if (false) {\n          throw new MountPathOccupiedError",
       "expect": [
         "RB11",
+        "RB29",
         "RB4"
       ]
     },
@@ -82,7 +83,7 @@
     },
     "RB_M6_failed_download_not_rolled_back": {
       "_note": "A download that failed part-way through its writes is left behind (and, when it cannot be deleted, not named).",
-      "from": "          if (startedWriting) {",
+      "from": "          if (startedWriting && !mountReturned) {",
       "to": "          if (false) {",
       "expect": [
         "RB15",
@@ -92,10 +93,11 @@
     },
     "RB_M6b_failed_download_always_rolled_back": {
       "_note": "Review HIGH-1 (probe P1): a download that failed before writing takes the folder written onto its path with it.",
-      "from": "          if (startedWriting) {",
+      "from": "          if (startedWriting && !mountReturned) {",
       "to": "          if (true) {",
       "expect": [
         "RB27",
+        "RB30",
         "RB6",
         "RB7"
       ]
@@ -182,18 +184,20 @@
         "RB21",
         "RB22",
         "RB24",
-        "RB26"
+        "RB26",
+        "RB29"
       ]
     },
     "RB_G2_guarded_no_check_before": {
-      "_note": "Only the check before a change is gone. Zero by construction: consecutive changes are separated by two checks (after one, before the next), so removing one half leaves the other to stop the run; RB_G1 (both halves gone) is the canary.",
+      "_note": "Only the check before a change is gone. An abandoned run whose occupied-path check (a read, not a change) returns late then starts the download it should not (RB29, review round 3 L2).",
       "from": "      if (abandoned()) throw new ApplyAbandonedError();\n      const result = await op();",
       "to": "      const result = await op();",
-      "expect": [],
-      "_canary": "RB_G1_guarded_checks_nothing"
+      "expect": [
+        "RB29"
+      ]
     },
     "RB_G3_guarded_no_check_after": {
-      "_note": "Only the check right after a change's await is gone. Zero by construction: consecutive changes are separated by two checks (after one, before the next), so removing one half leaves the other to stop the run; RB_G1 (both halves gone) is the canary.",
+      "_note": "Only the check right after a change's await is gone. Zero by construction (review round 3 L2, measured): every change of the run is followed by another guarded change, whose check before it stops the run; the last one (the success notice) has nothing after it to protect. The one place where this check used to show — an abandoned run naming a complete download as partial (N8) — is now decided by `mountReturned` (RB_B2). RB_G1 (both checks gone) is the canary.",
       "from": "      const result = await op();\n      if (abandoned()) throw new ApplyAbandonedError();",
       "to": "      const result = await op();",
       "expect": [],
@@ -209,14 +213,14 @@
     },
     "RB_G5_half_download_not_named": {
       "_note": "Review round 2 MEDIUM-3 (N5): the half download of an abandoned run is not named.",
-      "from": "            `Exocortex: \"${partial.submodulePath}\" holds part of a download from an apply that timed out and was abandoned; it was left in place — delete it before re-running Apply.`,",
-      "to": "            \"\",",
+      "from": "`Exocortex: \"${partial.submodulePath}\" may hold an incomplete download from an apply that timed out and was abandoned; it was left in place — check it for your own edits before deleting it.`,",
+      "to": "\"\",",
       "expect": [
         "RB25"
       ]
     },
     "RB_G6_writing_counted_before_download": {
-      "_note": "Review round 2 Y6, reshaped: on the reviewed head the signal came from the `extract` progress; it now comes from `onWriteStart`, so the mutant counts the write as started before the download at all. A broken archive then takes the folder written onto its path (RB27). Same red set as RB_M6b by construction: both make a failed download count as written.",
+      "_note": "Review round 2 Y6, reshaped: on the reviewed head the signal came from the `extract` progress; it now comes from `onWriteStart`, so the mutant counts the write as started before the download at all. A broken archive then takes the folder written onto its path (RB27). RB_M6b reds RB30 as well: it also counts a complete download as unfinished.",
       "from": "        let startedWriting = false;",
       "to": "        let startedWriting = true;",
       "expect": [
@@ -239,6 +243,23 @@
       "to": "          if ((true as boolean)) {\n            leftInPlace.push(target.submodulePath);",
       "expect": [
         "RB28"
+      ]
+    },
+    "RB_B1_generation_read_after_lock": {
+      "_note": "Review round 3 B1 (N9): the check that the generation did not move while the run waited for `.exocortex/` and for the lock is gone.",
+      "from": "    if (this.applyGeneration !== startGen) {",
+      "to": "    if ((false as boolean)) {",
+      "expect": [
+        "RB31",
+        "RB32"
+      ]
+    },
+    "RB_B2_complete_download_counted_partial": {
+      "_note": "Review round 3 B2 (N8): a mount that returned is still counted as unfinished, so an abandoned run names a complete download as partial.",
+      "from": "              mountReturned = true;",
+      "to": "              mountReturned = false;",
+      "expect": [
+        "RB30"
       ]
     }
   }

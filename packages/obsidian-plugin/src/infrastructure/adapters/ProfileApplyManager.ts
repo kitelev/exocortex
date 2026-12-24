@@ -2009,11 +2009,23 @@ export class ProfileApplyManager {
       localDataStore,
       activeFolders,
     } = ctx;
+    // Review round 3 B1 — the generation is read BEFORE the first await. A run
+    // the watchdog gave up on while it waited for `.exocortex/` or for the lock
+    // must not wake up, claim the newest generation and apply its old plan
+    // over the switch that ran meanwhile.
+    const startGen = this.applyGeneration;
     // Ensure `.exocortex/` exists before the lock/journal writes (Issue #3532).
     await this.ensureExocortexDir();
     const acquired = await this.lockMgr.acquireLock(`apply-rest-${targetProfileUid}`);
     if (!acquired) {
       throw new Error("Another profile switch is in progress (lock held). Try again shortly.");
+    }
+    if (this.applyGeneration !== startGen) {
+      // A newer apply started while this one waited: give the lock back and
+      // stop. (Known limit: if that apply is still running, this late lock
+      // write replaced its lock, and this release removes it.)
+      await this.lockMgr.releaseLock().catch(() => undefined);
+      throw new ApplyAbandonedError();
     }
     // Generation claim AFTER acquire (code-review LOW) — see runApplyMutation.
     const myGen = ++this.applyGeneration;
@@ -2160,6 +2172,9 @@ export class ProfileApplyManager {
           throw new MountPathOccupiedError(target.submodulePath);
         }
         let startedWriting = false;
+        // Review round 3 B2 — set once the mount itself has returned: a run
+        // abandoned right after a COMPLETE download has nothing partial to name.
+        let mountReturned = false;
         try {
           // Finer within-AS progress (#al-activitylog-progress) — the mount core
           // reports fetch → extract → materialize so a slow mount shows its
@@ -2194,12 +2209,15 @@ export class ProfileApplyManager {
                 startedWriting = true;
               },
             },
-            ),
+            ).then(() => {
+              mountReturned = true;
+            }),
           );
         } catch (mountErr) {
-          // The failed mount itself is ours only if it began writing and was
-          // not refused for an occupied path.
-          if (startedWriting) {
+          // The failed mount itself is ours only if it began writing and did
+          // not finish (it failed or was interrupted), and was not refused for
+          // an occupied path.
+          if (startedWriting && !mountReturned) {
             failedDownload = {
               asUid: target.asUid,
               submodulePath: target.submodulePath,
@@ -2326,13 +2344,14 @@ export class ProfileApplyManager {
       // overwrite its record. Stop without touching anything.
       if (abandoned()) {
         // An abandoned run touches neither the disk, nor the journal, nor the
-        // flag. Only a download it had begun writing is reported — it stays
-        // where it is, so the user knows what to delete.
+        // flag. Only a download it began and did not finish (the mount failed
+        // or was interrupted) is reported; it stays where it is, and the user
+        // may already have edited it, so the notice asks to check first.
         // (Assigned inside the try; the cast keeps the type the narrowing loses.)
         const partial = failedDownload as RestMountedThisRun | null;
         if (partial !== null) {
           this.notify(
-            `Exocortex: "${partial.submodulePath}" holds part of a download from an apply that timed out and was abandoned; it was left in place — delete it before re-running Apply.`,
+            `Exocortex: "${partial.submodulePath}" may hold an incomplete download from an apply that timed out and was abandoned; it was left in place — check it for your own edits before deleting it.`,
           );
         }
         throw e;
