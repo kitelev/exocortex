@@ -257,6 +257,26 @@ describe("GitHubRemoteRepository — archive and caps", () => {
     ]);
   });
 
+  it("R12 @req:f4d7a278-f087-47d7-9267-495698d19991 archive refuses an archive of another repository — a former name answered by a redirect to the current one", async () => {
+    const sha = "c".repeat(40);
+    const make = (root: string): RestCommitTransport => async () => ({
+      status: 200,
+      bytes: new Uint8Array(
+        gzipSync(Buffer.from(createTar([{ name: `${root}/a.md`, data: new TextEncoder().encode("x") }]))),
+      ),
+    });
+    await expect(
+      new GitHubRemoteRepository({ transport: make(`${O}-other-name-${sha}`), owner: O, repo: R }).archive("main"),
+    ).rejects.toThrow(`the archive of ${O}/${R}@main is of another repository (root "${O}-other-name-${sha}") — it was renamed or moved; use its current name`);
+    // the same pair in another case is the same repository
+    const got = await new GitHubRemoteRepository({
+      transport: make(`${O.toUpperCase()}-${R.toUpperCase()}-${sha}`),
+      owner: O,
+      repo: R,
+    }).archive("main");
+    expect(got.commitSha).toBe(sha);
+  });
+
   it("R9 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a archive refuses a download larger than maxBytes, before parsing it", async () => {
     const sha = "b".repeat(40);
     const tar = gzipSync(

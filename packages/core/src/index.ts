@@ -818,6 +818,8 @@ export {
   STORE_REGISTRY_FILENAME,
   STORE_REGISTRY_LOCK_FILENAME,
   STORE_REGISTRY_LOCK_DEFAULT_WAIT_MS,
+  STORE_REGISTRY_LOCK_STALE_MS,
+  STORE_REGISTRY_LOCK_MAX_WAIT_MS,
   type RegisteredVault,
   type DeclaredRepository,
   type StoreRegistryOptions,
@@ -827,6 +829,7 @@ export {
   REPOSITORY_AUDIENCES_FILENAME,
   RepositoryAudienceError,
   RepositoryAudiencesUnreadableError,
+  canonicalDeclarationKey,
   checkRepositoryAudience,
   repositoryAudienceKey,
 } from "./services/store/repositoryAudience";

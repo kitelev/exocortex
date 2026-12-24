@@ -23,6 +23,7 @@
 import {
   REPOSITORY_AUDIENCES_FILENAME,
   RepositoryAudiencesUnreadableError,
+  canonicalDeclarationKey,
   repositoryAudienceKey,
 } from "./repositoryAudience";
 import { assertAudience, type StoreFsPort } from "./storeTypes";
@@ -38,9 +39,15 @@ export const STORE_REGISTRY_LOCK_DEFAULT_WAIT_MS = 30_000;
 
 /**
  * A lock older than this is stale whatever its pid says: a registry change
- * takes milliseconds, and a pid can be reused by an unrelated process.
+ * takes milliseconds, and a pid can be reused by an unrelated process. The
+ * price: a holder suspended inside its change for longer (a laptop asleep,
+ * SIGSTOP) loses the lock to the next process. The time is stamped when the
+ * lock is taken, not when its wait began.
  */
 export const STORE_REGISTRY_LOCK_STALE_MS = 10 * 60_000;
+
+/** The longest wait for the registry lock: half the staleness limit, whatever is asked. */
+export const STORE_REGISTRY_LOCK_MAX_WAIT_MS = STORE_REGISTRY_LOCK_STALE_MS / 2;
 
 /** A takeover guard older than this was left by a taker that is gone. */
 const TAKEOVER_STALE_MS = 30_000;
@@ -110,11 +117,15 @@ export class StoreRegistryBusyError extends Error {
     readonly lock: string,
     holder: LockHolder | null,
     waitedMs: number,
+    guard: string | null = null,
   ) {
     super(
-      holder !== null
+      (holder !== null
         ? `store: the registry is locked by pid ${holder.pid} (${holder.purpose}, since ${holder.since}) — waited ${Math.round(waitedMs / 1000)} s; retry when it finishes (lock: ${lock})`
-        : `store: the registry lock ${lock} cannot be read (not a lock of this version, or it vanished while read) — waited ${Math.round(waitedMs / 1000)} s; if no exocortex-cli process is running, remove it by hand`,
+        : `store: the registry lock ${lock} cannot be read (not a lock of this version, or it vanished while read) — waited ${Math.round(waitedMs / 1000)} s; if no exocortex-cli process is running, remove it by hand`) +
+        (guard !== null
+          ? `; a takeover guard ${guard} stays — if no exocortex-cli process is running, remove it by hand too`
+          : ""),
     );
     this.name = "StoreRegistryBusyError";
   }
@@ -259,7 +270,7 @@ export class StoreRegistry {
       );
     }
     for (const a of set) assertAudience(a);
-    const key = repositoryAudienceKey(host, owner, repo);
+    const key = canonicalDeclarationKey(host, owner, repo);
     return this.withLock(`declare ${key}`, async () => {
       const shape = await this.readRepositories();
       const current = shape.repositories[key];
@@ -287,7 +298,7 @@ export class StoreRegistry {
     owner: string,
     repo: string,
   ): Promise<"cleared" | "absent"> {
-    const key = repositoryAudienceKey(host, owner, repo);
+    const key = canonicalDeclarationKey(host, owner, repo);
     return this.withLock(`clear ${key}`, async () => {
       const shape = await this.readRepositories();
       if (shape.repositories[key] === undefined) return "absent";
@@ -316,18 +327,29 @@ export class StoreRegistry {
       );
     }
     const clock = this.opts.clock ?? ((): number => Date.now());
-    const bound = this.opts.lockWaitMs ?? STORE_REGISTRY_LOCK_DEFAULT_WAIT_MS;
+    // Below the staleness limit: a wait no longer than it cannot outlast a
+    // holder whose lock the next process would already judge stale.
+    const bound = Math.min(
+      this.opts.lockWaitMs ?? STORE_REGISTRY_LOCK_DEFAULT_WAIT_MS,
+      STORE_REGISTRY_LOCK_MAX_WAIT_MS,
+    );
     const pollMs = this.opts.pollMs ?? 50;
     const lock = this.lockPath();
     const nonce = `${pid}-${this.fs.randomSuffix()}`;
-    const content = JSON.stringify({
-      pid,
-      purpose,
-      since: this.now().toISOString(),
-      nonce,
-    });
+    let content = "";
     const started = clock();
+    // Known before the lock is published, forgotten only after it is removed:
+    // another registry of this process never judges a live lock of ours stale.
+    HELD_NONCES.add(nonce);
     for (;;) {
+      // The time of THIS attempt: after a long wait a lock stamped before it
+      // would read as older than the staleness limit at once.
+      content = JSON.stringify({
+        pid,
+        purpose,
+        since: this.now().toISOString(),
+        nonce,
+      });
       if (await this.fs.createExclusive(lock, content)) break;
       const seen = await this.fs.readText(lock).catch(() => null);
       const holder = parseHolder(seen);
@@ -339,18 +361,22 @@ export class StoreRegistry {
       )
         continue;
       const waited = clock() - started;
-      if (waited >= bound) throw new StoreRegistryBusyError(lock, holder, waited);
+      if (waited >= bound) {
+        HELD_NONCES.delete(nonce);
+        const guard = `${lock}.takeover`;
+        const guardLeft = (await this.fs.readText(guard).catch(() => null)) !== null;
+        throw new StoreRegistryBusyError(lock, holder, waited, guardLeft ? guard : null);
+      }
       await new Promise((r) => setTimeout(r, pollMs));
     }
-    HELD_NONCES.add(nonce);
     try {
       return await fn();
     } finally {
-      HELD_NONCES.delete(nonce);
       // Release only our own lock: after a stall another process may have
       // taken it over, and its lock must not be undone by us.
       const now = await this.fs.readText(lock).catch(() => null);
-      if (now === content) await this.fs.remove(lock);
+      if (now === content) await this.fs.remove(lock).catch(() => undefined);
+      HELD_NONCES.delete(nonce);
     }
   }
 
@@ -390,11 +416,12 @@ export class StoreRegistry {
     });
     if (!(await this.fs.createExclusive(guard, mine))) {
       const text = await this.fs.readText(guard).catch(() => null);
-      if (text === null) return false;
       const other = parseHolder(text);
+      // An unreadable guard may be one being written (no hard links: the
+      // exclusive create shows an empty file first) — waited for, never removed.
+      if (text === null || other === null) return false;
       const alive = this.opts.isProcessAlive ?? ((): boolean => true);
       const gone =
-        other === null ||
         !alive(other.pid) ||
         !(this.now().getTime() - Date.parse(other.since) <= TAKEOVER_STALE_MS);
       if (gone && (await this.fs.readText(guard).catch(() => null)) === text)
@@ -403,6 +430,10 @@ export class StoreRegistry {
     }
     try {
       if ((await this.fs.readText(lock).catch(() => null)) !== seen) return false;
+      // Judged again under the guard: a lock of this process published a
+      // moment ago is no longer "a nonce no holder here has".
+      const holder = parseHolder(seen);
+      if (holder === null || !this.isStale(holder)) return false;
       await this.fs.remove(lock);
       return true;
     } finally {
@@ -516,9 +547,9 @@ export class StoreRegistry {
       // entries of one repository and an audience name that is not one.
       const parts = k.split("/");
       let canonical: string | null = null;
-      if (parts.length === 3 && !/\.git$/i.test(parts[2])) {
+      if (parts.length === 3) {
         try {
-          canonical = repositoryAudienceKey(parts[0], parts[1], parts[2]);
+          canonical = canonicalDeclarationKey(parts[0], parts[1], parts[2]);
         } catch {
           canonical = null;
         }

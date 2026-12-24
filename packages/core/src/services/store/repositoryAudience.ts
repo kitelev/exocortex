@@ -41,6 +41,26 @@ export function repositoryAudienceKey(
   return `${key.host}/${key.owner}/${key.repo}`;
 }
 
+/**
+ * The key a declaration is written and read under: {@link repositoryAudienceKey}
+ * of a repository name that does not end in `.git` (in any case — no mount
+ * ever asks for such a name, so a declaration under it would protect nothing
+ * and the reader refuses the file). One predicate for both sides, so a writer
+ * never stores a key its reader rejects.
+ */
+export function canonicalDeclarationKey(
+  host: string,
+  owner: string,
+  repo: string,
+): string {
+  if (/\.git$/i.test(repo)) {
+    throw new Error(
+      `store: "${owner}/${repo}" names a repository with a .git suffix — declare it by its name, without the suffix`,
+    );
+  }
+  return repositoryAudienceKey(host, owner, repo);
+}
+
 /** A repository declared for audiences that exclude the vault or store asked. */
 export class RepositoryAudienceError extends Error {
   constructor(

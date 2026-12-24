@@ -15,6 +15,8 @@ import {
   StoreRegistry,
   AudienceMismatchError,
   StoreRegistryBusyError,
+  STORE_REGISTRY_LOCK_MAX_WAIT_MS,
+  STORE_REGISTRY_LOCK_STALE_MS,
 } from "../../../../src/services/store/StoreRegistry";
 import {
   RepositoryAudienceError,
@@ -976,7 +978,7 @@ const REQ_AUD = "f4d7a278-f087-47d7-9267-495698d19991";
 describe(`StoreRegistry lock (req ${REQ})`, () => {
   jest.setTimeout(90_000);
 
-  it(`S9 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 two processes binding vaults at the same time keep every entry`, async () => {
+  it(`SL1 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 two processes binding vaults at the same time keep every entry`, async () => {
     const reg = path.join(root, "store");
     fs.mkdirSync(reg, { recursive: true });
     const worker = writeBindWorker(root);
@@ -1000,7 +1002,7 @@ describe(`StoreRegistry lock (req ${REQ})`, () => {
     expect(fs.existsSync(path.join(reg, "registry.lock"))).toBe(false);
   });
 
-  it(`S10 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a lock left by a process that is gone is taken over; one held by a live process is waited for, then refused`, async () => {
+  it(`SL2 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a lock left by a process that is gone is taken over; one held by a live process is waited for, then refused`, async () => {
     const lock = path.join(root, "registry.lock");
     const holder = (pid: number): string =>
       JSON.stringify({ pid, purpose: "bind /x", since: new Date().toISOString(), nonce: `${pid}-zz` });
@@ -1027,7 +1029,7 @@ describe(`StoreRegistry lock (req ${REQ})`, () => {
     expect(await reg.audienceOf("/v2")).toBeNull();
   });
 
-  it(`S11 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 the lock is released only by its holder`, async () => {
+  it(`SL3 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 the lock is released only by its holder`, async () => {
     const lock = path.join(root, "registry.lock");
     const real = nodeFs();
     // while the change runs, another process takes the lock over
@@ -1043,14 +1045,14 @@ describe(`StoreRegistry lock (req ${REQ})`, () => {
     expect(fs.readFileSync(lock, "utf8")).toBe("someone else");
   });
 
-  it(`S11b @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a registry without a process id takes no lock and changes nothing`, async () => {
+  it(`SL3b @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a registry without a process id takes no lock and changes nothing`, async () => {
     await new StoreRegistry(root, nodeFs(), undefined, { pid: 4242 }).bind("/v1", "work");
     const bare = new StoreRegistry(root, nodeFs());
     await expect(bare.bind("/v2", "work")).rejects.toThrow(/real process id/);
     expect(await bare.audienceOf("/v1")).toBe("work");
   });
 
-  it(`S12 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 unbind removes a vault's entry and keeps the others`, async () => {
+  it(`SL4 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 unbind removes a vault's entry and keeps the others`, async () => {
     const reg = new StoreRegistry(root, nodeFs(), undefined, { pid: 4242 });
     await reg.bind("/v1", "work");
     await reg.bind("/v2", "personal");
@@ -1061,7 +1063,7 @@ describe(`StoreRegistry lock (req ${REQ})`, () => {
     expect(fs.existsSync(path.join(root, "registry.lock"))).toBe(false);
   });
 
-  it(`S13 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 createExclusive publishes a file whole and refuses one that exists`, async () => {
+  it(`SL5 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 createExclusive publishes a file whole and refuses one that exists`, async () => {
     const port = nodeFs();
     const p = path.join(root, "a", "b.lock");
     expect(await port.createExclusive(p, "one")).toBe(true);
@@ -1194,7 +1196,7 @@ describe(`StoreRegistry lock — stale, unreadable and contested locks (req ${RE
     });
   };
 
-  it(`S14 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a lock that cannot be read — a dangling link, a foreign file — is waited for up to the bound, then refused with what to do`, async () => {
+  it(`SL6 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a lock that cannot be read — a dangling link, a foreign file — is waited for up to the bound, then refused with what to do`, async () => {
     fs.symlinkSync(path.join(root, "nowhere"), lockPath());
     await expect(fast().bind("/v1", "work")).rejects.toThrow(
       /registry lock .* cannot be read .* waited 1 s; if no exocortex-cli process is running, remove it by hand/,
@@ -1206,21 +1208,21 @@ describe(`StoreRegistry lock — stale, unreadable and contested locks (req ${RE
     expect(fs.existsSync(path.join(root, "registry.json"))).toBe(false);
   });
 
-  it(`S15 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a lock older than ten minutes is taken over whatever its pid says`, async () => {
+  it(`SL7 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a lock older than ten minutes is taken over whatever its pid says`, async () => {
     const old = new Date(Date.now() - 11 * 60_000).toISOString();
     write(JSON.stringify({ pid: 777, purpose: "bind /x", since: old, nonce: "777-aa" }));
     expect(await fast().bind("/v1", "work")).toBe("registered");
     expect(fs.existsSync(lockPath())).toBe(false);
   });
 
-  it(`S15b @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a lock naming this pid with a nonce this process does not hold is an earlier holder's and is taken over`, async () => {
+  it(`SL7b @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a lock naming this pid with a nonce this process does not hold is an earlier holder's and is taken over`, async () => {
     write(JSON.stringify({ pid: 4242, purpose: "bind /x", since: new Date().toISOString(), nonce: "4242-old" }));
     expect(await fast().bind("/v2", "work")).toBe("registered");
     expect(fs.existsSync(lockPath())).toBe(false);
     expect((await fast().list()).map((v) => v.vault)).toEqual(["/v2"]);
   });
 
-  it(`S16 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a takeover removes only the lock it judged — a lock another taker already put back stays`, async () => {
+  it(`SL8 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a takeover removes only the lock it judged — a lock another taker already put back stays`, async () => {
     const reg = fast() as unknown as {
       takeOver(lock: string, seen: string): Promise<boolean>;
     };
@@ -1232,7 +1234,7 @@ describe(`StoreRegistry lock — stale, unreadable and contested locks (req ${RE
     expect(fs.readFileSync(lockPath(), "utf8")).toBe(fresh);
   });
 
-  it(`S16b @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a takeover waits for a live taker's guard; the guard of a taker that is gone is cleared`, async () => {
+  it(`SL8b @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a takeover waits for a live taker's guard; the guard of a taker that is gone is cleared`, async () => {
     const reg = fast() as unknown as {
       takeOver(lock: string, seen: string): Promise<boolean>;
     };
@@ -1253,7 +1255,7 @@ describe(`StoreRegistry lock — stale, unreadable and contested locks (req ${RE
     expect(fs.existsSync(guard)).toBe(false);
   });
 
-  it(`S17 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 three contenders over a stale lock keep every change`, async () => {
+  it(`SL9 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 three contenders over a stale lock keep every change`, async () => {
     for (let round = 0; round < 5; round++) {
       fs.rmSync(path.join(root, "registry.json"), { force: true });
       fs.rmSync(path.join(root, "repository-audiences.json"), { force: true });
@@ -1271,5 +1273,138 @@ describe(`StoreRegistry lock — stale, unreadable and contested locks (req ${RE
       expect(await regs[0].repositoryAudiences("github.com", "o", "r")).toEqual(["work"]);
       expect(fs.readdirSync(root).filter((n) => n.startsWith("registry.lock"))).toEqual([]);
     }
+  });
+
+  it(`SL10 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 declarations made at the same time by several registries keep every one`, async () => {
+    // one registry (one holder) per change: the axis is the lock between
+    // holders, not two changes of one holder (SL11)
+    const pids = Array.from({ length: 24 }, (_, i) => 2001 + i);
+    const alive = (p: number): boolean => p >= 2001 && p <= 2024;
+    const regs = pids.map(
+      (pid) => new StoreRegistry(root, nodeFs(), undefined, { pid, isProcessAlive: alive, pollMs: 1, lockWaitMs: 30_000 }),
+    );
+    await Promise.all(regs.map((reg, i) => reg.declareRepository("github.com", "acme", `r${i}`, ["work"])));
+    expect((await regs[0].listRepositories()).map((r) => r.repository)).toHaveLength(24);
+    await Promise.all(regs.slice(0, 3).map((reg, i) => reg.clearRepository("github.com", "acme", `r${i}`)));
+    expect((await regs[0].listRepositories()).map((r) => r.repository)).toHaveLength(21);
+  });
+
+  it(`SL11 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a lock this process has just published is its own — a second change of the same process waits for it, never takes it over`, async () => {
+    const base = nodeFs();
+    let release!: () => void;
+    const barrier = new Promise<void>((r) => (release = r));
+    let held = false;
+    const slow: StoreFsPort = {
+      ...base,
+      createExclusive: async (p, text) => {
+        const ok = await base.createExclusive(p, text);
+        if (ok && p.endsWith("registry.lock") && !held) {
+          held = true;
+          await barrier; // published, not yet returned
+        }
+        return ok;
+      },
+    };
+    const reg = new StoreRegistry(root, slow, undefined, {
+      pid: 5151,
+      isProcessAlive: () => true,
+      pollMs: 1,
+      lockWaitMs: 30_000,
+    });
+    const first = reg.bind("/v1", "work");
+    while (!held) await new Promise((r) => setTimeout(r, 1));
+    let secondDone = false;
+    const second = reg.bind("/v2", "work").then((r) => ((secondDone = true), r));
+    await new Promise((r) => setTimeout(r, 300));
+    // the second change is still waiting for the first one's lock
+    expect(secondDone).toBe(false);
+    release();
+    expect(await first).toBe("registered");
+    expect(await second).toBe("registered");
+    expect(await reg.audienceOf("/v1")).toBe("work");
+    expect(await reg.audienceOf("/v2")).toBe("work");
+  });
+
+  it(`SL12 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 the wait for the lock is capped below the staleness limit`, async () => {
+    expect(STORE_REGISTRY_LOCK_MAX_WAIT_MS).toBeLessThan(STORE_REGISTRY_LOCK_STALE_MS);
+    let now = 0;
+    const reg = new StoreRegistry(root, nodeFs(), undefined, {
+      pid: 4242,
+      isProcessAlive: (p) => p === 777,
+      lockWaitMs: 60 * 60_000,
+      pollMs: 1,
+      clock: () => (now += 60_000),
+    });
+    write(JSON.stringify({ pid: 777, purpose: "bind /x", since: new Date().toISOString(), nonce: "777-a" }));
+    const err = await reg.bind("/v1", "work").then(
+      () => null,
+      (e: unknown) => e as StoreRegistryBusyError,
+    );
+    expect(err).toBeInstanceOf(StoreRegistryBusyError);
+    // refused at the cap, not after the hour asked for
+    expect(now).toBeLessThanOrEqual(STORE_REGISTRY_LOCK_MAX_WAIT_MS + 120_000);
+  });
+
+  it(`SL12b @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 the lock is stamped when it is taken, not when its wait began`, async () => {
+    write(JSON.stringify({ pid: 777, purpose: "bind /x", since: new Date().toISOString(), nonce: "777-a" }));
+    let clockNow = 0;
+    let shift = 0;
+    const seen: string[] = [];
+    const base = nodeFs();
+    const lockFile = path.join(root, "registry.lock");
+    const watching: StoreFsPort = {
+      ...base,
+      createExclusive: async (p, text) => {
+        if (!p.endsWith("registry.lock")) return base.createExclusive(p, text);
+        seen.push(text);
+        const ok = await base.createExclusive(p, text);
+        if (seen.length === 2) {
+          // four minutes into the wait the holder goes away
+          shift = 240_000;
+          fs.rmSync(lockFile);
+        }
+        return ok;
+      },
+    };
+    const later = new StoreRegistry(root, watching, () => new Date(Date.parse("2026-01-01T00:00:00Z") + shift), {
+      pid: 4242,
+      isProcessAlive: (p) => p === 777,
+      pollMs: 1,
+      lockWaitMs: 30_000,
+      clock: () => (clockNow += 1),
+    });
+    expect(await later.bind("/v2", "work")).toBe("registered");
+    const stamps = seen.map((t) => (JSON.parse(t) as { since: string }).since);
+    expect(stamps[0]).toBe("2026-01-01T00:00:00.000Z");
+    expect(stamps[stamps.length - 1]).toBe("2026-01-01T00:04:00.000Z");
+  });
+
+  it(`SL13 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a takeover guard that cannot be read — one still being written — is waited for, never removed`, async () => {
+    write(JSON.stringify({ pid: 999, purpose: "bind /x", since: new Date().toISOString(), nonce: "999-a" }));
+    const guard = `${lockPath()}.takeover`;
+    fs.writeFileSync(guard, "");
+    await expect(fast().bind("/v1", "work")).rejects.toBeInstanceOf(StoreRegistryBusyError);
+    expect(fs.readFileSync(guard, "utf8")).toBe("");
+    fs.rmSync(guard);
+    expect(await fast().bind("/v1", "work")).toBe("registered");
+  });
+
+  it(`SL13b @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 the refusal names a takeover guard that stays, and what to do with it`, async () => {
+    write(JSON.stringify({ pid: 999, purpose: "bind /x", since: new Date().toISOString(), nonce: "999-a" }));
+    fs.writeFileSync(`${lockPath()}.takeover`, "");
+    await expect(fast().bind("/v1", "work")).rejects.toThrow(
+      /a takeover guard .*registry\.lock\.takeover stays — if no exocortex-cli process is running, remove it by hand too/,
+    );
+    // without a guard the refusal says nothing of it
+    fs.rmSync(`${lockPath()}.takeover`);
+    write(JSON.stringify({ pid: 777, purpose: "bind /x", since: new Date().toISOString(), nonce: "777-a" }));
+    const err = await fast().bind("/v1", "work").then(() => null, (e: unknown) => e as Error);
+    expect(err?.message).not.toContain("takeover guard");
+  });
+
+  it(`RA4 @req:f4d7a278-f087-47d7-9267-495698d19991 a declaration is cleared under the same key it is declared under — a .git suffix is refused on both sides`, async () => {
+    const reg = fast();
+    await expect(reg.declareRepository("github.com", "acme", "exoas-work.GIT", ["work"])).rejects.toThrow(/\.git suffix/);
+    await expect(reg.clearRepository("github.com", "acme", "exoas-work.GIT")).rejects.toThrow(/\.git suffix/);
   });
 });

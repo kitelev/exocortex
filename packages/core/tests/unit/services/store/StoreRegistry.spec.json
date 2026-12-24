@@ -21,28 +21,41 @@
     "MA9_bind_without_lock": {
       "from": "    return this.withLock(`bind ${vault}`, () => this.bindLocked(vault, audience));",
       "to": "    return this.bindLocked(vault, audience);",
-      "expect": ["S10", "S11b", "S14", "S15", "S15b", "S17", "S9"],
+      "expect": [
+        "SL1",
+        "SL11",
+        "SL12",
+        "SL12b",
+        "SL13",
+        "SL13b",
+        "SL2",
+        "SL3b",
+        "SL6",
+        "SL7",
+        "SL7b",
+        "SL9"
+      ],
       "_note": "S9 is the race of two real processes; the other axes redden because a lock is no longer taken (S10/S14–S17) or no pid is required (S11b)"
     },
     "MA11_release_any_lock": {
-      "from": "      if (now === content) await this.fs.remove(lock);",
-      "to": "      await this.fs.remove(lock);",
-      "expect": ["S11"]
+      "from": "      if (now === content) await this.fs.remove(lock).catch(() => undefined);",
+      "to": "      await this.fs.remove(lock).catch(() => undefined);",
+      "expect": ["SL3"]
     },
     "MA12_no_wait_for_a_live_holder": {
-      "from": "      if (waited >= bound) throw new StoreRegistryBusyError(lock, holder, waited);",
-      "to": "      if (waited >= 0) throw new StoreRegistryBusyError(lock, holder, waited);",
-      "expect": ["S14", "S17", "S9"]
+      "from": "      if (waited >= bound) {\n        HELD_NONCES.delete(nonce);",
+      "to": "      if (waited >= 0) {\n        HELD_NONCES.delete(nonce);",
+      "expect": ["SL1", "SL10", "SL11", "SL12b", "SL6", "SL9"]
     },
     "MA13_unbind_keeps_the_entry": {
       "from": "      delete shape.vaults[vault];",
       "to": "      void shape.vaults[vault];",
-      "expect": ["S12"]
+      "expect": ["SL4"]
     },
     "MA14_no_pid_required": {
       "from": "    if (pid === undefined || !Number.isInteger(pid) || pid <= 0) {",
       "to": "    if ((false as boolean) && (pid === undefined || !Number.isInteger(pid) || pid <= 0)) {",
-      "expect": ["S11b"]
+      "expect": ["SL3b"]
     },
     "MA15_empty_audience_list_read_as_declared": {
       "from": "        v.audiences.length === 0 ||\n",
@@ -52,32 +65,32 @@
     "MA10_no_takeover_of_a_stale_lock": {
       "from": "        this.isStale(holder) &&",
       "to": "        (false as boolean) &&",
-      "expect": ["S10", "S15", "S15b", "S17"]
+      "expect": ["SL13", "SL2", "SL7", "SL7b", "SL9"]
     },
     "MA16_takeover_without_recheck": {
       "from": "      if ((await this.fs.readText(lock).catch(() => null)) !== seen) return false;",
       "to": "      void seen;",
-      "expect": ["S16"]
+      "expect": ["SL8"]
     },
     "MA17_takeover_without_guard": {
       "from": "    if (!(await this.fs.createExclusive(guard, mine))) {",
       "to": "    if ((false as boolean) && !(await this.fs.createExclusive(guard, mine))) {",
-      "expect": ["S16b"]
+      "expect": ["SL13", "SL13b", "SL8b"]
     },
     "MA18_no_age_limit": {
       "from": "      this.now().getTime() - since > STORE_REGISTRY_LOCK_STALE_MS",
       "to": "      this.now().getTime() - since > Number.POSITIVE_INFINITY",
-      "expect": ["S15"]
+      "expect": ["SL7"]
     },
     "MA19_own_pid_always_alive": {
       "from": "    if (holder.pid === this.opts.pid) return !HELD_NONCES.has(holder.nonce);",
       "to": "    if (holder.pid === this.opts.pid) return false;",
-      "expect": ["S15b"]
+      "expect": ["SL7b"]
     },
     "MA20_vanished_lock_spins": {
       "from": "      const holder = parseHolder(seen);\n      if (\n        seen !== null &&",
       "to": "      if (seen === null) continue;\n      const holder = parseHolder(seen);\n      if (\n        seen !== null &&",
-      "expect": ["S14"],
+      "expect": ["SL6"],
       "_note": "a lock that vanishes while read (a dangling link) spun without pause or bound; the harness runs with --forceExit because this mutant never ends"
     },
     "MA21_noncanonical_key_read": {
@@ -94,6 +107,44 @@
       "from": "          assertAudience(a);\n        } catch {",
       "to": "          void a;\n        } catch {",
       "expect": ["RA2d"]
+    },
+    "MA24_nonce_unknown_until_published": {
+      "from": "    HELD_NONCES.add(nonce);\n    for (;;) {",
+      "to": "    for (;;) {",
+      "expect": ["SL11"],
+      "_note": "r2 N2: the nonce is known before the lock is published — a second change of the same process waits for it instead of taking it over."
+    },
+    "MA25_guard_recheck_dropped": {
+      "from": "      if (holder === null || !this.isStale(holder)) return false;",
+      "to": "      if (holder === null) return false;",
+      "expect": [],
+      "_canary": "MA24_nonce_unknown_until_published",
+      "_note": "Defensive: with the nonce known before publication, the lock read under the guard is the one judged stale outside it; the two verdicts can differ only when the holder's pid is reused or the clock steps back between them, and then the second one says \"wait\" — never a takeover of a live lock."
+    },
+    "MA26_wait_uncapped": {
+      "from": "    const bound = Math.min(\n      this.opts.lockWaitMs ?? STORE_REGISTRY_LOCK_DEFAULT_WAIT_MS,\n      STORE_REGISTRY_LOCK_MAX_WAIT_MS,\n    );",
+      "to": "    const bound = this.opts.lockWaitMs ?? STORE_REGISTRY_LOCK_DEFAULT_WAIT_MS;",
+      "expect": ["SL12"]
+    },
+    "MA27_lock_stamped_once": {
+      "from": "      content = JSON.stringify({",
+      "to": "      content = content !== \"\" ? content : JSON.stringify({",
+      "expect": ["SL12b"]
+    },
+    "MA28_unreadable_guard_removed": {
+      "from": "      if (text === null || other === null) return false;\n      const alive = this.opts.isProcessAlive ?? ((): boolean => true);\n      const gone =\n        !alive(other.pid) ||",
+      "to": "      if (text === null) return false;\n      const alive = this.opts.isProcessAlive ?? ((): boolean => true);\n      const gone =\n        other === null ||\n        !alive(other.pid) ||",
+      "expect": ["SL13", "SL13b"]
+    },
+    "MA29_guard_not_named": {
+      "from": "        throw new StoreRegistryBusyError(lock, holder, waited, guardLeft ? guard : null);",
+      "to": "        throw new StoreRegistryBusyError(lock, holder, waited, guardLeft ? null : null);",
+      "expect": ["SL13b"]
+    },
+    "MA30_clear_without_the_declaration_key": {
+      "from": "    const key = canonicalDeclarationKey(host, owner, repo);\n    return this.withLock(`clear",
+      "to": "    const key = repositoryAudienceKey(host, owner, repo);\n    return this.withLock(`clear",
+      "expect": ["RA4"]
     }
   }
 }

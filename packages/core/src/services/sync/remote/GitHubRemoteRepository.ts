@@ -228,7 +228,18 @@ export class GitHubRemoteRepository implements RemoteRepository {
         `ExoSync: archive of ${this.owner}/${this.repo}@${ref} exceeds maxBytes (${resp.bytes.byteLength} > ${opts.maxBytes})`,
       );
     }
-    const { sha, files } = await parseMountArchive(resp.bytes, `${this.owner}/${this.repo}@${ref}`);
+    const { sha, files, wrapper } = await parseMountArchive(resp.bytes, `${this.owner}/${this.repo}@${ref}`);
+    // req f4d7a278 — GitHub names the archive's root `<owner>-<repo>-<sha>`
+    // after the repository's CURRENT name, while a request by a former name
+    // (renamed or transferred) is answered by a redirect to it. A root of
+    // another name refuses the archive before anything is written: the audience
+    // rule and the store key are judged by the name asked for.
+    const expected = `${this.owner}-${this.repo}-`.toLowerCase();
+    if (!wrapper.toLowerCase().startsWith(expected)) {
+      throw new Error(
+        `ExoSync: the archive of ${this.owner}/${this.repo}@${ref} is of another repository (root "${wrapper}") — it was renamed or moved; use its current name`,
+      );
+    }
     return { commitSha: sha, files };
   }
 
