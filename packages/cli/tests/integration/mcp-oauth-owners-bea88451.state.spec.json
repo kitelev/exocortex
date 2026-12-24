@@ -89,6 +89,7 @@
         "P12",
         "P12b",
         "P16",
+        "P16b",
         "P3f",
         "P4",
         "P4b",
@@ -131,6 +132,7 @@
         "P11d",
         "P13",
         "P13b",
+        "P13c",
         "P15",
         "P16",
         "P17",
@@ -152,6 +154,8 @@
         "P11d",
         "P13",
         "P13b",
+        "P13c",
+        "P13d",
         "P15",
         "P16",
         "P17",
@@ -197,16 +201,16 @@
       "_note": "a family written under the policy is refreshed while access.json is missing. The set is the one the driver measured on 2026-12-24."
     },
     "C23_missing_policy_lists_active": {
-      "from": ": family.owner === undefined && family.profile === undefined;",
-      "to": ": true;",
+      "from": "    if (!policy.explicit) return family.owner === undefined && family.profile === undefined;",
+      "to": "    if (!policy.explicit) return true;",
       "expect": ["P14c"],
-      "_note": "mcp-auth tokens lists a family written under the policy as active while access.json is missing. The set is the one the driver measured on 2026-12-24."
+      "_note": "mcp-auth tokens lists a family written under the policy as active while access.json is missing. The set is the one the driver measured on 2026-12-24. Re-anchored after review round 2 (the listing also checks the address)."
     },
     "C23b_listing_ignores_admission": {
-      "from": "return policy.explicit ? isAdmitted(policy, identity.owner, identity.profile) :",
-      "to": "return policy.explicit ? true :",
+      "from": "    return opened && isAdmitted(policy, identity.owner, identity.profile);",
+      "to": "    return opened;",
       "expect": ["P16"],
-      "_note": "mcp-auth tokens lists a family whose owner was removed as active. The set is the one the driver measured on 2026-12-24."
+      "_note": "mcp-auth tokens lists a family whose owner was removed as active. The set is the one the driver measured on 2026-12-24. Re-anchored after review round 2 (the listing also checks the address)."
     },
     "C24_policy_follows_symlink": {
       "from": "fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW",
@@ -217,7 +221,7 @@
     "C25_policy_not_regular": {
       "from": "if (!stat.isFile()) throw",
       "to": "if (false) throw",
-      "expect": ["P10zg"],
+      "expect": ["P10zg", "P10zk"],
       "_note": "access.json need not be a regular file. The set is the one the driver measured on 2026-12-24."
     },
     "C26_policy_writable_by_others": {
@@ -241,6 +245,8 @@
         "P11d",
         "P13",
         "P13b",
+        "P13c",
+        "P13d",
         "P15",
         "P16",
         "P17",
@@ -253,6 +259,18 @@
         "P8c"
       ],
       "_note": "the checked link does not carry its owner. The set is the one the driver measured on 2026-12-24."
+    },
+    "C29_policy_open_blocks": {
+      "from": " | fsConstants.O_NONBLOCK);",
+      "to": ");",
+      "expect": ["P10zk"],
+      "_note": "access.json is opened blocking, so a FIFO in its place stops the process until a writer comes. The set is the one the driver measured on 2026-12-24."
+    },
+    "C30_listing_ignores_address": {
+      "from": "const opened = family.resource.endsWith(`/p/${identity.profile ?? \"\"}/mcp`) || identity.profile === policy.legacy?.profile;",
+      "to": "const opened = true;",
+      "expect": ["P16b"],
+      "_note": "mcp-auth tokens lists a family of the legacy address as active after the legacy profile moved. The set is the one the driver measured on 2026-12-24."
     }
   }
 }

@@ -389,7 +389,8 @@ export class AuthStore {
     let fd: number;
     try {
       // Not through a symbolic link: the policy is the administrator's own file in the state directory.
-      fd = openSync(join(this.dir, STATE_FILES.access), fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+      // Non-blocking, so a FIFO in its place is refused below instead of stopping the process.
+      fd = openSync(join(this.dir, STATE_FILES.access), fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT") return IMPLICIT_POLICY;
@@ -420,9 +421,16 @@ export class AuthStore {
     return (family.authenticatedAt ?? family.createdAt) + SENSITIVE_SESSION_MS;
   }
 
-  /** Whether a family may still be used: its owner admitted to its profile; without a policy, only a family written without owner and profile. */
+  /**
+   * Whether a family may still be used: the address it was issued at still opens
+   * its profile (its own path, or the legacy address for the legacy profile) and
+   * its owner is admitted to it; without a policy, only a family written without
+   * owner and profile.
+   */
   private standing(family: FamilyRecord, identity: { owner: string | undefined; profile: string | undefined }, policy: AccessPolicy): boolean {
-    return policy.explicit ? isAdmitted(policy, identity.owner, identity.profile) : family.owner === undefined && family.profile === undefined;
+    if (!policy.explicit) return family.owner === undefined && family.profile === undefined;
+    const opened = family.resource.endsWith(`/p/${identity.profile ?? ""}/mcp`) || identity.profile === policy.legacy?.profile;
+    return opened && isAdmitted(policy, identity.owner, identity.profile);
   }
 
   /** The profile a realm opens: its own, or (`null`, the legacy realm) the legacy profile. */

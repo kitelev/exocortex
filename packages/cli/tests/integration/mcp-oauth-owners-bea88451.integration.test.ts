@@ -16,6 +16,7 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, existsSync
 import { join } from "path";
 import { request } from "http";
 import { EventEmitter } from "events";
+import { execFileSync, spawn } from "child_process";
 import { createHash, generateKeyPairSync, randomBytes, sign, type JsonWebKey } from "crypto";
 
 import { McpServer } from "../../src/mcp/McpServer.js";
@@ -1156,6 +1157,25 @@ describe("mcp --http OAuth owners — the file of the policy", () => {
     expect(() => store.policy()).toThrow(/not a regular file/);
   });
 
+  it(`P10zk @req:bea88451-7536-4a91-88b1-3c89cabf3d2c a FIFO in place of access.json is refused at once, without waiting for a writer`, () => {
+    const { dir, store } = stand();
+    const fifo = join(dir, STATE_FILES.access);
+    execFileSync("mkfifo", [fifo]);
+    // A writer that would unblock a blocking open only after four seconds.
+    const writer = spawn("sh", ["-c", `sleep 4; exec 3>"${fifo}"`], { detached: true, stdio: "ignore" });
+    try {
+      const started = Date.now();
+      expect(() => store.policy()).toThrow(/not a regular file/);
+      expect(Date.now() - started).toBeLessThan(2000);
+    } finally {
+      try {
+        process.kill(-(writer.pid ?? 0), "SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
+  });
+
   it(`P10zh @req:bea88451-7536-4a91-88b1-3c89cabf3d2c access.json of another user is refused`, () => {
     const { dir, store } = stand();
     writePolicy(dir, POLICY);
@@ -1304,6 +1324,33 @@ describe("mcp --http OAuth owners — a passkey of one owner cannot be replaced 
   });
 });
 
+describe("mcp --http OAuth owners — a passkey of one owner is not replaced while access.json is missing", () => {
+  it(`P13c @req:bea88451-7536-4a91-88b1-3c89cabf3d2c while access.json is missing a link created for olya replaces neither andrey's passkey nor one without an owner`, async () => {
+    await withStand(async (s) => {
+      rmSync(join(s.dir, STATE_FILES.access));
+      const ownerless = new Authenticator();
+      expect((await enrol(s, ownerless)).status).toBe(200);
+      writePolicy(s.dir, POLICY);
+      const andrey = new Authenticator();
+      expect((await enrol(s, andrey, "andrey")).status).toBe(200);
+      const token = enrolmentToken(s, "olya");
+      rmSync(join(s.dir, STATE_FILES.access));
+      expect((await enrol(s, forgedWithIdOf(andrey), undefined, token)).status).toBe(400);
+      expect((await enrol(s, forgedWithIdOf(ownerless), undefined, token)).status).toBe(400);
+      expect(s.store.listPasskeys().map((passkey) => passkey.owner ?? "(none)")).toEqual(["(none)", "andrey"]);
+    });
+  });
+
+  it(`P13d @req:bea88451-7536-4a91-88b1-3c89cabf3d2c a refused attempt to enrol another owner's credential id is written to the security journal`, async () => {
+    await withStand(async (s) => {
+      const andrey = new Authenticator();
+      await enrol(s, andrey, "andrey");
+      expect((await enrol(s, forgedWithIdOf(andrey), "olya")).status).toBe(400);
+      expect(journal(s).filter((line) => line.event === "enrol" && line.outcome === "taken")).toHaveLength(1);
+    });
+  });
+});
+
 describe("mcp --http OAuth owners — access.json gone missing", () => {
   it(`P14 @req:bea88451-7536-4a91-88b1-3c89cabf3d2c the access token of a family written under the policy is refused while access.json is missing, and accepted again when it is back`, async () => {
     await withStand(async (s) => {
@@ -1360,6 +1407,19 @@ describe("mcp --http OAuth owners — mcp-auth tokens shows what is still usable
       policy.profiles.family.owners = ["andrey"];
       writePolicy(s.dir, policy);
       expect(s.store.listFamilies().map((family) => family.active)).toEqual([false]);
+    });
+  });
+});
+
+describe("mcp --http OAuth owners — mcp-auth tokens and the address a family was issued at", () => {
+  it(`P16b @req:bea88451-7536-4a91-88b1-3c89cabf3d2c a family of the legacy address is listed as no longer active once the legacy profile is moved`, async () => {
+    await withStand(async (s) => {
+      await tokensFor(s);
+      await tokensFor(s, "personal");
+      const policy = clone(POLICY);
+      policy.legacy.profile = "dev";
+      writePolicy(s.dir, policy);
+      expect(s.store.listFamilies().map((family) => family.active)).toEqual([false, true]);
     });
   });
 });

@@ -156,6 +156,7 @@
         "P14b",
         "P14c",
         "P16",
+        "P16b",
         "P3f",
         "P4",
         "P4b",
@@ -198,6 +199,7 @@
         "P12c",
         "P13",
         "P16",
+        "P16b",
         "P2",
         "P2d",
         "P2e",
@@ -277,6 +279,7 @@
         "P14c",
         "P15",
         "P16",
+        "P16b",
         "P1b",
         "P2d",
         "P2e",
@@ -327,7 +330,7 @@
     "B31_enrol_replaces_other_owner": {
       "from": "if (taken !== undefined && this.ownerOf(taken.owner, policy) !== this.ownerOf(link?.owner, policy)) {",
       "to": "if (false) {",
-      "expect": ["P13"],
+      "expect": ["P13", "P13c", "P13d"],
       "_note": "a link of one owner replaces the passkey of another that presents its credential id (review r1 MEDIUM). The set is the one the driver measured on 2026-12-24."
     },
     "B32_enrol_owner_second_read": {
@@ -347,6 +350,18 @@
       "to": "",
       "expect": ["P8d"],
       "_note": "the login page of a profile does not name it. The set is the one the driver measured on 2026-12-24."
+    },
+    "B35_owner_dropped_without_policy": {
+      "from": "return policy.explicit ? (owner ?? policy.legacy?.owner) : owner;",
+      "to": "return policy.explicit ? (owner ?? policy.legacy?.owner) : undefined;",
+      "expect": ["P13c"],
+      "_note": "without a policy a credential's own owner is dropped, so a link created for one owner replaces another's passkey while access.json is missing (review round 2 MEDIUM). The set is the one the driver measured on 2026-12-24."
+    },
+    "B36_taken_only_in_noise": {
+      "from": "this.journal({ event: \"enrol\", method: \"passkey\", client: null, outcome: \"taken\" });",
+      "to": "this.journal({ event: \"enrol\", method: \"passkey\", client: null, outcome: \"taken\", noise: true });",
+      "expect": ["P13d"],
+      "_note": "a refused attempt on another owner's credential id goes to the noise journal only. The set is the one the driver measured on 2026-12-24."
     }
   }
 }

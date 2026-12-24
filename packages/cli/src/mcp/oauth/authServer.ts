@@ -1056,7 +1056,8 @@ export class OAuthServer {
     const policy = this.store.policy();
     const taken = this.store.listPasskeys().find((existing) => existing.id === passkey.id);
     if (taken !== undefined && this.ownerOf(taken.owner, policy) !== this.ownerOf(link?.owner, policy)) {
-      this.journal({ event: "enrol", method: "passkey", client: null, outcome: "taken", noise: true });
+      // In the security journal, not the noise one: only a holder of a valid link gets this far.
+      this.journal({ event: "enrol", method: "passkey", client: null, outcome: "taken" });
       sendJson(res, 400, { error: "This passkey is already enrolled for another owner." });
       return;
     }
