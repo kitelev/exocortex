@@ -16,8 +16,8 @@
   "mutants": {
     "RB_M1_unmount_instead_of_park": {
       "_note": "The pre-fix behaviour: the rollback unmounts (deletes) an unparked folder instead of moving it back to parking.",
-      "from": "          await restMount.park(target.submodulePath);",
-      "to": "          await restMount.unmount(target.submodulePath);",
+      "from": "          await guarded(() => restMount.park(target.submodulePath));",
+      "to": "          await guarded(() => restMount.unmount(target.submodulePath));",
       "expect": [
         "RB1",
         "RB10",
@@ -25,6 +25,7 @@
         "RB17",
         "RB18",
         "RB2",
+        "RB28",
         "RB2b",
         "RB8",
         "RB9"
@@ -65,8 +66,8 @@
     },
     "RB_M4b_written_over_during_download": {
       "_note": "Review HIGH-1 (probe P2): a folder that appeared during the download is written over.",
-      "from": "            { intoFreePathOnly: true },",
-      "to": "            { intoFreePathOnly: false },",
+      "from": "              intoFreePathOnly: true,",
+      "to": "              intoFreePathOnly: false,",
       "expect": [
         "RB7"
       ]
@@ -81,26 +82,28 @@
     },
     "RB_M6_failed_download_not_rolled_back": {
       "_note": "A download that failed part-way through its writes is left behind (and, when it cannot be deleted, not named).",
-      "from": "          if (startedWriting && !(mountErr instanceof MountPathOccupiedError)) {",
+      "from": "          if (startedWriting) {",
       "to": "          if (false) {",
       "expect": [
         "RB15",
+        "RB25",
         "RB5"
       ]
     },
     "RB_M6b_failed_download_always_rolled_back": {
       "_note": "Review HIGH-1 (probe P1): a download that failed before writing takes the folder written onto its path with it.",
-      "from": "          if (startedWriting && !(mountErr instanceof MountPathOccupiedError)) {",
+      "from": "          if (startedWriting) {",
       "to": "          if (true) {",
       "expect": [
+        "RB27",
         "RB6",
         "RB7"
       ]
     },
     "RB_M7_unpark_recorded_as_pull": {
       "_note": "The bookkeeping half of RB_M1: the unparked entry is labelled as a download, so the rollback deletes it.",
-      "from": "          stopIfAbandoned();\n          mountedThisRun.push({\n            asUid: target.asUid,\n            submodulePath: target.submodulePath,\n            source: \"unpark\",",
-      "to": "          stopIfAbandoned();\n          mountedThisRun.push({\n            asUid: target.asUid,\n            submodulePath: target.submodulePath,\n            source: \"pull\",",
+      "from": "          mountedThisRun.push({\n            asUid: target.asUid,\n            submodulePath: target.submodulePath,\n            source: \"unpark\",\n          });\n          await journalStep({",
+      "to": "          mountedThisRun.push({\n            asUid: target.asUid,\n            submodulePath: target.submodulePath,\n            source: \"pull\",\n          });\n          await journalStep({",
       "expect": [
         "RB1",
         "RB10",
@@ -108,6 +111,7 @@
         "RB17",
         "RB18",
         "RB2",
+        "RB28",
         "RB2b",
         "RB9"
       ]
@@ -142,6 +146,7 @@
         "RB18",
         "RB19",
         "RB2",
+        "RB28",
         "RB2b",
         "RB5",
         "RB8",
@@ -150,8 +155,8 @@
     },
     "RB_X4_download_never_removed": {
       "_note": "Review mutant X4: the rollback never deletes a download.",
-      "from": "        await restMount.unmount(target.submodulePath);\n      } catch (err) {\n        removeError = err;",
-      "to": "      } catch (err) {\n        removeError = err;",
+      "from": "        await guarded(() => restMount.unmount(target.submodulePath));\n      } catch (err) {\n        if (err instanceof ApplyAbandonedError) throw err;\n        removeError = err;",
+      "to": "      } catch (err) {\n        if (err instanceof ApplyAbandonedError) throw err;\n        removeError = err;",
       "expect": [
         "RB10",
         "RB15",
@@ -162,11 +167,78 @@
       ]
     },
     "RB_H2_abandoned_run_rolls_back": {
-      "_note": "Review HIGH-2 (probe P7): a run the watchdog gave up on rolls back the newer apply's mounts when its stuck step fails late.",
-      "from": "      if (abandoned()) throw e;",
-      "to": "      void abandoned;",
+      "_note": "Review HIGH-2: the explicit abandoned branch of the catch is disabled. Since round 2 the rollback's own moves, deletes and journal writes also go through `guarded`, so the rollback of an abandoned run stops at its first step anyway (RB12 stays green); what is lost is only the notice naming its half download (RB25).",
+      "from": "      if (abandoned()) {\n        // An abandoned run touches neither",
+      "to": "      if ((false as boolean)) {\n        // An abandoned run touches neither",
       "expect": [
-        "RB12"
+        "RB25"
+      ]
+    },
+    "RB_G1_guarded_checks_nothing": {
+      "_note": "Review round 2 (Y1-Y5 merged): every change of the run goes through `guarded`, so the reviewer's five per-place mutants (no check after a mount, after an unpark, before a destroy, before a park, before the state write) are one mutant here — the helper checks nothing.",
+      "from": "      if (abandoned()) throw new ApplyAbandonedError();\n      const result = await op();\n      if (abandoned()) throw new ApplyAbandonedError();",
+      "to": "      const result = await op();",
+      "expect": [
+        "RB21",
+        "RB22",
+        "RB24",
+        "RB26"
+      ]
+    },
+    "RB_G2_guarded_no_check_before": {
+      "_note": "Only the check before a change is gone. Zero by construction: consecutive changes are separated by two checks (after one, before the next), so removing one half leaves the other to stop the run; RB_G1 (both halves gone) is the canary.",
+      "from": "      if (abandoned()) throw new ApplyAbandonedError();\n      const result = await op();",
+      "to": "      const result = await op();",
+      "expect": [],
+      "_canary": "RB_G1_guarded_checks_nothing"
+    },
+    "RB_G3_guarded_no_check_after": {
+      "_note": "Only the check right after a change's await is gone. Zero by construction: consecutive changes are separated by two checks (after one, before the next), so removing one half leaves the other to stop the run; RB_G1 (both halves gone) is the canary.",
+      "from": "      const result = await op();\n      if (abandoned()) throw new ApplyAbandonedError();",
+      "to": "      const result = await op();",
+      "expect": [],
+      "_canary": "RB_G1_guarded_checks_nothing"
+    },
+    "RB_G4_mount_continues_when_abandoned": {
+      "_note": "Review round 2 (N3): the mount of an abandoned run writes its late download.",
+      "from": "              shouldContinue: () => !abandoned(),",
+      "to": "              shouldContinue: () => true,",
+      "expect": [
+        "RB23"
+      ]
+    },
+    "RB_G5_half_download_not_named": {
+      "_note": "Review round 2 MEDIUM-3 (N5): the half download of an abandoned run is not named.",
+      "from": "            `Exocortex: \"${partial.submodulePath}\" holds part of a download from an apply that timed out and was abandoned; it was left in place — delete it before re-running Apply.`,",
+      "to": "            \"\",",
+      "expect": [
+        "RB25"
+      ]
+    },
+    "RB_G6_writing_counted_before_download": {
+      "_note": "Review round 2 Y6, reshaped: on the reviewed head the signal came from the `extract` progress; it now comes from `onWriteStart`, so the mutant counts the write as started before the download at all. A broken archive then takes the folder written onto its path (RB27). Same red set as RB_M6b by construction: both make a failed download count as written.",
+      "from": "        let startedWriting = false;",
+      "to": "        let startedWriting = true;",
+      "expect": [
+        "RB27",
+        "RB6",
+        "RB7"
+      ]
+    },
+    "RB_G7_folder_of_twin_descriptor_refused": {
+      "_note": "Review round 2 LOW-5 (N7): the second switch with two descriptors of one repository refuses its own folder.",
+      "from": "          activeFolders.has(target.submodulePath)",
+      "to": "          false",
+      "expect": [
+        "RB13"
+      ]
+    },
+    "RB_G8_moved_back_reported_left": {
+      "_note": "Review round 2 LOW-6: a move back that moved and then threw is reported as left in place.",
+      "from": "          if (await this.app.vault.adapter.exists(target.submodulePath).catch(() => true)) {\n            leftInPlace.push(target.submodulePath);",
+      "to": "          if ((true as boolean)) {\n            leftInPlace.push(target.submodulePath);",
+      "expect": [
+        "RB28"
       ]
     }
   }

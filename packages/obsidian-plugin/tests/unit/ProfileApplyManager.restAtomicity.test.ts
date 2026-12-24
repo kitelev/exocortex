@@ -197,12 +197,13 @@ class FakeRestMount {
     gitUrl: string,
     submodulePath: string,
     ref: string,
-    onProgress?: (step: string) => void,
+    _onProgress?: (step: string) => void,
+    opts?: { onWriteStart?: () => void },
   ) {
-    // The real mount (`mountAssetSpaceFiles`) reports `materialize` right
-    // before its first write; the apply reads it to know that a failed mount
-    // began writing and is its own to roll back (bug 48199d43, review HIGH-1).
-    onProgress?.("materialize");
+    // The real mount calls `onWriteStart` right before its first write; the
+    // apply reads it to know that a failed mount began writing and is its own
+    // to roll back (bug 48199d43, review rounds 1–2).
+    opts?.onWriteStart?.();
     if (this.failMountOn.has(submodulePath)) {
       if (this.partialFolderOnFailedMount) {
         // Partial materialize: files written, folder exists, but the mount

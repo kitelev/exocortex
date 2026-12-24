@@ -160,6 +160,7 @@ const OCCUPANT = "written by someone else after the plan was made\n";
 /** What the remote does for one repository's tarball. */
 type Remote =
   | { files: Record<string, string>; during?: (fs: MemFs) => Promise<unknown> }
+  | { raw: string; during?: (fs: MemFs) => Promise<unknown> }
   | { fail: string; during?: (fs: MemFs) => Promise<unknown> }
   | { hangOnce: true; files: Record<string, string> };
 
@@ -169,7 +170,9 @@ interface Harness {
   notes: string[];
   fetches: string[];
   journal: () => Array<Record<string, unknown>>;
-  run: () => Promise<string | null>;
+  run: (profileUid?: string) => Promise<string | null>;
+  /** The active profile and the in-progress flag as the plugin stored them. */
+  state: () => { active: string | null; inProgress: boolean };
   /** Rejects the request left hanging by a `hangOnce` remote. */
   releaseHang: (e: Error) => void;
 }
@@ -188,6 +191,8 @@ function setup(opts: {
   /** Descriptors present in the vault (default: floor + A + SOFT + NEW). */
   descriptors?: Array<{ uid: string; folder: string }>;
   timeoutMs?: number;
+  /** Includes per profile uid (besides the floor); default: `includes` for any uid. */
+  profiles?: Record<string, string[]>;
 }): Harness {
   const fs = memFs();
   const all = opts.descriptors ?? [...FLOOR, A, SOFT, NEW];
@@ -251,17 +256,20 @@ function setup(opts: {
       }
       if (r.during !== undefined) await r.during(fs);
       if ("fail" in r) throw new Error(r.fail);
+      if ("raw" in r) return new TextEncoder().encode(r.raw).buffer;
       return tarball(repo, r.files);
     },
   };
   const restMount = new RestAssetSpaceMount({ app, client: client as never });
   let active: string | null = "source";
+  let inProgress = false;
   const lds = {
     getActiveProfileUid: () => active,
-    isSwitchInProgress: () => false,
-    snapshot: () => ({ activeProfileUid: active, _switchInProgress: false }),
-    save: async (s: { activeProfileUid: string | null }) => {
+    isSwitchInProgress: () => inProgress,
+    snapshot: () => ({ activeProfileUid: active, _switchInProgress: inProgress }),
+    save: async (s: { activeProfileUid: string | null; _switchInProgress: boolean }) => {
       active = s.activeProfileUid;
+      inProgress = s._switchInProgress;
     },
   };
   let st = { activeProfileUid: null as string | null, _switchInProgress: false };
@@ -270,10 +278,10 @@ function setup(opts: {
     app,
     lockMgr: new PluginLockManager({ app }),
     resolver: {
-      resolve: async () => ({
-        uid: "target",
-        includes: [...FLOOR.map((f) => f.uid), ...opts.includes],
-        label: "Target",
+      resolve: async (uid: string) => ({
+        uid,
+        includes: [...FLOOR.map((f) => f.uid), ...(opts.profiles?.[uid] ?? opts.includes)],
+        label: uid === "target" ? "Target" : uid,
       }),
       discoverSharedOntologies: async () => [],
     },
@@ -301,15 +309,24 @@ function setup(opts: {
       .split("\n")
       .filter((l) => l.trim().length > 0)
       .map((l) => JSON.parse(l) as Record<string, unknown>);
-  const run = async (): Promise<string | null> => {
+  const run = async (profileUid = "target"): Promise<string | null> => {
     try {
-      await mgr.applyProfileViaRest("target");
+      await mgr.applyProfileViaRest(profileUid);
       return null;
     } catch (e) {
       return (e as Error).message;
     }
   };
-  return { fs, mgr, notes, fetches, journal, run, releaseHang: (e) => releaseHang(e) };
+  return {
+    fs,
+    mgr,
+    notes,
+    fetches,
+    journal,
+    run,
+    state: () => ({ active, inProgress }),
+    releaseHang: (e) => releaseHang(e),
+  };
 }
 
 const filesUnder = (fs: MemFs, dir: string): Record<string, string> =>
@@ -343,6 +360,24 @@ function failSecondWrite(fs: MemFs): { count: () => number } {
 const REMOTE_A: Remote = { files: { "a.md": "remote a\n" } };
 const TWO_FILES: Remote = { files: { "1.md": "one\n", "2.md": "two\n" } };
 const tick = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+/** Hold the first adapter call `name` matching `pred` until released. */
+function hold(fs: MemFs, name: string, pred: (...args: string[]) => boolean): (e?: Error) => void {
+  let used = false;
+  let release: (e?: Error) => void = () => undefined;
+  wrap(fs, name, async (real, ...args) => {
+    if (!used && pred(...(args as unknown as string[]))) {
+      used = true;
+      await new Promise<void>((ok, no) => {
+        release = (e) => (e ? no(e) : ok());
+      });
+    }
+    return (real as unknown as (...a: unknown[]) => Promise<unknown>)(...args);
+  });
+  return (e) => release(e);
+}
+const journalOf = (phase: string) => (p: string, d: string): boolean =>
+  p.endsWith("switch-journal.jsonl") && (d.trim().split("\n").pop() ?? "").includes(`"${phase}"`);
+const R_X: Remote = { files: { "x.md": "remote\n" } };
 
 describe("bug 48199d43 — the REST rollback removes only what this run downloaded", () => {
   it("RB1 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a folder unparked by the failed switch goes back to parking with its bytes", async () => {
@@ -538,6 +573,9 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
 
     expect(await h.run()).toBeNull();
     expect(filesUnder(h.fs, NEW.folder)).toEqual({ "x.md": "remote\n" });
+    // Review LOW-5: the second switch must not refuse its own folder.
+    expect(await h.run()).toBeNull();
+    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "x.md": "remote\n" });
   });
 
   it("RB14 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a refused unpark names both copies, and the next switch warns that both exist (P10)", async () => {
@@ -616,6 +654,134 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     expect(gone(h.fs, A.folder)).toBe(true);
     expect(parkedIntact(h.fs)).toBe(true);
     expect(filesUnder(h.fs, NEW.folder)).toEqual({ "occupant.md": OCCUPANT });
+  });
+
+  it("RB21 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an abandoned run whose unmount returns late writes no journal entry for its old profile (N1)", async () => {
+    const h = setup({ includes: [], profiles: { one: [], two: [A.uid] }, timeoutMs: 40, remote: { "exoas-a": R_X } });
+    await write(h.fs, `${A.folder}/x.md`, "remote\n");
+    const release = hold(h.fs, "rmdir", (p) => p === A.folder);
+    expect(await h.run("one")).toMatch(/timed out/);
+    expect(await h.run("two")).toBeNull();
+
+    release();
+    await tick(50);
+
+    expect(h.journal().some((e) => e.phase === "phase2-destroyed" && e.targetUid === "one")).toBe(false);
+    // ("two" finds nothing to change, so the active profile is not rewritten.)
+    expect(h.state().active).not.toBe("one");
+    expect(h.state().inProgress).toBe(false);
+  });
+
+  it("RB22 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an abandoned run whose first journal write returns late leaves the in-progress flag down (N2)", async () => {
+    const h = setup({ includes: [NEW.uid], timeoutMs: 40, remote: { "exoas-new": R_X } });
+    const release = hold(h.fs, "write", journalOf("apply-starting"));
+    expect(await h.run()).toMatch(/timed out/);
+    expect(await h.run()).toBeNull();
+
+    release();
+    await tick(50);
+
+    expect(h.state().inProgress).toBe(false);
+  });
+
+  it("RB23 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an abandoned run whose download returns late writes nothing (N3)", async () => {
+    let releaseDownload: () => void = () => undefined;
+    let first = true;
+    const h = setup({
+      includes: [],
+      profiles: { one: [NEW.uid], two: [] },
+      timeoutMs: 40,
+      remote: {
+        "exoas-new": {
+          files: { "x.md": "remote\n", "y.md": "remote\n" },
+          during: async () => {
+            if (first) {
+              first = false;
+              await new Promise<void>((r) => {
+                releaseDownload = r;
+              });
+            }
+          },
+        },
+      },
+    });
+    expect(await h.run("one")).toMatch(/timed out/);
+    expect(await h.run("two")).toBeNull();
+
+    releaseDownload();
+    await tick(80);
+
+    expect(gone(h.fs, NEW.folder)).toBe(true);
+  });
+
+  it("RB24 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an abandoned run whose park journal returns late does not park the folder the newer profile keeps (N4)", async () => {
+    const h = setup({ includes: [], profiles: { one: [], two: [SOFT.uid] }, timeoutMs: 40 });
+    await write(h.fs, `${SOFT.folder}/e.md`, "mine\n");
+    const release = hold(h.fs, "write", journalOf("phase2-parked"));
+    expect(await h.run("one")).toMatch(/timed out/);
+    expect(await h.run("two")).toBeNull();
+
+    release();
+    await tick(50);
+
+    expect(filesUnder(h.fs, SOFT.folder)).toEqual({ "e.md": "mine\n" });
+    expect(gone(h.fs, PARKED)).toBe(true);
+  });
+
+  it("RB25 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 the half download of an abandoned run is named, not deleted (N5)", async () => {
+    const h = setup({ includes: [NEW.uid], timeoutMs: 40, remote: { "exoas-new": TWO_FILES } });
+    const release = hold(h.fs, "writeBinary", (p) => p.endsWith("2.md"));
+    expect(await h.run()).toMatch(/timed out/);
+    await h.run();
+    h.notes.length = 0;
+
+    release(new Error("EIO (injected)"));
+    await tick(50);
+
+    expect(h.notes.join("\n")).toContain(`"${NEW.folder}" holds part of a download from an apply that timed out`);
+    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "1.md": "one\n" });
+  });
+
+  it("RB26 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an abandoned run whose arrival journal returns late does not unpark what the newer profile leaves parked (N6)", async () => {
+    const h = setup({
+      includes: [],
+      profiles: { one: [A.uid, SOFT.uid], two: [A.uid] },
+      parked: true,
+      timeoutMs: 40,
+      remote: { "exoas-a": R_X },
+    });
+    const release = hold(h.fs, "write", journalOf("phase2-materialized"));
+    expect(await h.run("one")).toMatch(/timed out/);
+    expect(await h.run("two")).toBeNull();
+
+    release();
+    await tick(50);
+
+    expect(parkedIntact(h.fs)).toBe(true);
+  });
+
+  it("RB27 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a broken archive does not take the folder written onto its path during the download", async () => {
+    const h = setup({
+      includes: [NEW.uid],
+      remote: { "exoas-new": { raw: "not a tarball", during: (fs) => write(fs, `${NEW.folder}/mine.md`, OCCUPANT) } },
+    });
+
+    expect(await h.run()).not.toBeNull();
+    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "mine.md": OCCUPANT });
+  });
+
+  it("RB28 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a move back that moved the folder and then threw is not reported as left in place", async () => {
+    const h = setup({ includes: [SOFT.uid, NEW.uid], parked: true });
+    wrap(h.fs, "rename", async (real, ...args) => {
+      const [a, b] = args as unknown as [string, string];
+      await (real as unknown as (a: string, b: string) => Promise<void>)(a, b);
+      if (b.startsWith(".exocortex/parked/")) throw new Error("EIO after the move (injected)");
+    });
+
+    await h.run();
+
+    expect(parkedIntact(h.fs)).toBe(true);
+    expect(h.notes.join("\n")).not.toMatch(/left in place/);
   });
 
   it("RB20 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an unpark refused because the parked copy is gone leaves the folder on the mount path alone", async () => {
