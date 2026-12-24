@@ -35,6 +35,8 @@ const PHASE_LABELS: Record<SwitchJournalEntry["phase"], string> = {
   "apply-completed": "Apply completed",
   "apply-failed": "Apply failed",
   "rest-rollback-unmounted": "Rolled back mount (apply failed)",
+  // bug 48199d43 — the rollback moved an unparked AssetSpace back to parking.
+  "rest-rollback-parked": "Moved back to parking (apply failed)",
   "recovery-restoring": "Recovering interrupted switch",
   "recovery-resuming": "Resuming interrupted apply",
   "recovery-completed": "Recovery complete",
@@ -44,7 +46,7 @@ function levelForPhase(phase: SwitchJournalEntry["phase"]): ActivityLevel {
   if (phase.includes("failed") || phase.includes("aborted")) return "error";
   // #3548 — a rollback unmount is a recovery action on a failure path: surface
   // it above plain "info" (the paired `apply-failed` entry carries "error").
-  if (phase === "rest-rollback-unmounted") return "warn";
+  if (phase === "rest-rollback-unmounted" || phase === "rest-rollback-parked") return "warn";
   return "info";
 }
 

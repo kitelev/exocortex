@@ -1,0 +1,88 @@
+{
+  "_doc": "Revert-verify for bug 48199d43 — the rollback of a failed REST apply removes only what the run downloaded: an unparked folder goes back to .exocortex/parked/ with its bytes (left in place and named when the move fails), a refused unpark leaves the occupant of the mount path alone, and a network mount refuses a path that became occupied after the plan. Axes RB1..RB5 in ProfileApplyManager.restRollbackKeepsLocal.test.ts (real RestAssetSpaceMount over an in-memory vault.adapter). Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/ProfileApplyManager.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ProfileApplyManager.restRollbackKeepsLocal.test.ts --verbose 2>&1",
+  "red_re": "› (RB\\d+b?) ",
+  "mutants": {
+    "RB_M1_unmount_instead_of_park": {
+      "_note": "The pre-fix behaviour: the rollback unmounts (deletes) an unparked folder instead of moving it back to parking. RB2/RB2b redden too: the delete succeeds, so nothing is left in place to name.",
+      "from": "          await restMount.park(target.submodulePath);",
+      "to": "          await restMount.unmount(target.submodulePath);",
+      "expect": [
+        "RB1",
+        "RB2",
+        "RB2b"
+      ]
+    },
+    "RB_M2_left_in_place_not_named": {
+      "_note": "A failed move back keeps the folder, but the failure message no longer names it.",
+      "from": "          leftInPlace.push(target.submodulePath);",
+      "to": "          void target;",
+      "expect": [
+        "RB2b"
+      ]
+    },
+    "RB_M3_refused_unpark_rolled_back": {
+      "_note": "The pre-fix behaviour of branch (а): a refused unpark puts its own path into the rollback, which deletes the folder occupying it.",
+      "from": "              ...(await this.rollbackRestMounts(restMount, mountedThisRun, targetProfileUid)),\n            );\n            throw unparkErr;",
+      "to": "              ...(await this.rollbackRestMounts(\n                restMount,\n                [...mountedThisRun, { asUid: target.asUid, submodulePath: target.submodulePath, source: \"pull\" }],\n                targetProfileUid,\n              )),\n            );\n            throw unparkErr;",
+      "expect": [
+        "RB3"
+      ]
+    },
+    "RB_M4_no_occupied_check": {
+      "_note": "The pre-fix behaviour of branch (б): the network mount runs over a path that became occupied after the plan; it fails at the client and the rollback deletes the occupant. RB4b: the generic connection message is shown.",
+      "from": "        if (await this.app.vault.adapter.exists(target.submodulePath)) {",
+      "to": "        if (false) {",
+      "expect": [
+        "RB4",
+        "RB4b"
+      ]
+    },
+    "RB_M5_occupied_message_generic": {
+      "_note": "The occupied path is refused correctly, but the message blames the connection instead of naming it.",
+      "from": "          : e instanceof MountPathOccupiedError",
+      "to": "          : false",
+      "expect": [
+        "RB4b"
+      ]
+    },
+    "RB_M6_failed_download_not_rolled_back": {
+      "_note": "Control of the narrowing: the failed network mount itself must still be rolled back when its path was free — dropping it from the rollback list leaves its partial download.",
+      "from": "                { asUid: target.asUid, submodulePath: target.submodulePath, source: \"pull\" },\n              ],",
+      "to": "              ],",
+      "expect": [
+        "RB5"
+      ]
+    },
+    "RB_M7_unpark_recorded_as_pull": {
+      "_note": "The bookkeeping half of RB_M1: the unparked entry is labelled as a download, so the rollback branch unmounts it. Same red set as RB_M1 by construction — the label is read only by that branch, so no input separates the two.",
+      "from": "            source: \"unpark\",",
+      "to": "            source: \"pull\",",
+      "expect": [
+        "RB1",
+        "RB2",
+        "RB2b"
+      ]
+    },
+    "RB_M8_move_back_journalled_as_unmount": {
+      "_note": "The move back (and its failure) is journalled under the unmount phase, so the activity log and a reader of the journal see a delete where a rename happened. RB2: the failed move back is no longer journalled as one.",
+      "from": "            phase: \"rest-rollback-parked\",\n            targetUid: targetProfileUid,\n            as: target.asUid,\n            ts: this.now().toISOString(),\n            ...(moveBackError",
+      "to": "            phase: \"rest-rollback-unmounted\",\n            targetUid: targetProfileUid,\n            as: target.asUid,\n            ts: this.now().toISOString(),\n            ...(moveBackError",
+      "expect": [
+        "RB1",
+        "RB2"
+      ]
+    }
+  }
+}
