@@ -1,0 +1,38 @@
+{
+  "_doc": "Revert-verify for req f4d7a278: every mount checks the repository audience rule before the lock and any request. Subject = packages/cli/src/services/store/mountPipeline.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/store/mountPipeline.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/store-mount-5822b8f4.integration.test.ts tests/unit/commands/exosync-store-5822b8f4.test.ts tests/unit/commands/store.command.test.ts tests/integration/apply-profile-offline.integration.test.ts -t 'f4d7a278|842520ce' --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]+\\d+[a-z]?) ",
+  "mutants": {
+    "MC1_vault_not_in_registry_takes_archive_path": {
+      "from": "  const gate = ctx.audienceGate;",
+      "to": "  const gate = ctx.store !== null ? ctx.audienceGate : { check: async (): Promise<void> => undefined };",
+      "expect": ["RM2", "RM9"],
+      "_note": "the mutant named by the work item: a vault outside the store (and one whose registry cannot be read, RM9) mounts a declared repository through the archive"
+    },
+    "MC4_no_recheck_under_the_lock": {
+      "from": "      await gate.check(req.host, req.owner, req.repo); // again, under the lock",
+      "to": "      void gate; // again, under the lock",
+      "expect": ["RM8"]
+    },
+    "MC2_mount_without_the_rule_allowed": {
+      "from": "    throw new Error(\n      `mount: ${req.owner}/${req.repo}: no repository audience rule is wired into this mount — refusing`,\n    );",
+      "to": "    return mountThroughStaging({ ...ctx, audienceGate: { check: async () => undefined } }, req);",
+      "expect": ["RM6"]
+    },
+    "MC3_check_removed": {
+      "from": "  const gate = ctx.audienceGate;",
+      "to": "  const gate = { check: async (): Promise<void> => undefined };",
+      "expect": ["RM1", "RM2", "RM3", "RM4", "RM6", "RM8", "RM9"]
+    }
+  }
+}

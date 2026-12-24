@@ -45,6 +45,11 @@ export interface ReplenishOutcome {
   /** Revisions skipped because the folder differs from the watermark. */
   dirty: string[];
   failed: string[];
+  /**
+   * Repositories declared for audiences other than the store's (req
+   * f4d7a278) — never stored here.
+   */
+  refused: string[];
 }
 
 export async function replenishStoreAfterSync(params: {
@@ -53,8 +58,18 @@ export async function replenishStoreAfterSync(params: {
   specs: ReadonlyArray<SyncRepoSpec>;
   results: ReadonlyArray<RepoSyncResult>;
   watermarkStore: WatermarkStorePort;
+  /**
+   * Req f4d7a278 — whether the store's audience may hold `host/owner/repo`;
+   * `false` skips it into `refused`. Absent — every repository may.
+   */
+  allows?: (host: string, owner: string, repo: string) => boolean;
 }): Promise<ReplenishOutcome> {
-  const out: ReplenishOutcome = { stored: [], dirty: [], failed: [] };
+  const out: ReplenishOutcome = {
+    stored: [],
+    dirty: [],
+    failed: [],
+    refused: [],
+  };
   const synced = new Set(
     params.results.filter((r) => r.status === "synced").map((r) => r.repoKey),
   );
@@ -74,6 +89,13 @@ export async function replenishStoreAfterSync(params: {
         repo: spec.repo,
         sha: record.lastSyncedSha,
       };
+      if (
+        params.allows !== undefined &&
+        !params.allows(key.host, key.owner, key.repo)
+      ) {
+        out.refused.push(spec.repoKey);
+        continue;
+      }
       if (await params.store.has(key)) continue;
       const res = await params.store.putDirectory(
         key,

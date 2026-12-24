@@ -210,7 +210,7 @@ async function newVault(
     mounted.map(([p, u]) => `[submodule "${p}"]\n\tpath = ${p}\n\turl = ${u}\n`).join(""),
   );
   if (opts.register === true) {
-    await new StoreRegistry(storeRoot, nodeStoreFs()).bind(fs.realpathSync(v), "personal");
+    await new StoreRegistry(storeRoot, nodeStoreFs(), undefined, { pid: process.pid }).bind(fs.realpathSync(v), "personal");
   }
   return v;
 }
@@ -536,5 +536,65 @@ describe("apply-profile --offline (RFC daa1988f Ч2)", () => {
       svc.pullAssetSpace(`https://github.com/${OWNER}/${REPO}`, "main", path.join(tmp, "t")),
     ).rejects.toBeInstanceOf(OfflineMountError);
     expect(calls).toEqual([]);
+  });
+});
+
+describe("apply-profile under the repository audience rule (req f4d7a278)", () => {
+  jest.setTimeout(30_000);
+  const declare = (audiences: string[]): Promise<unknown> =>
+    new StoreRegistry(storeRoot, nodeStoreFs(), undefined, { pid: process.pid }).declareRepository(
+      "github.com",
+      OWNER,
+      REPO,
+      audiences,
+    );
+
+  it("AP1 @req:f4d7a278-f087-47d7-9267-495698d19991 a switch that would mount a repository declared for another audience is refused before any change", async () => {
+    const v = await newVault("v", { register: true, otherMounted: true });
+    await storeRevision(HEAD);
+    await heldBefore(v, HEAD);
+    await declare(["work"]);
+    // the switch would remove `other` and mount `notes` (stored, held before)
+    const calls: string[] = [];
+    const r = await apply(v, P_NOTES, calls, true);
+    expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
+    expect(r.errText).toContain("audience-refused:");
+    expect(r.errText).toContain(`github.com/${OWNER}/${REPO} is declared for audience "work"`);
+    expect(fs.existsSync(path.join(v, MOUNT_OTHER, "x.md"))).toBe(true);
+    expect(fs.existsSync(path.join(v, MOUNT_NOTES))).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it("AP3 @req:f4d7a278-f087-47d7-9267-495698d19991 a parked copy of a repository declared for another audience does not come back", async () => {
+    const v = await newVault("v", { register: true });
+    write(
+      v,
+      `assetspaces/_registry/${NOTES_UID}.md`,
+      descriptor(NOTES_UID, `https://github.com/${OWNER}/${REPO}`).replace(
+        "\n---\n",
+        `\nexo__AssetSpace_dependsOnKind: "[[${DEPENDENCY_KIND_REFERENCE_UID}]]"\n---\n`,
+      ),
+    );
+    write(v, `${parkedPathFor(MOUNT_NOTES)}/notes/a.md`, "# parked\n");
+    await declare(["work"]);
+    const calls: string[] = [];
+    const r = await apply(v, P_NOTES, calls, true);
+    expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
+    expect(r.errText).toContain("audience-refused:");
+    expect(fs.existsSync(path.join(v, MOUNT_NOTES))).toBe(false);
+    expect(fs.readFileSync(path.join(v, parkedPathFor(MOUNT_NOTES), "notes/a.md"), "utf8")).toBe("# parked\n");
+    expect(calls).toEqual([]);
+  });
+
+  it("AP2 @req:f4d7a278-f087-47d7-9267-495698d19991 a switch mounting a repository declared for the vault's audience goes through", async () => {
+    const v = await newVault("v", { register: true });
+    await storeRevision(HEAD);
+    await heldBefore(v, HEAD);
+    await declare(["work", "personal"]);
+    const calls: string[] = [];
+    const r = await apply(v, P_NOTES, calls, true);
+    expect(r.exitCode).toBe(ExitCodes.SUCCESS);
+    expect(calls).toEqual([]);
+    expect(fs.existsSync(path.join(v, MOUNT_NOTES, "notes", "a.md"))).toBe(true);
   });
 });

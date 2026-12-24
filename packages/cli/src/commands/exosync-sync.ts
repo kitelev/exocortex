@@ -73,6 +73,7 @@ import {
   type SyncRepoSpec,
   type WatermarkFileIO,
   type YamlCodec,
+  repositoryAudienceKey,
 } from "@kitelev/exocortex-core";
 import { collectVaultSpecsOrRefuse } from "./exosync-parity.js";
 import {
@@ -995,7 +996,7 @@ async function runExosyncSyncUnsettled(
   // is completed or rolled back BEFORE the engine judges the materialized set.
   // A pull that leaves a repository clean stores its revision in the device
   // store when the vault is registered there (best-effort).
-  const storeCtx = storeContext(resolveStoreRoot(undefined, deps.env ?? process.env));
+  const storeCtx = storeContext(resolveStoreRoot(undefined, deps.env ?? process.env), undefined, deps.env ?? process.env);
   const results = await withVaultLock(vaultPath, `exosync ${direction}`, async () => {
     await recoverInterruptedMounts({
       vaultPath,
@@ -1009,15 +1010,37 @@ async function runExosyncSyncUnsettled(
     if (direction !== "push") {
       const audience = await storeCtx.registry.audienceOf(registryVaultPath(vaultPath)).catch(() => null);
       if (audience !== null) {
-        const rep = await replenishStoreAfterSync({
-          vaultPath,
-          store: storeCtx.open(audience),
-          specs,
-          results: synced,
-          watermarkStore,
+        // req f4d7a278 — a repository declared for other audiences is not
+        // stored here; declarations that cannot be read store nothing.
+        const declared = await storeCtx.registry.listRepositories().catch((e: unknown) => {
+          diag(`[store] nothing stored: ${e instanceof Error ? e.message : String(e)}`);
+          return null;
         });
-        if (rep.stored.length > 0) {
-          diag(`[store] stored ${rep.stored.length} revision(s) in the "${audience}" store: ${rep.stored.join(", ")}`);
+        if (declared !== null) {
+          const rules = new Map(declared.map((d) => [d.repository, d.audiences]));
+          const rep = await replenishStoreAfterSync({
+            vaultPath,
+            store: storeCtx.open(audience),
+            specs,
+            results: synced,
+            watermarkStore,
+            allows: (host, owner, repo) => {
+              let key: string;
+              try {
+                key = repositoryAudienceKey(host, owner, repo);
+              } catch {
+                return false; // a key the rule cannot read is never stored
+              }
+              const allowed = rules.get(key);
+              return allowed === undefined || allowed.includes(audience);
+            },
+          });
+          if (rep.stored.length > 0) {
+            diag(`[store] stored ${rep.stored.length} revision(s) in the "${audience}" store: ${rep.stored.join(", ")}`);
+          }
+          if (rep.refused.length > 0) {
+            diag(`[store] not stored in the "${audience}" store — declared for other audiences: ${rep.refused.join(", ")}`);
+          }
         }
       }
     }

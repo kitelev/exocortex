@@ -1,0 +1,32 @@
+{
+  "_doc": "Revert-verify for req f4d7a278: a vault holding a repository declared for other audiences is not bound to another one. Subject = packages/cli/src/services/store/vaultRepositories.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/store/vaultRepositories.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/store-mount-5822b8f4.integration.test.ts tests/unit/commands/exosync-store-5822b8f4.test.ts tests/unit/commands/store.command.test.ts tests/integration/apply-profile-offline.integration.test.ts -t 'f4d7a278|842520ce' --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]+\\d+[a-z]?) ",
+  "mutants": {
+    "MV1_parked_copies_ignored": {
+      "from": "  for (const base of [join(vault, \"assetspaces\"), join(vault, PARKED_ROOT)]) {",
+      "to": "  for (const base of [join(vault, \"assetspaces\")]) {",
+      "expect": ["FA3b"]
+    },
+    "MV2_watermark_host_ignored": {
+      "from": "    if (m !== null) add(record.host ?? DEFAULT_STORE_HOST, m[1], m[2]);",
+      "to": "    if (m !== null) add(DEFAULT_STORE_HOST, m[1], m[2]);",
+      "expect": ["FA4"]
+    },
+    "MV3_folders_ignored": {
+      "from": "        if (!byPair.has(`${owner}/${repo}`.toLowerCase()))\n          add(DEFAULT_STORE_HOST, owner, repo);",
+      "to": "        void byPair;",
+      "expect": ["FA3", "FA3b"]
+    }
+  }
+}

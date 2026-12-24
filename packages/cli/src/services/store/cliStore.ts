@@ -27,19 +27,35 @@ import {
 /** Environment variable that relocates the store (tests, isolated runs). */
 export const STORE_ROOT_ENV = "EXOCORTEX_STORE_ROOT";
 
-/** `--store-root` > `EXOCORTEX_STORE_ROOT` > `~/.exocortex/store`. */
+/** Environment variable bounding the wait for the registry's lock (ms). */
+export const STORE_LOCK_WAIT_ENV = "EXOCORTEX_STORE_LOCK_WAIT_MS";
+
+/**
+ * `--store-root` > `EXOCORTEX_STORE_ROOT` > `<HOME>/.exocortex/store`, HOME
+ * of the environment the command runs in (req 842520ce): a server run under
+ * its own HOME — the connector — has its own store, never the device's.
+ */
 export function resolveStoreRoot(
   flag: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
   const fromFlag = flag !== undefined && flag.length > 0 ? flag : undefined;
   const fromEnv = env[STORE_ROOT_ENV];
+  const home =
+    env.HOME !== undefined && env.HOME.length > 0 ? env.HOME : homedir();
   return path.resolve(
     fromFlag ??
       (fromEnv !== undefined && fromEnv.length > 0
         ? fromEnv
-        : path.join(homedir(), ".exocortex", "store")),
+        : path.join(home, ".exocortex", "store")),
   );
+}
+
+/** The registry lock's wait bound from the environment; `undefined` — default. */
+function storeLockWaitMs(env: NodeJS.ProcessEnv): number | undefined {
+  const raw = env[STORE_LOCK_WAIT_ENV];
+  const n = raw !== undefined && raw.trim() !== "" ? Number(raw) : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
 }
 
 /** SHA-1 over bytes, lower-case hex (git blob sha computation). */
@@ -95,11 +111,17 @@ export interface StoreContext {
 export function storeContext(
   root: string,
   fs: StoreFsPort = nodeStoreFs(),
+  env: NodeJS.ProcessEnv = process.env,
 ): StoreContext {
+  const waitMs = storeLockWaitMs(env);
   return {
     root,
     fs,
-    registry: new StoreRegistry(root, fs),
+    registry: new StoreRegistry(root, fs, undefined, {
+      pid: process.pid,
+      isProcessAlive,
+      ...(waitMs !== undefined ? { lockWaitMs: waitMs } : {}),
+    }),
     open: (audience) =>
       new AssetSpaceStore({
         root,

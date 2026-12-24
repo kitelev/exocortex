@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for req 842520ce: a vault never moves between audiences. Subject = packages/core/src/services/store/StoreRegistry.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "_doc": "Revert-verify for req 842520ce: a vault never moves between audiences. Subject = packages/core/src/services/store/StoreRegistry.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout. Widened 2026-12-24 (req 842520ce lock, req f4d7a278 audiences): red_re takes multi-letter axis ids (RA1); the registry's lock and the declarations of repository audiences are mutated here too.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/store/StoreRegistry.ts",
   "symlink_node_modules": [
@@ -10,13 +10,90 @@
     "packages/req-audit/node_modules",
     "packages/test-utils/node_modules"
   ],
-  "harness": "cd \"$(dirname {subject})/../../..\" && node ../../node_modules/jest/bin/jest.js tests/unit/services/store/AssetSpaceStore.test.ts --verbose 2>&1",
-  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../..\" && node ../../node_modules/jest/bin/jest.js tests/unit/services/store/AssetSpaceStore.test.ts --verbose --forceExit 2>&1",
+  "red_re": "● .*› ([A-Z]+\\d+[a-z]?) ",
   "mutants": {
     "MA8_audience_mismatch_allowed": {
       "from": "      if (current.audience !== audience) {",
       "to": "      if ((false as boolean) && current.audience !== audience) {",
       "expect": ["S8"]
+    },
+    "MA9_bind_without_lock": {
+      "from": "    return this.withLock(`bind ${vault}`, () => this.bindLocked(vault, audience));",
+      "to": "    return this.bindLocked(vault, audience);",
+      "expect": ["S10", "S11b", "S14", "S15", "S15b", "S17", "S9"],
+      "_note": "S9 is the race of two real processes; the other axes redden because a lock is no longer taken (S10/S14–S17) or no pid is required (S11b)"
+    },
+    "MA11_release_any_lock": {
+      "from": "      if (now === content) await this.fs.remove(lock);",
+      "to": "      await this.fs.remove(lock);",
+      "expect": ["S11"]
+    },
+    "MA12_no_wait_for_a_live_holder": {
+      "from": "      if (waited >= bound) throw new StoreRegistryBusyError(lock, holder, waited);",
+      "to": "      if (waited >= 0) throw new StoreRegistryBusyError(lock, holder, waited);",
+      "expect": ["S14", "S17", "S9"]
+    },
+    "MA13_unbind_keeps_the_entry": {
+      "from": "      delete shape.vaults[vault];",
+      "to": "      void shape.vaults[vault];",
+      "expect": ["S12"]
+    },
+    "MA14_no_pid_required": {
+      "from": "    if (pid === undefined || !Number.isInteger(pid) || pid <= 0) {",
+      "to": "    if ((false as boolean) && (pid === undefined || !Number.isInteger(pid) || pid <= 0)) {",
+      "expect": ["S11b"]
+    },
+    "MA15_empty_audience_list_read_as_declared": {
+      "from": "        v.audiences.length === 0 ||\n",
+      "to": "",
+      "expect": ["RA2"]
+    },
+    "MA10_no_takeover_of_a_stale_lock": {
+      "from": "        this.isStale(holder) &&",
+      "to": "        (false as boolean) &&",
+      "expect": ["S10", "S15", "S15b", "S17"]
+    },
+    "MA16_takeover_without_recheck": {
+      "from": "      if ((await this.fs.readText(lock).catch(() => null)) !== seen) return false;",
+      "to": "      void seen;",
+      "expect": ["S16"]
+    },
+    "MA17_takeover_without_guard": {
+      "from": "    if (!(await this.fs.createExclusive(guard, mine))) {",
+      "to": "    if ((false as boolean) && !(await this.fs.createExclusive(guard, mine))) {",
+      "expect": ["S16b"]
+    },
+    "MA18_no_age_limit": {
+      "from": "      this.now().getTime() - since > STORE_REGISTRY_LOCK_STALE_MS",
+      "to": "      this.now().getTime() - since > Number.POSITIVE_INFINITY",
+      "expect": ["S15"]
+    },
+    "MA19_own_pid_always_alive": {
+      "from": "    if (holder.pid === this.opts.pid) return !HELD_NONCES.has(holder.nonce);",
+      "to": "    if (holder.pid === this.opts.pid) return false;",
+      "expect": ["S15b"]
+    },
+    "MA20_vanished_lock_spins": {
+      "from": "      const holder = parseHolder(seen);\n      if (\n        seen !== null &&",
+      "to": "      if (seen === null) continue;\n      const holder = parseHolder(seen);\n      if (\n        seen !== null &&",
+      "expect": ["S14"],
+      "_note": "a lock that vanishes while read (a dangling link) spun without pause or bound; the harness runs with --forceExit because this mutant never ends"
+    },
+    "MA21_noncanonical_key_read": {
+      "from": "      if (canonical === null || canonical !== k.toLowerCase()) {",
+      "to": "      if (canonical === null) {",
+      "expect": ["RA2b"]
+    },
+    "MA22_duplicate_entries_merged": {
+      "from": "      if (repositories[canonical] !== undefined) {",
+      "to": "      if ((false as boolean) && repositories[canonical] !== undefined) {",
+      "expect": ["RA2c"]
+    },
+    "MA23_audience_names_unchecked": {
+      "from": "          assertAudience(a);\n        } catch {",
+      "to": "          void a;\n        } catch {",
+      "expect": ["RA2d"]
     }
   }
 }

@@ -6,7 +6,7 @@
  * temp vaults and a temp store root; the network is a fake `fetch` that
  * counts requests by kind (branch head, commit, archive, blob).
  */
-import { describe, it, expect, beforeEach, afterEach } from "@jest/globals";
+import { describe, it, expect, beforeEach, afterEach, jest } from "@jest/globals";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -16,6 +16,8 @@ import { createTar } from "nanotar";
 
 import {
   FileWatermarkStore,
+  RepositoryAudienceError,
+  RepositoryAudiencesUnreadableError,
   StoreRegistry,
   detectChanges,
   mountMarkerPath,
@@ -201,7 +203,7 @@ describe(`mount through the store (req ${REQ})`, () => {
   it(`B1 @req:${REQ} a second vault of the same audience mounts with no archive and no blob request`, async () => {
     const v1 = newVault("v1");
     const v2 = newVault("v2");
-    const reg = new StoreRegistry(storeRoot, nodeStoreFs());
+    const reg = new StoreRegistry(storeRoot, nodeStoreFs(), undefined, { pid: process.pid });
     await reg.bind(fs.realpathSync(v1), "personal");
     await reg.bind(fs.realpathSync(v2), "personal");
     const c1 = zero();
@@ -222,7 +224,7 @@ describe(`mount through the store (req ${REQ})`, () => {
 
   it(`B2 @req:${REQ} a store miss downloads once, stores the revision and mounts it from the store`, async () => {
     const v1 = newVault("v1");
-    await new StoreRegistry(storeRoot, nodeStoreFs()).bind(
+    await new StoreRegistry(storeRoot, nodeStoreFs(), undefined, { pid: process.pid }).bind(
       fs.realpathSync(v1),
       "personal",
     );
@@ -660,7 +662,7 @@ describe(`mount through the store (req ${REQ})`, () => {
   it(`B13 @req:5822b8f4-9779-4f28-a6d9-5f2783ea0be4 a revision stored from a vault folder (synced files only) is mounted from the archive`, async () => {
     const v1 = newVault("v1");
     const v2 = newVault("v2");
-    const reg = new StoreRegistry(storeRoot, nodeStoreFs());
+    const reg = new StoreRegistry(storeRoot, nodeStoreFs(), undefined, { pid: process.pid });
     await reg.bind(fs.realpathSync(v1), "personal");
     await reg.bind(fs.realpathSync(v2), "personal");
     // v1's folder after a pull: the synced set only, stored incomplete
@@ -839,7 +841,7 @@ describe(`mount through the store (req ${REQ})`, () => {
 
   it(`B7 @req:${REQ} mounted files are writable, independent of the store, and not links into it`, async () => {
     const v = newVault("v");
-    await new StoreRegistry(storeRoot, nodeStoreFs()).bind(
+    await new StoreRegistry(storeRoot, nodeStoreFs(), undefined, { pid: process.pid }).bind(
       fs.realpathSync(v),
       "personal",
     );
@@ -955,7 +957,7 @@ describe(`mount through the store (req ${REQ})`, () => {
   it(`B9 @req:5822b8f4-9779-4f28-a6d9-5f2783ea0be4 a store hit still checks the token's access first; without access nothing is mounted`, async () => {
     const v1 = newVault("v1");
     const v2 = newVault("v2");
-    const reg = new StoreRegistry(storeRoot, nodeStoreFs());
+    const reg = new StoreRegistry(storeRoot, nodeStoreFs(), undefined, { pid: process.pid });
     await reg.bind(fs.realpathSync(v1), "personal");
     await reg.bind(fs.realpathSync(v2), "personal");
     await runAssetSpaceAdd(
@@ -1001,7 +1003,7 @@ describe(`mount through the store (req ${REQ})`, () => {
   it(`B16 @req:${REQ} a store hit for a full-sha ref still asks the remote for the commit; without access nothing is mounted`, async () => {
     const v1 = newVault("v1");
     const v2 = newVault("v2");
-    const reg = new StoreRegistry(storeRoot, nodeStoreFs());
+    const reg = new StoreRegistry(storeRoot, nodeStoreFs(), undefined, { pid: process.pid });
     await reg.bind(fs.realpathSync(v1), "personal");
     await reg.bind(fs.realpathSync(v2), "personal");
     await runAssetSpaceAdd(
@@ -1217,5 +1219,263 @@ describe(`mount through the store (req ${REQ})`, () => {
     fs.writeFileSync(lock, other);
     await release();
     expect(fs.readFileSync(lock, "utf8")).toBe(other);
+  });
+});
+
+const REQ_AUD = "f4d7a278-f087-47d7-9267-495698d19991";
+
+describe(`the repository audience rule of a mount (req ${REQ_AUD})`, () => {
+  // Several axes mount into three vaults: seconds under load.
+  jest.setTimeout(30_000);
+  const registry = (): StoreRegistry => storeContext(storeRoot).registry;
+  const declare = (audiences: string[]): Promise<unknown> =>
+    registry().declareRepository("github.com", OWNER, REPO, audiences);
+  async function registered(name: string, audience: string): Promise<string> {
+    const v = newVault(name);
+    await registry().bind(fs.realpathSync(v), audience);
+    return v;
+  }
+  const add = (v: string, c: Calls): Promise<number> =>
+    runAssetSpaceAdd(
+      { vault: v, url: URL },
+      { env: env(), fetchImpl: fakeFetch(c), ...quiet },
+    );
+  /**
+   * Nothing of a mount stays behind: no folder, no staging, no marker, no
+   * lock, no watermark, no mount base — and the registry is as it was.
+   */
+  async function untouched(v: string, c: Calls): Promise<void> {
+    const registryBefore = registrySnapshot;
+    expect(c).toEqual(zero());
+    expect(fs.existsSync(target(v))).toBe(false);
+    expect(fs.existsSync(path.join(v, mountStagingPath(OWNER, REPO)))).toBe(false);
+    expect(fs.existsSync(path.join(v, mountMarkerPath(OWNER, REPO)))).toBe(false);
+    expect(fs.existsSync(path.join(v, VAULT_LOCK_REL))).toBe(false);
+    expect(await watermarkStore(v).get(REPO_KEY)).toBeNull();
+    expect(
+      fs.existsSync(
+        path.join(v, ".obsidian", "plugins", "exocortex", "exosync-mountbase.local.json"),
+      ),
+    ).toBe(false);
+    if (registryBefore !== undefined)
+      expect(readRegistry()).toBe(registryBefore);
+  }
+  let registrySnapshot: string | null | undefined;
+  const readRegistry = (): string | null => {
+    const p = path.join(storeRoot, "registry.json");
+    return fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null;
+  };
+  const snapshotRegistry = (): void => {
+    registrySnapshot = readRegistry();
+  };
+  beforeEach(() => {
+    registrySnapshot = undefined;
+  });
+
+  it(`RM1 @req:f4d7a278-f087-47d7-9267-495698d19991 a vault of a personal audience refuses a work repository before any request — from the network and from its store`, async () => {
+    await declare(["work"]);
+    const v = await registered("personal", "personal");
+    snapshotRegistry();
+    const c = zero();
+    await expect(add(v, c)).rejects.toBeInstanceOf(RepositoryAudienceError);
+    await untouched(v, c);
+    // the revision held in the personal store (stored before the declaration)
+    await storeContext(storeRoot)
+      .open("personal")
+      .putFiles(
+        { host: "github.com", owner: OWNER, repo: REPO, sha: HEAD },
+        Object.entries(FILES).map(([p2, t]) => ({ path: p2, content: enc(t) })),
+        { treeId: TREE, complete: true, source: "archive" },
+      );
+    const c2 = zero();
+    await expect(add(v, c2)).rejects.toThrow(
+      /declared for audience "work"; the vault .* is registered with audience "personal" — refused/,
+    );
+    await untouched(v, c2);
+  });
+
+  it(`RM2 @req:f4d7a278-f087-47d7-9267-495698d19991 a vault outside the store cannot mount a declared repository: the archive path is no way around the rule`, async () => {
+    await declare(["work"]);
+    const v = newVault("outside");
+    snapshotRegistry();
+    const c = zero();
+    await expect(add(v, c)).rejects.toThrow(
+      /is not registered in the device store, so it cannot mount it — register the vault: `exocortex-cli store bind --vault /,
+    );
+    await untouched(v, c);
+  });
+
+  it(`RM3 @req:f4d7a278-f087-47d7-9267-495698d19991 an offline mount is refused by the rule before the store is asked`, async () => {
+    await declare(["work"]);
+    const v = await registered("personal", "personal");
+    const ctx = await mountPipelineContext(v, { env: env() });
+    const remote = { caps: {} } as never;
+    await expect(
+      mountThroughStaging(ctx, {
+        remote,
+        host: "github.com",
+        owner: OWNER,
+        repo: REPO,
+        ref: "main",
+        targetDir: target(v),
+        maxBytes: 10_000_000,
+        offline: true,
+      }),
+    ).rejects.toBeInstanceOf(RepositoryAudienceError);
+    await untouched(v, zero());
+  });
+
+  it(`RM4 @req:f4d7a278-f087-47d7-9267-495698d19991 a vault of one of the declared audiences mounts the repository; another audience of the set is refused`, async () => {
+    await declare(["work", "personal"]);
+    const w = await registered("work", "work");
+    const cw = zero();
+    expect(await add(w, cw)).toBe(0);
+    expect(cw.archive).toBe(1);
+    expect(readTree(target(w))).toEqual(FILES);
+    const p = await registered("personal", "personal");
+    const cp = zero();
+    expect(await add(p, cp)).toBe(0);
+    expect(readTree(target(p))).toEqual(FILES);
+    const f = await registered("family", "family");
+    const cf = zero();
+    await expect(add(f, cf)).rejects.toThrow(
+      /declared for audiences "personal", "work"; the vault .* "family" — refused/,
+    );
+    await untouched(f, cf);
+  });
+
+  it(`RM5 @req:f4d7a278-f087-47d7-9267-495698d19991 an undeclared repository mounts into any vault, inside the store or outside it`, async () => {
+    await registry().declareRepository("github.com", OWNER, "exoas-other", ["work"]);
+    const p = await registered("personal", "personal");
+    const c = zero();
+    expect(await add(p, c)).toBe(0);
+    expect(readTree(target(p))).toEqual(FILES);
+    const o = newVault("outside");
+    const co = zero();
+    expect(await add(o, co)).toBe(0);
+    expect(readTree(target(o))).toEqual(FILES);
+  });
+
+  it(`RM6 @req:f4d7a278-f087-47d7-9267-495698d19991 declarations that cannot be read refuse every mount; a mount without the rule wired in refuses too`, async () => {
+    const p = await registered("personal", "personal");
+    fs.writeFileSync(path.join(storeRoot, "repository-audiences.json"), "{ broken");
+    const c = zero();
+    await expect(add(p, c)).rejects.toBeInstanceOf(
+      RepositoryAudiencesUnreadableError,
+    );
+    await untouched(p, c);
+    fs.rmSync(path.join(storeRoot, "repository-audiences.json"));
+    const { audienceGate: _gate, ...unchecked } = await mountPipelineContext(p, {
+      env: env(),
+    });
+    await expect(
+      mountThroughStaging(unchecked, {
+        remote: { caps: {} } as never,
+        host: "github.com",
+        owner: OWNER,
+        repo: REPO,
+        ref: "main",
+        targetDir: target(p),
+        maxBytes: 10_000_000,
+      }),
+    ).rejects.toThrow(/no repository audience rule is wired into this mount/);
+    await untouched(p, zero());
+  });
+
+  it(`RM7 @req:f4d7a278-f087-47d7-9267-495698d19991 the store step after a sync skips a repository the rule refuses and stores it when allowed`, async () => {
+    const v = await registered("personal", "personal");
+    fs.mkdirSync(path.join(target(v), "notes"), { recursive: true });
+    fs.writeFileSync(path.join(target(v), "notes/a.md"), FILES["notes/a.md"]);
+    fs.writeFileSync(path.join(target(v), "notes/b.md"), FILES["notes/b.md"]);
+    const wm = watermarkStore(v);
+    await wm.set(REPO_KEY, {
+      lastSyncedSha: HEAD,
+      rootTreeSha: TREE,
+      files: [
+        { path: "notes/a.md", blobSha: blob(FILES["notes/a.md"]), uid: "aaaa" },
+        { path: "notes/b.md", blobSha: blob(FILES["notes/b.md"]) },
+      ],
+    });
+    const store = storeContext(storeRoot).open("personal");
+    const params = {
+      vaultPath: v,
+      store,
+      specs: [
+        {
+          owner: OWNER,
+          repo: REPO,
+          branch: "main",
+          repoKey: REPO_KEY,
+          localPath: `assetspaces/${OWNER}/${REPO}`,
+        },
+      ],
+      results: [{ repoKey: REPO_KEY, status: "synced" }] as never,
+      watermarkStore: wm,
+    };
+    const asked: string[] = [];
+    const refused = await replenishStoreAfterSync({
+      ...params,
+      allows: (h: string, o: string, r: string) => {
+        asked.push(`${h}/${o}/${r}`);
+        return false;
+      },
+    } as never);
+    expect(asked).toEqual([`github.com/${OWNER}/${REPO}`]);
+    expect(refused).toEqual({ stored: [], dirty: [], failed: [], refused: [REPO_KEY] });
+    expect(await store.has({ host: "github.com", owner: OWNER, repo: REPO, sha: HEAD })).toBe(false);
+    const allowed = await replenishStoreAfterSync({ ...params, allows: () => true } as never);
+    expect(allowed.stored).toEqual([`github.com/${OWNER}/${REPO}@${HEAD}`]);
+  });
+});
+
+describe(`the rule again under the vault lock, and an unreadable registry (req ${REQ_AUD})`, () => {
+  jest.setTimeout(30_000);
+
+  it(`RM8 @req:f4d7a278-f087-47d7-9267-495698d19991 a declaration made while a mount waits for the vault lock applies to that mount`, async () => {
+    const v = newVault("personal");
+    const reg = storeContext(storeRoot).registry;
+    await reg.bind(fs.realpathSync(v), "personal");
+    const release = await acquireVaultLock(v, "exosync sync", {
+      pid: 6161616,
+      isAlive: () => true,
+    });
+    const ctx = await mountPipelineContext(v, { env: env() });
+    const c = zero();
+    const mounting = mountThroughStaging(
+      { ...ctx, lock: { waitMs: 20_000, pollMs: 20, isAlive: () => true } },
+      {
+        remote: { caps: {} } as never,
+        host: "github.com",
+        owner: OWNER,
+        repo: REPO,
+        ref: "main",
+        targetDir: target(v),
+        maxBytes: 10_000_000,
+      },
+    ).then(
+      () => "mounted",
+      (e: unknown) => e,
+    );
+    // the mount passed the first check and now waits for the lock
+    await new Promise((r) => setTimeout(r, 200));
+    await reg.declareRepository("github.com", OWNER, REPO, ["work"]);
+    await release();
+    const outcome = await mounting;
+    expect(outcome).toBeInstanceOf(RepositoryAudienceError);
+    expect(c).toEqual(zero());
+    expect(fs.existsSync(target(v))).toBe(false);
+    expect(fs.existsSync(path.join(v, VAULT_LOCK_REL))).toBe(false);
+  });
+
+  it(`RM9 @req:f4d7a278-f087-47d7-9267-495698d19991 a vault whose registry cannot be read is told so when it mounts a declared repository`, async () => {
+    await storeContext(storeRoot).registry.declareRepository("github.com", OWNER, REPO, ["work"]);
+    fs.writeFileSync(path.join(storeRoot, "registry.json"), "{ broken");
+    const v = newVault("v");
+    const c = zero();
+    await expect(
+      runAssetSpaceAdd({ vault: v, url: URL }, { env: env(), fetchImpl: fakeFetch(c), ...quiet }),
+    ).rejects.toThrow(/the device store registry cannot be read .* has no audience and cannot mount it — fix the registry first/);
+    expect(c).toEqual(zero());
+    expect(fs.existsSync(target(v))).toBe(false);
   });
 });

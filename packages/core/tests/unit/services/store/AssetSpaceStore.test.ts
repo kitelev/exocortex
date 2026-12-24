@@ -3,7 +3,7 @@
  * exercised over the REAL Node port on temp directories — the clone, the
  * read-only bits and the rename are the behaviour under test, so no fake fs.
  */
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
@@ -14,7 +14,14 @@ import { AssetSpaceStore } from "../../../../src/services/store/AssetSpaceStore"
 import {
   StoreRegistry,
   AudienceMismatchError,
+  StoreRegistryBusyError,
 } from "../../../../src/services/store/StoreRegistry";
+import {
+  RepositoryAudienceError,
+  RepositoryAudiencesUnreadableError,
+  checkRepositoryAudience,
+  repositoryAudienceKey,
+} from "../../../../src/services/store/repositoryAudience";
 import {
   createNodeStoreFs,
   type NodeFsPromisesLike,
@@ -751,6 +758,74 @@ describe(`AssetSpaceStore (req ${REQ})`, () => {
     );
   });
 
+  it(`L6 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 two materialisations of one revision in one process hold separate leases: the end of one keeps the other's`, async () => {
+    const real = nodeFs();
+    const store0 = makeStore();
+    for (const sha of [SHA_A, SHA_B]) {
+      await store0.putFiles(key(sha), [{ path: "x.md", content: enc(sha) }], {
+        treeId: "",
+        complete: true,
+        source: "archive",
+      });
+    }
+    const dst1 = path.join(root, "vault1", "owner", "repo");
+    const dst2 = path.join(root, "vault2", "owner", "repo");
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let cloning!: () => void;
+    const started = new Promise<void>((r) => (cloning = r));
+    const holding: StoreFsPort = {
+      ...real,
+      cloneTree: async (a, b) => {
+        if (b.startsWith(path.join(root, "vault1"))) {
+          cloning();
+          await held;
+        }
+        return real.cloneTree(a, b);
+      },
+    };
+    const store = makeStore(holding, { alive: (pid) => pid === 4242 });
+    const first = store.materialize(key(SHA_A), dst1);
+    await started;
+    await store.materialize(key(SHA_A), dst2);
+    const repoDir = path.dirname(store.treeDir(key(SHA_A)));
+    const leases = (): string[] =>
+      fs.readdirSync(repoDir).filter((n) => n.startsWith(`${SHA_A}.lease-`));
+    // the first materialisation is still cloning — its lease must still be down
+    expect(leases()).toHaveLength(1);
+    expect(leases()[0]).toMatch(new RegExp(`^${SHA_A}\\.lease-4242-[0-9a-f]+$`));
+    const report = await store.gc({ roots: [], keep: 1 });
+    expect(report.leased).toEqual([formatRevisionKey(key(SHA_A))]);
+    expect(await store.has(key(SHA_A))).toBe(true);
+    release();
+    await first;
+    expect(leases()).toEqual([]);
+  });
+
+  it(`L7 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 gc reads the holder of a lease in the unique form and in the earlier one`, async () => {
+    const store = makeStore(nodeFs(), { alive: (pid) => pid === 777 });
+    for (const sha of [SHA_A, SHA_B, SHA_C]) {
+      await store.putFiles(key(sha), [{ path: "x.md", content: enc(sha) }], {
+        treeId: "",
+        complete: true,
+        source: "archive",
+      });
+    }
+    const repoDir = path.dirname(store.treeDir(key(SHA_A)));
+    fs.writeFileSync(path.join(repoDir, `${SHA_A}.lease-777-0A_b-c3D`), "live");
+    fs.writeFileSync(path.join(repoDir, `${SHA_B}.lease-777`), "live");
+    fs.writeFileSync(path.join(repoDir, `${SHA_B}.lease-999-ffff0000`), "dead");
+    const report = await store.gc({ roots: [], keep: 1 });
+    expect(report.leased.sort()).toEqual(
+      [formatRevisionKey(key(SHA_A)), formatRevisionKey(key(SHA_B))].sort(),
+    );
+    expect(report.leasesRemoved.map((p) => path.basename(p))).toEqual([
+      `${SHA_B}.lease-999-ffff0000`,
+    ]);
+    expect(await store.has(key(SHA_A))).toBe(true);
+    expect(await store.has(key(SHA_B))).toBe(true);
+  });
+
   it("D1 putDirectory stores a folder as a revision unless the acceptor refuses it", async () => {
     const store = makeStore();
     const dir = path.join(root, "folder");
@@ -829,6 +904,7 @@ describe(`StoreRegistry (req ${REQ})`, () => {
       root,
       nodeFs(),
       () => new Date(Date.UTC(2026, 11, 15)),
+      { pid: process.pid },
     );
     expect(await reg.audienceOf("/v1")).toBeNull();
     expect(await reg.bind("/v1", "work")).toBe("registered");
@@ -846,5 +922,354 @@ describe(`StoreRegistry (req ${REQ})`, () => {
         registeredAt: "2026-12-15T00:00:00.000Z",
       },
     ]);
+  });
+});
+
+/** Repository root of this worktree (tsx lives in its `node_modules`). */
+const REPO_ROOT = path.resolve(__dirname, "../../../../../..");
+const SRC = path.resolve(__dirname, "../../../../src/services/store");
+
+/**
+ * A worker process binding `n` vaults one after another through the real
+ * registry; it starts when `<root>/go` appears, so two workers overlap.
+ */
+function writeBindWorker(dir: string): string {
+  const file = path.join(dir, "bind-worker.ts");
+  fs.writeFileSync(
+    file,
+    `const path = require("node:path");
+const fs = require("node:fs");
+const fsp = require("node:fs/promises");
+const { randomBytes } = require("node:crypto");
+const { StoreRegistry } = require(${JSON.stringify(path.join(SRC, "StoreRegistry"))});
+const { createNodeStoreFs } = require(${JSON.stringify(path.join(SRC, "nodeStoreFs"))});
+const [root, tag, n] = process.argv.slice(2);
+const port = createNodeStoreFs({ fsp, path, execFile: () => Promise.resolve(), platform: process.platform, randomHex: () => randomBytes(4).toString("hex") });
+const alive = (p: number): boolean => { try { process.kill(p, 0); return true; } catch { return false; } };
+const reg = new StoreRegistry(root, port, undefined, { pid: process.pid, isProcessAlive: alive, pollMs: 2, lockWaitMs: 60000 });
+(async () => {
+  fs.writeFileSync(path.join(root, "ready-" + tag), "");
+  while (!fs.existsSync(path.join(root, "go"))) await new Promise((r) => setTimeout(r, 5));
+  for (let i = 0; i < Number(n); i++) await reg.bind("/" + tag + "/" + i, "work");
+})().catch((e) => { console.error(e); process.exit(1); });
+`,
+  );
+  return file;
+}
+
+function runWorker(file: string, args: string[]): Promise<{ code: number | null; err: string }> {
+  return new Promise((resolve) => {
+    // Asynchronous: the test process keeps its event loop for the barrier.
+    const child = spawn(
+      process.execPath,
+      [path.join(REPO_ROOT, "node_modules", "tsx", "dist", "cli.mjs"), file, ...args],
+      { stdio: ["ignore", "ignore", "pipe"] },
+    );
+    let err = "";
+    child.stderr.on("data", (b: Buffer) => (err += b.toString()));
+    child.on("close", (code) => resolve({ code, err }));
+  });
+}
+
+const REQ_AUD = "f4d7a278-f087-47d7-9267-495698d19991";
+
+describe(`StoreRegistry lock (req ${REQ})`, () => {
+  jest.setTimeout(90_000);
+
+  it(`S9 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 two processes binding vaults at the same time keep every entry`, async () => {
+    const reg = path.join(root, "store");
+    fs.mkdirSync(reg, { recursive: true });
+    const worker = writeBindWorker(root);
+    const N = 25;
+    const runs = [runWorker(worker, [reg, "a", String(N)]), runWorker(worker, [reg, "b", String(N)])];
+    const t0 = Date.now();
+    while (!(fs.existsSync(path.join(reg, "ready-a")) && fs.existsSync(path.join(reg, "ready-b")))) {
+      if (Date.now() - t0 > 60_000) throw new Error("workers did not start");
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    fs.writeFileSync(path.join(reg, "go"), "");
+    const done = await Promise.all(runs);
+    expect(done.map((d) => [d.code, d.err])).toEqual([
+      [0, ""],
+      [0, ""],
+    ]);
+    const vaults = Object.keys(
+      JSON.parse(fs.readFileSync(path.join(reg, "registry.json"), "utf8")).vaults,
+    );
+    expect(vaults).toHaveLength(2 * N);
+    expect(fs.existsSync(path.join(reg, "registry.lock"))).toBe(false);
+  });
+
+  it(`S10 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a lock left by a process that is gone is taken over; one held by a live process is waited for, then refused`, async () => {
+    const lock = path.join(root, "registry.lock");
+    const holder = (pid: number): string =>
+      JSON.stringify({ pid, purpose: "bind /x", since: new Date().toISOString(), nonce: `${pid}-zz` });
+    fs.writeFileSync(lock, holder(999));
+    let now = 0;
+    const reg = new StoreRegistry(root, nodeFs(), undefined, {
+      pid: 4242,
+      isProcessAlive: (p) => p === 777,
+      lockWaitMs: 1000,
+      pollMs: 1,
+      clock: () => (now += 400),
+    });
+    expect(await reg.bind("/v1", "work")).toBe("registered");
+    expect(fs.existsSync(lock)).toBe(false);
+    expect(fs.readdirSync(root).filter((n) => n.startsWith("registry.lock"))).toEqual([]);
+
+    const live = holder(777);
+    fs.writeFileSync(lock, live);
+    await expect(reg.bind("/v2", "work")).rejects.toBeInstanceOf(
+      StoreRegistryBusyError,
+    );
+    await expect(reg.bind("/v2", "work")).rejects.toThrow(/pid 777 \(bind \/x/);
+    expect(fs.readFileSync(lock, "utf8")).toBe(live);
+    expect(await reg.audienceOf("/v2")).toBeNull();
+  });
+
+  it(`S11 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 the lock is released only by its holder`, async () => {
+    const lock = path.join(root, "registry.lock");
+    const real = nodeFs();
+    // while the change runs, another process takes the lock over
+    const stealing: StoreFsPort = {
+      ...real,
+      writeTextAtomic: async (p, t) => {
+        await real.writeTextAtomic(p, t);
+        if (p.endsWith("registry.json")) fs.writeFileSync(lock, "someone else");
+      },
+    };
+    const reg = new StoreRegistry(root, stealing, undefined, { pid: 4242 });
+    expect(await reg.bind("/v1", "work")).toBe("registered");
+    expect(fs.readFileSync(lock, "utf8")).toBe("someone else");
+  });
+
+  it(`S11b @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a registry without a process id takes no lock and changes nothing`, async () => {
+    await new StoreRegistry(root, nodeFs(), undefined, { pid: 4242 }).bind("/v1", "work");
+    const bare = new StoreRegistry(root, nodeFs());
+    await expect(bare.bind("/v2", "work")).rejects.toThrow(/real process id/);
+    expect(await bare.audienceOf("/v1")).toBe("work");
+  });
+
+  it(`S12 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 unbind removes a vault's entry and keeps the others`, async () => {
+    const reg = new StoreRegistry(root, nodeFs(), undefined, { pid: 4242 });
+    await reg.bind("/v1", "work");
+    await reg.bind("/v2", "personal");
+    expect(await reg.unbind("/v1")).toBe("removed");
+    expect(await reg.unbind("/v1")).toBe("absent");
+    expect((await reg.list()).map((v) => v.vault)).toEqual(["/v2"]);
+    expect(await reg.bind("/v1", "personal")).toBe("registered");
+    expect(fs.existsSync(path.join(root, "registry.lock"))).toBe(false);
+  });
+
+  it(`S13 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 createExclusive publishes a file whole and refuses one that exists`, async () => {
+    const port = nodeFs();
+    const p = path.join(root, "a", "b.lock");
+    expect(await port.createExclusive(p, "one")).toBe(true);
+    expect(await port.createExclusive(p, "two")).toBe(false);
+    expect(fs.readFileSync(p, "utf8")).toBe("one");
+    expect(fs.readdirSync(path.dirname(p))).toEqual(["b.lock"]);
+  });
+});
+
+describe(`repository audiences (req ${REQ_AUD})`, () => {
+  it(`RA1 @req:f4d7a278-f087-47d7-9267-495698d19991 a repository is declared for audiences, changed, listed and cleared`, async () => {
+    const reg = new StoreRegistry(
+      root,
+      nodeFs(),
+      () => new Date(Date.UTC(2026, 11, 24)),
+      { pid: 4242 },
+    );
+    expect(await reg.repositoryAudiences("github.com", "acme", "exoas-work")).toBeNull();
+    expect(await reg.declareRepository("github.com", "Acme", "exoas-work", ["work"])).toBe("declared");
+    expect(await reg.declareRepository("github.com", "acme", "exoas-work", ["work"])).toBe("already");
+    expect(await reg.repositoryAudiences("GitHub.com", "ACME", "exoas-work")).toEqual(["work"]);
+    expect(
+      await reg.declareRepository("github.com", "acme", "exoas-shared", ["work", "personal", "work"]),
+    ).toBe("declared");
+    expect(await reg.declareRepository("github.com", "acme", "exoas-shared", ["work"])).toBe("changed");
+    await expect(reg.declareRepository("github.com", "acme", "x", [])).rejects.toThrow(/at least one/);
+    await expect(reg.declareRepository("github.com", "acme", "x", ["Bad"])).rejects.toThrow(/invalid audience/);
+    expect(await reg.listRepositories()).toEqual([
+      { repository: "github.com/acme/exoas-shared", audiences: ["work"], declaredAt: "2026-12-24T00:00:00.000Z" },
+      { repository: "github.com/acme/exoas-work", audiences: ["work"], declaredAt: "2026-12-24T00:00:00.000Z" },
+    ]);
+    expect(await reg.clearRepository("github.com", "acme", "exoas-shared")).toBe("cleared");
+    expect(await reg.clearRepository("github.com", "acme", "exoas-shared")).toBe("absent");
+    // the vault registry is a separate file and stays untouched
+    expect(fs.existsSync(path.join(root, "registry.json"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "repository-audiences.json"))).toBe(true);
+  });
+
+  const unreadable = async (files: string[]): Promise<void> => {
+    const reg = new StoreRegistry(root, nodeFs(), undefined, { pid: 4242 });
+    const file = path.join(root, "repository-audiences.json");
+    for (const bad of files) {
+      fs.writeFileSync(file, bad);
+      await expect(reg.repositoryAudiences("github.com", "a", "other")).rejects.toBeInstanceOf(
+        RepositoryAudiencesUnreadableError,
+      );
+    }
+  };
+  const one = (k: string, audiences: unknown = ["work"]): string =>
+    JSON.stringify({ version: 1, repositories: { [k]: { audiences, declaredAt: "x" } } });
+
+  it(`RA2 @req:f4d7a278-f087-47d7-9267-495698d19991 a declarations file of an unknown shape refuses every lookup`, async () => {
+    await unreadable([
+      "{ not json",
+      JSON.stringify({ version: 2, repositories: {} }),
+      one("github.com/a/b", "work"),
+      one("github.com/a/b", []),
+    ]);
+  });
+
+  it(`RA2b @req:f4d7a278-f087-47d7-9267-495698d19991 a key no mount could match refuses the file`, async () => {
+    await unreadable(
+      [
+        "acme/exoas-work",
+        "github.com/acme/exoas-work.git",
+        "github.com/acme/exoas-work/",
+        "github.com/acme/exoas work",
+        "gitlab.corp:443/g/r",
+      ].map((k) => one(k)),
+    );
+  });
+
+  it(`RA2c @req:f4d7a278-f087-47d7-9267-495698d19991 two entries of one repository refuse the file`, async () => {
+    await unreadable([
+      JSON.stringify({
+        version: 1,
+        repositories: {
+          "github.com/a/b": { audiences: ["work"], declaredAt: "x" },
+          "GitHub.com/A/b": { audiences: ["personal"], declaredAt: "x" },
+        },
+      }),
+    ]);
+  });
+
+  it(`RA2d @req:f4d7a278-f087-47d7-9267-495698d19991 an audience in the file that is not an audience name refuses the file`, async () => {
+    await unreadable([one("github.com/a/b", ["Work"]), one("github.com/a/b", ["work", "bad name"])]);
+  });
+
+  it(`RA3 @req:f4d7a278-f087-47d7-9267-495698d19991 the rule: an undeclared repository goes anywhere, a declared one only to one of its audiences`, () => {
+    const repository = repositoryAudienceKey("github.com", "acme", "exoas-work");
+    expect(repository).toBe("github.com/acme/exoas-work");
+    expect(repositoryAudienceKey("GitLab.Corp:443", "g", "r")).toBe("gitlab.corp/g/r");
+    expect(repositoryAudienceKey("gitlab.corp.", "g", "r")).toBe("gitlab.corp/g/r");
+    expect(repositoryAudienceKey("gitlab.corp:8443", "g", "r")).toBe("gitlab.corp:8443/g/r");
+    expect(() => checkRepositoryAudience({ repository, allowed: null, audience: "personal", vault: "/v" })).not.toThrow();
+    expect(() => checkRepositoryAudience({ repository, allowed: null, audience: null, vault: "/v" })).not.toThrow();
+    expect(() => checkRepositoryAudience({ repository, allowed: ["work"], audience: "work", vault: "/v" })).not.toThrow();
+    expect(() => checkRepositoryAudience({ repository, allowed: ["work", "personal"], audience: "family", vault: "/v" })).toThrow(
+      RepositoryAudienceError,
+    );
+    expect(() => checkRepositoryAudience({ repository, allowed: ["work"], audience: "personal", vault: "/v" })).toThrow(
+      /registered with audience "personal" — refused/,
+    );
+    expect(() => checkRepositoryAudience({ repository, allowed: ["work"], audience: "personal" })).toThrow(
+      /refused for the "personal" store/,
+    );
+    expect(() => repositoryAudienceKey("github.com", "..", "x")).toThrow();
+  });
+
+  it(`RA3b @req:f4d7a278-f087-47d7-9267-495698d19991 a vault outside the store has no audience for a declared repository and is told how to register`, () => {
+    const repository = repositoryAudienceKey("github.com", "acme", "exoas-work");
+    expect(() => checkRepositoryAudience({ repository, allowed: null, audience: null, vault: "/v" })).not.toThrow();
+    expect(() => checkRepositoryAudience({ repository, allowed: ["work"], audience: null, vault: "/v" })).toThrow(
+      /not registered in the device store.*store bind --vault \/v/,
+    );
+  });
+});
+
+describe(`StoreRegistry lock — stale, unreadable and contested locks (req ${REQ})`, () => {
+  const lockPath = (): string => path.join(root, "registry.lock");
+  const write = (text: string): void => fs.writeFileSync(lockPath(), text);
+  const fast = (pid = 4242, alive: (p: number) => boolean = (p) => p === 777) => {
+    let now = 0;
+    return new StoreRegistry(root, nodeFs(), undefined, {
+      pid,
+      isProcessAlive: alive,
+      lockWaitMs: 1000,
+      pollMs: 1,
+      clock: () => (now += 400),
+    });
+  };
+
+  it(`S14 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a lock that cannot be read — a dangling link, a foreign file — is waited for up to the bound, then refused with what to do`, async () => {
+    fs.symlinkSync(path.join(root, "nowhere"), lockPath());
+    await expect(fast().bind("/v1", "work")).rejects.toThrow(
+      /registry lock .* cannot be read .* waited 1 s; if no exocortex-cli process is running, remove it by hand/,
+    );
+    fs.rmSync(lockPath());
+    write("not a lock");
+    await expect(fast().bind("/v1", "work")).rejects.toBeInstanceOf(StoreRegistryBusyError);
+    expect(fs.readFileSync(lockPath(), "utf8")).toBe("not a lock");
+    expect(fs.existsSync(path.join(root, "registry.json"))).toBe(false);
+  });
+
+  it(`S15 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a lock older than ten minutes is taken over whatever its pid says`, async () => {
+    const old = new Date(Date.now() - 11 * 60_000).toISOString();
+    write(JSON.stringify({ pid: 777, purpose: "bind /x", since: old, nonce: "777-aa" }));
+    expect(await fast().bind("/v1", "work")).toBe("registered");
+    expect(fs.existsSync(lockPath())).toBe(false);
+  });
+
+  it(`S15b @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a lock naming this pid with a nonce this process does not hold is an earlier holder's and is taken over`, async () => {
+    write(JSON.stringify({ pid: 4242, purpose: "bind /x", since: new Date().toISOString(), nonce: "4242-old" }));
+    expect(await fast().bind("/v2", "work")).toBe("registered");
+    expect(fs.existsSync(lockPath())).toBe(false);
+    expect((await fast().list()).map((v) => v.vault)).toEqual(["/v2"]);
+  });
+
+  it(`S16 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a takeover removes only the lock it judged — a lock another taker already put back stays`, async () => {
+    const reg = fast() as unknown as {
+      takeOver(lock: string, seen: string): Promise<boolean>;
+    };
+    const stale = JSON.stringify({ pid: 999, purpose: "bind /x", since: new Date().toISOString(), nonce: "999-a" });
+    const fresh = JSON.stringify({ pid: 777, purpose: "bind /y", since: new Date().toISOString(), nonce: "777-b" });
+    // another taker already replaced the stale lock: the new one stays
+    write(fresh);
+    expect(await reg.takeOver(lockPath(), stale)).toBe(false);
+    expect(fs.readFileSync(lockPath(), "utf8")).toBe(fresh);
+  });
+
+  it(`S16b @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a takeover waits for a live taker's guard; the guard of a taker that is gone is cleared`, async () => {
+    const reg = fast() as unknown as {
+      takeOver(lock: string, seen: string): Promise<boolean>;
+    };
+    const stale = JSON.stringify({ pid: 999, purpose: "bind /x", since: new Date().toISOString(), nonce: "999-a" });
+    // a live taker holds the guard: nothing is removed
+    write(stale);
+    const guard = `${lockPath()}.takeover`;
+    fs.writeFileSync(guard, JSON.stringify({ pid: 777, purpose: "takeover", since: new Date().toISOString(), nonce: "777-g" }));
+    expect(await reg.takeOver(lockPath(), stale)).toBe(false);
+    expect(fs.readFileSync(lockPath(), "utf8")).toBe(stale);
+    expect(fs.existsSync(guard)).toBe(true);
+    // the guard of a taker that is gone is cleared; the next round removes the lock
+    fs.writeFileSync(guard, JSON.stringify({ pid: 999, purpose: "takeover", since: new Date().toISOString(), nonce: "999-g" }));
+    expect(await reg.takeOver(lockPath(), stale)).toBe(false);
+    expect(fs.existsSync(guard)).toBe(false);
+    expect(await reg.takeOver(lockPath(), stale)).toBe(true);
+    expect(fs.existsSync(lockPath())).toBe(false);
+    expect(fs.existsSync(guard)).toBe(false);
+  });
+
+  it(`S17 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 three contenders over a stale lock keep every change`, async () => {
+    for (let round = 0; round < 5; round++) {
+      fs.rmSync(path.join(root, "registry.json"), { force: true });
+      fs.rmSync(path.join(root, "repository-audiences.json"), { force: true });
+      write(JSON.stringify({ pid: 999, purpose: "bind /x", since: new Date().toISOString(), nonce: "999-a" }));
+      const alive = (p: number): boolean => p >= 1001 && p <= 1003;
+      const regs = [1001, 1002, 1003].map(
+        (pid) => new StoreRegistry(root, nodeFs(), undefined, { pid, isProcessAlive: alive, pollMs: 1, lockWaitMs: 30_000 }),
+      );
+      await Promise.all([
+        regs[0].bind("/v1", "work"),
+        regs[1].bind("/v2", "work"),
+        regs[2].declareRepository("github.com", "o", "r", ["work"]),
+      ]);
+      expect((await regs[0].list()).map((v) => v.vault)).toEqual(["/v1", "/v2"]);
+      expect(await regs[0].repositoryAudiences("github.com", "o", "r")).toEqual(["work"]);
+      expect(fs.readdirSync(root).filter((n) => n.startsWith("registry.lock"))).toEqual([]);
+    }
   });
 });

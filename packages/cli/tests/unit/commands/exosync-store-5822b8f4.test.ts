@@ -172,7 +172,7 @@ describe("exosync and the mount pipeline (req 5822b8f4)", () => {
 
   it("X4 @req:5822b8f4-9779-4f28-a6d9-5f2783ea0be4 a pull that leaves a registered vault's repository clean stores its revision", async () => {
     materialize({ "assets/a.md": mdAsset("u1") });
-    await new StoreRegistry(storeRoot, nodeStoreFs()).bind(realpathSync(vault), "personal");
+    await new StoreRegistry(storeRoot, nodeStoreFs(), undefined, { pid: process.pid }).bind(realpathSync(vault), "personal");
     const gh = new FakeGitHubRepo({ "assets/a.md": mdAsset("u1") });
     await run("pull", gh);
     const r = await run("pull", gh);
@@ -193,5 +193,36 @@ describe("exosync and the mount pipeline (req 5822b8f4)", () => {
     await run("pull", gh);
     await run("pull", gh);
     expect(existsSync(path.join(storeRoot, "personal"))).toBe(false);
+  });
+
+  it("X6 @req:f4d7a278-f087-47d7-9267-495698d19991 a pull stores no revision of a repository declared for other audiences, and names it", async () => {
+    materialize({ "assets/a.md": mdAsset("u1") });
+    const ctx = storeContext(storeRoot);
+    await ctx.registry.bind(realpathSync(vault), "personal");
+    await ctx.registry.declareRepository("github.com", OWNER, REPO, ["work"]);
+    const gh = new FakeGitHubRepo({ "assets/a.md": mdAsset("u1") });
+    await run("pull", gh);
+    const r = await run("pull", gh);
+    expect(r.code).toBe(0);
+    expect(await ctx.open("personal").listManifests()).toEqual([]);
+    expect(r.lines.join("\n")).toContain(
+      `[store] not stored in the "personal" store — declared for other audiences: ${REPO_KEY}`,
+    );
+    // declared for this audience too ⇒ stored as before
+    await ctx.registry.declareRepository("github.com", OWNER, REPO, ["work", "personal"]);
+    await run("pull", gh);
+    expect((await ctx.open("personal").listManifests()).length).toBe(1);
+  });
+
+  it("X7 @req:f4d7a278-f087-47d7-9267-495698d19991 declarations that cannot be read store nothing after a pull, and say why", async () => {
+    materialize({ "assets/a.md": mdAsset("u1") });
+    await storeContext(storeRoot).registry.bind(realpathSync(vault), "personal");
+    writeFileSync(path.join(storeRoot, "repository-audiences.json"), "{ broken");
+    const gh = new FakeGitHubRepo({ "assets/a.md": mdAsset("u1") });
+    await run("pull", gh);
+    const r = await run("pull", gh);
+    expect(r.code).toBe(0);
+    expect(existsSync(path.join(storeRoot, "personal"))).toBe(false);
+    expect(r.lines.join("\n")).toMatch(/\[store\] nothing stored: store: repository audiences .* cannot be read/);
   });
 });
