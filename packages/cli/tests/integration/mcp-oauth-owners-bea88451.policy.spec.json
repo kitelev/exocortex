@@ -46,8 +46,8 @@
     "D6_owner_id": {
       "from": "if (!POLICY_NAME.test(id)) throw",
       "to": "if (false) throw",
-      "expect": ["P10g", "P10u"],
-      "_note": "any owner id is accepted."
+      "expect": ["P10g", "P10u", "P10zi"],
+      "_note": "any owner id is accepted. The set is the one the driver measured on 2026-12-24."
     },
     "D7_owner_object": {
       "from": "if (!isPlainObject(value)) throw new AccessPolicyError(`owner",
@@ -142,7 +142,7 @@
     "D22_admitted_everyone": {
       "from": "  return policy.profiles[profile].owners.includes(owner);\n",
       "to": "  return true;\n",
-      "expect": ["P4", "P4b", "P4c", "P4d", "P4e", "P4h"],
+      "expect": ["P16", "P4", "P4b", "P4c", "P4d", "P4e", "P4h"],
       "_note": "every owner is admitted to every profile: olya signs in at dev and stays after removal. The set is the one the driver measured on 2026-12-24."
     },
     "D24_name_32_refused": {
@@ -162,6 +162,24 @@
       "to": "if (false) throw new AccessPolicyError(\"it is not a JSON object\");",
       "expect": ["P10t"],
       "_note": "a JSON value that is not an object reaches the key checks."
+    },
+    "D26_repeated_keys_accepted": {
+      "from": "if (repeated !== undefined) throw",
+      "to": "if (false) throw",
+      "expect": ["P10zc", "P10zd", "P10zj"],
+      "_note": "a key repeated in one object is accepted. The set is the one the driver measured on 2026-12-24."
+    },
+    "D27_escape_not_skipped": {
+      "from": "end += text[end] === \"\\\\\" ? 2 : 1;",
+      "to": "end += 1;",
+      "expect": ["P10zi"],
+      "_note": "the key scanner stops at an escaped quote. The set is the one the driver measured on 2026-12-24."
+    },
+    "D28_key_not_decoded": {
+      "from": "const key = JSON.parse(text.slice(i, end + 1)) as string;",
+      "to": "const key = text.slice(i + 1, end);",
+      "expect": ["P10zj"],
+      "_note": "keys are compared as written (escapes not decoded), so an escaped spelling of a key is not seen as the same key. The set is the one the driver measured on 2026-12-24."
     }
   }
 }

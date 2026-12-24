@@ -1365,6 +1365,14 @@ describe("mcp --http OAuth owners — mcp-auth tokens shows what is still usable
 });
 
 describe("mcp --http OAuth owners — the owner of an enrolment comes from the link that was checked", () => {
+  it(`P17b @req:bea88451-7536-4a91-88b1-3c89cabf3d2c the check of an enrolment link returns the owner it was created for`, async () => {
+    await withStand(async (s) => {
+      const token = enrolmentToken(s, "olya");
+      expect(s.store.checkEnrolment(token)?.owner).toBe("olya");
+      expect(s.store.checkEnrolment(`${token}x`)).toBeNull();
+    });
+  });
+
   it(`P17 @req:bea88451-7536-4a91-88b1-3c89cabf3d2c a new link issued while an enrolment completes does not change the owner of the passkey`, async () => {
     await withStand(async (s) => {
       const token = enrolmentToken(s, "olya");

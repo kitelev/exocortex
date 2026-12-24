@@ -88,6 +88,7 @@
         "P11d",
         "P12",
         "P12b",
+        "P16",
         "P3f",
         "P4",
         "P4b",
@@ -106,8 +107,8 @@
     "C13_family_without_owner": {
       "from": "      record.owner = grant.owner;\n",
       "to": "",
-      "expect": ["P4", "P4b", "P4c", "P7", "P7b", "P8c", "P11d"],
-      "_note": "a new family records no owner: olya's family reads as andrey's; P7 and P7b count and read the owner of new families too."
+      "expect": ["P11d", "P16", "P4", "P4b", "P4c", "P7", "P7b", "P8c"],
+      "_note": "a new family records no owner: olya's family reads as andrey's; P7 and P7b count and read the owner of new families too. The set is the one the driver measured on 2026-12-24."
     },
     "C14_inactive_by_limit_not_shown": {
       "from": "        (sessionEnd === null || now < sessionEnd) &&\n",
@@ -118,8 +119,8 @@
     "C15_totp_secret_without_owner": {
       "from": "createdAt: new Date(this.now()).toISOString(), ...(owner === undefined ? {} : { owner }) });",
       "to": "createdAt: new Date(this.now()).toISOString() });",
-      "expect": ["P4d", "P4e"],
-      "_note": "the TOTP secret records no owner."
+      "expect": ["P15", "P4d", "P4e"],
+      "_note": "the TOTP secret records no owner. The set is the one the driver measured on 2026-12-24."
     },
     "C16_passkey_without_owner": {
       "from": "signCount: passkey.signCount, createdAt: this.now(), ...(owner === undefined ? {} : { owner }) });",
@@ -128,6 +129,11 @@
         "P11b",
         "P11c",
         "P11d",
+        "P13",
+        "P13b",
+        "P15",
+        "P16",
+        "P17",
         "P4",
         "P4b",
         "P4c",
@@ -144,6 +150,12 @@
         "P11b",
         "P11c",
         "P11d",
+        "P13",
+        "P13b",
+        "P15",
+        "P16",
+        "P17",
+        "P17b",
         "P4",
         "P4b",
         "P4c",
@@ -171,6 +183,76 @@
       "to": "      for (const other of Object.values(state.families)) if (other.client === family.client) other.revoked = true;\n      this.writeTokens(state);\n      return { ok: false, error: \"invalid_grant\", reused: true",
       "expect": ["P5"],
       "_note": "a reused refresh token revokes every family of its client, those of other profiles too."
+    },
+    "C21_missing_policy_accepts_access": {
+      "from": "    } else if (family.owner !== undefined || family.profile !== undefined) {\n      // Written under",
+      "to": "    } else if (false) {\n      // Written under",
+      "expect": ["P14"],
+      "_note": "an access token of a family written under the policy is accepted while access.json is missing. The set is the one the driver measured on 2026-12-24."
+    },
+    "C22_missing_policy_refreshes": {
+      "from": "    } else if (family.owner !== undefined || family.profile !== undefined) {\n      return { ok: false, error: \"invalid_grant\"",
+      "to": "    } else if (false) {\n      return { ok: false, error: \"invalid_grant\"",
+      "expect": ["P14b"],
+      "_note": "a family written under the policy is refreshed while access.json is missing. The set is the one the driver measured on 2026-12-24."
+    },
+    "C23_missing_policy_lists_active": {
+      "from": ": family.owner === undefined && family.profile === undefined;",
+      "to": ": true;",
+      "expect": ["P14c"],
+      "_note": "mcp-auth tokens lists a family written under the policy as active while access.json is missing. The set is the one the driver measured on 2026-12-24."
+    },
+    "C23b_listing_ignores_admission": {
+      "from": "return policy.explicit ? isAdmitted(policy, identity.owner, identity.profile) :",
+      "to": "return policy.explicit ? true :",
+      "expect": ["P16"],
+      "_note": "mcp-auth tokens lists a family whose owner was removed as active. The set is the one the driver measured on 2026-12-24."
+    },
+    "C24_policy_follows_symlink": {
+      "from": "fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW",
+      "to": "fsConstants.O_RDONLY",
+      "expect": ["P10ze"],
+      "_note": "access.json is read through a symbolic link. The set is the one the driver measured on 2026-12-24."
+    },
+    "C25_policy_not_regular": {
+      "from": "if (!stat.isFile()) throw",
+      "to": "if (false) throw",
+      "expect": ["P10zg"],
+      "_note": "access.json need not be a regular file. The set is the one the driver measured on 2026-12-24."
+    },
+    "C26_policy_writable_by_others": {
+      "from": "if ((stat.mode & 0o022) !== 0) throw",
+      "to": "if (false) throw",
+      "expect": ["P10zf"],
+      "_note": "access.json may be writable by group or others. The set is the one the driver measured on 2026-12-24."
+    },
+    "C27_policy_of_another_user": {
+      "from": "if (typeof process.getuid === \"function\" && stat.uid !== process.getuid()) throw",
+      "to": "if (false) throw",
+      "expect": ["P10zh"],
+      "_note": "access.json may belong to another user. The set is the one the driver measured on 2026-12-24."
+    },
+    "C28_link_owner_not_returned": {
+      "from": "return { hash: enrolment.tokenHash, owner: enrolment.owner };",
+      "to": "return { hash: enrolment.tokenHash, owner: undefined };",
+      "expect": [
+        "P11b",
+        "P11c",
+        "P11d",
+        "P13",
+        "P13b",
+        "P15",
+        "P16",
+        "P17",
+        "P17b",
+        "P4",
+        "P4b",
+        "P4c",
+        "P4g",
+        "P4h",
+        "P8c"
+      ],
+      "_note": "the checked link does not carry its owner. The set is the one the driver measured on 2026-12-24."
     }
   }
 }

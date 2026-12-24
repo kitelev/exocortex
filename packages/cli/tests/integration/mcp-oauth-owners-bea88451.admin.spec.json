@@ -28,8 +28,8 @@
     "E3_no_default_owner": {
       "from": "if (owner === undefined) return policy.legacy?.owner;",
       "to": "if (owner === undefined) return undefined;",
-      "expect": ["P4f", "P4g"],
-      "_note": "a link without --owner records no owner under a policy."
+      "expect": ["P15", "P4f", "P4g"],
+      "_note": "a link without --owner records no owner under a policy. The set is the one the driver measured on 2026-12-24."
     },
     "E4_tokens_no_identity": {
       "from": "const identity = family.owner === null && family.profile === null ? \"\" : `  owner ${family.owner ?? \"-\"}  profile ${family.profile ?? \"-\"}`;",

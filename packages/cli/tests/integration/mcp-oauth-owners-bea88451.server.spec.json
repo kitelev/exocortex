@@ -28,20 +28,20 @@
     "B3_passkey_owner_not_from_credential": {
       "from": "const owner = passkey === undefined ? undefined : this.ownerOf(passkey.owner, policy);",
       "to": "const owner = passkey === undefined ? undefined : this.ownerOf(undefined, policy);",
-      "expect": ["P4", "P4b", "P4c", "P4h", "P8c", "P11b", "P11c", "P11d"],
-      "_note": "the owner of a passkey sign-in is the legacy owner, not the one recorded with the passkey; P4h too, where the policy no longer names olya."
+      "expect": ["P11b", "P11c", "P11d", "P16", "P4", "P4b", "P4c", "P8c"],
+      "_note": "the owner of a passkey sign-in is the legacy owner, not the one recorded with the passkey; P4h too, where the policy no longer names olya. The set is the one the driver measured on 2026-12-24."
     },
     "B4_totp_owner_not_from_secret": {
-      "from": "    const owner = this.ownerOf(this.store.totpOwner(), policy);\n    if (!this.admits(owner, policy)) {",
-      "to": "    const owner = this.ownerOf(undefined, policy);\n    if (!this.admits(owner, policy)) {",
-      "expect": ["P4d"],
-      "_note": "the owner of a TOTP sign-in is the legacy owner, not the one the secret was enrolled for."
+      "from": "    if (!this.admitsCredential(this.store.totpOwner(), policy)) {\n      // Refused before the code is checked",
+      "to": "    if (!this.admitsCredential(undefined, policy)) {\n      // Refused before the code is checked",
+      "expect": ["P15", "P4d"],
+      "_note": "the owner of a TOTP sign-in is the legacy owner, not the one the secret was enrolled for. Re-anchored after review round 1 (admission now judges the credential's recorded owner). The set is the one the driver measured on 2026-12-24."
     },
     "B5_page_offers_code_form_everywhere": {
-      "from": "const hasTotp = this.store.hasTotp() && this.admits(this.ownerOf(this.store.totpOwner(), policy), policy);",
+      "from": "const hasTotp = this.store.hasTotp() && this.admitsCredential(this.store.totpOwner(), policy);",
       "to": "const hasTotp = this.store.hasTotp();",
-      "expect": ["P4e"],
-      "_note": "the login page offers the code form where the owner of the TOTP secret is not admitted."
+      "expect": ["P15", "P4e"],
+      "_note": "the login page offers the code form where the owner of the TOTP secret is not admitted. Re-anchored after review round 1 (admission now judges the credential's recorded owner). The set is the one the driver measured on 2026-12-24."
     },
     "B6_admits_everyone": {
       "from": "return !policy.explicit || isAdmitted(policy, owner, this.profile ?? policy.legacy?.profile);",
@@ -58,6 +58,7 @@
         "P11d",
         "P12",
         "P12b",
+        "P16",
         "P3f",
         "P4",
         "P4b",
@@ -151,6 +152,10 @@
         "P11d",
         "P12",
         "P12b",
+        "P14",
+        "P14b",
+        "P14c",
+        "P16",
         "P3f",
         "P4",
         "P4b",
@@ -164,8 +169,7 @@
         "P7",
         "P7b",
         "P7c",
-        "P8c",
-        "P9d"
+        "P8c"
       ],
       "_note": "a code exchange issues a family without owner and profile. Broad: such a family reads as the legacy pair, so it is refused at every other realm and follows the legacy profile when the policy moves it (P4i, P7b, P7c). The set is the one the driver measured on 2026-12-24."
     },
@@ -192,6 +196,8 @@
         "P12",
         "P12b",
         "P12c",
+        "P13",
+        "P16",
         "P2",
         "P2d",
         "P2e",
@@ -218,6 +224,7 @@
         "P6g",
         "P8",
         "P8c",
+        "P8d",
         "P9b"
       ],
       "_note": "every realm shares the resource of the legacy address. Broad: a sign-in naming the resource of its profile is refused (invalid_target), so nearly every flow at a profile fails. The set is the one the driver measured on 2026-12-24."
@@ -264,6 +271,12 @@
         "P12",
         "P12b",
         "P12c",
+        "P13",
+        "P14",
+        "P14b",
+        "P14c",
+        "P15",
+        "P16",
         "P1b",
         "P2d",
         "P2e",
@@ -294,9 +307,46 @@
         "P7f",
         "P8c",
         "P9b",
-        "P9d"
+        "P9d",
+        "P9f"
       ],
       "_note": "the sign-in handle carries no resource: no sign-in completes anywhere, so every axis that signs in is red. The set is the one the driver measured on 2026-12-24."
+    },
+    "B3b_passkey_admission_ignores_owner": {
+      "from": "!this.admitsCredential(passkey.owner, policy)",
+      "to": "!this.admitsCredential(undefined, policy)",
+      "expect": ["P15", "P4", "P4h"],
+      "_note": "a passkey is admitted as if it had no recorded owner. The set is the one the driver measured on 2026-12-24."
+    },
+    "B30_owned_credential_without_policy": {
+      "from": "return policy.explicit ? this.admits(this.ownerOf(raw, policy), policy) : raw === undefined;",
+      "to": "return policy.explicit ? this.admits(this.ownerOf(raw, policy), policy) : true;",
+      "expect": ["P15"],
+      "_note": "while access.json is missing a credential with an owner signs in (review r1 HIGH). The set is the one the driver measured on 2026-12-24."
+    },
+    "B31_enrol_replaces_other_owner": {
+      "from": "if (taken !== undefined && this.ownerOf(taken.owner, policy) !== this.ownerOf(link?.owner, policy)) {",
+      "to": "if (false) {",
+      "expect": ["P13"],
+      "_note": "a link of one owner replaces the passkey of another that presents its credential id (review r1 MEDIUM). The set is the one the driver measured on 2026-12-24."
+    },
+    "B32_enrol_owner_second_read": {
+      "from": "this.store.addPasskey(passkey, link?.owner);",
+      "to": "this.store.addPasskey(passkey, this.enrolToken(body)?.owner);",
+      "expect": ["P17"],
+      "_note": "the owner of a new passkey comes from a second read of the link, not from the one that was checked. The set is the one the driver measured on 2026-12-24."
+    },
+    "B33_endpoints_skip_policy": {
+      "from": "      this.store.policy();\n      await route.serve(this, req, res, query);",
+      "to": "      await route.serve(this, req, res, query);",
+      "expect": ["P9f"],
+      "_note": "an OAuth endpoint that does not otherwise read the policy answers under a broken one. The set is the one the driver measured on 2026-12-24."
+    },
+    "B34_page_profile_unnamed": {
+      "from": "      this.profile === null ? \"\" : `<p class=\"muted\">Profile: <b>${htmlEscape(this.profile)}</b></p>`,\n",
+      "to": "",
+      "expect": ["P8d"],
+      "_note": "the login page of a profile does not name it. The set is the one the driver measured on 2026-12-24."
     }
   }
 }
