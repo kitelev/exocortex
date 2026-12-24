@@ -1880,6 +1880,13 @@ export class ProfileApplyManager {
     // copy of it also exists (a refused unpark left both): nothing below moves
     // either, and the user has to choose by hand, so say so before the switch.
     const bothCopies = new Set<string>();
+    // Review r3 L1 of PR #4774 (probe N10) — two descriptors may name one
+    // repository and so one folder. A folder that a descriptor of the target
+    // set needs is neither removed nor parked for the OTHER descriptor that
+    // leaves the set.
+    const targetFolders = new Set(
+      allInfos.filter((i) => effectiveAsUids.has(i.uid)).map((i) => i.folderName),
+    );
     for (const info of allInfos) {
       const state: MountState = currentAsUids.has(info.uid)
         ? "active"
@@ -1900,10 +1907,14 @@ export class ProfileApplyManager {
         case "none":
           break;
         case "destroy":
-          toDestroy.push({ asUid: info.uid, submodulePath: info.folderName, label });
+          if (!targetFolders.has(info.folderName)) {
+            toDestroy.push({ asUid: info.uid, submodulePath: info.folderName, label });
+          }
           break;
         case "park":
-          toPark.push({ asUid: info.uid, submodulePath: info.folderName, label });
+          if (!targetFolders.has(info.folderName)) {
+            toPark.push({ asUid: info.uid, submodulePath: info.folderName, label });
+          }
           break;
         case "unpark":
         case "materialize":

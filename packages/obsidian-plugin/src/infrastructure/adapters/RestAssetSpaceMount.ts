@@ -433,6 +433,7 @@ export class RestAssetSpaceMount {
     if (await this.adapter.exists(safePath)) throw new RemovalPathReappearedError(safePath, copy);
     await this.ensureParentDir(safePath);
     await this.adapter.rename(copy, safePath);
+    await this.pruneRemovingRoot().catch(() => undefined);
   }
 
   /**

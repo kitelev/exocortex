@@ -548,6 +548,54 @@ describe("ExocortexPlugin", () => {
     });
   });
 
+  // RFC daa1988f Ч2 (req 9000c1d8) — the removal check of a profile switch is
+  // wired on BOTH platforms (Desktop↔Mobile parity): its ports read
+  // `vault.adapter` and `requestUrl`, nothing platform-only.
+  describe("RFC daa1988f Ч2 — the removal check is wired into the profile switch", () => {
+    const wired = (): { ports: unknown; syncStarted: unknown } => {
+      const mgr = plugin.profileApplyManager as unknown as {
+        removalCheckPorts?: unknown;
+        hasSyncStarted?: unknown;
+      } | null;
+      return { ports: typeof mgr?.removalCheckPorts, syncStarted: typeof mgr?.hasSyncStarted };
+    };
+
+    it("W1 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 wires the removal check on desktop", async () => {
+      await plugin.onload();
+      expect(wired()).toEqual({ ports: "function", syncStarted: "function" });
+    });
+
+    it("W3 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 sweeps .exocortex/removing/ on load", async () => {
+      const sweep = jest.spyOn(ProfileApplyManager.prototype, "sweepRemovalLeftovers");
+      try {
+        await plugin.onload();
+        expect(sweep).toHaveBeenCalled();
+      } finally {
+        sweep.mockRestore();
+      }
+    });
+
+    it("W2 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 wires the removal check on mobile (no Platform gating)", async () => {
+      const obsidianMock = await import("obsidian");
+      const platform = (
+        obsidianMock as unknown as {
+          Platform: { isMobile: boolean; isDesktop: boolean };
+        }
+      ).Platform;
+      const originalIsMobile = platform.isMobile;
+      const originalIsDesktop = platform.isDesktop;
+      platform.isMobile = true;
+      platform.isDesktop = false;
+      try {
+        await plugin.onload();
+        expect(wired()).toEqual({ ports: "function", syncStarted: "function" });
+      } finally {
+        platform.isMobile = originalIsMobile;
+        platform.isDesktop = originalIsDesktop;
+      }
+    });
+  });
+
   // Dedup «Open logs» ↔ «Open activity log» (interview decision (b), 2026-06-20).
   // The two commands are functionally distinct (live in-memory stream vs saved
   // file) but were easy to confuse in the palette; disambiguate their display
