@@ -179,6 +179,8 @@ export async function startHttpMode(
   }
   deps.proc.umask(0o077);
   const store = new AuthStore(ensureStateDir(settings.authState), deps.now);
+  // A broken access policy (req bea88451) stops the start: the server never runs on a policy it cannot read.
+  const policy = store.policy();
   const releaseLock = await acquireServerLock(store.dir);
   const oauth = new OAuthServer({ publicUrl: settings.publicUrl, store, now: deps.now });
   const running = new Set<number>();
@@ -209,6 +211,12 @@ export async function startHttpMode(
   // The lock is not released here: the system closes its socket when the process dies, and the next start takes it over.
   deps.proc.once("exit", () => killRunningGroups(running));
   deps.proc.stderr.write(`exocortex mcp: read-only HTTP on ${settings.socket}, vault ${settings.vault}, resource ${oauth.resource}\n`);
+  if (policy.explicit && policy.legacy !== null) {
+    deps.proc.stderr.write(
+      `exocortex mcp: access policy: owners ${Object.keys(policy.owners).join(", ")}; profiles ${Object.keys(policy.profiles).join(", ")}; ` +
+        `this vault serves the legacy profile ${policy.legacy.profile} (also at ${oauth.issuer}/p/${policy.legacy.profile}/mcp); other profiles answer 503 profile_not_served\n`,
+    );
+  }
   if (store.listPasskeys().length === 0) {
     deps.proc.stderr.write(
       "exocortex mcp: no passkey is enrolled — TOTP alone can be locked by failed codes; add one with exocortex mcp-auth passkey-link\n",
