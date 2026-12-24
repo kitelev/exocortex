@@ -1,0 +1,27 @@
+{
+  "_doc": "Revert-verify for req 842520ce: the store root follows the HOME of the environment. Subject = packages/cli/src/services/store/cliStore.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/store/cliStore.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/store-mount-5822b8f4.integration.test.ts tests/unit/commands/exosync-store-5822b8f4.test.ts tests/unit/commands/store.command.test.ts tests/integration/apply-profile-offline.integration.test.ts -t 'f4d7a278|842520ce' --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]+\\d+[a-z]?) ",
+  "mutants": {
+    "MH1_home_of_the_process": {
+      "from": "    env.HOME !== undefined && env.HOME.length > 0 ? env.HOME : homedir();",
+      "to": "    homedir();",
+      "expect": ["F23"]
+    },
+    "MH2_lock_wait_env_ignored": {
+      "from": "  return Number.isFinite(n) && n >= 0 ? n : undefined;",
+      "to": "  return Number.isFinite(n) && n < 0 ? n : undefined;",
+      "expect": ["F24"]
+    }
+  }
+}

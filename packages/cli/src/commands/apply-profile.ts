@@ -197,6 +197,9 @@ export async function runApplyProfile(
         offline,
         ...(deps.env !== undefined ? { lock: { env: deps.env } } : {}),
         store: pipeline.store,
+        ...(pipeline.audienceGate !== undefined
+          ? { audienceGate: pipeline.audienceGate }
+          : {}),
         watermarkStore: pipeline.watermarkStore,
         mountBaseStore,
         mount: new BootstrapAssetSpaceService({

@@ -73,6 +73,11 @@ import {
   type SyncRepoSpec,
   type WatermarkFileIO,
   type YamlCodec,
+  repositoryAudienceKey,
+  RepositoryAudienceError,
+  RepositoryAudiencesUnreadableError,
+  GITHUB_HOST,
+  checkRepositoryAudience,
 } from "@kitelev/exocortex-core";
 import { collectVaultSpecsOrRefuse } from "./exosync-parity.js";
 import {
@@ -99,6 +104,7 @@ import {
   registryVaultPath,
   resolveStoreRoot,
   storeContext,
+  type StoreContext,
 } from "../services/store/cliStore.js";
 import { recoverInterruptedMounts } from "../services/store/mountPipeline.js";
 import { replenishStoreAfterSync } from "../services/store/replenish.js";
@@ -995,8 +1001,18 @@ async function runExosyncSyncUnsettled(
   // is completed or rolled back BEFORE the engine judges the materialized set.
   // A pull that leaves a repository clean stores its revision in the device
   // store when the vault is registered there (best-effort).
-  const storeCtx = storeContext(resolveStoreRoot(undefined, deps.env ?? process.env));
-  const results = await withVaultLock(vaultPath, `exosync ${direction}`, async () => {
+  const storeCtx = storeContext(resolveStoreRoot(undefined, deps.env ?? process.env), undefined, deps.env ?? process.env);
+  // req f4d7a278 — a FIRST sync (no watermark yet) into a folder that already
+  // exists brings the remote's files into the vault the way a mount does: the
+  // same repository audience rule, before the lock and any request. A
+  // repository synced before is left alone (an already mounted folder).
+  const firstSyncRefusals =
+    direction === "push" ? [] : await refuseFirstSyncs(ordered, watermarkStore, storeCtx, vaultPath);
+  for (const r of firstSyncRefusals) diag(`[store] ${r.repoKey}: ${r.detail ?? "refused"}`);
+  const toSync = ordered.filter(
+    (s) => !firstSyncRefusals.some((r) => r.repoKey === s.repoKey),
+  );
+  const engineResults = await withVaultLock(vaultPath, `exosync ${direction}`, async () => {
     await recoverInterruptedMounts({
       vaultPath,
       watermarkStore,
@@ -1005,24 +1021,47 @@ async function runExosyncSyncUnsettled(
       sha1: nodeSha1,
       log: (line) => diag(line),
     });
-    const synced = await engine.syncAll(ordered, direction, onProgress);
+    const synced = await engine.syncAll(toSync, direction, onProgress);
     if (direction !== "push") {
       const audience = await storeCtx.registry.audienceOf(registryVaultPath(vaultPath)).catch(() => null);
       if (audience !== null) {
-        const rep = await replenishStoreAfterSync({
-          vaultPath,
-          store: storeCtx.open(audience),
-          specs,
-          results: synced,
-          watermarkStore,
+        // req f4d7a278 — a repository declared for other audiences is not
+        // stored here; declarations that cannot be read store nothing.
+        const declared = await storeCtx.registry.listRepositories().catch((e: unknown) => {
+          diag(`[store] nothing stored: ${e instanceof Error ? e.message : String(e)}`);
+          return null;
         });
-        if (rep.stored.length > 0) {
-          diag(`[store] stored ${rep.stored.length} revision(s) in the "${audience}" store: ${rep.stored.join(", ")}`);
+        if (declared !== null) {
+          const rules = new Map(declared.map((d) => [d.repository, d.audiences]));
+          const rep = await replenishStoreAfterSync({
+            vaultPath,
+            store: storeCtx.open(audience),
+            specs,
+            results: synced,
+            watermarkStore,
+            allows: (host, owner, repo) => {
+              let key: string;
+              try {
+                key = repositoryAudienceKey(host, owner, repo);
+              } catch {
+                return false; // a key the rule cannot read is never stored
+              }
+              const allowed = rules.get(key);
+              return allowed === undefined || allowed.includes(audience);
+            },
+          });
+          if (rep.stored.length > 0) {
+            diag(`[store] stored ${rep.stored.length} revision(s) in the "${audience}" store: ${rep.stored.join(", ")}`);
+          }
+          if (rep.refused.length > 0) {
+            diag(`[store] not stored in the "${audience}" store — declared for other audiences: ${rep.refused.join(", ")}`);
+          }
         }
       }
     }
     return synced;
   }, { env: deps.env ?? process.env, mode: "shared" });
+  const results: RepoSyncResult[] = [...firstSyncRefusals, ...engineResults];
   // Aggregated once and reused by BOTH the human summary and the run journal
   // (req e5e45283) — the journal must record the same numbers the user saw,
   // and recomputing them invites the two to drift.
@@ -1193,4 +1232,58 @@ export function exosyncCommand(): Command {
   registerQuarantineCommands(cmd);
 
   return cmd;
+}
+
+/**
+ * req f4d7a278 — the specs of a first sync (no watermark) the repository
+ * audience rule refuses for this vault, as `error` results that name why.
+ */
+async function refuseFirstSyncs(
+  specs: readonly SyncRepoSpec[],
+  watermarkStore: { getAll(): Promise<Record<string, unknown>> },
+  storeCtx: StoreContext,
+  vaultPath: string,
+): Promise<RepoSyncResult[]> {
+  // One read of the watermark file, not one per repository.
+  const synced = await watermarkStore.getAll();
+  const firsts = specs.filter((spec) => synced[spec.repoKey] === undefined);
+  if (firsts.length === 0) return [];
+  let audience: string | null = null;
+  let registryProblem: string | undefined;
+  try {
+    audience = await storeCtx.registry.audienceOf(registryVaultPath(vaultPath));
+  } catch (e) {
+    registryProblem = e instanceof Error ? e.message : String(e);
+  }
+  const refused: RepoSyncResult[] = [];
+  for (const spec of firsts) {
+    const host = spec.host ?? GITHUB_HOST;
+    try {
+      checkRepositoryAudience({
+        repository: repositoryAudienceKey(host, spec.owner, spec.repo),
+        allowed: await storeCtx.registry.repositoryAudiences(host, spec.owner, spec.repo),
+        audience,
+        vault: vaultPath,
+        ...(registryProblem !== undefined ? { registryProblem } : {}),
+      });
+    } catch (e) {
+      if (
+        !(e instanceof RepositoryAudienceError) &&
+        !(e instanceof RepositoryAudiencesUnreadableError)
+      )
+        throw e;
+      refused.push({
+        repoKey: spec.repoKey,
+        status: "error",
+        pulledCount: 0,
+        pushedCount: 0,
+        mergedCount: 0,
+        quarantinedCount: 0,
+        warnings: [],
+        deferredDeletes: [],
+        detail: `first sync refused — ${e.message}`,
+      });
+    }
+  }
+  return refused;
 }

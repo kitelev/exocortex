@@ -12,8 +12,10 @@
  *    only the files whose blob differs are written (dedup across revisions);
  *  - a build (from the rename until its manifest is written) and a
  *    materialisation (from before it reads the manifest until the clone is
- *    verified) hold a lease `<sha>.lease-<pid>`; `gc` keeps a revision under a
- *    live lease and re-checks the lease after removing the manifest;
+ *    verified) hold a lease `<sha>.lease-<pid>-<random>` — one per holder, so
+ *    the end of one materialisation never drops another's lease (req
+ *    842520ce); `gc` keeps a revision under a live lease and re-checks the
+ *    lease after removing the manifest;
  *  - host, owner and repository are lower-cased in every key (the platforms
  *    treat them case-insensitively, and so may the file system);
  *  - a stored tree holds regular files and directories only — a symbolic link
@@ -136,6 +138,17 @@ export interface AssetSpaceStoreOptions {
 
 const TEMP_PREFIX = ".tmp-";
 const LEASE_INFIX = ".lease-";
+
+/**
+ * The holder's pid of a lease name tail: `<pid>-<random>` (any suffix the
+ * port's `randomSuffix` gives, short of a dot), or the earlier `<pid>` alone
+ * (leases written before req 842520ce's unique form). `NaN` for anything
+ * else — a temp file of a lease being published included.
+ */
+function leasePid(tail: string): number {
+  const m = /^([0-9]+)(?:-[^.]+)?$/.exec(tail);
+  return m === null ? NaN : Number(m[1]);
+}
 
 /**
  * RFC daa1988f Ч2 — whether a revision already held stays as it is: a
@@ -607,7 +620,7 @@ export class AssetSpaceStore {
         const abs = this.fs.join(dir, e.name);
         const leaseAt = e.name.indexOf(LEASE_INFIX);
         if (leaseAt > 0) {
-          const pid = Number(e.name.slice(leaseAt + LEASE_INFIX.length));
+          const pid = leasePid(e.name.slice(leaseAt + LEASE_INFIX.length));
           if (Number.isInteger(pid) && pid > 0 && this.isProcessAlive(pid))
             continue;
           report.leasesRemoved.push(abs);
@@ -867,10 +880,11 @@ export class AssetSpaceStore {
     return out;
   }
 
+  /** A new lease name of this process for `key` — unique per call. */
   private leasePath(key: RevisionKey): string {
     return this.fs.join(
       this.repoDir(key),
-      `${key.sha}${LEASE_INFIX}${this.pid}`,
+      `${key.sha}${LEASE_INFIX}${this.pid}-${this.fs.randomSuffix()}`,
     );
   }
 
@@ -882,7 +896,7 @@ export class AssetSpaceStore {
     const prefix = `${sha}${LEASE_INFIX}`;
     for (const e of await this.fs.list(repoDir)) {
       if (!e.name.startsWith(prefix)) continue;
-      const pid = Number(e.name.slice(prefix.length));
+      const pid = leasePid(e.name.slice(prefix.length));
       if (Number.isInteger(pid) && pid > 0 && this.isProcessAlive(pid))
         return true;
     }

@@ -1,6 +1,7 @@
 /**
  * `exocortex-cli store` — the device store of asset-space revisions
- * (RFC daa1988f Ф1, req 842520ce): `fetch`, `stats`, `verify`, `gc`.
+ * (RFC daa1988f Ф1, req 842520ce): `fetch`, `bind`, `unbind`, `audience`
+ * (req f4d7a278), `stats`, `verify`, `gc`.
  *
  * The store lives in `~/.exocortex/store` (`--store-root` /
  * `EXOCORTEX_STORE_ROOT` relocate it), one root per audience. A vault is
@@ -10,14 +11,17 @@
 
 import { Command } from "commander";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   DEFAULT_STORE_HOST,
   GitHubRemoteRepository,
   MOUNT_BASE_STORE_FILENAME,
   WATERMARK_STORE_FILENAME,
+  assertAudience,
+  checkRepositoryAudience,
   formatRevisionKey,
   redactTokens,
+  repositoryAudienceKey,
   type GcRoot,
   type RemoteRepository,
 } from "@kitelev/exocortex-core";
@@ -34,6 +38,7 @@ import {
   storeContext,
   type StoreContext,
 } from "../services/store/cliStore.js";
+import { assertVaultFitsAudience } from "../services/store/vaultRepositories.js";
 import { ErrorHandler } from "../utils/ErrorHandler.js";
 import {
   InvalidArgumentsError,
@@ -52,12 +57,29 @@ export interface StoreCommonOptions {
 }
 
 export interface StoreFetchOptions extends StoreCommonOptions {
-  vault: string;
+  /** Absent — `--audience` names the store, and nothing is bound (req 842520ce). */
+  vault?: string;
   ref?: string;
   audience?: string;
   platform?: string;
   token?: string;
   tokenFromGh?: boolean;
+}
+
+export interface StoreBindOptions extends StoreCommonOptions {
+  vault: string;
+  audience: string;
+}
+
+export interface StoreUnbindOptions extends StoreCommonOptions {
+  vault: string;
+  force?: boolean;
+}
+
+export interface StoreAudienceOptions extends StoreCommonOptions {
+  allow?: string;
+  clear?: boolean;
+  platform?: string;
 }
 
 export interface StoreScopeOptions extends StoreCommonOptions {
@@ -94,6 +116,7 @@ const GITHUB_HOST_PATTERN = DEFAULT_STORE_HOST.replace(
 );
 const GITHUB_REPO = new RegExp(
   `^(?:https://${GITHUB_HOST_PATTERN}/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\\.git)?/?$`,
+  "i",
 );
 
 /** Where `repo` lives: a GitHub `owner/repo` or URL, or a GitLab project URL. */
@@ -173,14 +196,48 @@ export async function runStoreFetch(
     deps.stdout ?? ((t: string): void => void process.stdout.write(t));
   const err =
     deps.stderr ?? ((t: string): void => void process.stderr.write(t));
-  const vault = vaultOrThrow(opts.vault);
+  // req 842520ce — without `--vault`, `--audience` fills that audience's
+  // store straight away and binds nothing (the first fill of a server's
+  // store, before any copy of a profile exists).
+  const vault =
+    opts.vault !== undefined && opts.vault.length > 0
+      ? vaultOrThrow(opts.vault)
+      : null;
+  if (vault === null) {
+    if (opts.audience === undefined)
+      throw new InvalidArgumentsError("--vault or --audience is required");
+    assertAudience(opts.audience);
+  }
   const target = parseStoreRepoArg(repoArg, opts.platform);
-  const ctx = storeContext(resolveStoreRoot(opts.storeRoot, env));
-  const audience = await audienceForVault(ctx, vault, opts.audience);
+  const ctx = storeContext(resolveStoreRoot(opts.storeRoot, env), undefined, env);
+  // M1 — the vault is bound only after the rule allowed the fetch: a refused
+  // fetch leaves the registry as it was.
+  const registered =
+    vault === null ? null : await ctx.registry.audienceOf(vault);
+  const audience =
+    vault === null
+      ? (opts.audience ?? null)
+      : (opts.audience ?? registered);
   if (audience === null) {
     throw new InvalidArgumentsError(
       `vault ${vault} is not registered in the store — pass --audience <name> to bind it (nothing was fetched)`,
     );
+  }
+  // L12 (req f4d7a278) — a declared repository is stored only under one of
+  // its audiences; refused before any request.
+  checkRepositoryAudience({
+    repository: repositoryAudienceKey(target.host, target.owner, target.repo),
+    allowed: await ctx.registry.repositoryAudiences(
+      target.host,
+      target.owner,
+      target.repo,
+    ),
+    audience,
+  });
+  if (vault !== null && opts.audience !== undefined) {
+    if (registered === null)
+      await assertVaultFitsAudience(ctx, vault, opts.audience);
+    await audienceForVault(ctx, vault, opts.audience);
   }
   const remote =
     deps.remoteFor?.(target) ?? buildRemote(target, opts, env, deps);
@@ -452,6 +509,176 @@ export async function runStoreGc(
   return 0;
 }
 
+/**
+ * `store bind` — register a vault under an audience without fetching (req
+ * 842520ce): a copy built for a server's profile, or a vault that must mount
+ * a repository declared for that audience (req f4d7a278).
+ */
+export async function runStoreBind(
+  opts: StoreBindOptions,
+  deps: StoreDeps = {},
+): Promise<number> {
+  const env = deps.env ?? process.env;
+  const out =
+    deps.stdout ?? ((t: string): void => void process.stdout.write(t));
+  const vault = vaultOrThrow(opts.vault);
+  if (opts.audience === undefined || opts.audience.length === 0)
+    throw new InvalidArgumentsError("--audience is required");
+  const ctx = storeContext(resolveStoreRoot(opts.storeRoot, env), undefined, env);
+  // req f4d7a278 — a vault that already holds a repository declared for
+  // other audiences is not bound to this one.
+  if ((await ctx.registry.audienceOf(vault)) === null)
+    await assertVaultFitsAudience(ctx, vault, opts.audience);
+  const outcome = await ctx.registry.bind(vault, opts.audience);
+  if (opts.json === true) {
+    out(
+      JSON.stringify({ vault, audience: opts.audience, outcome }, null, 2) +
+        "\n",
+    );
+  } else {
+    out(
+      outcome === "registered"
+        ? `✓ ${vault} registered with audience "${opts.audience}"\n`
+        : `✓ ${vault} is already registered with audience "${opts.audience}"\n`,
+    );
+  }
+  return 0;
+}
+
+/**
+ * `store unbind` — remove a vault's binding (req 842520ce): the store no
+ * longer counts it among its vaults and `gc` no longer reads its records. A
+ * vault folder that still exists needs `--force`: an unbound vault could be
+ * bound to another audience next. A folder that is gone (a removed copy of a
+ * profile) is unbound by the path it was registered under.
+ */
+export async function runStoreUnbind(
+  opts: StoreUnbindOptions,
+  deps: StoreDeps = {},
+): Promise<number> {
+  const env = deps.env ?? process.env;
+  const out =
+    deps.stdout ?? ((t: string): void => void process.stdout.write(t));
+  if (opts.vault === undefined || opts.vault.length === 0)
+    throw new InvalidArgumentsError("--vault is required");
+  const abs = resolve(opts.vault);
+  const exists = existsSync(abs);
+  const vault = exists ? realpathSync(abs) : realpathOfGone(abs);
+  if (exists && opts.force !== true) {
+    throw new InvalidArgumentsError(
+      `vault ${vault} still exists — unbinding it would let it be bound to another audience; pass --force to unbind it anyway`,
+    );
+  }
+  const ctx = storeContext(resolveStoreRoot(opts.storeRoot, env), undefined, env);
+  const outcome = await ctx.registry.unbind(vault);
+  if (opts.json === true) {
+    out(JSON.stringify({ vault, outcome }, null, 2) + "\n");
+  } else {
+    out(
+      outcome === "removed"
+        ? `✓ ${vault} unbound from the store\n`
+        : `✗ ${vault} is not registered in the store — nothing unbound (see \`store stats\`)\n`,
+    );
+  }
+  return outcome === "removed" ? 0 : 1;
+}
+
+/**
+ * The registered form of a vault path that no longer exists: the real path of
+ * its nearest existing ancestor plus the rest (a vault is registered by its
+ * real path — `/tmp` is `/private/tmp` on macOS).
+ */
+function realpathOfGone(abs: string): string {
+  const tail: string[] = [];
+  let dir = abs;
+  while (!existsSync(dir)) {
+    const parent = dirname(dir);
+    if (parent === dir) return abs;
+    tail.unshift(basename(dir));
+    dir = parent;
+  }
+  return join(realpathSync(dir), ...tail);
+}
+
+/**
+ * `store audience` — the audiences a repository may live in on this device
+ * (req f4d7a278): `<repo> --allow a[,b]` declares them, `<repo> --clear`
+ * removes the declaration, no repository lists every declaration.
+ */
+export async function runStoreAudience(
+  repoArg: string | undefined,
+  opts: StoreAudienceOptions,
+  deps: StoreDeps = {},
+): Promise<number> {
+  const env = deps.env ?? process.env;
+  const out =
+    deps.stdout ?? ((t: string): void => void process.stdout.write(t));
+  const ctx = storeContext(resolveStoreRoot(opts.storeRoot, env), undefined, env);
+  if (repoArg === undefined) {
+    if (opts.allow !== undefined || opts.clear === true)
+      throw new InvalidArgumentsError(
+        "--allow and --clear need a repository",
+      );
+    const rows = await ctx.registry.listRepositories();
+    if (opts.json === true) {
+      out(JSON.stringify({ root: ctx.root, repositories: rows }, null, 2) + "\n");
+      return 0;
+    }
+    out(`Store ${ctx.root}\n`);
+    if (rows.length === 0) out("  No repository is declared for an audience\n");
+    for (const r of rows)
+      out(`  ${r.repository}: ${r.audiences.join(", ")}\n`);
+    return 0;
+  }
+  if ((opts.allow !== undefined) === (opts.clear === true)) {
+    throw new InvalidArgumentsError(
+      "pass exactly one of --allow <audience>[,<audience>…] and --clear",
+    );
+  }
+  const target = parseStoreRepoArg(repoArg, opts.platform);
+  const repository = `${target.host}/${target.owner}/${target.repo}`.toLowerCase();
+  if (opts.clear === true) {
+    const outcome = await ctx.registry.clearRepository(
+      target.host,
+      target.owner,
+      target.repo,
+    );
+    if (opts.json === true)
+      out(JSON.stringify({ repository, outcome }, null, 2) + "\n");
+    else
+      out(
+        outcome === "cleared"
+          ? `✓ ${repository} is no longer declared\n`
+          : `✓ ${repository} was not declared\n`,
+      );
+    return 0;
+  }
+  const audiences = (opts.allow ?? "")
+    .split(",")
+    .map((a) => a.trim())
+    .filter((a) => a.length > 0);
+  if (audiences.length === 0)
+    throw new InvalidArgumentsError("--allow needs at least one audience");
+  const outcome = await ctx.registry.declareRepository(
+    target.host,
+    target.owner,
+    target.repo,
+    audiences,
+  );
+  const declared = [...new Set(audiences)].sort();
+  if (opts.json === true) {
+    out(
+      JSON.stringify({ repository, audiences: declared, outcome }, null, 2) +
+        "\n",
+    );
+  } else {
+    out(
+      `✓ ${repository} ${outcome === "already" ? "is already declared" : "declared"} for ${declared.map((a) => `"${a}"`).join(", ")}\n`,
+    );
+  }
+  return 0;
+}
+
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
@@ -469,7 +696,7 @@ function withCommon(cmd: Command): Command {
 
 export function storeCommand(): Command {
   const store = new Command("store").description(
-    "The device store of asset-space revisions (one root per audience): fetch, stats, verify, gc",
+    "The device store of asset-space revisions (one root per audience): fetch, bind, unbind, audience, stats, verify, gc",
   );
 
   withCommon(
@@ -478,14 +705,14 @@ export function storeCommand(): Command {
       .description(
         "Store a revision of a repository (owner/repo, a GitHub URL, or a GitLab URL with --platform gitlab)",
       )
-      .requiredOption(
+      .option(
         "--vault <path>",
-        "Vault whose audience store receives the revision",
+        "Vault whose audience store receives the revision (or --audience alone)",
       )
       .option("--ref <ref>", "Branch or full commit sha", "main")
       .option(
         "--audience <name>",
-        "Bind an unregistered vault to this audience (a registered one must match)",
+        "Bind an unregistered vault to this audience (a registered one must match); without --vault — the store of this audience, nothing bound",
       )
       .option("--platform <name>", "github (default) or gitlab")
       .option(
@@ -496,6 +723,53 @@ export function storeCommand(): Command {
   ).action(async (repo: string, opts: StoreFetchOptions) => {
     try {
       process.exitCode = await runStoreFetch(repo, opts);
+    } catch (error) {
+      ErrorHandler.handle(error as Error);
+    }
+  });
+
+  withCommon(
+    store
+      .command("bind")
+      .description("Register a vault under an audience without fetching")
+      .requiredOption("--vault <path>", "Vault to register")
+      .requiredOption("--audience <name>", "Its audience"),
+  ).action(async (opts: StoreBindOptions) => {
+    try {
+      process.exitCode = await runStoreBind(opts);
+    } catch (error) {
+      ErrorHandler.handle(error as Error);
+    }
+  });
+
+  withCommon(
+    store
+      .command("unbind")
+      .description(
+        "Remove a vault's binding (a vault folder that still exists needs --force)",
+      )
+      .requiredOption("--vault <path>", "Vault to unbind (may be gone)")
+      .option("--force", "Unbind a vault folder that still exists"),
+  ).action(async (opts: StoreUnbindOptions) => {
+    try {
+      process.exitCode = await runStoreUnbind(opts);
+    } catch (error) {
+      ErrorHandler.handle(error as Error);
+    }
+  });
+
+  withCommon(
+    store
+      .command("audience [repo]")
+      .description(
+        "Declare the audiences a repository may be mounted or stored for (--allow a,b), remove it (--clear), or list every declaration",
+      )
+      .option("--allow <audiences>", "Comma-separated audiences")
+      .option("--clear", "Remove the declaration")
+      .option("--platform <name>", "github (default) or gitlab"),
+  ).action(async (repo: string | undefined, opts: StoreAudienceOptions) => {
+    try {
+      process.exitCode = await runStoreAudience(repo, opts);
     } catch (error) {
       ErrorHandler.handle(error as Error);
     }

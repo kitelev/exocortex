@@ -97,7 +97,7 @@
     "MA21_dead_leases_kept": {
       "from": "          if (Number.isInteger(pid) && pid > 0 && this.isProcessAlive(pid))\n            continue;\n          report.leasesRemoved",
       "to": "          if (true as boolean) continue;\n          report.leasesRemoved",
-      "expect": ["L4"]
+      "expect": ["L4", "L7"]
     },
     "MA22_leased_orphan_removed": {
       "from": "          !(await this.hasLiveLeaseIn(dir, e.name))",

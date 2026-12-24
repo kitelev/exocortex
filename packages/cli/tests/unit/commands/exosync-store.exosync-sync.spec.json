@@ -21,7 +21,7 @@
     "MX2_no_replenish": {
       "from": "      if (audience !== null) {",
       "to": "      if ((false as boolean) && audience !== null) {",
-      "expect": ["X4"]
+      "expect": ["X4", "X6", "X7"]
     },
     "MX3_marker_not_gated": {
       "from": "      if (existsSync(path.join(vaultPath, marker))) {",

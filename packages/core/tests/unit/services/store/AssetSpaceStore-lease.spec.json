@@ -1,0 +1,38 @@
+{
+  "_doc": "Revert-verify for req 842520ce (unique leases, 2026-12-24): one lease per holder, both name forms read. Subject = packages/core/src/services/store/AssetSpaceStore.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/store/AssetSpaceStore.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && node ../../node_modules/jest/bin/jest.js tests/unit/services/store/AssetSpaceStore.test.ts --verbose --forceExit 2>&1",
+  "red_re": "● .*› ([A-Z]+\\d+[a-z]?) ",
+  "mutants": {
+    "ML1_lease_per_process": {
+      "from": "      `${key.sha}${LEASE_INFIX}${this.pid}-${this.fs.randomSuffix()}`,",
+      "to": "      `${key.sha}${LEASE_INFIX}${this.pid}`,",
+      "expect": ["L6"]
+    },
+    "ML2_earlier_form_unread": {
+      "from": "  const m = /^([0-9]+)(?:-[^.]+)?$/.exec(tail);",
+      "to": "  const m = /^([0-9]+)-[^.]+$/.exec(tail);",
+      "expect": ["L1", "L2", "L4", "L5", "L7", "S22"],
+      "_note": "leases written before the unique form (`<sha>.lease-<pid>`) are read as dead: every axis that plants one reddens"
+    },
+    "ML3_unique_form_unread": {
+      "from": "  const m = /^([0-9]+)(?:-[^.]+)?$/.exec(tail);",
+      "to": "  const m = /^([0-9]+)$/.exec(tail);",
+      "expect": ["L6", "L7"]
+    },
+    "ML4_suffix_charset_narrowed": {
+      "from": "  const m = /^([0-9]+)(?:-[^.]+)?$/.exec(tail);",
+      "to": "  const m = /^([0-9]+)(?:-[0-9a-z]+)?$/.exec(tail);",
+      "expect": ["L7"]
+    }
+  }
+}

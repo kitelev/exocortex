@@ -3,7 +3,10 @@
  * vault's lock (RFC daa1988f Ч1, req 5822b8f4).
  *
  * Order — every step exists for a failure it closes:
- *   1. the target folder must be absent or empty (refused before any request);
+ *   1. the target folder must be absent or empty, and the repository's
+ *      audience rule must allow the vault (req f4d7a278 — one check for the
+ *      store, network and offline paths of step 4) — both refused before the
+ *      lock and before any request;
  *   2. take the vault lock, the one `exosync sync|pull|push` take; finish or
  *      roll back any interrupted mount found under it;
  *   3. read the vault's watermark of the repository (it survives an unmount);
@@ -58,6 +61,15 @@ import {
 } from "./cliStore.js";
 import { withVaultLock, type VaultLockOptions } from "./vaultLock.js";
 
+/**
+ * The repository audience rule of the vault (RFC a9bfd970 §7 L12, req
+ * f4d7a278): `check` throws when `host/owner/repo` may not be mounted into
+ * the vault. A port, so a pipeline moved into core carries it.
+ */
+export interface MountAudienceGate {
+  check(host: string, owner: string, repo: string): Promise<void>;
+}
+
 /** Where a mount happens and what it may use. */
 export interface MountPipelineContext {
   vaultPath: string;
@@ -65,6 +77,11 @@ export interface MountPipelineContext {
   watermarkStore: WatermarkStorePort;
   /** The store of the vault's audience; `null` — the vault is outside the store. */
   store: AssetSpaceStore | null;
+  /**
+   * The audience rule every mount checks first; a mount without it refuses
+   * (an unchecked rule is never "no rule"). Recovery does not need it.
+   */
+  audienceGate?: MountAudienceGate;
   mountBaseStore?: MountBaseStorePort;
   sha1: Sha1Fn;
   lock?: VaultLockOptions;
@@ -392,6 +409,16 @@ export async function mountThroughStaging(
     );
   }
   const repoKey = `${req.owner}/${req.repo}#${SYNC_BRANCH}`;
+  // L12 (req f4d7a278) — before the lock and any request, the same for the
+  // store, network and offline paths below: a vault outside the store has no
+  // audience, so the archive path is no way around the rule.
+  if (ctx.audienceGate === undefined) {
+    throw new Error(
+      `mount: ${req.owner}/${req.repo}: no repository audience rule is wired into this mount — refusing`,
+    );
+  }
+  const gate = ctx.audienceGate;
+  await gate.check(req.host, req.owner, req.repo);
 
   return withVaultLock(
     ctx.vaultPath,
@@ -399,6 +426,9 @@ export async function mountThroughStaging(
     async () => {
       await recoverInterruptedMounts(ctx);
       assertTargetFree();
+      // A declaration made while this mount waited for the lock applies to
+      // it too (reads only; still before any request).
+      await gate.check(req.host, req.owner, req.repo); // again, under the lock
       const previous = await ctx.watermarkStore.get(repoKey);
 
       // Step 4 — the files (nothing is written into the vault yet).

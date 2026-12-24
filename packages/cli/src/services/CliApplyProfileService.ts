@@ -44,6 +44,8 @@ import {
   unsentLocalChanges,
   gitBlobSha,
   redactTokens,
+  RepositoryAudienceError,
+  RepositoryAudiencesUnreadableError,
   type AssetSpaceStore,
   type MountBaseStorePort,
   type MountState,
@@ -65,6 +67,7 @@ import {
 import {
   OfflineMountError,
   chooseOfflineRevision,
+  type MountAudienceGate,
 } from "./store/mountPipeline.js";
 import { nodeStoreSha1 } from "./store/cliStore.js";
 import {
@@ -295,6 +298,13 @@ export interface CliApplyProfileServiceOptions {
   offline?: boolean;
   /** The store of the vault's audience; `null`/absent — the vault is outside the store. */
   store?: AssetSpaceStore | null;
+  /**
+   * Req f4d7a278 — the repository audience rule of the vault (the mount
+   * pipeline's own gate): checked for every AssetSpace the switch mounts
+   * before the first change, so a refused one never leaves the switch half
+   * done. Absent — only each mount checks it.
+   */
+  audienceGate?: MountAudienceGate;
   /** The vault's watermark store; default — the vault's own file. */
   watermarkStore?: WatermarkStorePort;
   /**
@@ -353,6 +363,7 @@ export class CliApplyProfileService {
   private readonly ref: string;
   private readonly offline: boolean;
   private readonly store: AssetSpaceStore | null;
+  private readonly audienceGate: MountAudienceGate | null;
   private readonly watermarkStore: WatermarkStorePort;
   private readonly mountBaseStore: MountBaseStorePort;
   private readonly remoteTrees: ((owner: string, repo: string) => RemoteTreeReader) | null;
@@ -366,6 +377,7 @@ export class CliApplyProfileService {
     this.ref = opts.ref ?? "main";
     this.offline = opts.offline === true;
     this.store = opts.store ?? null;
+    this.audienceGate = opts.audienceGate ?? null;
     this.watermarkStore =
       opts.watermarkStore ?? nodeWatermarkStore(opts.vaultPath);
     this.mountBaseStore =
@@ -734,6 +746,12 @@ export class CliApplyProfileService {
       // `materialized` bookkeeping below are shared, so an unparked AssetSpace
       // cannot end up in a half-registered state that a pulled one avoids.
       if (target.source === "unpark") {
+        // req f4d7a278 — again right before the move (a declaration made since
+        // the preflight applies too); a pull checks it inside the pipeline.
+        if (this.audienceGate !== null) {
+          const { owner, repo } = ownerRepoOf(target.folderName);
+          await this.audienceGate.check(GITHUB_HOST, owner, repo);
+        }
         this.mount.unparkAssetSpace(this.vaultPath, target.folderName);
       } else {
         const absTarget = join(this.vaultPath, target.folderName);
@@ -824,14 +842,37 @@ export class CliApplyProfileService {
   /**
    * RFC daa1988f Ч2 — the checks that refuse the whole switch before any
    * change: (1) every AssetSpace it removes holds zero unsent edits against
-   * its base (with or without `--offline`); (2) offline, every AssetSpace it
-   * mounts from the network has a revision in the store. Reads only.
+   * its base (with or without `--offline`); (2) every AssetSpace it mounts
+   * is allowed in the vault's audience (req f4d7a278); (3) offline, every
+   * AssetSpace it mounts from the network has a revision in the store. Reads
+   * only.
    *
    * @throws {ApplyProfileRefusedError} with one reason per refused AssetSpace.
    */
   async preflight(diff: ApplyProfileDiff): Promise<void> {
     const reasons: string[] = [];
     this.removalChecks.clear();
+    // req f4d7a278 — the audience rule first: it reads only the store, while
+    // a removal check below may ask the remote for a tree.
+    if (this.audienceGate !== null) {
+      // Every arrival — a mount from the network or the store, and an
+      // unparked copy, which bypasses the mount pipeline and its gate.
+      for (const target of diff.toMaterialize) {
+        const { owner, repo } = ownerRepoOf(target.folderName);
+        try {
+          await this.audienceGate.check(GITHUB_HOST, owner, repo);
+        } catch (err) {
+          if (
+            !(err instanceof RepositoryAudienceError) &&
+            !(err instanceof RepositoryAudiencesUnreadableError)
+          )
+            throw err;
+          reasons.push(`audience-refused: ${err.message}`);
+        }
+      }
+      // Refused before any request: the removal checks below may ask the remote.
+      if (reasons.length > 0) throw new ApplyProfileRefusedError(reasons);
+    }
     for (const target of diff.toDestroy) {
       if (target.host === "(unreadable)") {
         const { owner, repo } = ownerRepoOf(target.folderName);

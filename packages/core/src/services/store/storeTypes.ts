@@ -110,6 +110,12 @@ export interface StoreFsPort {
   setFilesWritable(dir: string, writable: boolean): Promise<void>;
   /** A short random suffix for temp names. */
   randomSuffix(): string;
+  /**
+   * Create `p` holding `text` only when it does not exist yet — whole or not
+   * at all (the store registry's lock, req 842520ce). `false` when the file
+   * already exists. Parent directories are created.
+   */
+  createExclusive(p: string, text: string): Promise<boolean>;
 }
 
 /** Injected SHA-1 over raw bytes, lower-case hex (blob sha computation). */

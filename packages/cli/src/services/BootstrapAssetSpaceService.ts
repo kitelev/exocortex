@@ -52,6 +52,8 @@ import {
   type MountFile,
   type RemoteRepository,
   type RestCommitTransport,
+  RepositoryAudienceError,
+  RepositoryAudiencesUnreadableError,
 } from "@kitelev/exocortex-core";
 import { RestPushService } from "./RestPushService.js";
 import { OfflineMountError, mountThroughStaging, type MountPipelineContext } from "./store/mountPipeline.js";
@@ -250,6 +252,13 @@ export class BootstrapAssetSpaceService {
       return { sha: r.sha, fileCount: r.fileCount };
     } catch (err) {
       if (err instanceof OfflineMountError) throw err;
+      // req f4d7a278 — a refusal by the audience rule keeps its type: it names
+      // no request and no token, only the repository and the vault.
+      if (
+        err instanceof RepositoryAudienceError ||
+        err instanceof RepositoryAudiencesUnreadableError
+      )
+        throw err;
       throw new Error(this.redact(err instanceof Error ? err.message : String(err)));
     }
   }
