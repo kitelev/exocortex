@@ -277,6 +277,19 @@ describe("GitHubRemoteRepository — archive and caps", () => {
     expect(got.commitSha).toBe(sha);
   });
 
+  it("R12b @req:f4d7a278-f087-47d7-9267-495698d19991 archive refuses a repository renamed to a name that starts with the one asked (a prefix is not the name)", async () => {
+    const sha = "d".repeat(40);
+    const transport: RestCommitTransport = async () => ({
+      status: 200,
+      bytes: new Uint8Array(
+        gzipSync(Buffer.from(createTar([{ name: `${O}-${R}-work-${sha}/a.md`, data: new TextEncoder().encode("x") }]))),
+      ),
+    });
+    await expect(
+      new GitHubRemoteRepository({ transport, owner: O, repo: R }).archive("main"),
+    ).rejects.toThrow(`is of another repository (root "${O}-${R}-work-${sha}")`);
+  });
+
   it("R9 @req:8523b2d5-8544-4c09-8e40-c981ac38af7a archive refuses a download larger than maxBytes, before parsing it", async () => {
     const sha = "b".repeat(40);
     const tar = gzipSync(

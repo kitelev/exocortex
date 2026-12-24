@@ -234,8 +234,10 @@ export class GitHubRemoteRepository implements RemoteRepository {
     // (renamed or transferred) is answered by a redirect to it. A root of
     // another name refuses the archive before anything is written: the audience
     // rule and the store key are judged by the name asked for.
-    const expected = `${this.owner}-${this.repo}-`.toLowerCase();
-    if (!wrapper.toLowerCase().startsWith(expected)) {
+    // The whole root, not a prefix: a repository renamed from `o/r` to
+    // `o/r-x` answers `o-r-x-<sha>`, which starts with `o-r-`.
+    const expected = `${this.owner}-${this.repo}-${sha}`.toLowerCase();
+    if (wrapper.toLowerCase() !== expected) {
       throw new Error(
         `ExoSync: the archive of ${this.owner}/${this.repo}@${ref} is of another repository (root "${wrapper}") — it was renamed or moved; use its current name`,
       );

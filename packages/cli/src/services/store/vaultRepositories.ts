@@ -19,6 +19,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
+  GITHUB_HOST,
   PARKED_ROOT,
   WATERMARK_STORE_FILENAME,
   repositoryAudienceKey,
@@ -78,18 +79,18 @@ function watermarkHosts(vault: string, configDirs: string[]): Map<string, string
       const host =
         record !== null && typeof record === "object" && typeof record.host === "string"
           ? record.host
-          : "github.com";
+          : GITHUB_HOST;
       hosts.set(`${m[1]}/${m[2]}`.toLowerCase(), host);
     }
   }
   return hosts;
 }
 
-/** `github.com` for GitHub or a subdomain of it (any port); other hosts as written. */
+/** GitHub's host for GitHub or a subdomain of it (any port); other hosts as written. */
 function normalHost(host: string): string {
   const h = host.replace(/\.$/, "").toLowerCase();
   const name = h.replace(/:\d+$/, "");
-  return name === "github.com" || name.endsWith(".github.com") ? "github.com" : h;
+  return name === GITHUB_HOST || name.endsWith(`.${GITHUB_HOST}`) ? GITHUB_HOST : h;
 }
 
 /** Every `.gitmodules` entry: its folder (vault-relative) and the repository its URL names. */

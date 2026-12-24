@@ -151,10 +151,16 @@
       "expect": ["R9"]
     },
     "MR15_archive_of_any_repository": {
-      "from": "    if (!wrapper.toLowerCase().startsWith(expected)) {",
-      "to": "    if ((false as boolean) && !wrapper.toLowerCase().startsWith(expected)) {",
-      "expect": ["R12"],
+      "from": "    if (wrapper.toLowerCase() !== expected) {",
+      "to": "    if ((false as boolean) && wrapper.toLowerCase() !== expected) {",
+      "expect": ["R12", "R12b"],
       "_note": "req f4d7a278 (r2 M5): GitHub names the archive root after the current name; a former name answered by a redirect is refused. The CLI half (RM11, store-mount-5822b8f4) was flipped on a copy by a one-off driver run with the same mutation — this spec runs the core suite only."
+    },
+    "MR16_root_prefix_accepted": {
+      "from": "    const expected = `${this.owner}-${this.repo}-${sha}`.toLowerCase();\n    if (wrapper.toLowerCase() !== expected) {",
+      "to": "    const expected = `${this.owner}-${this.repo}-`.toLowerCase();\n    if (!wrapper.toLowerCase().startsWith(expected)) {",
+      "expect": ["R12b"],
+      "_note": "Orchestrator review of 0f7d1f61 (MEDIUM): a prefix check lets a repository renamed from o/r to o/r-x through (root o-r-x-<sha> starts with o-r-)."
     }
   }
 }

@@ -54,8 +54,8 @@
       "expect": ["FA9b"]
     },
     "MV9_github_host_not_normalised": {
-      "from": "  return name === \"github.com\" || name.endsWith(\".github.com\") ? \"github.com\" : h;",
-      "to": "  return name === \"github.com\" && name !== name ? \"github.com\" : h;",
+      "from": "  return name === GITHUB_HOST || name.endsWith(`.${GITHUB_HOST}`) ? GITHUB_HOST : h;",
+      "to": "  return name === GITHUB_HOST && name !== name ? GITHUB_HOST : h;",
       "expect": ["FA11"]
     },
     "MV10_folder_hidden_by_its_entry": {
