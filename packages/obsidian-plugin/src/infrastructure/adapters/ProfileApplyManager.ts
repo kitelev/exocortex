@@ -541,6 +541,21 @@ interface RestMountedThisRun {
 /** bug 48199d43 — defined next to the mount that throws them; re-exported here. */
 export { MountPathOccupiedError, ParkingConflictError };
 
+/**
+ * bug 48199d43 (review HIGH-2) — a REST apply that the never-hang watchdog gave
+ * up on noticed that a NEWER apply has started since. Its stuck step returned
+ * late; everything it would do from here on — a rollback, a destroy, a park,
+ * a journal entry, a state write — would undo or overwrite the newer apply's
+ * result, so it stops without touching anything. Never shown to the user: the
+ * watchdog already rejected this run's caller.
+ */
+class ApplyAbandonedError extends Error {
+  constructor() {
+    super("applyProfile: abandoned by the watchdog — a newer apply has started; this run stops without changes");
+    this.name = "ApplyAbandonedError";
+  }
+}
+
 /** bug 48199d43 (review LOW-7, MEDIUM-4) — what a REST rollback could not undo. */
 interface RestRollbackLeftovers {
   /** Unparked folders that could not be moved back to parking (left in place). */
@@ -2006,6 +2021,13 @@ export class ProfileApplyManager {
     // it began WRITING: a download that failed earlier put nothing on disk, so
     // whatever is at its path now is someone else's.
     let failedDownload: RestMountedThisRun | null = null;
+    // Review HIGH-2 — whether a newer apply has started since this one claimed
+    // its generation (the watchdog released the lock and a retry ran). Checked
+    // after every step that can return late and before every change.
+    const abandoned = (): boolean => this.applyGeneration !== myGen;
+    const stopIfAbandoned = (): void => {
+      if (abandoned()) throw new ApplyAbandonedError();
+    };
     let leftovers: RestRollbackLeftovers = { notParked: [], notRemoved: [] };
     let mountsComplete = false;
     try {
@@ -2086,6 +2108,7 @@ export class ProfileApplyManager {
             }
             throw unparkErr;
           }
+          stopIfAbandoned();
           mountedThisRun.push({
             asUid: target.asUid,
             submodulePath: target.submodulePath,
@@ -2146,6 +2169,7 @@ export class ProfileApplyManager {
           }
           throw mountErr;
         }
+        stopIfAbandoned();
         mountedThisRun.push({
           asUid: target.asUid,
           submodulePath: target.submodulePath,
@@ -2166,6 +2190,7 @@ export class ProfileApplyManager {
       mountsComplete = true;
       // Unmount removed AssetSpaces (rm folder + strip .gitmodules stanza).
       for (let i = 0; i < toDestroy.length; i++) {
+        stopIfAbandoned();
         const target = toDestroy[i];
         this.emitProgress({
           op: "unmount",
@@ -2191,6 +2216,7 @@ export class ProfileApplyManager {
       // sat safe under `.exocortex/parked/`. `phase2-parked` carries its own
       // recovery branch (rename back), which is why it is a separate stage.
       for (let i = 0; i < toPark.length; i++) {
+        stopIfAbandoned();
         const target = toPark[i];
         this.emitProgress({
           op: "park",
@@ -2223,6 +2249,7 @@ export class ProfileApplyManager {
       // Persist the applied profile as last-applied cache + clear in-progress,
       // and record the pre-apply profile as the undo target (RFC 0002 §3.10)
       // when this apply genuinely switched profile (old ≠ new).
+      stopIfAbandoned();
       const persistState = localDataStore.snapshot();
       const priorActiveUid = persistState.activeProfileUid;
       await localDataStore.save({
@@ -2258,6 +2285,11 @@ export class ProfileApplyManager {
         `Applied "${targetProfileLabel}": ${toMaterialize.length} mounted, ${toDestroy.length} unmounted${parkedSuffix} (${elapsedMs}ms, REST).`,
       );
     } catch (e) {
+      // Review HIGH-2 — a run the watchdog gave up on, whose late failure (or
+      // late success) arrives after a newer apply started: a rollback here
+      // would undo the newer apply's mounts, and a journal/state write would
+      // overwrite its record. Stop without touching anything.
+      if (abandoned()) throw e;
       // #3548 + bug 48199d43 — a failure before every arrival is in place is
       // rolled back here, and only here (review MEDIUM-5): one call, whatever
       // threw. The rollback never masks the original error.
