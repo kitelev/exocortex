@@ -1,26 +1,29 @@
 /**
+ * @jest-environment node
+ *
  * Bug 48199d43 — the REST apply rollback removes only what this run downloaded.
  *
  * A failed switch rolls back by unmounting every folder it had mounted so far.
- * Three of those folders were never downloaded by the run, and the rollback
- * deleted them anyway:
+ * Folders the run never downloaded were deleted with them:
  *
- *  - RB1/RB2 a folder that came back from `.exocortex/parked/` (`source =
- *           "unpark"`) — its bytes may hold edits that are not on the remote;
- *           the rollback must move it back to parking, and leave it in place
- *           (named) when the move back fails.
- *  - RB3    an unpark that was refused because the mount path is occupied —
- *           the rollback ran `unmount` on that path and deleted the occupant.
- *  - RB4    a network mount whose path became occupied after the plan was made
- *           (the confirm card is open in between) — the mount wrote over it and
- *           the rollback then deleted the occupant together with the download.
+ *  - RB1/RB2  a folder that came back from `.exocortex/parked/` (`source =
+ *             "unpark"`) — its bytes may hold edits that are not on the remote;
+ *             the rollback must move it back to parking, and leave it in place
+ *             (named) when the move back fails.
+ *  - RB3      an unpark refused because the mount path is occupied.
+ *  - RB4/RB6/RB7  a network mount whose path became occupied after the plan —
+ *             while the confirm card was open, or during the download itself.
+ *
+ * Review round 1 of PR #4774 added RB5..RB19 (probes P1, P2, P4–P8, P10, P11,
+ * P13 of the review, and the three-folder rollbacks of its MEDIUM-6).
  *
  * Driven through the REAL `RestAssetSpaceMount` over an in-memory
- * `vault.adapter`: park, unpark and unmount are the production moves and
- * deletes, so the axes observe the folders a user would find on disk. The
- * network mount fails at the client (no request ever succeeds), which is how
- * an offline or rate-limited apply fails in production.
+ * `vault.adapter`: park, unpark, unmount and the tarball mount are the
+ * production moves, writes and deletes, so the axes observe the folders a user
+ * would find on disk. The client serves a real gzipped tarball per repository,
+ * or fails, or hangs, as each axis needs.
  */
+import { createTar } from "nanotar";
 import type { App } from "obsidian";
 import { parkedPathFor, DEPENDENCY_KIND_REFERENCE_UID } from "@kitelev/exocortex-core";
 import { ProfileApplyManager } from "../../src/infrastructure/adapters/ProfileApplyManager";
@@ -32,10 +35,12 @@ import {
   TS_FLOOR_AS_UID_SHARED_IDENTITIES,
 } from "../../src/infrastructure/adapters/ProfileOnloadWiring";
 
+type Fn = (...a: never[]) => Promise<unknown>;
+
 interface MemFs {
   files: Map<string, string>;
   dirs: Set<string>;
-  adapter: Record<string, (...a: never[]) => Promise<unknown>>;
+  adapter: Record<string, Fn>;
   /** When set, `rename` into `.exocortex/parked/` throws (the move back fails). */
   failRenameIntoParking: boolean;
 }
@@ -51,12 +56,7 @@ function memFs(): MemFs {
       c = parent(c);
     }
   };
-  const fs: MemFs = {
-    files,
-    dirs,
-    failRenameIntoParking: false,
-    adapter: {},
-  };
+  const fs: MemFs = { files, dirs, failRenameIntoParking: false, adapter: {} };
   fs.adapter = {
     exists: async (p: string) => files.has(p) || dirs.has(p),
     read: async (p: string) => {
@@ -67,6 +67,10 @@ function memFs(): MemFs {
     write: async (p: string, d: string) => {
       mkdirs(parent(p));
       files.set(p, d);
+    },
+    writeBinary: async (p: string, d: ArrayBuffer) => {
+      mkdirs(parent(p));
+      files.set(p, new TextDecoder().decode(new Uint8Array(d)));
     },
     remove: async (p: string) => {
       files.delete(p);
@@ -104,6 +108,32 @@ function memFs(): MemFs {
   return fs;
 }
 
+/** Wrap one method of the adapter. */
+function wrap(fs: MemFs, name: string, f: (real: Fn, ...args: never[]) => Promise<unknown>): void {
+  const real = fs.adapter[name];
+  fs.adapter[name] = ((...args: never[]) => f(real, ...args)) as Fn;
+}
+
+const write = (fs: MemFs, p: string, d: string): Promise<unknown> =>
+  (fs.adapter.write as unknown as (p: string, d: string) => Promise<unknown>)(p, d);
+
+async function tarball(repo: string, files: Record<string, string>): Promise<ArrayBuffer> {
+  const wrapper = `kitelev-${repo}-abc1234`;
+  const tar = createTar(
+    Object.entries(files).map(([name, text]) => ({
+      name: `${wrapper}/${name}`,
+      data: new TextEncoder().encode(text),
+    })),
+  );
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(tar);
+      c.close();
+    },
+  }).pipeThrough(new CompressionStream("gzip"));
+  return await new Response(stream).arrayBuffer();
+}
+
 const FLOOR = [
   { uid: TS_FLOOR_AS_UID_EXO, folder: "assetspaces/kitelev/exoas-exo" },
   { uid: TS_FLOOR_AS_UID_EXOCMD, folder: "assetspaces/kitelev/exoas-exocmd" },
@@ -113,30 +143,50 @@ const FLOOR = [
 const SOFT = { uid: "soft-uid", folder: "assetspaces/kitelev/exoas-soft" };
 /** Absent before the switch — arrives over the network. */
 const NEW = { uid: "new-uid", folder: "assetspaces/kitelev/exoas-new" };
-const ALL = [...FLOOR, SOFT, NEW];
+/** Absent before the switch — arrives over the network, BEFORE the others. */
+const A = { uid: "a-uid", folder: "assetspaces/kitelev/exoas-a" };
+/** A second descriptor naming NEW's repository (review LOW-8). */
+const DUP = { uid: "dup-uid", folder: "assetspaces/kitelev/exoas-new" };
 
+const PARKED = parkedPathFor(SOFT.folder);
 /** An edit made while SOFT was parked — the bytes the rollback must keep. */
 const PARKED_EDIT = "an edit that is not on the remote\n";
-/** A folder that showed up on the mount path while the confirm card was open. */
-const OCCUPANT = "written by someone else while the confirm card was open\n";
+/** A folder that showed up on a mount path after the plan was made. */
+const OCCUPANT = "written by someone else after the plan was made\n";
+
+/** What the remote does for one repository's tarball. */
+type Remote =
+  | { files: Record<string, string>; during?: (fs: MemFs) => Promise<unknown> }
+  | { fail: string; during?: (fs: MemFs) => Promise<unknown> }
+  | { hangOnce: true; files: Record<string, string> };
 
 interface Harness {
   fs: MemFs;
   mgr: ProfileApplyManager;
   notes: string[];
-  networkCalls: string[];
+  fetches: string[];
   journal: () => Array<Record<string, unknown>>;
   run: () => Promise<string | null>;
+  /** Rejects the request left hanging by a `hangOnce` remote. */
+  releaseHang: (e: Error) => void;
 }
 
 function setup(opts: {
   /** Asset spaces the target profile includes besides the floor. */
   includes: string[];
+  /** Per repository name (`exoas-new`): what its tarball request does. */
+  remote?: Record<string, Remote>;
   /** Written to disk while the confirm card is open (after the plan). */
   duringConfirm?: Array<{ path: string; content: string }>;
+  /** SOFT starts parked with PARKED_EDIT. */
+  parked?: boolean;
+  /** Descriptors present in the vault (default: floor + A + SOFT + NEW). */
+  descriptors?: Array<{ uid: string; folder: string }>;
+  timeoutMs?: number;
 }): Harness {
   const fs = memFs();
-  const md = ALL.map((a) => ({
+  const all = opts.descriptors ?? [...FLOOR, A, SOFT, NEW];
+  const md = all.map((a) => ({
     path: `assetspaces/_registry/${a.uid}.md`,
     basename: a.uid,
     frontmatter: {
@@ -161,6 +211,10 @@ function setup(opts: {
   });
   for (const f of FLOOR) fs.files.set(`${f.folder}/x.md`, "x");
   for (const f of FLOOR) fs.dirs.add(f.folder);
+  if (opts.parked === true) {
+    fs.files.set(`${PARKED}/edited-while-parked.md`, PARKED_EDIT);
+    fs.dirs.add(PARKED);
+  }
   const fm = new Map(md.map((f) => [f.path, f.frontmatter]));
   const app = {
     vault: {
@@ -172,16 +226,29 @@ function setup(opts: {
       getFileCache: (f: { path: string }) => ({ frontmatter: fm.get(f.path) }),
     },
   } as unknown as App;
-  const networkCalls: string[] = [];
-  const client = new Proxy(
-    {},
-    {
-      get: (_t, prop) => () => {
-        networkCalls.push(String(prop));
-        throw new Error("network mount failed (injected)");
-      },
+  const fetches: string[] = [];
+  let releaseHang: (e: Error) => void = () => undefined;
+  const hung = new Set<string>();
+  const client = {
+    ensureRateLimit: async () => undefined,
+    fetchTarballBuffer: async (_owner: string, repo: string) => {
+      fetches.push(repo);
+      const r = opts.remote?.[repo];
+      if (r === undefined) throw new Error("network mount failed (injected)");
+      if ("hangOnce" in r) {
+        if (!hung.has(repo)) {
+          hung.add(repo);
+          return new Promise<ArrayBuffer>((_ok, reject) => {
+            releaseHang = reject;
+          });
+        }
+        return tarball(repo, r.files);
+      }
+      if (r.during !== undefined) await r.during(fs);
+      if ("fail" in r) throw new Error(r.fail);
+      return tarball(repo, r.files);
     },
-  );
+  };
   const restMount = new RestAssetSpaceMount({ app, client: client as never });
   let active: string | null = "source";
   const lds = {
@@ -212,10 +279,11 @@ function setup(opts: {
         st = { ...s };
       },
     },
+    applyTimeoutMs: opts.timeoutMs ?? 0,
     notify: (m: string) => notes.push(m),
     confirmGate: {
       confirmApply: async () => {
-        for (const w of opts.duringConfirm ?? []) await (fs.adapter.write as never as (p: string, d: string) => Promise<void>)(w.path, w.content);
+        for (const w of opts.duringConfirm ?? []) await write(fs, w.path, w.content);
         return true;
       },
     },
@@ -235,44 +303,64 @@ function setup(opts: {
       return (e as Error).message;
     }
   };
-  return { fs, mgr, notes, networkCalls, journal, run };
+  return { fs, mgr, notes, fetches, journal, run, releaseHang: (e) => releaseHang(e) };
 }
 
 const filesUnder = (fs: MemFs, dir: string): Record<string, string> =>
   Object.fromEntries(
     [...fs.files].filter(([k]) => k.startsWith(dir + "/")).map(([k, v]) => [k.slice(dir.length + 1), v]),
   );
+const gone = (fs: MemFs, dir: string): boolean =>
+  !fs.dirs.has(dir) && [...fs.files.keys()].every((k) => !k.startsWith(dir + "/"));
+const parkedIntact = (fs: MemFs): boolean =>
+  JSON.stringify(filesUnder(fs, PARKED)) === JSON.stringify({ "edited-while-parked.md": PARKED_EDIT }) &&
+  gone(fs, SOFT.folder);
+/** Fail the journal write whose last line is of `phase`. */
+function failJournal(fs: MemFs, phase: string): void {
+  wrap(fs, "write", async (real, ...args) => {
+    const [p, d] = args as unknown as [string, string];
+    if (p.endsWith("switch-journal.jsonl") && (d.trim().split("\n").pop() ?? "").includes(`"${phase}"`)) {
+      throw new Error("ENOSPC journal (injected)");
+    }
+    return (real as unknown as (p: string, d: string) => Promise<unknown>)(p, d);
+  });
+}
+/** Fail the second file write: a download that stops part-way. */
+function failSecondWrite(fs: MemFs): { count: () => number } {
+  let writes = 0;
+  wrap(fs, "writeBinary", async (real, ...args) => {
+    if (++writes === 2) throw new Error("EIO: disk full (injected)");
+    return (real as unknown as (...a: unknown[]) => Promise<unknown>)(...args);
+  });
+  return { count: () => writes };
+}
+const REMOTE_A: Remote = { files: { "a.md": "remote a\n" } };
+const TWO_FILES: Remote = { files: { "1.md": "one\n", "2.md": "two\n" } };
+const tick = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 describe("bug 48199d43 — the REST rollback removes only what this run downloaded", () => {
   it("RB1 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a folder unparked by the failed switch goes back to parking with its bytes", async () => {
-    const h = setup({ includes: [SOFT.uid, NEW.uid] });
-    const parked = parkedPathFor(SOFT.folder);
-    h.fs.files.set(`${parked}/edited-while-parked.md`, PARKED_EDIT);
-    h.fs.files.set(`${parked}/sub/deep.md`, "deep\n");
-    h.fs.dirs.add(parked);
-    h.fs.dirs.add(`${parked}/sub`);
-    const before = filesUnder(h.fs, parked);
+    const h = setup({ includes: [SOFT.uid, NEW.uid], parked: true });
+    h.fs.files.set(`${PARKED}/sub/deep.md`, "deep\n");
+    h.fs.dirs.add(`${PARKED}/sub`);
+    const before = filesUnder(h.fs, PARKED);
 
     const error = await h.run();
 
     expect(error).toMatch(/network mount failed/);
-    expect(filesUnder(h.fs, parked)).toEqual(before);
-    expect(await h.fs.adapter.exists(SOFT.folder as never)).toBe(false);
+    expect(filesUnder(h.fs, PARKED)).toEqual(before);
+    expect(gone(h.fs, SOFT.folder)).toBe(true);
     expect(h.journal().some((e) => e.phase === "rest-rollback-parked" && e.as === SOFT.uid && e.error === undefined)).toBe(true);
   });
 
   /** SOFT unparks, NEW's download fails, and the move back into parking fails. */
   async function runWithFailingMoveBack(): Promise<{ h: Harness; error: string | null }> {
-    const h = setup({ includes: [SOFT.uid, NEW.uid] });
-    const parked = parkedPathFor(SOFT.folder);
-    h.fs.files.set(`${parked}/edited-while-parked.md`, PARKED_EDIT);
-    h.fs.dirs.add(parked);
-    // The unpark (out of parking) succeeds; every later move into parking fails.
-    const realRename = h.fs.adapter.rename as never as (a: string, b: string) => Promise<void>;
-    (h.fs.adapter as Record<string, unknown>).rename = async (a: string, b: string) => {
-      await realRename(a, b);
+    const h = setup({ includes: [SOFT.uid, NEW.uid], parked: true });
+    wrap(h.fs, "rename", async (real, ...args) => {
+      const [a, b] = args as unknown as [string, string];
+      await (real as unknown as (a: string, b: string) => Promise<void>)(a, b);
       if (a.startsWith(".exocortex/parked/")) h.fs.failRenameIntoParking = true;
-    };
+    });
     return { h, error: await h.run() };
   }
 
@@ -291,24 +379,23 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
   });
 
   it("RB3 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an unpark refused because the mount path is occupied leaves the occupant alone", async () => {
-    const parked = parkedPathFor(SOFT.folder);
     const h = setup({
       includes: [SOFT.uid],
+      parked: true,
       duringConfirm: [{ path: `${SOFT.folder}/occupant.md`, content: OCCUPANT }],
     });
-    h.fs.files.set(`${parked}/edited-while-parked.md`, PARKED_EDIT);
-    h.fs.dirs.add(parked);
 
     const error = await h.run();
 
     expect(error).toMatch(/refusing to unpark onto existing mount/);
     expect(filesUnder(h.fs, SOFT.folder)).toEqual({ "occupant.md": OCCUPANT });
-    expect(filesUnder(h.fs, parked)).toEqual({ "edited-while-parked.md": PARKED_EDIT });
+    expect(filesUnder(h.fs, PARKED)).toEqual({ "edited-while-parked.md": PARKED_EDIT });
   });
 
   const occupiedNew = (): Harness =>
     setup({
       includes: [NEW.uid],
+      remote: { "exoas-new": { files: { "x.md": "remote\n" } } },
       duringConfirm: [{ path: `${NEW.folder}/occupant.md`, content: OCCUPANT }],
     });
 
@@ -319,7 +406,7 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
 
     expect(error).toContain(`refusing to mount onto "${NEW.folder}"`);
     expect(filesUnder(h.fs, NEW.folder)).toEqual({ "occupant.md": OCCUPANT });
-    expect(h.networkCalls).toEqual([]);
+    expect(h.fetches).toEqual([]);
   });
 
   it("RB4b @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 the failure message names the occupied path instead of blaming the connection", async () => {
@@ -332,14 +419,204 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     expect(message).not.toMatch(/Check your connection/);
   });
 
-  it("RB5 control — a network mount that fails on a free path is still removed", async () => {
-    const h = setup({ includes: [NEW.uid] });
+  it("RB5 control — a network mount that fails part-way through its writes is removed", async () => {
+    const h = setup({ includes: [NEW.uid], remote: { "exoas-new": TWO_FILES } });
+    const writes = failSecondWrite(h.fs);
+
+    const error = await h.run();
+
+    expect(error).toMatch(/disk full/);
+    expect(writes.count()).toBe(2);
+    expect(gone(h.fs, NEW.folder)).toBe(true);
+  });
+
+  it("RB6 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a folder written onto the mount path during a download that then fails is left alone (P1)", async () => {
+    const h = setup({
+      includes: [NEW.uid],
+      remote: { "exoas-new": { fail: "fetch failed (injected)", during: (fs) => write(fs, `${NEW.folder}/mine.md`, OCCUPANT) } },
+    });
+
+    const error = await h.run();
+
+    expect(error).toMatch(/fetch failed/);
+    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "mine.md": OCCUPANT });
+  });
+
+  it("RB7 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a folder written onto the mount path during a download that succeeds is not written over (P2)", async () => {
+    const h = setup({
+      includes: [NEW.uid],
+      remote: { "exoas-new": { files: { "note.md": "REMOTE\n" }, during: (fs) => write(fs, `${NEW.folder}/note.md`, OCCUPANT) } },
+    });
+
+    const error = await h.run();
+
+    expect(error).toContain(`refusing to mount onto "${NEW.folder}"`);
+    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "note.md": OCCUPANT });
+  });
+
+  it("RB8 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an unpark whose rename moved the folder and then threw is moved back to parking (P4)", async () => {
+    const h = setup({ includes: [SOFT.uid], parked: true });
+    let renames = 0;
+    wrap(h.fs, "rename", async (real, ...args) => {
+      const [a, b] = args as unknown as [string, string];
+      await (real as unknown as (a: string, b: string) => Promise<void>)(a, b);
+      if (++renames === 1) throw new Error("EIO after the move (injected)");
+    });
+
+    const error = await h.run();
+
+    expect(error).toMatch(/EIO after the move/);
+    expect(parkedIntact(h.fs)).toBe(true);
+  });
+
+  it("RB9 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a journal failure right after an unpark still moves the folder back to parking (P5)", async () => {
+    const h = setup({ includes: [SOFT.uid, NEW.uid], parked: true });
+    failJournal(h.fs, "phase2-unparked");
+
+    const error = await h.run();
+
+    expect(error).toMatch(/ENOSPC journal/);
+    expect(parkedIntact(h.fs)).toBe(true);
+  });
+
+  it("RB10 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a journal failure inside the rollback neither stops it nor hides the original error (P6)", async () => {
+    const h = setup({ includes: [A.uid, SOFT.uid, NEW.uid], parked: true, remote: { "exoas-a": REMOTE_A } });
+    failJournal(h.fs, "rest-rollback-unmounted");
 
     const error = await h.run();
 
     expect(error).toMatch(/network mount failed/);
-    expect(h.networkCalls.length).toBeGreaterThan(0);
-    expect(await h.fs.adapter.exists(NEW.folder as never)).toBe(false);
-    expect(h.journal().some((e) => e.phase === "rest-rollback-unmounted" && e.as === NEW.uid)).toBe(true);
+    expect(gone(h.fs, A.folder)).toBe(true);
+    expect(parkedIntact(h.fs)).toBe(true);
+  });
+
+  it("RB11 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a failing existence check of a mount path still rolls back the unpark (P6b)", async () => {
+    const h = setup({ includes: [SOFT.uid, NEW.uid], parked: true });
+    let n = 0;
+    wrap(h.fs, "exists", async (real, ...args) => {
+      const [p] = args as unknown as [string];
+      if (p === NEW.folder && ++n > 1) throw new Error("EIO stat (injected)");
+      return (real as unknown as (p: string) => Promise<boolean>)(p);
+    });
+
+    const error = await h.run();
+
+    expect(error).toMatch(/EIO stat/);
+    expect(parkedIntact(h.fs)).toBe(true);
+  });
+
+  it("RB12 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a run abandoned by the watchdog that fails after a successful retry rolls nothing back (P7)", async () => {
+    const h = setup({
+      includes: [SOFT.uid, NEW.uid],
+      parked: true,
+      timeoutMs: 40,
+      remote: { "exoas-new": { hangOnce: true, files: { "x.md": "remote\n" } } },
+    });
+    expect(await h.run()).toMatch(/timed out/);
+    expect(await h.run()).toBeNull();
+    await write(h.fs, `${NEW.folder}/after.md`, "an edit after the successful switch\n");
+
+    h.releaseHang(new Error("late network failure (injected)"));
+    await tick(50);
+
+    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "x.md": "remote\n", "after.md": "an edit after the successful switch\n" });
+    expect(filesUnder(h.fs, SOFT.folder)).toEqual({ "edited-while-parked.md": PARKED_EDIT });
+  });
+
+  it("RB13 two descriptors naming one repository mount it once instead of refusing (P8)", async () => {
+    const h = setup({
+      includes: [NEW.uid, DUP.uid],
+      descriptors: [...FLOOR, NEW, DUP],
+      remote: { "exoas-new": { files: { "x.md": "remote\n" } } },
+    });
+
+    expect(await h.run()).toBeNull();
+    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "x.md": "remote\n" });
+  });
+
+  it("RB14 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a refused unpark names both copies, and the next switch warns that both exist (P10)", async () => {
+    const h = setup({
+      includes: [SOFT.uid],
+      parked: true,
+      duringConfirm: [{ path: `${SOFT.folder}/occupant.md`, content: OCCUPANT }],
+    });
+
+    await h.run();
+    const first = h.notes.join("\n");
+    h.notes.length = 0;
+    await h.run();
+    const retry = h.notes.join("\n");
+
+    expect(first).toContain(`"${SOFT.folder}" is occupied`);
+    expect(first).toContain(`"${PARKED}"`);
+    expect(first).not.toMatch(/Check your connection/);
+    expect(retry).toContain(`a parked copy also exists at "${PARKED}"`);
+  });
+
+  it("RB15 a partial download the rollback cannot delete is named (P11)", async () => {
+    const h = setup({ includes: [NEW.uid], remote: { "exoas-new": TWO_FILES } });
+    failSecondWrite(h.fs);
+    wrap(h.fs, "rmdir", async () => {
+      throw new Error("EBUSY (injected)");
+    });
+
+    await h.run();
+
+    expect(h.notes.join("\n")).toContain(`could not be removed and hold part of a download: "${NEW.folder}"`);
+  });
+
+  it("RB16 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a park refused by an existing parked copy names both copies (P13)", async () => {
+    const h = setup({ includes: [], parked: true });
+    await write(h.fs, `${SOFT.folder}/occupant.md`, OCCUPANT);
+
+    await h.run();
+
+    const message = h.notes.join("\n");
+    expect(message).toContain(`a parked copy already exists at "${PARKED}"`);
+    expect(message).toContain(`"${SOFT.folder}"`);
+    expect(message).not.toMatch(/re-run Apply to reconcile/);
+    expect(filesUnder(h.fs, PARKED)).toEqual({ "edited-while-parked.md": PARKED_EDIT });
+    expect(filesUnder(h.fs, SOFT.folder)).toEqual({ "occupant.md": OCCUPANT });
+  });
+
+  it("RB17 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a failed download rolls back every earlier arrival: the download removed, the unpark parked again", async () => {
+    const h = setup({ includes: [A.uid, SOFT.uid, NEW.uid], parked: true, remote: { "exoas-a": REMOTE_A } });
+
+    const error = await h.run();
+
+    expect(error).toMatch(/network mount failed/);
+    expect(gone(h.fs, A.folder)).toBe(true);
+    expect(parkedIntact(h.fs)).toBe(true);
+    expect(gone(h.fs, NEW.folder)).toBe(true);
+  });
+
+  it("RB18 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an occupied mount path rolls back every earlier arrival and leaves the occupant", async () => {
+    const h = setup({
+      includes: [A.uid, SOFT.uid, NEW.uid],
+      parked: true,
+      remote: { "exoas-a": REMOTE_A, "exoas-new": { files: { "x.md": "remote\n" } } },
+      duringConfirm: [{ path: `${NEW.folder}/occupant.md`, content: OCCUPANT }],
+    });
+
+    await h.run();
+
+    expect(gone(h.fs, A.folder)).toBe(true);
+    expect(parkedIntact(h.fs)).toBe(true);
+    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "occupant.md": OCCUPANT });
+  });
+
+  it("RB19 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a refused unpark rolls back every earlier arrival and leaves both copies", async () => {
+    const h = setup({
+      includes: [A.uid, SOFT.uid],
+      parked: true,
+      remote: { "exoas-a": REMOTE_A },
+      duringConfirm: [{ path: `${SOFT.folder}/occupant.md`, content: OCCUPANT }],
+    });
+
+    await h.run();
+
+    expect(gone(h.fs, A.folder)).toBe(true);
+    expect(filesUnder(h.fs, SOFT.folder)).toEqual({ "occupant.md": OCCUPANT });
+    expect(filesUnder(h.fs, PARKED)).toEqual({ "edited-while-parked.md": PARKED_EDIT });
   });
 });

@@ -193,7 +193,16 @@ class FakeRestMount {
     >,
   ) {}
 
-  async mount(gitUrl: string, submodulePath: string, ref: string) {
+  async mount(
+    gitUrl: string,
+    submodulePath: string,
+    ref: string,
+    onProgress?: (step: string) => void,
+  ) {
+    // The real mount (`mountAssetSpaceFiles`) reports `materialize` right
+    // before its first write; the apply reads it to know that a failed mount
+    // began writing and is its own to roll back (bug 48199d43, review HIGH-1).
+    onProgress?.("materialize");
     if (this.failMountOn.has(submodulePath)) {
       if (this.partialFolderOnFailedMount) {
         // Partial materialize: files written, folder exists, but the mount
