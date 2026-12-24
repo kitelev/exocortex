@@ -1,0 +1,302 @@
+{
+  "_doc": "Revert-verify mutants for req bea88451 (owners and profiles of the MCP OAuth server, phase F2 of RFC a9bfd970), the OAuth server (authServer.ts): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (P\\d+[a-z0-9]*) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/oauth/authServer.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-oauth-owners-bea88451.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "B1_txn_realm_not_checked": {
+      "from": "if (pending !== undefined && pending.resource !== this.resource) return \"other-realm\";",
+      "to": "if (pending !== undefined && false) return \"other-realm\";",
+      "expect": ["P3", "P3b"],
+      "_note": "a sign-in opened at one realm completes at another: the profile comes from where the form is posted, not from the path that opened it."
+    },
+    "B2_code_realm_not_checked": {
+      "from": "    if (record.resource !== this.resource) {\n",
+      "to": "    if (false) {\n",
+      "expect": ["P3c"],
+      "_note": "a code issued at one realm is exchanged at another."
+    },
+    "B3_passkey_owner_not_from_credential": {
+      "from": "const owner = passkey === undefined ? undefined : this.ownerOf(passkey.owner, policy);",
+      "to": "const owner = passkey === undefined ? undefined : this.ownerOf(undefined, policy);",
+      "expect": ["P4", "P4b", "P4c", "P4h", "P8c", "P11b", "P11c", "P11d"],
+      "_note": "the owner of a passkey sign-in is the legacy owner, not the one recorded with the passkey; P4h too, where the policy no longer names olya."
+    },
+    "B4_totp_owner_not_from_secret": {
+      "from": "    const owner = this.ownerOf(this.store.totpOwner(), policy);\n    if (!this.admits(owner, policy)) {",
+      "to": "    const owner = this.ownerOf(undefined, policy);\n    if (!this.admits(owner, policy)) {",
+      "expect": ["P4d"],
+      "_note": "the owner of a TOTP sign-in is the legacy owner, not the one the secret was enrolled for."
+    },
+    "B5_page_offers_code_form_everywhere": {
+      "from": "const hasTotp = this.store.hasTotp() && this.admits(this.ownerOf(this.store.totpOwner(), policy), policy);",
+      "to": "const hasTotp = this.store.hasTotp();",
+      "expect": ["P4e"],
+      "_note": "the login page offers the code form where the owner of the TOTP secret is not admitted."
+    },
+    "B6_admits_everyone": {
+      "from": "return !policy.explicit || isAdmitted(policy, owner, this.profile ?? policy.legacy?.profile);",
+      "to": "return true;",
+      "expect": ["P4", "P4d", "P4e", "P4h"],
+      "_note": "every credential signs in at every profile."
+    },
+    "B7_grant_profile_is_legacy": {
+      "from": "    const profile = this.profile ?? policy.legacy?.profile;\n    return policy.explicit && owner",
+      "to": "    const profile = policy.legacy?.profile;\n    return policy.explicit && owner",
+      "expect": [
+        "P11b",
+        "P11c",
+        "P11d",
+        "P12",
+        "P12b",
+        "P3f",
+        "P4",
+        "P4b",
+        "P4c",
+        "P5",
+        "P6",
+        "P6b",
+        "P6e",
+        "P6f"
+      ],
+      "_note": "a sign-in at a profile grants the legacy profile. Broad by construction: the families of every other profile record the legacy one, so their refresh and tokens are refused at their own realm. The set is the one the driver measured on 2026-12-24."
+    },
+    "B8_unknown_profile_served": {
+      "from": "if (!policy.explicit || !Object.prototype.hasOwnProperty.call(policy.profiles, profile)) return { kind: \"none\" };",
+      "to": "if (!policy.explicit) return { kind: \"none\" };",
+      "expect": ["P2c"],
+      "_note": "a profile the policy does not name is served as a realm."
+    },
+    "B9_root_documents_off": {
+      "from": "const inserted = this.basePath === \"\" ? ROOT_DOCUMENTS.map((pattern) => pattern.exec(path)).find((match) => match !== null) : undefined;",
+      "to": "const inserted = undefined as RegExpExecArray | undefined;",
+      "expect": ["P2", "P2b", "P9e"],
+      "_note": "the path-inserted root documents of a profile are not served."
+    },
+    "B10_root_documents_under_a_path": {
+      "from": "const inserted = this.basePath === \"\" ? ROOT_DOCUMENTS",
+      "to": "const inserted = true ? ROOT_DOCUMENTS",
+      "expect": ["P2d"],
+      "_note": "the root documents of a profile are served under a public URL with a path."
+    },
+    "B11_no_profile_handler": {
+      "from": "const handler = realm.legacyProfile ? mcpHandler : profileHandler(realm.profile ?? \"\");",
+      "to": "const handler = realm.legacyProfile ? mcpHandler : undefined;",
+      "expect": ["P12b"],
+      "_note": "the profile handler is never asked."
+    },
+    "B12_every_profile_runs_this_vault": {
+      "from": "const handler = realm.legacyProfile ? mcpHandler : profileHandler",
+      "to": "const handler = true ? mcpHandler : profileHandler",
+      "expect": ["P12", "P12b", "P12c", "P3f", "P4", "P4b", "P5", "P6"],
+      "_note": "every profile is served by the vault of this process: the axes that expect 503 at a profile see 200 and a CLI call. The set is the one the driver measured on 2026-12-24."
+    },
+    "B13_journal_without_profile": {
+      "from": "this.store.journal(this.profile === null ? entry : { ...entry, profile: this.profile });",
+      "to": "this.store.journal(entry);",
+      "expect": ["P11", "P11b", "P11c", "P11d"],
+      "_note": "the journal lines of a profile realm do not name the profile."
+    },
+    "B14_enrol_at_profiles": {
+      "from": "    if (route.legacyOnly === true && this.profile !== null) return false;\n",
+      "to": "",
+      "expect": ["P2g"],
+      "_note": "enrolment is served under /p/<profile> too."
+    },
+    "B15_login_cfg_lists_ids": {
+      "from": "rpId: this.rpId, base: this.basePath })",
+      "to": "rpId: this.rpId, base: this.basePath, ids: this.store.listPasskeys().map((passkey) => passkey.id) })",
+      "expect": ["P8"],
+      "_note": "the login page lists the credential ids of every enrolled passkey."
+    },
+    "B16_passkey_not_discoverable": {
+      "from": "residentKey:'required',requireResidentKey:true",
+      "to": "residentKey:'preferred',requireResidentKey:false",
+      "expect": ["P8b"],
+      "_note": "a passkey is enrolled as a non-discoverable credential."
+    },
+    "B17_broken_policy_bearer_skipped": {
+      "from": "      if (located.path === realm.mcpPath && !realm.checkBearer(req, res)) return;\n",
+      "to": "",
+      "expect": ["P9b"],
+      "_note": "under a broken policy the MCP endpoint of a profile answers 500 before the token is checked."
+    },
+    "B18_broken_policy_is_not_found": {
+      "from": "return { kind: \"broken\", server: this.forProfile(profile, false), path: rest };",
+      "to": "return { kind: \"none\" };",
+      "expect": ["P9b", "P9e"],
+      "_note": "a profile path under a broken policy answers 404 as if the profile did not exist."
+    },
+    "B19_prm_resource_name_unnamed": {
+      "from": "resource_name: this.profile === null ? \"Exocortex (read-only)\" : `Exocortex: ${this.profile} (read-only)`,",
+      "to": "resource_name: \"Exocortex (read-only)\",",
+      "expect": ["P2f"],
+      "_note": "the protected-resource metadata of a profile does not name it."
+    },
+    "B20_exchange_drops_grant": {
+      "from": "this.store.issueTokens(record.clientId, this.resource, grant)",
+      "to": "this.store.issueTokens(record.clientId, this.resource)",
+      "expect": [
+        "P11b",
+        "P11c",
+        "P11d",
+        "P12",
+        "P12b",
+        "P3f",
+        "P4",
+        "P4b",
+        "P4c",
+        "P4i",
+        "P5",
+        "P6",
+        "P6b",
+        "P6e",
+        "P6f",
+        "P7",
+        "P7b",
+        "P7c",
+        "P8c",
+        "P9d"
+      ],
+      "_note": "a code exchange issues a family without owner and profile. Broad: such a family reads as the legacy pair, so it is refused at every other realm and follows the legacy profile when the policy moves it (P4i, P7b, P7c). The set is the one the driver measured on 2026-12-24."
+    },
+    "B21_refresh_drops_realm": {
+      "from": "this.store.refresh(token, clientId, this.resource, requested, this.profile)",
+      "to": "this.store.refresh(token, clientId, this.resource, requested)",
+      "expect": ["P11b", "P11c", "P11d", "P4c", "P5", "P6", "P6b", "P6e"],
+      "_note": "a refresh at a profile is judged as one at the legacy address: refreshes of the families of other profiles are refused (the axes that rotate a pair at a profile). The set is the one the driver measured on 2026-12-24."
+    },
+    "B22_bearer_drops_realm": {
+      "from": "this.store.verifyAccess(match?.[1] ?? \"\", this.resource, this.profile)",
+      "to": "this.store.verifyAccess(match?.[1] ?? \"\", this.resource)",
+      "expect": ["P12", "P12b", "P3f", "P4", "P4b", "P5", "P6"],
+      "_note": "an access token at a profile is judged as one at the legacy address: the tokens of other profiles answer 401 where 503 is expected. The set is the one the driver measured on 2026-12-24."
+    },
+    "B23_realm_resource_is_legacy": {
+      "from": "      resource: { value: `${issuer}/mcp` },\n",
+      "to": "      resource: { value: this.resource },\n",
+      "expect": [
+        "P11",
+        "P11b",
+        "P11c",
+        "P11d",
+        "P12",
+        "P12b",
+        "P12c",
+        "P2",
+        "P2d",
+        "P2e",
+        "P3",
+        "P3b",
+        "P3c",
+        "P3d",
+        "P3e",
+        "P3f",
+        "P3g",
+        "P4",
+        "P4b",
+        "P4c",
+        "P4d",
+        "P4e",
+        "P4h",
+        "P5",
+        "P6",
+        "P6b",
+        "P6c",
+        "P6d",
+        "P6e",
+        "P6f",
+        "P6g",
+        "P8",
+        "P8c",
+        "P9b"
+      ],
+      "_note": "every realm shares the resource of the legacy address. Broad: a sign-in naming the resource of its profile is refused (invalid_target), so nearly every flow at a profile fails. The set is the one the driver measured on 2026-12-24."
+    },
+    "B25_implicit_serves_profiles": {
+      "from": "if (!policy.explicit || !Object.prototype.hasOwnProperty.call(policy.profiles, profile)) return { kind: \"none\" };",
+      "to": "if (policy.explicit && !Object.prototype.hasOwnProperty.call(policy.profiles, profile)) return { kind: \"none\" };",
+      "expect": ["P1b"],
+      "_note": "without an access policy every /p/<name> path is served as a realm."
+    },
+    "B26_register_legacy_only": {
+      "from": "\"/register\": { methods: [\"POST\"], serve:",
+      "to": "\"/register\": { methods: [\"POST\"], legacyOnly: true, serve:",
+      "expect": ["P2e"],
+      "_note": "a client registers at the legacy address only."
+    },
+    "B27_authorize_target_unchecked": {
+      "from": "    if (resource !== null && resource !== this.resource) {\n",
+      "to": "    if (false) {\n",
+      "expect": ["P3d"],
+      "_note": "/authorize at a profile accepts a resource parameter naming another realm."
+    },
+    "B28_token_target_unchecked": {
+      "from": "    if (requested !== undefined && requested !== this.resource) {\n      this.journal({ event: \"token\", method: \"authorization_code\"",
+      "to": "    if (false) {\n      this.journal({ event: \"token\", method: \"authorization_code\"",
+      "expect": ["P3e"],
+      "_note": "/token at a profile issues for a resource parameter naming another realm."
+    },
+    "B29_profiles_skip_bearer": {
+      "from": "      if (!realm.checkBearer(req, res)) return;\n      const handler",
+      "to": "      if (realm.legacyProfile && !realm.checkBearer(req, res)) return;\n      const handler",
+      "expect": ["P12", "P2", "P4b", "P5", "P6"],
+      "_note": "the MCP endpoint of a profile this process does not serve answers before the token is checked: no 401 challenge without a token (P2), refused tokens answer 503 (P4b, P5, P6). The set is the one the driver measured on 2026-12-24."
+    },
+    "B24_txn_seals_no_resource": {
+      "from": "this.sealSignIn([nonce, clientId, redirectUri, state, codeChallenge, createdAt, this.resource])",
+      "to": "this.sealSignIn([nonce, clientId, redirectUri, state, codeChallenge, createdAt, \"\"])",
+      "expect": [
+        "P1",
+        "P11",
+        "P11b",
+        "P11c",
+        "P11d",
+        "P12",
+        "P12b",
+        "P12c",
+        "P1b",
+        "P2d",
+        "P2e",
+        "P3",
+        "P3c",
+        "P3e",
+        "P3f",
+        "P3g",
+        "P4",
+        "P4b",
+        "P4c",
+        "P4d",
+        "P4h",
+        "P4i",
+        "P5",
+        "P6",
+        "P6b",
+        "P6c",
+        "P6d",
+        "P6e",
+        "P6f",
+        "P6g",
+        "P7",
+        "P7b",
+        "P7c",
+        "P7d",
+        "P7e",
+        "P7f",
+        "P8c",
+        "P9b",
+        "P9d"
+      ],
+      "_note": "the sign-in handle carries no resource: no sign-in completes anywhere, so every axis that signs in is red. The set is the one the driver measured on 2026-12-24."
+    }
+  }
+}

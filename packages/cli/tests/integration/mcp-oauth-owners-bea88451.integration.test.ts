@@ -432,10 +432,16 @@ describe("mcp --http OAuth owners — a profile is a realm of its own under its 
         const doc = json(await send(s.socket, "GET", path));
         expect(doc.resource).toBe(`${PUBLIC_URL}/p/dev/mcp`);
         expect(doc.authorization_servers).toEqual([`${PUBLIC_URL}/p/dev`]);
-        expect(doc.resource_name).toBe("Exocortex: dev (read-only)");
       }
       const challenge = (await mcpCall(s, null, "dev")).headers["www-authenticate"];
       expect(challenge).toBe(`Bearer resource_metadata="${PUBLIC_URL}/p/dev/.well-known/oauth-protected-resource"`);
+    });
+  });
+
+  it(`P2f @req:bea88451-7536-4a91-88b1-3c89cabf3d2c the protected-resource metadata of a profile names it in resource_name; the legacy one does not`, async () => {
+    await withStand(async (s) => {
+      expect(json(await send(s.socket, "GET", "/p/dev/.well-known/oauth-protected-resource")).resource_name).toBe("Exocortex: dev (read-only)");
+      expect(json(await send(s.socket, "GET", "/.well-known/oauth-protected-resource")).resource_name).toBe("Exocortex (read-only)");
     });
   });
 
@@ -456,9 +462,17 @@ describe("mcp --http OAuth owners — a profile is a realm of its own under its 
 
   it(`P2c @req:bea88451-7536-4a91-88b1-3c89cabf3d2c a profile that is not in the policy, or a malformed one, is 404`, async () => {
     await withStand(async (s) => {
-      for (const path of ["/p/nope/.well-known/oauth-protected-resource", "/p/nope/mcp", "/.well-known/oauth-authorization-server/p/nope", "/p/DEV/mcp", "/p//mcp", "/p/dev", "/p/dev/", "/p/dev/enrol", "/p/dev/enrol/options"]) {
+      for (const path of ["/p/nope/.well-known/oauth-protected-resource", "/p/nope/mcp", "/.well-known/oauth-authorization-server/p/nope", "/p/DEV/mcp", "/p//mcp", "/p/dev", "/p/dev/"]) {
         expect((await send(s.socket, "GET", path)).status).toBe(404);
       }
+    });
+  });
+
+  it(`P2g @req:bea88451-7536-4a91-88b1-3c89cabf3d2c enrolment lives at the legacy address only: /p/dev/enrol and /p/dev/enrol/options are 404`, async () => {
+    await withStand(async (s) => {
+      expect((await send(s.socket, "GET", "/enrol")).status).toBe(200);
+      expect((await send(s.socket, "GET", "/p/dev/enrol")).status).toBe(404);
+      expect((await postJson(s, "/p/dev/enrol/options", { t: enrolmentToken(s) })).status).toBe(404);
     });
   });
 
@@ -663,19 +677,33 @@ describe("mcp --http OAuth owners — the owner comes from the credential that s
     );
   });
 
-  it(`P4f @req:bea88451-7536-4a91-88b1-3c89cabf3d2c passkey-link records the owner: --owner, the legacy owner by default, refusals for an unknown owner or without a policy`, async () => {
+  it(`P4f @req:bea88451-7536-4a91-88b1-3c89cabf3d2c passkey-link records the owner: --owner, else the legacy owner; without a policy no owner`, async () => {
     await withStand(async (s) => {
       enrolmentToken(s, "olya");
       expect((JSON.parse(readFileSync(join(s.dir, STATE_FILES.enrolment), "utf8")) as { owner?: string }).owner).toBe("olya");
       enrolmentToken(s);
       expect((JSON.parse(readFileSync(join(s.dir, STATE_FILES.enrolment), "utf8")) as { owner?: string }).owner).toBe("andrey");
-      expect(() => passkeyLink({ authState: s.dir, publicUrl: PUBLIC_URL, owner: "mallory" }, s.io)).toThrow(/unknown owner "mallory"/);
     });
     await withStand(
       async (s) => {
-        expect(() => passkeyLink({ authState: s.dir, publicUrl: PUBLIC_URL, owner: "olya" }, s.io)).toThrow(/--owner needs an access policy/);
         enrolmentToken(s);
         expect(Object.keys(JSON.parse(readFileSync(join(s.dir, STATE_FILES.enrolment), "utf8")) as object).sort()).toEqual(["expiresAt", "tokenHash"]);
+      },
+      { policy: null },
+    );
+  });
+
+  it(`P4f2 @req:bea88451-7536-4a91-88b1-3c89cabf3d2c passkey-link and totp-enrol refuse an owner the policy does not name`, async () => {
+    await withStand(async (s) => {
+      expect(() => passkeyLink({ authState: s.dir, publicUrl: PUBLIC_URL, owner: "mallory" }, s.io)).toThrow(/unknown owner "mallory"/);
+      expect(() => totpEnrol({ authState: s.dir, owner: "mallory", force: true }, s.io)).toThrow(/unknown owner "mallory"/);
+    });
+  });
+
+  it(`P4f3 @req:bea88451-7536-4a91-88b1-3c89cabf3d2c --owner without an access policy is refused`, async () => {
+    await withStand(
+      async (s) => {
+        expect(() => passkeyLink({ authState: s.dir, publicUrl: PUBLIC_URL, owner: "olya" }, s.io)).toThrow(/--owner needs an access policy/);
       },
       { policy: null },
     );
@@ -701,6 +729,22 @@ describe("mcp --http OAuth owners — the owner comes from the credential that s
       for (const profile of ["family", "personal", undefined]) {
         expect((await passkeyLogin(s, olya, clientId, profile)).status).toBe(401);
       }
+    });
+  });
+});
+
+describe("mcp --http OAuth owners — a profile removed from the policy", () => {
+  it(`P4i @req:bea88451-7536-4a91-88b1-3c89cabf3d2c a family of a profile the policy no longer names gets 401 and invalid_grant, never an internal error`, async () => {
+    await withStand(async (s) => {
+      const legacy = await tokensFor(s);
+      const policy = clone(POLICY) as unknown as { profiles: Record<string, unknown>; legacy: { profile: string } };
+      delete policy.profiles.personal;
+      policy.legacy.profile = "dev";
+      writePolicy(s.dir, policy);
+      expect((await mcpCall(s, legacy.access)).status).toBe(401);
+      const answer = await refreshGrant(s, legacy.refresh, legacy.clientId);
+      expect(answer.status).toBe(400);
+      expect(json(answer).error).toBe("invalid_grant");
     });
   });
 });
@@ -799,6 +843,19 @@ describe("mcp --http OAuth owners — a sensitive profile ends the session 24 ho
     });
   });
 
+  it(`P6g @req:bea88451-7536-4a91-88b1-3c89cabf3d2c the 24 hours run from the sign-in, not from the code exchange`, async () => {
+    await withStand(async (s) => {
+      const clientId = await register(s);
+      const { code, verifier } = await codeFor(s, clientId, "dev");
+      const signedInAt = s.clock.t;
+      s.clock.t += 2 * MINUTE;
+      const answer = await exchange(s, { code, verifier, clientId }, { profile: "dev" });
+      expect(answer.status).toBe(200);
+      s.clock.t = signedInAt + SENSITIVE_SESSION_MS + MINUTE;
+      expect(json(await refreshGrant(s, String(json(answer).refresh_token), clientId, "dev")).error).toBe("invalid_grant");
+    });
+  });
+
   it(`P6f @req:bea88451-7536-4a91-88b1-3c89cabf3d2c mcp-auth tokens shows a sensitive family as no longer active past its limit`, async () => {
     await withStand(async (s) => {
       await tokensFor(s, "dev");
@@ -847,6 +904,44 @@ describe("mcp --http OAuth owners — records written before keep working as the
         // The old family records were not given owners.
         const old = Object.values(tokenFile(s).families).filter((family) => family.owner === undefined);
         expect(old).toHaveLength(2);
+      },
+      { policy: null },
+    );
+  });
+
+  it(`P7d @req:bea88451-7536-4a91-88b1-3c89cabf3d2c mcp-auth tokens names the legacy owner of a family written before owners existed`, async () => {
+    await withStand(
+      async (s) => {
+        await tokensFor(s);
+        writePolicy(s.dir, POLICY);
+        expect(s.store.listFamilies().map((family) => family.owner)).toEqual(["andrey"]);
+      },
+      { policy: null },
+    );
+  });
+
+  it(`P7e @req:bea88451-7536-4a91-88b1-3c89cabf3d2c mcp-auth tokens names the legacy profile of a family written before owners existed`, async () => {
+    await withStand(
+      async (s) => {
+        await tokensFor(s);
+        writePolicy(s.dir, POLICY);
+        expect(s.store.listFamilies().map((family) => family.profile)).toEqual(["personal"]);
+      },
+      { policy: null },
+    );
+  });
+
+  it(`P7f @req:bea88451-7536-4a91-88b1-3c89cabf3d2c the text form of mcp-auth tokens names owner and profile under a policy, and nothing more without one`, async () => {
+    await withStand(
+      async (s) => {
+        await tokensFor(s);
+        s.io.lines.length = 0;
+        listTokens({ authState: s.dir }, s.io);
+        expect(s.io.lines.join("")).not.toContain("owner");
+        writePolicy(s.dir, POLICY);
+        s.io.lines.length = 0;
+        listTokens({ authState: s.dir }, s.io);
+        expect(s.io.lines.join("")).toContain("  owner andrey  profile personal\n");
       },
       { policy: null },
     );
@@ -951,22 +1046,36 @@ describe("mcp --http OAuth owners — a broken access policy fails closed", () =
     expect(existsSync(join(authState, STATE_FILES.serverLock))).toBe(false);
   });
 
-  it(`P9b @req:bea88451-7536-4a91-88b1-3c89cabf3d2c a request that reads a broken policy gets no token and no MCP answer`, async () => {
+  it(`P9b @req:bea88451-7536-4a91-88b1-3c89cabf3d2c under a broken policy no access token is accepted, at the legacy address or a profile`, async () => {
     await withStand(async (s) => {
       const clientId = await register(s);
       const legacy = await tokensFor(s, undefined, clientId);
       const dev = await tokensFor(s, "dev", clientId);
-      const { code, verifier } = await codeFor(s, clientId);
       writePolicy(s.dir, "{ broken");
       expect((await mcpCall(s, legacy.access)).status).toBe(401);
       expect((await mcpCall(s, dev.access, "dev")).status).toBe(401);
+      expect(s.calls).toHaveLength(0);
+    });
+  });
+
+  it(`P9d @req:bea88451-7536-4a91-88b1-3c89cabf3d2c under a broken policy the token and authorize endpoints issue nothing and answer 500`, async () => {
+    await withStand(async (s) => {
+      const clientId = await register(s);
+      const legacy = await tokensFor(s, undefined, clientId);
+      const { code, verifier } = await codeFor(s, clientId);
+      writePolicy(s.dir, "{ broken");
       expect((await exchange(s, { code, verifier, clientId })).status).toBe(500);
       expect((await refreshGrant(s, legacy.refresh, clientId)).status).toBe(500);
       expect((await authorize(s, clientId)).status).toBe(500);
+    });
+  });
+
+  it(`P9e @req:bea88451-7536-4a91-88b1-3c89cabf3d2c under a broken policy the documents and endpoints of a profile answer 500, not 404`, async () => {
+    await withStand(async (s) => {
+      writePolicy(s.dir, "{ broken");
       for (const path of ["/p/dev/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server/p/dev", "/p/dev/authorize"]) {
         expect((await send(s.socket, "GET", path)).status).toBe(500);
       }
-      expect(s.calls).toHaveLength(0);
     });
   });
 
@@ -1022,6 +1131,12 @@ describe("mcp --http OAuth owners — access.json is validated strictly", () => 
     ["P10s", variant((p) => (p.profiles = {})), /profiles is empty/],
     ["P10t", "[]", /not a JSON object/],
     ["P10u", variant((p) => (p.owners.x23456789012345678901234567890123 = { name: "long" })), /owner id/],
+    ["P10w", variant((p) => (p.owners = [])), /owners must be an object/],
+    ["P10x", variant((p) => (p.profiles = "x")), /profiles must be an object/],
+    ["P10y", variant((p) => (p.legacy = null)), /legacy must be an object/],
+    ["P10z", variant((p) => (p.owners.olya = "Olya")), /owner "olya" must be an object/],
+    ["P10za", variant((p) => (p.profiles.dev = ["andrey"])), /profile "dev" must be an object/],
+    ["P10zb", variant((p) => (p.profiles.dev.owners = "andrey")), /non-empty owners list/],
   ];
   for (const [axis, text, reason] of cases) {
     it(`${axis} @req:bea88451-7536-4a91-88b1-3c89cabf3d2c a policy is refused: ${reason.source}`, () => {
@@ -1059,33 +1174,45 @@ describe("mcp --http OAuth owners — the journal of a profile realm", () => {
     });
   });
 
-  it(`P11b @req:bea88451-7536-4a91-88b1-3c89cabf3d2c the lines of a profile realm name the owner once it is known`, async () => {
-    await withStand(async (s) => {
-      const olya = new Authenticator();
-      await enrol(s, olya, "olya");
-      const tokens = await passkeyTokens(s, olya, "family");
-      await rotate(s, tokens, "family");
-      const known = journal(s).filter((line) => line.profile === "family" && line.outcome === "ok");
-      expect(known.map((line) => [line.event, line.owner])).toEqual([
-        ["login", "olya"],
-        ["token", "olya"],
-        ["refresh", "olya"],
-      ]);
+  for (const [axis, event] of [
+    ["P11b", "login"],
+    ["P11c", "token"],
+    ["P11d", "refresh"],
+  ] as const) {
+    it(`${axis} @req:bea88451-7536-4a91-88b1-3c89cabf3d2c the ${event} line of a profile realm names the owner`, async () => {
+      await withStand(async (s) => {
+        const olya = new Authenticator();
+        await enrol(s, olya, "olya");
+        const tokens = await passkeyTokens(s, olya, "family");
+        await rotate(s, tokens, "family");
+        const lines = journal(s).filter((line) => line.profile === "family" && line.outcome === "ok" && line.event === event);
+        expect(lines.map((line) => line.owner)).toEqual(["olya"]);
+      });
     });
-  });
+  }
 });
 
 // ================================================================== the MCP endpoint of a profile
 
 describe("mcp --http OAuth owners — the MCP endpoint of a profile", () => {
-  it(`P12 @req:bea88451-7536-4a91-88b1-3c89cabf3d2c a profile without a handler answers 503 profile_not_served after the token check, and runs nothing`, async () => {
+  it(`P12 @req:bea88451-7536-4a91-88b1-3c89cabf3d2c a profile without a handler answers 503 profile_not_served after the token check`, async () => {
     await withStand(async (s) => {
       const dev = await tokensFor(s, "dev");
       expect((await mcpCall(s, null, "dev")).status).toBe(401);
       const answer = await mcpCall(s, dev.access, "dev");
       expect(answer.status).toBe(503);
       expect(json(answer).error).toBe("profile_not_served");
+    });
+  });
+
+  it(`P12c @req:bea88451-7536-4a91-88b1-3c89cabf3d2c a token of a profile this process does not serve runs nothing of this vault`, async () => {
+    await withStand(async (s) => {
+      const dev = await tokensFor(s, "dev");
+      await mcpCall(s, dev.access, "dev");
       expect(s.calls).toHaveLength(0);
+      const personal = await tokensFor(s, "personal");
+      expect((await mcpCall(s, personal.access, "personal")).status).toBe(200);
+      expect(s.calls).toHaveLength(1);
     });
   });
 

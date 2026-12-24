@@ -579,8 +579,8 @@
       "_note": "a rotation records no time: no window ever opens."
     },
     "A58_pair_without_parent": {
-      "from": "    const tokens = this.addPair(state, found[1].family, resource, found[0]);",
-      "to": "    const tokens = this.addPair(state, found[1].family, resource);",
+      "from": "    const tokens = this.addPair(state, found[1].family, resource, found[0], sessionEnd);",
+      "to": "    const tokens = this.addPair(state, found[1].family, resource, undefined, sessionEnd);",
       "expect": [
         "O106",
         "O107",
@@ -596,7 +596,7 @@
         "O127",
         "O131"
       ],
-      "_note": "issued pairs do not name the token they were issued for: the use of a successor is not seen."
+      "_note": "issued pairs do not name the token they were issued for: the use of a successor is not seen. Re-anchored for req bea88451 (realm views: the call carries the realm profile)."
     },
     "A59_access_not_linked": {
       "from": "resource, refresh: refreshKey };",

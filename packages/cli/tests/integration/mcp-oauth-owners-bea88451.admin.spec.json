@@ -1,0 +1,47 @@
+{
+  "_doc": "Revert-verify mutants for req bea88451 (owners and profiles of the MCP OAuth server, phase F2 of RFC a9bfd970), the mcp-auth commands (mcp-auth.ts): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (P\\d+[a-z0-9]*) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/mcp-auth.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-oauth-owners-bea88451.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "E1_owner_without_policy": {
+      "from": "if (!policy.explicit) throw new Error(`--owner needs",
+      "to": "if (false) throw new Error(`--owner needs",
+      "expect": ["P4f3"],
+      "_note": "--owner is accepted without an access policy."
+    },
+    "E2_unknown_owner": {
+      "from": "  if (!Object.prototype.hasOwnProperty.call(policy.owners, owner)) {\n",
+      "to": "  if (false) {\n",
+      "expect": ["P4f2"],
+      "_note": "--owner names an owner the policy does not know."
+    },
+    "E3_no_default_owner": {
+      "from": "if (owner === undefined) return policy.legacy?.owner;",
+      "to": "if (owner === undefined) return undefined;",
+      "expect": ["P4f", "P4g"],
+      "_note": "a link without --owner records no owner under a policy."
+    },
+    "E4_tokens_no_identity": {
+      "from": "const identity = family.owner === null && family.profile === null ? \"\" : `  owner ${family.owner ?? \"-\"}  profile ${family.profile ?? \"-\"}`;",
+      "to": "const identity = \"\";",
+      "expect": ["P7f"],
+      "_note": "mcp-auth tokens does not name owner and profile."
+    },
+    "E5_access_no_legacy_line": {
+      "from": "  io.out(`legacy   owner ${policy.legacy.owner}  profile ${policy.legacy.profile}\\n`);\n",
+      "to": "",
+      "expect": ["P9c"],
+      "_note": "mcp-auth access does not print the legacy pair."
+    }
+  }
+}
