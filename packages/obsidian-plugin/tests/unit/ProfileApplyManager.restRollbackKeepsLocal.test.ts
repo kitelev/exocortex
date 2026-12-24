@@ -244,7 +244,7 @@ const filesUnder = (fs: MemFs, dir: string): Record<string, string> =>
   );
 
 describe("bug 48199d43 — the REST rollback removes only what this run downloaded", () => {
-  it("RB1 a folder unparked by the failed switch goes back to parking with its bytes", async () => {
+  it("RB1 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a folder unparked by the failed switch goes back to parking with its bytes", async () => {
     const h = setup({ includes: [SOFT.uid, NEW.uid] });
     const parked = parkedPathFor(SOFT.folder);
     h.fs.files.set(`${parked}/edited-while-parked.md`, PARKED_EDIT);
@@ -276,7 +276,7 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     return { h, error: await h.run() };
   }
 
-  it("RB2 a folder the rollback cannot move back to parking stays in place with its bytes", async () => {
+  it("RB2 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a folder the rollback cannot move back to parking stays in place with its bytes", async () => {
     const { h, error } = await runWithFailingMoveBack();
 
     expect(error).toMatch(/network mount failed/);
@@ -284,13 +284,13 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     expect(h.journal().some((e) => e.phase === "rest-rollback-parked" && e.as === SOFT.uid && typeof e.error === "string")).toBe(true);
   });
 
-  it("RB2b the failure message names the folder left in place", async () => {
+  it("RB2b @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 the failure message names the folder left in place", async () => {
     const { h } = await runWithFailingMoveBack();
 
     expect(h.notes.join("\n")).toContain(`left in place: "${SOFT.folder}"`);
   });
 
-  it("RB3 an unpark refused because the mount path is occupied leaves the occupant alone", async () => {
+  it("RB3 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an unpark refused because the mount path is occupied leaves the occupant alone", async () => {
     const parked = parkedPathFor(SOFT.folder);
     const h = setup({
       includes: [SOFT.uid],
@@ -312,7 +312,7 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
       duringConfirm: [{ path: `${NEW.folder}/occupant.md`, content: OCCUPANT }],
     });
 
-  it("RB4 a network mount onto a path that became occupied after the plan writes nothing there and removes nothing", async () => {
+  it("RB4 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a network mount onto a path that became occupied after the plan writes nothing there and removes nothing", async () => {
     const h = occupiedNew();
 
     const error = await h.run();
@@ -322,7 +322,7 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     expect(h.networkCalls).toEqual([]);
   });
 
-  it("RB4b the failure message names the occupied path instead of blaming the connection", async () => {
+  it("RB4b @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 the failure message names the occupied path instead of blaming the connection", async () => {
     const h = occupiedNew();
 
     await h.run();
