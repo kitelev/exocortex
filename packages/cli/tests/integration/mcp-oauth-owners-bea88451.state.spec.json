@@ -1,0 +1,276 @@
+{
+  "_doc": "Revert-verify mutants for req bea88451 (owners and profiles of the MCP OAuth server, phase F2 of RFC a9bfd970), the OAuth state store (authState.ts): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (P\\d+[a-z0-9]*) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/oauth/authState.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-oauth-owners-bea88451.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "C1_refresh_no_24h_limit": {
+      "from": "      if (sessionEnd !== null && this.now() >= sessionEnd) {\n",
+      "to": "      if (false) {\n",
+      "expect": ["P6", "P6c", "P6e", "P6g"],
+      "_note": "a refresh past 24 hours from the sign-in is granted at a sensitive profile."
+    },
+    "C2_access_no_24h_check": {
+      "from": "if (accessSessionEnd !== null && this.now() >= accessSessionEnd) return null;",
+      "to": "if (false) return null;",
+      "expect": ["P6c"],
+      "_note": "an access token issued before its profile turned sensitive is accepted past the limit."
+    },
+    "C3_access_not_capped": {
+      "from": "const accessExpiresAt = sessionEnd === null ? now + ACCESS_TOKEN_TTL_MS : Math.min(now + ACCESS_TOKEN_TTL_MS, sessionEnd);",
+      "to": "const accessExpiresAt = now + ACCESS_TOKEN_TTL_MS;",
+      "expect": ["P6b", "P6e"],
+      "_note": "an access token issued near the limit outlives it."
+    },
+    "C4_session_from_exchange": {
+      "from": "return (family.authenticatedAt ?? family.createdAt) + SENSITIVE_SESSION_MS;",
+      "to": "return family.createdAt + SENSITIVE_SESSION_MS;",
+      "expect": ["P6g"],
+      "_note": "the 24 hours run from the code exchange, not from the sign-in."
+    },
+    "C5_every_profile_sensitive": {
+      "from": "    if (!isSensitive(policy, profile)) return null;\n",
+      "to": "",
+      "expect": ["P6c", "P6d", "P6f"],
+      "_note": "every profile ends its sessions after 24 hours."
+    },
+    "C6_legacy_owner_not_assumed": {
+      "from": "owner: family.owner ?? policy.legacy?.owner, profile:",
+      "to": "owner: family.owner, profile:",
+      "expect": ["P7", "P7d", "P7f"],
+      "_note": "a family written before owners existed has no owner."
+    },
+    "C7_legacy_profile_not_assumed": {
+      "from": "profile: family.profile ?? policy.legacy?.profile };",
+      "to": "profile: family.profile };",
+      "expect": ["P7", "P7e", "P7f"],
+      "_note": "a family written before owners existed has no profile."
+    },
+    "C8_access_realm_not_checked": {
+      "from": "      if (identity.profile !== this.realmProfile(profile, policy)) return null;\n",
+      "to": "",
+      "expect": ["P7b"],
+      "_note": "an access token is accepted at a realm of another profile with the same resource."
+    },
+    "C9_refresh_realm_not_checked": {
+      "from": "      if (identity.profile !== this.realmProfile(profile, policy)) {\n",
+      "to": "      if (false) {\n",
+      "expect": ["P7c"],
+      "_note": "a refresh is granted at a realm of another profile with the same resource."
+    },
+    "C10_access_admission_not_checked": {
+      "from": "      if (!isAdmitted(policy, identity.owner, identity.profile)) return null;\n",
+      "to": "",
+      "expect": ["P4b"],
+      "_note": "an access token is accepted after its owner was removed from the profile."
+    },
+    "C11_refresh_admission_not_checked": {
+      "from": "      if (!isAdmitted(policy, identity.owner, identity.profile)) {\n",
+      "to": "      if (false) {\n",
+      "expect": ["P4c"],
+      "_note": "a refresh is granted after its owner was removed from the profile."
+    },
+    "C12_family_without_profile": {
+      "from": "      record.profile = grant.profile;\n",
+      "to": "",
+      "expect": [
+        "P11b",
+        "P11c",
+        "P11d",
+        "P12",
+        "P12b",
+        "P16",
+        "P16b",
+        "P3f",
+        "P4",
+        "P4b",
+        "P4c",
+        "P4i",
+        "P5",
+        "P6",
+        "P6b",
+        "P6e",
+        "P6f",
+        "P7b",
+        "P7c"
+      ],
+      "_note": "a new family records no profile. Broad: it reads as the legacy profile, so it is refused at its own realm and follows the legacy profile when the policy moves it (P4i, P7b, P7c). The set is the one the driver measured on 2026-12-24."
+    },
+    "C13_family_without_owner": {
+      "from": "      record.owner = grant.owner;\n",
+      "to": "",
+      "expect": ["P11d", "P16", "P4", "P4b", "P4c", "P7", "P7b", "P8c"],
+      "_note": "a new family records no owner: olya's family reads as andrey's; P7 and P7b count and read the owner of new families too. The set is the one the driver measured on 2026-12-24."
+    },
+    "C14_inactive_by_limit_not_shown": {
+      "from": "        (sessionEnd === null || now < sessionEnd) &&\n",
+      "to": "",
+      "expect": ["P6f"],
+      "_note": "mcp-auth tokens shows a family past its limit as active."
+    },
+    "C15_totp_secret_without_owner": {
+      "from": "createdAt: new Date(this.now()).toISOString(), ...(owner === undefined ? {} : { owner }) });",
+      "to": "createdAt: new Date(this.now()).toISOString() });",
+      "expect": ["P15", "P4d", "P4e"],
+      "_note": "the TOTP secret records no owner. The set is the one the driver measured on 2026-12-24."
+    },
+    "C16_passkey_without_owner": {
+      "from": "signCount: passkey.signCount, createdAt: this.now(), ...(owner === undefined ? {} : { owner }) });",
+      "to": "signCount: passkey.signCount, createdAt: this.now() });",
+      "expect": [
+        "P11b",
+        "P11c",
+        "P11d",
+        "P13",
+        "P13b",
+        "P13c",
+        "P15",
+        "P16",
+        "P17",
+        "P4",
+        "P4b",
+        "P4c",
+        "P4g",
+        "P4h",
+        "P8c"
+      ],
+      "_note": "a passkey records no owner: olya's passkey signs in as the legacy owner (the olya axes and P4g). The set is the one the driver measured on 2026-12-24."
+    },
+    "C17_link_without_owner": {
+      "from": "{ tokenHash: tokenHash(token), expiresAt, ...(owner === undefined ? {} : { owner }) }",
+      "to": "{ tokenHash: tokenHash(token), expiresAt }",
+      "expect": [
+        "P11b",
+        "P11c",
+        "P11d",
+        "P13",
+        "P13b",
+        "P13c",
+        "P13d",
+        "P15",
+        "P16",
+        "P17",
+        "P17b",
+        "P4",
+        "P4b",
+        "P4c",
+        "P4f",
+        "P4g",
+        "P4h",
+        "P8c"
+      ],
+      "_note": "an enrolment link records no owner: the passkey it enrols has none either (as C16, plus P4f). The set is the one the driver measured on 2026-12-24."
+    },
+    "C18_journal_without_owner": {
+      "from": "{ profile: entry.profile, ...(entry.owner === undefined ? {} : { owner: entry.owner }) }",
+      "to": "{ profile: entry.profile }",
+      "expect": ["P11b", "P11c", "P11d"],
+      "_note": "the journal lines of a profile realm do not name the owner."
+    },
+    "C19_journal_profile_always": {
+      "from": "const realm = entry.profile === undefined ? {} : {",
+      "to": "const realm = entry.profile === undefined ? { profile: null } : {",
+      "expect": ["P1", "P11"],
+      "_note": "every journal line carries a profile key, the legacy and implicit ones too."
+    },
+    "C20_reuse_revokes_client": {
+      "from": "      family.revoked = true;\n      this.writeTokens(state);\n      return { ok: false, error: \"invalid_grant\", reused: true",
+      "to": "      for (const other of Object.values(state.families)) if (other.client === family.client) other.revoked = true;\n      this.writeTokens(state);\n      return { ok: false, error: \"invalid_grant\", reused: true",
+      "expect": ["P5"],
+      "_note": "a reused refresh token revokes every family of its client, those of other profiles too."
+    },
+    "C21_missing_policy_accepts_access": {
+      "from": "    } else if (family.owner !== undefined || family.profile !== undefined) {\n      // Written under",
+      "to": "    } else if (false) {\n      // Written under",
+      "expect": ["P14"],
+      "_note": "an access token of a family written under the policy is accepted while access.json is missing. The set is the one the driver measured on 2026-12-24."
+    },
+    "C22_missing_policy_refreshes": {
+      "from": "    } else if (family.owner !== undefined || family.profile !== undefined) {\n      return { ok: false, error: \"invalid_grant\"",
+      "to": "    } else if (false) {\n      return { ok: false, error: \"invalid_grant\"",
+      "expect": ["P14b"],
+      "_note": "a family written under the policy is refreshed while access.json is missing. The set is the one the driver measured on 2026-12-24."
+    },
+    "C23_missing_policy_lists_active": {
+      "from": "    if (!policy.explicit) return family.owner === undefined && family.profile === undefined;",
+      "to": "    if (!policy.explicit) return true;",
+      "expect": ["P14c"],
+      "_note": "mcp-auth tokens lists a family written under the policy as active while access.json is missing. The set is the one the driver measured on 2026-12-24. Re-anchored after review round 2 (the listing also checks the address)."
+    },
+    "C23b_listing_ignores_admission": {
+      "from": "    return opened && isAdmitted(policy, identity.owner, identity.profile);",
+      "to": "    return opened;",
+      "expect": ["P16"],
+      "_note": "mcp-auth tokens lists a family whose owner was removed as active. The set is the one the driver measured on 2026-12-24. Re-anchored after review round 2 (the listing also checks the address)."
+    },
+    "C24_policy_follows_symlink": {
+      "from": "fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW",
+      "to": "fsConstants.O_RDONLY",
+      "expect": ["P10ze"],
+      "_note": "access.json is read through a symbolic link. The set is the one the driver measured on 2026-12-24."
+    },
+    "C25_policy_not_regular": {
+      "from": "if (!stat.isFile()) throw",
+      "to": "if (false) throw",
+      "expect": ["P10zg", "P10zk"],
+      "_note": "access.json need not be a regular file. The set is the one the driver measured on 2026-12-24."
+    },
+    "C26_policy_writable_by_others": {
+      "from": "if ((stat.mode & 0o022) !== 0) throw",
+      "to": "if (false) throw",
+      "expect": ["P10zf"],
+      "_note": "access.json may be writable by group or others. The set is the one the driver measured on 2026-12-24."
+    },
+    "C27_policy_of_another_user": {
+      "from": "if (typeof process.getuid === \"function\" && stat.uid !== process.getuid()) throw",
+      "to": "if (false) throw",
+      "expect": ["P10zh"],
+      "_note": "access.json may belong to another user. The set is the one the driver measured on 2026-12-24."
+    },
+    "C28_link_owner_not_returned": {
+      "from": "return { hash: enrolment.tokenHash, owner: enrolment.owner };",
+      "to": "return { hash: enrolment.tokenHash, owner: undefined };",
+      "expect": [
+        "P11b",
+        "P11c",
+        "P11d",
+        "P13",
+        "P13b",
+        "P13c",
+        "P13d",
+        "P15",
+        "P16",
+        "P17",
+        "P17b",
+        "P4",
+        "P4b",
+        "P4c",
+        "P4g",
+        "P4h",
+        "P8c"
+      ],
+      "_note": "the checked link does not carry its owner. The set is the one the driver measured on 2026-12-24."
+    },
+    "C29_policy_open_blocks": {
+      "from": " | fsConstants.O_NONBLOCK);",
+      "to": ");",
+      "expect": ["P10zk"],
+      "_note": "access.json is opened blocking, so a FIFO in its place stops the process until a writer comes. The set is the one the driver measured on 2026-12-24."
+    },
+    "C30_listing_ignores_address": {
+      "from": "const opened = family.resource.endsWith(`/p/${identity.profile ?? \"\"}/mcp`) || identity.profile === policy.legacy?.profile;",
+      "to": "const opened = true;",
+      "expect": ["P16b"],
+      "_note": "mcp-auth tokens lists a family of the legacy address as active after the legacy profile moved. The set is the one the driver measured on 2026-12-24."
+    }
+  }
+}
