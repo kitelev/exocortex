@@ -116,6 +116,7 @@ const GITHUB_HOST_PATTERN = DEFAULT_STORE_HOST.replace(
 );
 const GITHUB_REPO = new RegExp(
   `^(?:https://${GITHUB_HOST_PATTERN}/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\\.git)?/?$`,
+  "i",
 );
 
 /** Where `repo` lives: a GitHub `owner/repo` or URL, or a GitLab project URL. */

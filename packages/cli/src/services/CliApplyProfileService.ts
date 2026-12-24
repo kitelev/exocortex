@@ -746,6 +746,12 @@ export class CliApplyProfileService {
       // `materialized` bookkeeping below are shared, so an unparked AssetSpace
       // cannot end up in a half-registered state that a pulled one avoids.
       if (target.source === "unpark") {
+        // req f4d7a278 — again right before the move (a declaration made since
+        // the preflight applies too); a pull checks it inside the pipeline.
+        if (this.audienceGate !== null) {
+          const { owner, repo } = ownerRepoOf(target.folderName);
+          await this.audienceGate.check(GITHUB_HOST, owner, repo);
+        }
         this.mount.unparkAssetSpace(this.vaultPath, target.folderName);
       } else {
         const absTarget = join(this.vaultPath, target.folderName);
@@ -846,21 +852,8 @@ export class CliApplyProfileService {
   async preflight(diff: ApplyProfileDiff): Promise<void> {
     const reasons: string[] = [];
     this.removalChecks.clear();
-    for (const target of diff.toDestroy) {
-      if (target.host === "(unreadable)") {
-        const { owner, repo } = ownerRepoOf(target.folderName);
-        reasons.push(
-          `remove-refused: ${owner}/${repo} — its descriptor (${target.asUid}) names no source address whose host can be read, so neither a watermark nor a stored revision can be matched to it; correct the address in the descriptor first`,
-        );
-        continue;
-      }
-      const { reason, check } = await this.removalRefusal(
-        target.folderName,
-        target.host ?? GITHUB_HOST,
-      );
-      if (reason !== null) reasons.push(reason);
-      else if (check !== null) this.removalChecks.set(target.folderName, check);
-    }
+    // req f4d7a278 — the audience rule first: it reads only the store, while
+    // a removal check below may ask the remote for a tree.
     if (this.audienceGate !== null) {
       // Every arrival — a mount from the network or the store, and an
       // unparked copy, which bypasses the mount pipeline and its gate.
@@ -877,6 +870,23 @@ export class CliApplyProfileService {
           reasons.push(`audience-refused: ${err.message}`);
         }
       }
+      // Refused before any request: the removal checks below may ask the remote.
+      if (reasons.length > 0) throw new ApplyProfileRefusedError(reasons);
+    }
+    for (const target of diff.toDestroy) {
+      if (target.host === "(unreadable)") {
+        const { owner, repo } = ownerRepoOf(target.folderName);
+        reasons.push(
+          `remove-refused: ${owner}/${repo} — its descriptor (${target.asUid}) names no source address whose host can be read, so neither a watermark nor a stored revision can be matched to it; correct the address in the descriptor first`,
+        );
+        continue;
+      }
+      const { reason, check } = await this.removalRefusal(
+        target.folderName,
+        target.host ?? GITHUB_HOST,
+      );
+      if (reason !== null) reasons.push(reason);
+      else if (check !== null) this.removalChecks.set(target.folderName, check);
     }
     if (this.offline) {
       for (const target of diff.toMaterialize) {

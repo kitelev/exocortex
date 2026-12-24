@@ -26,7 +26,7 @@
     "MS3_fetch_without_vault_has_no_audience": {
       "from": "      ? (opts.audience ?? null)",
       "to": "      ? null",
-      "expect": ["F20", "FA1"]
+      "expect": ["F20", "FA1", "FA7"]
     },
     "MS4_bind_before_the_rule": {
       "from": "    vault === null ? null : await ctx.registry.audienceOf(vault);",
@@ -36,7 +36,19 @@
     "MS5_bind_ignores_held_repositories": {
       "from": "  if ((await ctx.registry.audienceOf(vault)) === null)\n    await assertVaultFitsAudience(ctx, vault, opts.audience);",
       "to": "  if ((false as boolean))\n    await assertVaultFitsAudience(ctx, vault, opts.audience);",
-      "expect": ["FA3", "FA3b", "FA4"]
+      "expect": [
+        "FA10",
+        "FA11",
+        "FA11b",
+        "FA11c",
+        "FA11d",
+        "FA3",
+        "FA3b",
+        "FA4",
+        "FA5",
+        "FA6",
+        "FA9"
+      ]
     },
     "MS6_fetch_ignores_held_repositories": {
       "from": "    if (registered === null)\n      await assertVaultFitsAudience(ctx, vault, opts.audience);",
@@ -53,6 +65,11 @@
       "from": "  return outcome === \"removed\" ? 0 : 1;",
       "to": "  return 0;",
       "expect": ["F22c"]
+    },
+    "MS9_git_suffix_case_sensitive": {
+      "from": "(?:\\\\.git)?/?$`,\n  \"i\",\n);",
+      "to": "(?:\\\\.git)?/?$`,\n  \"\",\n);",
+      "expect": ["FA8"]
     }
   }
 }

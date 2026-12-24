@@ -17,6 +17,11 @@
       "from": "    env.HOME !== undefined && env.HOME.length > 0 ? env.HOME : homedir();",
       "to": "    homedir();",
       "expect": ["F23"]
+    },
+    "MH2_lock_wait_env_ignored": {
+      "from": "  return Number.isFinite(n) && n >= 0 ? n : undefined;",
+      "to": "  return Number.isFinite(n) && n < 0 ? n : undefined;",
+      "expect": ["F24"]
     }
   }
 }

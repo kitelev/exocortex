@@ -27,6 +27,7 @@ import {
 } from "@kitelev/exocortex-core";
 
 import { runAssetSpaceAdd } from "../../src/commands/assetspace-add.js";
+import { runBootstrap } from "../../src/commands/bootstrap.js";
 import {
   nodeMaterializationCheck,
   nodeWatermarkFileIO,
@@ -1344,6 +1345,26 @@ describe(`the repository audience rule of a mount (req ${REQ_AUD})`, () => {
     await untouched(f, cf);
   });
 
+  it(`RM11 @req:f4d7a278-f087-47d7-9267-495698d19991 a former name of a declared repository (answered by a redirect to its current name) is refused before anything is written`, async () => {
+    await declare(["work"]);
+    const v = await registered("personal", "personal");
+    snapshotRegistry();
+    const c = zero();
+    // the fake answers every request with the archive of OWNER/REPO, as GitHub
+    // answers a renamed repository's former name
+    await expect(
+      runAssetSpaceAdd(
+        { vault: v, url: `https://github.com/${OWNER}/former-name` },
+        { env: env(), fetchImpl: fakeFetch(c), ...quiet },
+      ),
+    ).rejects.toThrow(/is of another repository .* renamed or moved; use its current name/);
+    expect(fs.existsSync(path.join(v, "assetspaces", OWNER, "former-name"))).toBe(false);
+    expect(fs.existsSync(path.join(v, mountStagingPath(OWNER, "former-name")))).toBe(false);
+    expect(fs.existsSync(path.join(v, VAULT_LOCK_REL))).toBe(false);
+    expect(await storeContext(storeRoot).open("personal").listManifests()).toEqual([]);
+    expect(readRegistry()).toBe(registrySnapshot);
+  });
+
   it(`RM5 @req:f4d7a278-f087-47d7-9267-495698d19991 an undeclared repository mounts into any vault, inside the store or outside it`, async () => {
     await registry().declareRepository("github.com", OWNER, "exoas-other", ["work"]);
     const p = await registered("personal", "personal");
@@ -1439,8 +1460,20 @@ describe(`the rule again under the vault lock, and an unreadable registry (req $
       pid: 6161616,
       isAlive: () => true,
     });
-    const ctx = await mountPipelineContext(v, { env: env() });
-    const c = zero();
+    const base = await mountPipelineContext(v, { env: env() });
+    // the declaration below is made only after the first check has passed
+    let firstChecked!: () => void;
+    const passed = new Promise<void>((r) => (firstChecked = r));
+    let checks = 0;
+    const ctx = {
+      ...base,
+      audienceGate: {
+        check: async (host: string, owner: string, repo: string) => {
+          await base.audienceGate!.check(host, owner, repo);
+          if (++checks === 1) firstChecked();
+        },
+      },
+    };
     const mounting = mountThroughStaging(
       { ...ctx, lock: { waitMs: 20_000, pollMs: 20, isAlive: () => true } },
       {
@@ -1457,12 +1490,11 @@ describe(`the rule again under the vault lock, and an unreadable registry (req $
       (e: unknown) => e,
     );
     // the mount passed the first check and now waits for the lock
-    await new Promise((r) => setTimeout(r, 200));
+    await passed;
     await reg.declareRepository("github.com", OWNER, REPO, ["work"]);
     await release();
     const outcome = await mounting;
     expect(outcome).toBeInstanceOf(RepositoryAudienceError);
-    expect(c).toEqual(zero());
     expect(fs.existsSync(target(v))).toBe(false);
     expect(fs.existsSync(path.join(v, VAULT_LOCK_REL))).toBe(false);
   });
@@ -1475,6 +1507,23 @@ describe(`the rule again under the vault lock, and an unreadable registry (req $
     await expect(
       runAssetSpaceAdd({ vault: v, url: URL }, { env: env(), fetchImpl: fakeFetch(c), ...quiet }),
     ).rejects.toThrow(/the device store registry cannot be read .* has no audience and cannot mount it — fix the registry first/);
+    expect(c).toEqual(zero());
+    expect(fs.existsSync(target(v))).toBe(false);
+  });
+});
+
+describe(`bootstrap under the rule (req ${REQ_AUD})`, () => {
+  jest.setTimeout(30_000);
+
+  it(`RM10 @req:f4d7a278-f087-47d7-9267-495698d19991 bootstrap of a repository declared for another audience is refused before any request`, async () => {
+    const reg = storeContext(storeRoot).registry;
+    await reg.declareRepository("github.com", OWNER, REPO, ["work"]);
+    const v = newVault("personal");
+    await reg.bind(fs.realpathSync(v), "personal");
+    const c = zero();
+    await expect(
+      runBootstrap({ vault: v, exo: URL }, { env: env(), fetchImpl: fakeFetch(c), ...quiet }),
+    ).rejects.toBeInstanceOf(RepositoryAudienceError);
     expect(c).toEqual(zero());
     expect(fs.existsSync(target(v))).toBe(false);
   });

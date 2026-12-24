@@ -32,7 +32,7 @@
     "MC3_check_removed": {
       "from": "  const gate = ctx.audienceGate;",
       "to": "  const gate = { check: async (): Promise<void> => undefined };",
-      "expect": ["RM1", "RM2", "RM3", "RM4", "RM6", "RM8", "RM9"]
+      "expect": ["RM1", "RM10", "RM2", "RM3", "RM4", "RM6", "RM8", "RM9"]
     }
   }
 }

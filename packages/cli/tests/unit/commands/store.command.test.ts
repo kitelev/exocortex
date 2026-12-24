@@ -14,7 +14,7 @@ import {
   runStoreUnbind,
   runStoreVerify,
 } from "../../../src/commands/store.js";
-import { resolveStoreRoot } from "../../../src/services/store/cliStore.js";
+import { resolveStoreRoot, storeContext } from "../../../src/services/store/cliStore.js";
 
 /**
  * `exocortex-cli store` (RFC daa1988f Ф1, req 842520ce) over a temp store
@@ -540,7 +540,7 @@ describe(`binding a vault that holds a declared repository (req ${REQ_AUD})`, ()
     expect(await runStoreUnbind({ vault, storeRoot, force: true }, deps(zero()))).toBe(0);
     await expect(
       runStoreBind({ vault, audience: "personal", storeRoot }, deps(zero())),
-    ).rejects.toThrow(/holds a repository declared for other audiences, so it cannot be bound to "personal": github\.com\/owner\/repo \(declared for "work"\)/);
+    ).rejects.toThrow(/holds a repository declared for other audiences, so it cannot be bound to "personal": github\.com\/owner\/repo \(declared for "work"; found at /);
     const calls = zero();
     await expect(
       runStoreFetch("owner/other", { vault, audience: "personal", storeRoot }, deps(calls)),
@@ -564,6 +564,7 @@ describe(`binding a vault that holds a declared repository (req ${REQ_AUD})`, ()
     await runStoreAudience("https://gitlab.corp/g/r", { allow: "work", storeRoot, platform: "gitlab" }, deps(zero()));
     const wm = path.join(vault, ".obsidian", "plugins", "exocortex");
     fs.mkdirSync(wm, { recursive: true });
+    fs.mkdirSync(path.join(vault, "assetspaces", "g", "r"), { recursive: true });
     fs.writeFileSync(
       path.join(wm, "exosync-watermarks.local.json"),
       JSON.stringify({
@@ -573,6 +574,170 @@ describe(`binding a vault that holds a declared repository (req ${REQ_AUD})`, ()
     );
     await expect(
       runStoreBind({ vault, audience: "personal", storeRoot }, deps(zero())),
-    ).rejects.toThrow(/gitlab\.corp\/g\/r \(declared for "work"\)/);
+    ).rejects.toThrow(/gitlab\.corp\/g\/r \(declared for "work"; found at /);
+  });
+});
+
+describe(`held repositories — hosts, watermarks, declarations that cannot be read (req ${REQ_AUD})`, () => {
+  const wmFile = (): string =>
+    path.join(vault, ".obsidian", "plugins", "exocortex", "exosync-watermarks.local.json");
+  const writeWm = (text: string): void => {
+    fs.mkdirSync(path.dirname(wmFile()), { recursive: true });
+    fs.writeFileSync(wmFile(), text);
+  };
+
+  it(`FA5 @req:f4d7a278-f087-47d7-9267-495698d19991 a watermark alone (an unmounted repository) is not held; a watermark that cannot be read refuses the bind`, async () => {
+    await runStoreAudience("https://gitlab.corp/g/r", { allow: "work", storeRoot, platform: "gitlab" }, deps(zero()));
+    writeWm(JSON.stringify({ version: 1, repos: { "g/r#main": { lastSyncedSha: HEAD, rootTreeSha: TREE, files: [], host: "gitlab.corp" } } }));
+    expect(await runStoreBind({ vault, audience: "personal", storeRoot }, deps(zero()))).toBe(0);
+    expect(await runStoreUnbind({ vault, storeRoot, force: true }, deps(zero()))).toBe(0);
+    fs.mkdirSync(path.join(vault, "assetspaces", "g", "r"), { recursive: true });
+    writeWm("{ broken");
+    await expect(
+      runStoreBind({ vault, audience: "personal", storeRoot }, deps(zero())),
+    ).rejects.toThrow(/the watermark .* cannot be read .* fix it before binding the vault/);
+  });
+
+  it(`FA6 @req:f4d7a278-f087-47d7-9267-495698d19991 a folder's host comes from .gitmodules; a folder of unknown host matches the declarations of every host`, async () => {
+    await runStoreAudience("https://gitlab.corp/g/r", { allow: "work", storeRoot, platform: "gitlab" }, deps(zero()));
+    fs.mkdirSync(path.join(vault, "assetspaces", "g", "r"), { recursive: true });
+    fs.writeFileSync(
+      path.join(vault, ".gitmodules"),
+      '[submodule "assetspaces/g/r"]\n\tpath = assetspaces/g/r\n\turl = https://gitlab.corp/g/r\n',
+    );
+    await expect(
+      runStoreBind({ vault, audience: "personal", storeRoot }, deps(zero())),
+    ).rejects.toThrow(/gitlab\.corp\/g\/r \(declared for "work"; found at /);
+    fs.rmSync(path.join(vault, ".gitmodules"));
+    await expect(
+      runStoreBind({ vault, audience: "personal", storeRoot }, deps(zero())),
+    ).rejects.toThrow(/gitlab\.corp\/g\/r \(declared for "work"; found at /);
+  });
+
+  it(`FA7 @req:f4d7a278-f087-47d7-9267-495698d19991 store fetch refuses, before any request, while the declarations cannot be read`, async () => {
+    fs.mkdirSync(storeRoot, { recursive: true });
+    fs.writeFileSync(path.join(storeRoot, "repository-audiences.json"), "{ broken");
+    const calls = zero();
+    await expect(
+      runStoreFetch("owner/repo", { audience: "work", storeRoot }, deps(calls)),
+    ).rejects.toThrow(/repository audiences .* cannot be read/);
+    expect(calls).toEqual(zero());
+    expect(fs.existsSync(path.join(storeRoot, "work"))).toBe(false);
+  });
+
+  it(`FA8 @req:f4d7a278-f087-47d7-9267-495698d19991 a repository named with a .git suffix in any case is declared under its name, and the file stays readable`, async () => {
+    expect(await runStoreAudience("owner/repo.GIT", { allow: "work", storeRoot }, deps(zero()))).toBe(0);
+    out.length = 0;
+    expect(await runStoreAudience(undefined, { storeRoot, json: true }, deps(zero()))).toBe(0);
+    expect(JSON.parse(out.join("")).repositories.map((r: { repository: string }) => r.repository)).toEqual([
+      "github.com/owner/repo",
+    ]);
+    await expect(
+      storeContext(storeRoot).registry.declareRepository("github.com", "owner", "other.Git", ["work"]),
+    ).rejects.toThrow(/\.git suffix/);
+    expect(await runStoreAudience(undefined, { storeRoot }, deps(zero()))).toBe(0);
+  });
+
+  it(`F24 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 EXOCORTEX_STORE_LOCK_WAIT_MS bounds the wait for a live holder of the registry lock`, async () => {
+    fs.mkdirSync(storeRoot, { recursive: true });
+    fs.writeFileSync(
+      path.join(storeRoot, "registry.lock"),
+      JSON.stringify({ pid: process.ppid, purpose: "bind /x", since: new Date().toISOString(), nonce: "x-1" }),
+    );
+    const t0 = Date.now();
+    await expect(
+      runStoreBind(
+        { vault, audience: "work", storeRoot },
+        { ...deps(zero()), env: { EXOCORTEX_STORE_LOCK_WAIT_MS: "0" } as NodeJS.ProcessEnv },
+      ),
+    ).rejects.toThrow(/the registry is locked by pid/);
+    expect(Date.now() - t0).toBeLessThan(4000);
+  });
+
+  it(`FA4b @req:f4d7a278-f087-47d7-9267-495698d19991 a folder whose host is known is judged by that host alone`, async () => {
+    await runStoreAudience("https://gitlab.corp/g/r", { allow: "work", storeRoot, platform: "gitlab" }, deps(zero()));
+    fs.mkdirSync(path.join(vault, "assetspaces", "g", "r"), { recursive: true });
+    writeWm(JSON.stringify({ version: 1, repos: { "g/r#main": { lastSyncedSha: HEAD, rootTreeSha: TREE, files: [] } } }));
+    // the vault holds github.com/g/r — not the declared gitlab.corp/g/r
+    expect(await runStoreBind({ vault, audience: "personal", storeRoot }, deps(zero()))).toBe(0);
+  });
+
+  it(`FA9 @req:f4d7a278-f087-47d7-9267-495698d19991 a repository mounted under another folder name (--folder) is held under the name its URL gives`, async () => {
+    await runStoreAudience("owner/repo", { allow: "work", storeRoot }, deps(zero()));
+    fs.mkdirSync(path.join(vault, "assetspaces", "tb", "ns"), { recursive: true });
+    fs.writeFileSync(path.join(vault, "assetspaces", "tb", "ns", "a.md"), "x");
+    fs.writeFileSync(
+      path.join(vault, ".gitmodules"),
+      '[submodule "assetspaces/tb"]\n\tpath = assetspaces/tb\n\turl = https://github.com/owner/repo\n',
+    );
+    await expect(
+      runStoreBind({ vault, audience: "personal", storeRoot }, deps(zero())),
+    ).rejects.toThrow(/github\.com\/owner\/repo \(declared for "work"; found at assetspaces\/tb \(\.gitmodules\)\)/);
+  });
+
+  it(`FA9b @req:f4d7a278-f087-47d7-9267-495698d19991 a .gitmodules entry whose folder is gone (an unmounted repository) is not held`, async () => {
+    await runStoreAudience("owner/repo", { allow: "work", storeRoot }, deps(zero()));
+    fs.writeFileSync(
+      path.join(vault, ".gitmodules"),
+      '[submodule "assetspaces/tb"]\n\tpath = assetspaces/tb\n\turl = https://github.com/owner/repo\n',
+    );
+    expect(await runStoreBind({ vault, audience: "personal", storeRoot }, deps(zero()))).toBe(0);
+  });
+
+  it(`FA10 @req:f4d7a278-f087-47d7-9267-495698d19991 a folder that is a link to a folder is held like a folder`, async () => {
+    await runStoreAudience("owner/repo", { allow: "work", storeRoot }, deps(zero()));
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "fa10-"));
+    fs.mkdirSync(path.join(vault, "assetspaces", "owner"), { recursive: true });
+    fs.symlinkSync(elsewhere, path.join(vault, "assetspaces", "owner", "repo"));
+    try {
+      await expect(
+        runStoreBind({ vault, audience: "personal", storeRoot }, deps(zero())),
+      ).rejects.toThrow(/github\.com\/owner\/repo \(declared for "work"; found at assetspaces\/owner\/repo \(folder\)\)/);
+    } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it(`FA11 @req:f4d7a278-f087-47d7-9267-495698d19991 a .gitmodules URL of GitHub by another host name or port is the GitHub repository`, async () => {
+    await runStoreAudience("owner/repo", { allow: "work", storeRoot }, deps(zero()));
+    fs.mkdirSync(path.join(vault, "assetspaces", "tb", "ns"), { recursive: true });
+    fs.writeFileSync(
+      path.join(vault, ".gitmodules"),
+      '[submodule "assetspaces/tb"]\n\tpath = assetspaces/tb\n\turl = ssh://git@ssh.github.com:443/owner/repo.git\n',
+    );
+    await expect(
+      runStoreBind({ vault, audience: "personal", storeRoot }, deps(zero())),
+    ).rejects.toThrow(/github\.com\/owner\/repo \(declared for "work"; found at assetspaces\/tb \(\.gitmodules\)\)/);
+  });
+
+  it(`FA11d @req:f4d7a278-f087-47d7-9267-495698d19991 quoted .gitmodules values and a comment after them are read`, async () => {
+    await runStoreAudience("owner/repo", { allow: "work", storeRoot }, deps(zero()));
+    fs.mkdirSync(path.join(vault, "assetspaces", "tb", "ns"), { recursive: true });
+    fs.writeFileSync(
+      path.join(vault, ".gitmodules"),
+      '[submodule "assetspaces/tb"]\n\tpath = "assetspaces/tb"\n\turl = "https://github.com/owner/repo" ; mounted by hand\n',
+    );
+    await expect(
+      runStoreBind({ vault, audience: "personal", storeRoot }, deps(zero())),
+    ).rejects.toThrow(/github\.com\/owner\/repo \(declared for "work"; found at assetspaces\/tb \(\.gitmodules\)\)/);
+  });
+
+  it(`FA11b @req:f4d7a278-f087-47d7-9267-495698d19991 a folder is judged by its own name even when a stale .gitmodules entry names another repository`, async () => {
+    await runStoreAudience("owner/repo", { allow: "work", storeRoot }, deps(zero()));
+    fs.mkdirSync(path.join(vault, "assetspaces", "owner", "repo"), { recursive: true });
+    fs.writeFileSync(
+      path.join(vault, ".gitmodules"),
+      '[submodule "assetspaces/owner/repo"]\n\tpath = assetspaces/owner/repo\n\turl = https://github.com/owner/other\n',
+    );
+    await expect(
+      runStoreBind({ vault, audience: "personal", storeRoot }, deps(zero())),
+    ).rejects.toThrow(/github\.com\/owner\/repo \(declared for "work"; found at assetspaces\/owner\/repo \(folder\)\)/);
+  });
+
+  it(`FA11c @req:f4d7a278-f087-47d7-9267-495698d19991 a .gitmodules that cannot be read refuses the bind`, async () => {
+    fs.mkdirSync(path.join(vault, ".gitmodules"));
+    await expect(
+      runStoreBind({ vault, audience: "personal", storeRoot }, deps(zero())),
+    ).rejects.toThrow(/\.gitmodules cannot be read .* fix it before binding the vault/);
   });
 });

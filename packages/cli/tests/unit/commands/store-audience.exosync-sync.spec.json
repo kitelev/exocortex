@@ -22,6 +22,21 @@
       "from": "          diag(`[store] nothing stored: ${e instanceof Error ? e.message : String(e)}`);\n          return null;",
       "to": "          diag(`[store] nothing stored: ${e instanceof Error ? e.message : String(e)}`);\n          return [];",
       "expect": ["X7"]
+    },
+    "MY3_first_sync_ungated": {
+      "from": "  if (firsts.length === 0) return [];",
+      "to": "  if (firsts.length >= 0) return [];",
+      "expect": ["X8", "X8b"]
+    },
+    "MY4_sync_not_judged": {
+      "from": "    direction === \"push\" ? [] : await refuseFirstSyncs(",
+      "to": "    direction !== \"pull\" ? [] : await refuseFirstSyncs(",
+      "expect": ["X8b"]
+    },
+    "MY5_push_judged": {
+      "from": "    direction === \"push\" ? [] : await refuseFirstSyncs(",
+      "to": "    (direction as string) === \"\" ? [] : await refuseFirstSyncs(",
+      "expect": ["X8c"]
     }
   }
 }

@@ -14,19 +14,64 @@
   "red_re": "● .*› ([A-Z]+\\d+[a-z]?) ",
   "mutants": {
     "MV1_parked_copies_ignored": {
-      "from": "  for (const base of [join(vault, \"assetspaces\"), join(vault, PARKED_ROOT)]) {",
-      "to": "  for (const base of [join(vault, \"assetspaces\")]) {",
+      "from": "  for (const base of [\"assetspaces\", PARKED_ROOT]) {",
+      "to": "  for (const base of [\"assetspaces\"]) {",
       "expect": ["FA3b"]
     },
     "MV2_watermark_host_ignored": {
-      "from": "    if (m !== null) add(record.host ?? DEFAULT_STORE_HOST, m[1], m[2]);",
-      "to": "    if (m !== null) add(DEFAULT_STORE_HOST, m[1], m[2]);",
-      "expect": ["FA4"]
+      "from": "        const host = fromWatermark.get(pair) ?? null;",
+      "to": "        const host = null as string | null;",
+      "expect": ["FA4b"]
     },
     "MV3_folders_ignored": {
-      "from": "        if (!byPair.has(`${owner}/${repo}`.toLowerCase()))\n          add(DEFAULT_STORE_HOST, owner, repo);",
-      "to": "        void byPair;",
-      "expect": ["FA3", "FA3b"]
+      "from": "    if (!existsSync(join(vault, base))) continue;",
+      "to": "    if (base !== PARKED_ROOT || !existsSync(join(vault, base))) continue;",
+      "expect": ["FA10", "FA11b", "FA3", "FA4", "FA6"]
+    },
+    "MV4_gitmodules_unread": {
+      "from": "  for (const e of gitmodulesEntries(vault)) {",
+      "to": "  for (const e of gitmodulesEntries(vault).slice(0, 0)) {",
+      "expect": ["FA11", "FA11d", "FA9"]
+    },
+    "MV5_unknown_host_github_only": {
+      "from": "      keys = declarations.map((d) => d.repository).filter((k) => k.endsWith(tail));",
+      "to": "      keys = [repositoryAudienceKey(\"github.com\", r.owner, r.repo)];",
+      "expect": ["FA6"]
+    },
+    "MV6_links_not_followed": {
+      "from": "        if (!e.isSymbolicLink()) return false;",
+      "to": "        if (!e.isSymbolicLink() || e.isSymbolicLink()) return false;",
+      "expect": ["FA10"]
+    },
+    "MV7_watermark_error_swallowed": {
+      "from": "    } catch (err) {\n      throw new Error(\n        `store: the watermark",
+      "to": "    } catch (err) {\n      if (String(err).length >= 0) continue;\n      throw new Error(\n        `store: the watermark",
+      "expect": ["FA5"]
+    },
+    "MV8_gone_entry_held": {
+      "from": "    if (where === null) continue; // unmounted: the entry stays as an address book",
+      "to": "    if (where === null && e.path === \"\") continue; // unmounted: the entry stays as an address book",
+      "expect": ["FA9b"]
+    },
+    "MV9_github_host_not_normalised": {
+      "from": "  return name === \"github.com\" || name.endsWith(\".github.com\") ? \"github.com\" : h;",
+      "to": "  return name === \"github.com\" && name !== name ? \"github.com\" : h;",
+      "expect": ["FA11"]
+    },
+    "MV10_folder_hidden_by_its_entry": {
+      "from": "        const rel = `${base}/${owner}/${repo}`;\n        const pair",
+      "to": "        const rel = `${base}/${owner}/${repo}`;\n        if (held.size > 0 && rel !== \"\") continue;\n        const pair",
+      "expect": ["FA11b"]
+    },
+    "MV11_unreadable_gitmodules_ignored": {
+      "from": "    if ((err as NodeJS.ErrnoException).code === \"ENOENT\") return [];",
+      "to": "    if ((err as NodeJS.ErrnoException).code !== \"\") return [];",
+      "expect": ["FA11c"]
+    },
+    "MV12_quoted_values_unread": {
+      "from": "    const u = /^\\s*url\\s*=\\s*\"?([^\"\\s;#]+)\"?/m.exec(section);",
+      "to": "    const u = /^\\s*url\\s*=\\s*(\\S+)\\s*$/m.exec(section);",
+      "expect": ["FA11d"]
     }
   }
 }

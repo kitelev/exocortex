@@ -199,9 +199,10 @@ describe("exosync and the mount pipeline (req 5822b8f4)", () => {
     materialize({ "assets/a.md": mdAsset("u1") });
     const ctx = storeContext(storeRoot);
     await ctx.registry.bind(realpathSync(vault), "personal");
-    await ctx.registry.declareRepository("github.com", OWNER, REPO, ["work"]);
     const gh = new FakeGitHubRepo({ "assets/a.md": mdAsset("u1") });
-    await run("pull", gh);
+    await run("pull", gh); // synced before the declaration (a first sync is judged by the rule)
+    await ctx.registry.declareRepository("github.com", OWNER, REPO, ["work"]);
+    rmSync(path.join(storeRoot, "personal"), { recursive: true, force: true });
     const r = await run("pull", gh);
     expect(r.code).toBe(0);
     expect(await ctx.open("personal").listManifests()).toEqual([]);
@@ -217,12 +218,52 @@ describe("exosync and the mount pipeline (req 5822b8f4)", () => {
   it("X7 @req:f4d7a278-f087-47d7-9267-495698d19991 declarations that cannot be read store nothing after a pull, and say why", async () => {
     materialize({ "assets/a.md": mdAsset("u1") });
     await storeContext(storeRoot).registry.bind(realpathSync(vault), "personal");
-    writeFileSync(path.join(storeRoot, "repository-audiences.json"), "{ broken");
     const gh = new FakeGitHubRepo({ "assets/a.md": mdAsset("u1") });
-    await run("pull", gh);
+    await run("pull", gh); // synced while the declarations were readable
+    rmSync(path.join(storeRoot, "personal"), { recursive: true, force: true });
+    writeFileSync(path.join(storeRoot, "repository-audiences.json"), "{ broken");
     const r = await run("pull", gh);
     expect(r.code).toBe(0);
     expect(existsSync(path.join(storeRoot, "personal"))).toBe(false);
     expect(r.lines.join("\n")).toMatch(/\[store\] nothing stored: store: repository audiences .* cannot be read/);
+  });
+
+  it("X8 @req:f4d7a278-f087-47d7-9267-495698d19991 a first sync into a folder of a repository declared for another audience is refused before any request; one synced before is left alone", async () => {
+    materialize({ "assets/a.md": mdAsset("u1") });
+    const ctx = storeContext(storeRoot);
+    await ctx.registry.bind(realpathSync(vault), "personal");
+    await ctx.registry.declareRepository("github.com", OWNER, REPO, ["work"]);
+    const gh = new FakeGitHubRepo({ "assets/a.md": mdAsset("u1"), "assets/secret.md": mdAsset("u2") });
+    const r = await run("pull", gh);
+    expect(r.code).not.toBe(0);
+    expect(r.lines.join("\n")).toContain(`[store] ${REPO_KEY}: first sync refused — store: github.com/${OWNER}/${REPO} is declared for audience "work"`);
+    expect(existsSync(path.join(mountDir(), "assets", "secret.md"))).toBe(false);
+    // synced before the declaration: an already mounted folder, left alone
+    await ctx.registry.clearRepository("github.com", OWNER, REPO);
+    expect((await run("pull", gh)).code).toBe(0);
+    await ctx.registry.declareRepository("github.com", OWNER, REPO, ["work"]);
+    expect((await run("pull", gh)).code).toBe(0);
+  });
+
+  it("X8b @req:f4d7a278-f087-47d7-9267-495698d19991 a first `sync` is judged like a first pull", async () => {
+    materialize({ "assets/a.md": mdAsset("u1") });
+    const ctx = storeContext(storeRoot);
+    await ctx.registry.bind(realpathSync(vault), "personal");
+    await ctx.registry.declareRepository("github.com", OWNER, REPO, ["work"]);
+    const gh = new FakeGitHubRepo({ "assets/a.md": mdAsset("u1"), "assets/secret.md": mdAsset("u2") });
+    const r = await run("sync", gh);
+    expect(r.code).not.toBe(0);
+    expect(r.lines.join("\n")).toContain(`[store] ${REPO_KEY}: first sync refused`);
+    expect(existsSync(path.join(mountDir(), "assets", "secret.md"))).toBe(false);
+  });
+
+  it("X8c @req:f4d7a278-f087-47d7-9267-495698d19991 a push is not judged by the rule (it brings nothing into the vault)", async () => {
+    materialize({ "assets/a.md": mdAsset("u1") });
+    const ctx = storeContext(storeRoot);
+    await ctx.registry.bind(realpathSync(vault), "personal");
+    await ctx.registry.declareRepository("github.com", OWNER, REPO, ["work"]);
+    const gh = new FakeGitHubRepo({ "assets/a.md": mdAsset("u1") });
+    const r = await run("push", gh);
+    expect(r.lines.join("\n")).not.toContain("first sync refused");
   });
 });

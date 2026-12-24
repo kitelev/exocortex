@@ -586,6 +586,53 @@ describe("apply-profile under the repository audience rule (req f4d7a278)", () =
     expect(calls).toEqual([]);
   });
 
+  it("AP5 @req:f4d7a278-f087-47d7-9267-495698d19991 a declaration made after the preflight still keeps a parked copy from coming back", async () => {
+    const v = await newVault("v", { register: true });
+    write(
+      v,
+      `assetspaces/_registry/${NOTES_UID}.md`,
+      descriptor(NOTES_UID, `https://github.com/${OWNER}/${REPO}`).replace(
+        "\n---\n",
+        `\nexo__AssetSpace_dependsOnKind: "[[${DEPENDENCY_KIND_REFERENCE_UID}]]"\n---\n`,
+      ),
+    );
+    write(v, `${parkedPathFor(MOUNT_NOTES)}/notes/a.md`, "# parked\n");
+    const real = StoreRegistry.prototype.repositoryAudiences;
+    let asked = 0;
+    const spy = jest
+      .spyOn(StoreRegistry.prototype, "repositoryAudiences")
+      .mockImplementation(async function (this: StoreRegistry, host: string, owner: string, repo: string) {
+        // the preflight asks first; the declaration lands right after it
+        if (++asked === 2) await declare(["work"]);
+        return real.call(this, host, owner, repo);
+      });
+    try {
+      const calls: string[] = [];
+      const r = await apply(v, P_NOTES, calls, true);
+      expect(asked).toBe(2);
+      expect(r.exitCode).not.toBe(ExitCodes.SUCCESS);
+      expect(fs.existsSync(path.join(v, MOUNT_NOTES))).toBe(false);
+      expect(fs.readFileSync(path.join(v, parkedPathFor(MOUNT_NOTES), "notes/a.md"), "utf8")).toBe("# parked\n");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("AP4 @req:f4d7a278-f087-47d7-9267-495698d19991 online, the refused switch makes no request and removes nothing", async () => {
+    const v = await newVault("v", { register: true, otherMounted: true });
+    // a file sync never sends: the removal check of `other` would ask the remote for a tree
+    write(v, `${MOUNT_OTHER}/picture.png`, "png");
+    await declare(["work"]);
+    const calls: string[] = [];
+    const r = await apply(v, P_NOTES, calls, false);
+    expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
+    expect(r.errText).toContain("audience-refused:");
+    expect(fs.existsSync(path.join(v, MOUNT_OTHER, "x.md"))).toBe(true);
+    expect(fs.existsSync(path.join(v, MOUNT_OTHER, "picture.png"))).toBe(true);
+    expect(fs.existsSync(path.join(v, MOUNT_NOTES))).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
   it("AP2 @req:f4d7a278-f087-47d7-9267-495698d19991 a switch mounting a repository declared for the vault's audience goes through", async () => {
     const v = await newVault("v", { register: true });
     await storeRevision(HEAD);

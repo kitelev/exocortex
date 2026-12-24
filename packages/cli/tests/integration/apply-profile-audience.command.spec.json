@@ -16,7 +16,7 @@
     "MQ2_gate_not_passed": {
       "from": "        ...(pipeline.audienceGate !== undefined",
       "to": "        ...((false as boolean) && pipeline.audienceGate !== undefined",
-      "expect": ["AP1", "AP3"]
+      "expect": ["AP1", "AP3", "AP4", "AP5"]
     }
   }
 }

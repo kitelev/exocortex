@@ -16,7 +16,19 @@
     "MX1_gate_ignores_the_vault_audience": {
       "from": "        audience,\n        vault,\n        ...(registryProblem",
       "to": "        audience: \"work\",\n        vault,\n        ...(registryProblem",
-      "expect": ["AP1", "AP3", "RM1", "RM2", "RM3", "RM4", "RM8", "RM9"]
+      "expect": [
+        "AP1",
+        "AP3",
+        "AP4",
+        "AP5",
+        "RM1",
+        "RM10",
+        "RM2",
+        "RM3",
+        "RM4",
+        "RM8",
+        "RM9"
+      ]
     },
     "MX2_registry_problem_not_named": {
       "from": "    audienceGate: repositoryAudienceGate(ctx, vaultPath, audience, registryProblem),",
