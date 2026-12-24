@@ -29,7 +29,7 @@ import {
   vaultPathToIRI,
   type IFile,
 } from "@kitelev/exocortex-core";
-import { CacheManager } from "../../../src/cache/CacheManager.js";
+import { CacheManager, cacheFileIO } from "../../../src/cache/CacheManager.js";
 
 const REQ = "@req:cb707868-356f-495d-825a-182e66ba8bcd";
 const LABEL = new IRI("https://exocortex.my/ontology/exo#Asset_label");
@@ -147,7 +147,7 @@ describe(`CacheManager.refreshAfterWrite (#4264) ${REQ}`, () => {
     expect((await reader.loadOrBuild()).mode).toBe("hit");
     convertCalls.length = 0;
     convertedPaths.length = 0;
-    const readJson = jest.spyOn(fs, "readJson");
+    const readJson = jest.spyOn(cacheFileIO, "read");
 
     await writeFile("nested/b.md", "B2");
     const result = await reader.refreshAfterWrite();
@@ -186,7 +186,7 @@ describe(`CacheManager.refreshAfterWrite (#4264) ${REQ}`, () => {
     await cache.loadOrBuild();
     const before = await fs.stat(cache.getCachePath());
     convertCalls.length = 0;
-    const writeJson = jest.spyOn(fs, "writeJson");
+    const writeJson = jest.spyOn(cacheFileIO, "write");
 
     const result = await cache.refreshAfterWrite();
     expect(result).toEqual({ mode: "noop", reparsedFiles: 0 });
@@ -229,7 +229,7 @@ describe(`CacheManager.refreshAfterWrite (#4264) ${REQ}`, () => {
     });
     // The second write-through diffs against what the FIRST one published —
     // in memory (no cache re-read) and with the first one's stamp.
-    const readJson = jest.spyOn(fs, "readJson");
+    const readJson = jest.spyOn(cacheFileIO, "read");
     await writeFile("nested/b.md", "B2");
     expect(await cache.refreshAfterWrite()).toEqual({
       mode: "delta",
@@ -251,7 +251,7 @@ describe(`CacheManager.refreshAfterWrite (#4264) ${REQ}`, () => {
     const cache = new CacheManager(vaultPath);
     expect((await cache.loadOrBuild()).mode).toBe("delta");
     convertedPaths.length = 0;
-    const readJson = jest.spyOn(fs, "readJson");
+    const readJson = jest.spyOn(cacheFileIO, "read");
 
     await writeFile("nested/c.md", "C2");
     expect(await cache.refreshAfterWrite()).toEqual({
@@ -268,7 +268,7 @@ describe(`CacheManager.refreshAfterWrite (#4264) ${REQ}`, () => {
     const cache = new CacheManager(vaultPath);
     expect((await cache.loadOrBuild()).mode).toBe("rebuild");
     convertedPaths.length = 0;
-    const readJson = jest.spyOn(fs, "readJson");
+    const readJson = jest.spyOn(cacheFileIO, "read");
 
     await writeFile("a.md", "A2");
     expect(await cache.refreshAfterWrite()).toEqual({
@@ -294,7 +294,7 @@ describe(`CacheManager.refreshAfterWrite (#4264) ${REQ}`, () => {
     // the new file's; the snapshot MUST be the new content too.
     expect(await a.isCacheValid()).toBe(true);
     await writeFile("nested/b.md", "B2");
-    const readJson = jest.spyOn(fs, "readJson");
+    const readJson = jest.spyOn(cacheFileIO, "read");
     expect(await a.refreshAfterWrite()).toEqual({
       mode: "delta",
       reparsedFiles: 1,
@@ -321,7 +321,7 @@ describe(`CacheManager.refreshAfterWrite (#4264) ${REQ}`, () => {
     );
     await new CacheManager(vaultPath).saveInferredTriples([marker]);
     await writeFile("nested/c.md", "C2");
-    const readJson = jest.spyOn(fs, "readJson");
+    const readJson = jest.spyOn(cacheFileIO, "read");
     expect(await a.refreshAfterWrite()).toEqual({
       mode: "delta",
       reparsedFiles: 1,
