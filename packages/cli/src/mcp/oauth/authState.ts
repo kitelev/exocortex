@@ -36,6 +36,7 @@ import type { JsonWebKey } from "crypto";
 import { randomBytes } from "crypto";
 import { base32Decode, base32Encode, constantTimeEqual, randomToken, tokenHash, verifyTotp } from "./crypto.js";
 import type { RegisteredPasskey } from "./webauthn.js";
+import { ACCESS_POLICY_FILE, IMPLICIT_POLICY, isAdmitted, isSensitive, parseAccessPolicy, type AccessPolicy } from "./accessPolicy.js";
 
 /** Lifetime of an access token. */
 export const ACCESS_TOKEN_TTL_MS = 15 * 60_000;
@@ -82,6 +83,12 @@ export const MAX_JOURNAL_BYTES = 1024 * 1024;
  * middle of its first sign-in (a sign-in handle lives 10 minutes, its code 5).
  */
 export const CLIENT_EVICTION_MIN_AGE_MS = 15 * 60_000;
+/**
+ * A token family of a sensitive profile ends this long after the sign-in that
+ * created it (req bea88451): no refresh is granted after it and no access token
+ * is accepted after it; an access token issued close to it expires at it.
+ */
+export const SENSITIVE_SESSION_MS = 24 * 60 * 60_000;
 /** Longest path of the lock socket (macOS limits a unix socket path to 104 bytes with its terminator). */
 export const MAX_LOCK_PATH_BYTES = 103;
 
@@ -99,6 +106,7 @@ export const STATE_FILES = {
   totpFailures: "totp-failures.json",
   totpUnlock: "totp-unlock.json",
   serverLock: "server.lock",
+  access: ACCESS_POLICY_FILE,
 } as const;
 
 /**
@@ -218,6 +226,10 @@ export interface JournalEntry {
   client: string | null;
   outcome: string;
   noise?: boolean;
+  /** The profile of a profile realm (req bea88451); legacy lines carry none. */
+  profile?: string;
+  /** The owner, once known; written only on lines that carry a profile. */
+  owner?: string;
 }
 
 export interface ClientRecord {
@@ -231,6 +243,31 @@ interface FamilyRecord {
   resource: string;
   createdAt: number;
   revoked: boolean;
+  /**
+   * Owner and profile of the family (req bea88451). A record written before
+   * owners existed carries neither and belongs to the legacy owner and profile
+   * of the access policy; it is never rewritten for that.
+   */
+  owner?: string;
+  profile?: string;
+  /** Moment of the sign-in that created the family; `createdAt` stands in for a record without it. */
+  authenticatedAt?: number;
+}
+
+/** Who a new token family belongs to and which profile it opens (req bea88451). */
+export interface Grant {
+  owner: string;
+  profile: string;
+  /** Moment of the sign-in that created the family. */
+  authenticatedAt: number;
+}
+
+/** What a valid access token stands for. */
+export interface AccessGrant {
+  client: string;
+  /** Owner and profile under an access policy; `null` under the implicit one. */
+  owner: string | null;
+  profile: string | null;
 }
 
 interface RefreshRecord {
@@ -269,11 +306,13 @@ export interface IssuedTokens {
 }
 
 export type RefreshOutcome =
-  | { ok: true; tokens: IssuedTokens; client: string; replay: boolean }
-  | { ok: false; error: "invalid_grant" | "invalid_target"; reused: boolean; client: string | null; family: string | null };
+  | { ok: true; tokens: IssuedTokens; client: string; replay: boolean; owner?: string }
+  | { ok: false; error: "invalid_grant" | "invalid_target"; reused: boolean; client: string | null; family: string | null; owner?: string };
 
 export interface StoredPasskey extends RegisteredPasskey {
   createdAt: number;
+  /** The owner the passkey was enrolled for; a record without it belongs to the legacy owner (req bea88451). */
+  owner?: string;
 }
 
 export interface FamilySummary {
@@ -283,6 +322,9 @@ export interface FamilySummary {
   createdAt: string;
   lastIssuedAt: string;
   active: boolean;
+  /** Owner and profile of the family (a record written before owners existed: the legacy pair); `null` without an access policy. */
+  owner: string | null;
+  profile: string | null;
 }
 
 /** Find the record whose key equals `hash`, comparing every key in constant time. */
@@ -304,7 +346,8 @@ export class AuthStore {
   }
 
   journal(entry: JournalEntry): void {
-    const line = JSON.stringify({ ts: new Date(this.now()).toISOString(), event: entry.event, method: entry.method, client: entry.client, outcome: entry.outcome });
+    const realm = entry.profile === undefined ? {} : { profile: entry.profile, ...(entry.owner === undefined ? {} : { owner: entry.owner }) };
+    const line = JSON.stringify({ ts: new Date(this.now()).toISOString(), event: entry.event, method: entry.method, client: entry.client, outcome: entry.outcome, ...realm });
     const path = join(this.dir, entry.noise === true ? STATE_FILES.journalNoise : STATE_FILES.journal);
     // Each journal is bounded: one older generation is kept. Everything after
     // the size check goes through the open descriptor (no check-then-use on the
@@ -332,6 +375,40 @@ export class AuthStore {
     } finally {
       closeSync(fd);
     }
+  }
+
+  // ---------------------------------------------------------------- access policy
+
+  /**
+   * The access policy (req bea88451), read fresh on every call so an edit takes
+   * effect without a restart: the implicit one without access.json; a broken
+   * file throws, and every caller fails closed.
+   */
+  policy(): AccessPolicy {
+    let text: string;
+    try {
+      text = readFileSync(join(this.dir, STATE_FILES.access), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return IMPLICIT_POLICY;
+      throw error;
+    }
+    return parseAccessPolicy(text);
+  }
+
+  /** Owner and profile of a family under `policy`: its own, else the legacy pair (a record written before owners existed). */
+  private identityOf(family: FamilyRecord, policy: AccessPolicy): { owner: string | undefined; profile: string | undefined } {
+    return { owner: family.owner ?? policy.legacy?.owner, profile: family.profile ?? policy.legacy?.profile };
+  }
+
+  /** When the session of a family ends under `policy`: 24 hours after its sign-in for a sensitive profile, never otherwise. */
+  private sessionEnd(family: FamilyRecord, policy: AccessPolicy, profile: string | undefined): number | null {
+    if (!isSensitive(policy, profile)) return null;
+    return (family.authenticatedAt ?? family.createdAt) + SENSITIVE_SESSION_MS;
+  }
+
+  /** The profile a realm opens: its own, or (`null`, the legacy realm) the legacy profile. */
+  private realmProfile(realm: string | null, policy: AccessPolicy): string | undefined {
+    return realm ?? policy.legacy?.profile;
   }
 
   // ---------------------------------------------------------------- clients
@@ -404,14 +481,16 @@ export class AuthStore {
     writeJsonAtomic(this.dir, STATE_FILES.tokens, state);
   }
 
-  private addPair(state: TokenFile, family: string, resource: string, parent?: string): IssuedTokens {
+  private addPair(state: TokenFile, family: string, resource: string, parent?: string, sessionEnd: number | null = null): IssuedTokens {
     const now = this.now();
     const accessToken = randomToken(32);
     const refreshToken = randomToken(32);
     const refreshKey = tokenHash(refreshToken);
-    state.access[tokenHash(accessToken)] = { family, issuedAt: now, expiresAt: now + ACCESS_TOKEN_TTL_MS, resource, refresh: refreshKey };
+    // An access token issued close to the end of a sensitive session expires at it.
+    const accessExpiresAt = sessionEnd === null ? now + ACCESS_TOKEN_TTL_MS : Math.min(now + ACCESS_TOKEN_TTL_MS, sessionEnd);
+    state.access[tokenHash(accessToken)] = { family, issuedAt: now, expiresAt: accessExpiresAt, resource, refresh: refreshKey };
     state.refresh[refreshKey] = { family, issuedAt: now, expiresAt: now + REFRESH_TOKEN_TTL_MS, rotated: false, ...(parent === undefined ? {} : { parent }) };
-    return { accessToken, refreshToken, expiresIn: Math.floor(ACCESS_TOKEN_TTL_MS / 1000), family };
+    return { accessToken, refreshToken, expiresIn: Math.floor((accessExpiresAt - now) / 1000), family };
   }
 
   /** Whether the replay window of a rotated refresh token is open now. */
@@ -443,18 +522,33 @@ export class AuthStore {
     return siblings[siblings.length - 1]?.[0] !== key;
   }
 
-  /** Issue an access and a refresh token of a new family. */
-  issueTokens(clientId: string, resource: string): IssuedTokens {
+  /**
+   * Issue an access and a refresh token of a new family. Under an access policy
+   * the family records whose it is and which profile it opens (`grant`); without
+   * one it is written as before.
+   */
+  issueTokens(clientId: string, resource: string, grant?: Grant): IssuedTokens {
     const state = this.readTokens();
     const family = randomToken(12);
-    state.families[family] = { client: clientId, resource, createdAt: this.now(), revoked: false };
-    const tokens = this.addPair(state, family, resource);
+    const record: FamilyRecord = { client: clientId, resource, createdAt: this.now(), revoked: false };
+    if (grant !== undefined) {
+      record.owner = grant.owner;
+      record.profile = grant.profile;
+      record.authenticatedAt = grant.authenticatedAt;
+    }
+    state.families[family] = record;
+    const tokens = this.addPair(state, family, resource, undefined, grant === undefined ? null : this.sessionEnd(record, this.policy(), grant.profile));
     this.writeTokens(state);
     return tokens;
   }
 
-  /** The client an access token was issued to, when it is valid for `resource`; `null` otherwise. */
-  verifyAccess(token: string, resource: string): { client: string } | null {
+  /**
+   * What an access token stands for, when it is valid for `resource` at the realm
+   * of `profile` (`null`: the legacy realm); `null` otherwise. Under an access
+   * policy the family must open that profile, its owner must still be admitted
+   * to it, and the session of a sensitive profile must not be over.
+   */
+  verifyAccess(token: string, resource: string, profile: string | null = null): AccessGrant | null {
     const state = this.readTokens();
     const found = findByHash(state.access, tokenHash(token));
     if (found === undefined) return null;
@@ -464,6 +558,14 @@ export class AuthStore {
     if (record.expiresAt <= this.now()) return null;
     if (record.issuedAt <= this.revokedBefore()) return null;
     if (record.resource !== resource) return null;
+    const policy = this.policy();
+    const identity = this.identityOf(family, policy);
+    if (policy.explicit) {
+      if (identity.profile !== this.realmProfile(profile, policy)) return null;
+      if (!isAdmitted(policy, identity.owner, identity.profile)) return null;
+      const accessSessionEnd = this.sessionEnd(family, policy, identity.profile);
+      if (accessSessionEnd !== null && this.now() >= accessSessionEnd) return null;
+    }
     const pair = record.refresh === undefined ? undefined : state.refresh[record.refresh];
     if (pair !== undefined && record.refresh !== undefined) {
       if (this.superseded(state, record.refresh, pair)) return null;
@@ -474,7 +576,7 @@ export class AuthStore {
         this.writeTokens(state);
       }
     }
-    return { client: family.client };
+    return { client: family.client, owner: policy.explicit ? (identity.owner ?? null) : null, profile: policy.explicit ? (identity.profile ?? null) : null };
   }
 
   /**
@@ -486,7 +588,7 @@ export class AuthStore {
    * {@link REFRESH_REPLAY_MAX_PAIRS} pairs per spent token. A superseded token
    * presented is a reuse too.
    */
-  refresh(token: string, clientId: string, resource: string, requested: string | undefined): RefreshOutcome {
+  refresh(token: string, clientId: string, resource: string, requested: string | undefined, profile: string | null = null): RefreshOutcome {
     const state = this.readTokens();
     const found = findByHash(state.refresh, tokenHash(token));
     if (found === undefined) return { ok: false, error: "invalid_grant", reused: false, client: null, family: null };
@@ -518,6 +620,23 @@ export class AuthStore {
     if (family.resource !== resource) {
       return { ok: false, error: "invalid_grant", reused: false, client: family.client, family: record.family };
     }
+    const policy = this.policy();
+    const identity = this.identityOf(family, policy);
+    const owner = policy.explicit ? identity.owner : undefined;
+    let sessionEnd: number | null = null;
+    if (policy.explicit) {
+      if (identity.profile !== this.realmProfile(profile, policy)) {
+        return { ok: false, error: "invalid_grant", reused: false, client: family.client, family: record.family, owner };
+      }
+      if (!isAdmitted(policy, identity.owner, identity.profile)) {
+        return { ok: false, error: "invalid_grant", reused: false, client: family.client, family: record.family, owner };
+      }
+      // Past the end of a sensitive session no refresh is granted; the family is not revoked.
+      sessionEnd = this.sessionEnd(family, policy, identity.profile);
+      if (sessionEnd !== null && this.now() >= sessionEnd) {
+        return { ok: false, error: "invalid_grant", reused: false, client: family.client, family: record.family, owner };
+      }
+    }
     if (requested !== undefined && requested !== resource) {
       return { ok: false, error: "invalid_target", reused: false, client: family.client, family: record.family };
     }
@@ -526,9 +645,9 @@ export class AuthStore {
       record.rotatedAt = this.now();
       record.used = true;
     }
-    const tokens = this.addPair(state, found[1].family, resource, found[0]);
+    const tokens = this.addPair(state, found[1].family, resource, found[0], sessionEnd);
     this.writeTokens(state);
-    return { ok: true, tokens, client: family.client, replay };
+    return { ok: true, tokens, client: family.client, replay, owner };
   }
 
   /** Revoke one family (a reused authorization code); a revoked one is not written again. */
@@ -546,11 +665,15 @@ export class AuthStore {
     const clients = this.readClients();
     const revokedBefore = this.revokedBefore();
     const now = this.now();
+    const policy = this.policy();
     return Object.entries(state.families).map(([family, record]) => {
+      const identity = this.identityOf(record, policy);
+      const sessionEnd = this.sessionEnd(record, policy, identity.profile);
       const issued = [...Object.values(state.access), ...Object.values(state.refresh)].filter((token) => token.family === family);
       const lastIssuedAt = Math.max(record.createdAt, ...issued.map((token) => token.issuedAt));
       const active =
         !record.revoked &&
+        (sessionEnd === null || now < sessionEnd) &&
         Object.values(state.refresh).some((token) => token.family === family && !token.rotated && token.expiresAt > now && token.issuedAt > revokedBefore);
       return {
         family,
@@ -559,6 +682,8 @@ export class AuthStore {
         createdAt: new Date(record.createdAt).toISOString(),
         lastIssuedAt: new Date(lastIssuedAt).toISOString(),
         active,
+        owner: identity.owner ?? null,
+        profile: identity.profile ?? null,
       };
     });
   }
@@ -602,13 +727,18 @@ export class AuthStore {
     return readJson(this.dir, STATE_FILES.totp) !== undefined;
   }
 
-  /** Create the TOTP secret (base32); refuses to replace one unless `force`. */
-  createTotpSecret(force: boolean): string {
+  /** Create the TOTP secret (base32) of `owner` (none: the record of req 4153eb29); refuses to replace one unless `force`. */
+  createTotpSecret(force: boolean, owner?: string): string {
     if (!force && this.hasTotp()) throw new Error("a TOTP secret already exists; pass --force to replace it");
     const secret = base32Encode(randomBytes(20));
-    writeJsonAtomic(this.dir, STATE_FILES.totp, { secret, id: randomToken(8), createdAt: new Date(this.now()).toISOString() });
+    writeJsonAtomic(this.dir, STATE_FILES.totp, { secret, id: randomToken(8), createdAt: new Date(this.now()).toISOString(), ...(owner === undefined ? {} : { owner }) });
     this.journal({ event: "enrol", method: "totp", client: null, outcome: "ok" });
     return secret;
+  }
+
+  /** The owner the TOTP secret was enrolled for; `undefined` for a secret without one (it belongs to the legacy owner). */
+  totpOwner(): string | undefined {
+    return readJson<{ owner?: string }>(this.dir, STATE_FILES.totp)?.owner;
   }
 
   /** Check a TOTP code; a code (and any older one) is accepted once. */
@@ -629,9 +759,9 @@ export class AuthStore {
     return readJson<{ passkeys: StoredPasskey[] }>(this.dir, STATE_FILES.passkeys)?.passkeys ?? [];
   }
 
-  addPasskey(passkey: RegisteredPasskey): void {
+  addPasskey(passkey: RegisteredPasskey, owner?: string): void {
     const passkeys = this.listPasskeys().filter((existing) => existing.id !== passkey.id);
-    passkeys.push({ id: passkey.id, jwk: passkey.jwk as JsonWebKey, signCount: passkey.signCount, createdAt: this.now() });
+    passkeys.push({ id: passkey.id, jwk: passkey.jwk as JsonWebKey, signCount: passkey.signCount, createdAt: this.now(), ...(owner === undefined ? {} : { owner }) });
     writeJsonAtomic(this.dir, STATE_FILES.passkeys, { passkeys });
   }
 
@@ -645,12 +775,19 @@ export class AuthStore {
 
   // ---------------------------------------------------------------- enrolment
 
-  /** Create a one-time passkey enrolment token (replaces any earlier link). */
-  createEnrolment(): { token: string; expiresAt: number } {
+  /** Create a one-time passkey enrolment token for `owner` (none: the link of req 4153eb29; replaces any earlier link). */
+  createEnrolment(owner?: string): { token: string; expiresAt: number } {
     const token = randomToken(32);
     const expiresAt = this.now() + ENROLMENT_TTL_MS;
-    writeJsonAtomic(this.dir, STATE_FILES.enrolment, { tokenHash: tokenHash(token), expiresAt });
+    writeJsonAtomic(this.dir, STATE_FILES.enrolment, { tokenHash: tokenHash(token), expiresAt, ...(owner === undefined ? {} : { owner }) });
     return { token, expiresAt };
+  }
+
+  /** The owner the enrolment link `hash` was created for; `undefined` for a link without one. */
+  enrolmentOwner(hash: string): string | undefined {
+    const enrolment = readJson<{ tokenHash: string; owner?: string }>(this.dir, STATE_FILES.enrolment);
+    if (enrolment === undefined || enrolment.tokenHash !== hash) return undefined;
+    return enrolment.owner;
   }
 
   /** The hash of a valid, unexpired, unused enrolment token; `null` otherwise. */

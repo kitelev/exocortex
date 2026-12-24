@@ -39,11 +39,23 @@
  * key of this process, so a flood of authorisations has no table to fill.
  * Authorisation codes, used sign-ins and failure counts live in memory (minutes); tokens,
  * clients, the TOTP secret and passkeys live in the {@link AuthStore}.
+ *
+ * Owners and profiles (req bea88451). With an access policy (`access.json` in
+ * the auth state) each profile is a realm of its own under `<public-url>/p/<profile>`:
+ * its issuer, its resource `<…>/p/<profile>/mcp`, every endpoint above under that
+ * prefix (passkey enrolment stays at the legacy address), and under an origin the
+ * path-inserted root documents of RFC 8414 and RFC 9728. A realm is a view of this
+ * server ({@link OAuthServer.locate}) with its own issuer, resource and paths; the
+ * profile comes from the path only and is sealed in the sign-in handle and the
+ * code. The owner of a token family is the owner of the passkey or TOTP secret
+ * that signed in, admitted to the realm's profile. The addresses without `/p/`
+ * are the legacy realm, of the legacy profile. Without a policy nothing changes.
  */
 import type { IncomingMessage, ServerResponse } from "http";
 import { AuthStore, type JournalEntry } from "./authState.js";
 import { base64url, constantTimeEqual, fromBase64url, isPkceVerifier, pkceChallenge, randomToken, tokenHash } from "./crypto.js";
 import { verifyAssertion, verifyRegistration } from "./webauthn.js";
+import { POLICY_NAME, isAdmitted, type AccessPolicy } from "./accessPolicy.js";
 import { createHmac, randomBytes } from "crypto";
 
 /** The only hosted callback the connector uses. */
@@ -60,6 +72,12 @@ export const MAX_TRACKED_FAILED_SIGN_INS = 1000;
 export const MAX_FORM_BYTES = 16 * 1024;
 /** Redirect URIs one client may register. */
 export const MAX_REDIRECT_URIS = 5;
+
+/** Under an origin, the path-inserted documents of a profile realm at the root (RFC 8414, RFC 9728): document path, profile. */
+const ROOT_DOCUMENTS = [/^(\/\.well-known\/oauth-authorization-server)\/p\/([^/]+)$/, /^(\/\.well-known\/oauth-protected-resource)\/p\/([^/]+)\/mcp$/];
+
+/** What a sign-in at a realm other than the one that opened it is told. */
+const OTHER_REALM_MESSAGE = "This sign-in was opened at another address (invalid_grant); start again from your client.";
 
 /** A path of the public URL: one or more segments of unreserved characters, no trailing slash. */
 const PUBLIC_PATH = /^(?:\/[A-Za-z0-9._~-]+)+$/;
@@ -132,6 +150,8 @@ interface PendingAuthorization {
   createdAt: number;
   /** WebAuthn challenge of this sign-in, derived from its nonce. */
   challenge: string;
+  /** Resource of the realm whose /authorize opened the sign-in (req bea88451). */
+  resource: string;
 }
 
 interface CodeRecord {
@@ -144,7 +164,21 @@ interface CodeRecord {
   family: string | null;
   /** Whether the reuse of this code is already in the security journal. */
   reuseReported: boolean;
+  /** Resource of the realm that issued the code; it is exchanged only there (req bea88451). */
+  resource: string;
+  /** Owner and profile of the sign-in, under an access policy. */
+  owner?: string;
+  profile?: string;
+  /** Moment of the sign-in. */
+  authenticatedAt: number;
 }
+
+/** Where a request path leads: a realm (this server or a profile view of it) and the path within it. */
+export type LocatedPath =
+  | { kind: "realm"; server: OAuthServer; path: string }
+  | { kind: "none" }
+  /** A profile path while the access policy cannot be read: fail closed. */
+  | { kind: "broken"; server: OAuthServer; path: string };
 
 export interface OAuthServerOptions {
   publicUrl: string;
@@ -217,6 +251,10 @@ export class OAuthServer {
   readonly resource: string;
   readonly resourceMetadataUrl: string;
   readonly rpId: string;
+  /** Profile of this realm (req bea88451); `null` on the legacy realm, the server itself. */
+  readonly profile: string | null = null;
+  /** Whether this realm opens the legacy profile: the legacy realm, and the legacy profile's own path. */
+  readonly legacyProfile: boolean = true;
   private readonly store: AuthStore;
   private readonly now: () => number;
   private readonly onError: (message: string) => void;
@@ -248,10 +286,78 @@ export class OAuthServer {
 
   private journal(entry: JournalEntry): void {
     try {
-      this.store.journal(entry);
+      // A line of a profile realm names the profile (and the owner, once known); legacy lines stay as they were.
+      this.store.journal(this.profile === null ? entry : { ...entry, profile: this.profile });
     } catch {
       // The journal must not turn a login into a failure.
     }
+  }
+
+  // ------------------------------------------------------------ realms
+
+  /** The view of this server for the realm of `profile`: its issuer, resource and paths under `/p/<profile>`. */
+  private forProfile(profile: string, legacyProfile: boolean): OAuthServer {
+    const issuer = `${this.issuer}/p/${profile}`;
+    const view = Object.create(this) as OAuthServer;
+    Object.defineProperties(view, {
+      profile: { value: profile },
+      legacyProfile: { value: legacyProfile },
+      issuer: { value: issuer },
+      basePath: { value: `${this.basePath}/p/${profile}` },
+      mcpPath: { value: "/mcp" },
+      resource: { value: `${issuer}/mcp` },
+      resourceMetadataUrl: { value: `${issuer}/.well-known/oauth-protected-resource` },
+    });
+    return view;
+  }
+
+  /**
+   * The realm a request path belongs to and the path within it (req bea88451):
+   * `/p/<profile>/…` is the realm of a profile the access policy names (else
+   * `none`); under an origin also the path-inserted root documents of a profile;
+   * every other path is the legacy realm. A profile path while the policy cannot
+   * be read is `broken`: the caller fails closed.
+   */
+  locate(path: string): LocatedPath {
+    if (this.profile !== null) return { kind: "none" };
+    let profile: string;
+    let rest: string;
+    const inserted = this.basePath === "" ? ROOT_DOCUMENTS.map((pattern) => pattern.exec(path)).find((match) => match !== null) : undefined;
+    if (inserted !== undefined && inserted !== null) {
+      rest = inserted[1];
+      profile = inserted[2];
+    } else if (path.startsWith("/p/")) {
+      const slash = path.indexOf("/", 3);
+      profile = slash === -1 ? path.slice(3) : path.slice(3, slash);
+      rest = slash === -1 ? "" : path.slice(slash);
+    } else {
+      return { kind: "realm", server: this, path };
+    }
+    if (!POLICY_NAME.test(profile)) return { kind: "none" };
+    let policy: AccessPolicy;
+    try {
+      policy = this.store.policy();
+    } catch {
+      return { kind: "broken", server: this.forProfile(profile, false), path: rest };
+    }
+    if (!policy.explicit || !Object.prototype.hasOwnProperty.call(policy.profiles, profile)) return { kind: "none" };
+    return { kind: "realm", server: this.forProfile(profile, profile === policy.legacy?.profile), path: rest };
+  }
+
+  /** Owner of a credential under `policy`: its own, else the legacy owner; none without an access policy. */
+  private ownerOf(owner: string | undefined, policy: AccessPolicy): string | undefined {
+    return policy.explicit ? (owner ?? policy.legacy?.owner) : undefined;
+  }
+
+  /** Whether `owner` may sign in here: always without an access policy (req 4153eb29), else when admitted to this realm's profile. */
+  private admits(owner: string | undefined, policy: AccessPolicy): boolean {
+    return !policy.explicit || isAdmitted(policy, owner, this.profile ?? policy.legacy?.profile);
+  }
+
+  /** Owner and profile a sign-in by `owner` here grants; none without an access policy. */
+  private grantFor(owner: string | undefined, policy: AccessPolicy): { owner: string; profile: string } | undefined {
+    const profile = this.profile ?? policy.legacy?.profile;
+    return policy.explicit && owner !== undefined && profile !== undefined ? { owner, profile } : undefined;
   }
 
   // ------------------------------------------------------------ protected resource
@@ -267,7 +373,7 @@ export class OAuthServer {
     // token (no stored hash matches it): no request-controlled branch skips the check.
     let valid = false;
     try {
-      valid = this.store.verifyAccess(match?.[1] ?? "", this.resource) !== null;
+      valid = this.store.verifyAccess(match?.[1] ?? "", this.resource, this.profile) !== null;
     } catch {
       valid = false;
     }
@@ -290,6 +396,8 @@ export class OAuthServer {
   async handle(path: string, query: string, req: IncomingMessage, res: ServerResponse): Promise<boolean> {
     const route = ROUTES[path];
     if (route === undefined) return false;
+    // Passkey enrolment stays at the legacy address.
+    if (route.legacyOnly === true && this.profile !== null) return false;
     // A route of one layout is no route in the other: its path means something else there.
     if (route.layout !== undefined && route.layout !== (this.basePath === "" ? "origin" : "path")) return false;
     if (!route.methods.includes(req.method ?? "")) {
@@ -319,7 +427,7 @@ export class OAuthServer {
       resource: this.resource,
       authorization_servers: [this.issuer],
       bearer_methods_supported: ["header"],
-      resource_name: "Exocortex (read-only)",
+      resource_name: this.profile === null ? "Exocortex (read-only)" : `Exocortex: ${this.profile} (read-only)`,
     };
   }
 
@@ -484,8 +592,9 @@ export class OAuthServer {
     }
     const nonce = randomToken(16);
     const createdAt = this.now();
-    const txn = this.sealSignIn([nonce, clientId, redirectUri, state, codeChallenge, createdAt]);
-    const pending: PendingAuthorization = { nonce, clientId, redirectUri, state, codeChallenge, createdAt, challenge: this.mac(`challenge:${nonce}`) };
+    // The resource of this realm is sealed in the handle: the profile comes from the path, never from the form.
+    const txn = this.sealSignIn([nonce, clientId, redirectUri, state, codeChallenge, createdAt, this.resource]);
+    const pending: PendingAuthorization = { nonce, clientId, redirectUri, state, codeChallenge, createdAt, challenge: this.mac(`challenge:${nonce}`), resource: this.resource };
     this.loginPage(res, 200, txn, pending, client.name, null);
   }
 
@@ -501,7 +610,7 @@ export class OAuthServer {
     return base64url(createHmac("sha256", this.signInKey).update(text).digest());
   }
 
-  private sealSignIn(fields: [string, string, string, string | null, string, number]): string {
+  private sealSignIn(fields: [string, string, string, string | null, string, number, string]): string {
     const payload = base64url(Buffer.from(JSON.stringify(fields), "utf8"));
     return `${payload}.${this.mac(`txn:${payload}`)}`;
   }
@@ -520,20 +629,23 @@ export class OAuthServer {
     } catch {
       return undefined;
     }
-    if (!Array.isArray(fields) || fields.length !== 6) return undefined;
-    const [nonce, clientId, redirectUri, state, codeChallenge, createdAt] = fields as unknown[];
+    if (!Array.isArray(fields) || fields.length !== 7) return undefined;
+    const [nonce, clientId, redirectUri, state, codeChallenge, createdAt, resource] = fields as unknown[];
     if (typeof nonce !== "string" || typeof clientId !== "string" || typeof redirectUri !== "string") return undefined;
     if ((state !== null && typeof state !== "string") || typeof codeChallenge !== "string" || typeof createdAt !== "number") return undefined;
+    if (typeof resource !== "string") return undefined;
     if (createdAt + AUTHORIZATION_TTL_MS <= this.now()) return undefined;
     if (this.completedSignIns.has(nonce)) return undefined;
     if ((this.signInFailures.get(nonce)?.count ?? 0) >= MAX_FAILURES_PER_AUTHORIZATION) return undefined;
-    return { nonce, clientId, redirectUri, state, codeChallenge, createdAt, challenge: this.mac(`challenge:${nonce}`) };
+    return { nonce, clientId, redirectUri, state, codeChallenge, createdAt, challenge: this.mac(`challenge:${nonce}`), resource };
   }
 
   private loginPage(res: ServerResponse, status: number, txn: string, pending: PendingAuthorization, clientName: string | null, error: string | null): void {
     const nonce = randomToken(16);
     const passkeys = this.store.listPasskeys();
-    const hasTotp = this.store.hasTotp();
+    const policy = this.store.policy();
+    // The code form is offered only where the owner of the TOTP secret may sign in.
+    const hasTotp = this.store.hasTotp() && this.admits(this.ownerOf(this.store.totpOwner(), policy), policy);
     const target = new URL(pending.redirectUri);
     const parts = [
       `<h1>Sign in to Exocortex</h1>`,
@@ -556,16 +668,20 @@ export class OAuthServer {
     const script =
       passkeys.length === 0
         ? ""
-        : `const cfg=${scriptJson({ txn, challenge: pending.challenge, rpId: this.rpId, ids: passkeys.map((passkey) => passkey.id), base: this.basePath })};` +
+        : // A discoverable-credential sign-in: no credential id is listed, so nobody's passkeys are shown.
+          `const cfg=${scriptJson({ txn, challenge: pending.challenge, rpId: this.rpId, base: this.basePath })};` +
           PASSKEY_LOGIN_SCRIPT;
     this.sendPage(res, status, "Sign in to Exocortex", parts.join(""), nonce, script, target.origin);
   }
 
-  private takePending(txn: string): PendingAuthorization | undefined {
-    return txn === "" ? undefined : this.openSignIn(txn);
+  /** The sign-in a handle carries; `other-realm` when it was opened at another realm's /authorize. */
+  private takePending(txn: string): PendingAuthorization | "other-realm" | undefined {
+    const pending = txn === "" ? undefined : this.openSignIn(txn);
+    if (pending !== undefined && pending.resource !== this.resource) return "other-realm";
+    return pending;
   }
 
-  private issueCode(pending: PendingAuthorization): string {
+  private issueCode(pending: PendingAuthorization, grant?: { owner: string; profile: string }): string {
     this.completedSignIns.set(pending.nonce, pending.createdAt + AUTHORIZATION_TTL_MS);
     this.signInFailures.delete(pending.nonce);
     const code = randomToken(32);
@@ -579,6 +695,9 @@ export class OAuthServer {
       used: false,
       family: null,
       reuseReported: false,
+      resource: pending.resource,
+      ...(grant === undefined ? {} : { owner: grant.owner, profile: grant.profile }),
+      authenticatedAt: now,
     });
     const url = new URL(pending.redirectUri);
     url.searchParams.set("code", code);
@@ -623,6 +742,19 @@ export class OAuthServer {
       this.errorPage(res, 400, "This sign-in has expired; start again from your client.");
       return;
     }
+    if (pending === "other-realm") {
+      this.journal({ event: "login", method: "totp", client: null, outcome: "other-realm", noise: true });
+      this.errorPage(res, 400, OTHER_REALM_MESSAGE);
+      return;
+    }
+    const policy = this.store.policy();
+    const owner = this.ownerOf(this.store.totpOwner(), policy);
+    if (!this.admits(owner, policy)) {
+      // Refused before the code is checked: it is neither spent nor counted as a guess.
+      this.journal({ event: "login", method: "totp", client: pending.clientId, outcome: "not-admitted", owner, noise: true });
+      this.errorPage(res, 403, "Sign-in with a code is not available at this address.");
+      return;
+    }
     const limit = this.store.totpLimit();
     if (limit !== "ok") {
       this.journal({ event: "login", method: "totp", client: pending.clientId, outcome: limit === "locked" ? "locked" : "limited", noise: true });
@@ -637,8 +769,8 @@ export class OAuthServer {
     }
     if (this.store.checkTotp(form.get("code") ?? "")) {
       this.endTotpStreak();
-      this.journal({ event: "login", method: "totp", client: pending.clientId, outcome: "ok" });
-      const location = this.issueCode(pending);
+      this.journal({ event: "login", method: "totp", client: pending.clientId, outcome: "ok", owner });
+      const location = this.issueCode(pending, this.grantFor(owner, policy));
       res.writeHead(302, { Location: location, "Cache-Control": "no-store", "Content-Length": "0" });
       res.end();
       return;
@@ -662,6 +794,12 @@ export class OAuthServer {
       sendJson(res, 400, { error: "This sign-in has expired; start again from your client." });
       return;
     }
+    if (pending === "other-realm") {
+      this.journal({ event: "login", method: "passkey", client: null, outcome: "other-realm", noise: true });
+      sendJson(res, 400, { error: OTHER_REALM_MESSAGE });
+      return;
+    }
+    const policy = this.store.policy();
     // The global cut-off guards the guessable factor (TOTP) only: a passkey cannot be guessed,
     // and a flood of wrong TOTP codes must not lock the owner's Face ID login out.
     const passkey = this.store.listPasskeys().find((candidate) => candidate.id === input.id);
@@ -677,15 +815,17 @@ export class OAuthServer {
         signCount = null;
       }
     }
-    if (passkey === undefined || signCount === null) {
+    // The owner is the passkey's, and only the passkey's: one not admitted to this realm's profile gets no code.
+    const owner = passkey === undefined ? undefined : this.ownerOf(passkey.owner, policy);
+    if (passkey === undefined || signCount === null || !this.admits(owner, policy)) {
       const dropped = this.loginFailed(pending, "passkey");
       sendJson(res, dropped ? 429 : 401, { error: dropped ? "Too many failed attempts; start again from your client." : "The passkey was not accepted." });
       return;
     }
     this.store.updateSignCount(passkey.id, signCount);
     this.endTotpStreak();
-    this.journal({ event: "login", method: "passkey", client: pending.clientId, outcome: "ok" });
-    sendJson(res, 200, { redirect: this.issueCode(pending) });
+    this.journal({ event: "login", method: "passkey", client: pending.clientId, outcome: "ok", owner });
+    sendJson(res, 200, { redirect: this.issueCode(pending, this.grantFor(owner, policy)) });
   }
 
   // ------------------------------------------------------------ token endpoint
@@ -797,14 +937,19 @@ export class OAuthServer {
       fail("code_verifier does not match the code challenge");
       return;
     }
+    if (record.resource !== this.resource) {
+      fail("authorization code was issued at another address");
+      return;
+    }
     if (requested !== undefined && requested !== this.resource) {
       this.journal({ event: "token", method: "authorization_code", client: record.clientId, outcome: "fail" });
       this.tokenError(res, 400, "invalid_target", "the resource is not served here");
       return;
     }
-    const tokens = this.store.issueTokens(record.clientId, this.resource);
+    const grant = record.owner === undefined || record.profile === undefined ? undefined : { owner: record.owner, profile: record.profile, authenticatedAt: record.authenticatedAt };
+    const tokens = this.store.issueTokens(record.clientId, this.resource, grant);
     record.family = tokens.family;
-    this.journal({ event: "token", method: "authorization_code", client: record.clientId, outcome: "ok" });
+    this.journal({ event: "token", method: "authorization_code", client: record.clientId, outcome: "ok", owner: record.owner });
     this.sendTokens(res, tokens);
   }
 
@@ -816,7 +961,7 @@ export class OAuthServer {
       this.tokenError(res, 400, "invalid_request", "refresh_token and client_id are required");
       return;
     }
-    const outcome = this.store.refresh(token, clientId, this.resource, requested);
+    const outcome = this.store.refresh(token, clientId, this.resource, requested, this.profile);
     if (!outcome.ok) {
       // A reuse revokes the family, so it is journaled once and never counted
       // here; any other failure on a known family goes to the security journal
@@ -824,13 +969,13 @@ export class OAuthServer {
       // presented it), so the owner's harmless failure cannot hide a stranger's.
       const presenter = outcome.client === clientId ? "own" : "other";
       const noise = outcome.family === null || (!outcome.reused && !this.firstFailure(`${outcome.family}:${outcome.error}:${presenter}`));
-      this.journal({ event: "refresh", method: "refresh_token", client: outcome.client, outcome: outcome.reused ? "reuse" : "fail", noise });
+      this.journal({ event: "refresh", method: "refresh_token", client: outcome.client, outcome: outcome.reused ? "reuse" : "fail", noise, owner: outcome.owner });
       this.tokenError(res, 400, outcome.error, outcome.reused ? "refresh token already used; the session is revoked" : "invalid refresh token");
       return;
     }
     // A repeat inside the replay window is not a theft, but it is a credential
     // event of its own: the security journal names it, so a run of them is visible.
-    this.journal({ event: "refresh", method: "refresh_token", client: outcome.client, outcome: outcome.replay ? "replay" : "ok" });
+    this.journal({ event: "refresh", method: "refresh_token", client: outcome.client, outcome: outcome.replay ? "replay" : "ok", owner: outcome.owner });
     this.sendTokens(res, outcome.tokens);
   }
 
@@ -893,7 +1038,7 @@ export class OAuthServer {
       sendJson(res, hash === null ? 403 : 400, { error: "The passkey was not enrolled." });
       return;
     }
-    this.store.addPasskey(passkey);
+    this.store.addPasskey(passkey, this.store.enrolmentOwner(hash));
     this.store.consumeEnrolment(hash);
     this.enrolChallenges.delete(hash);
     this.journal({ event: "enrol", method: "passkey", client: null, outcome: "ok" });
@@ -932,6 +1077,8 @@ export class OAuthServer {
 
 interface Route {
   methods: string[];
+  /** Served at the legacy address only (passkey enrolment). */
+  legacyOnly?: boolean;
   /** Served only in this layout of the public URL; both when absent. */
   layout?: "origin" | "path";
   serve: (server: OAuthServer, req: IncomingMessage, res: ServerResponse, query: string) => Promise<void> | void;
@@ -983,19 +1130,28 @@ const ROUTES: Record<string, Route> = {
   "/token": { methods: ["POST"], serve: (server, req, res) => server.token(req, res) },
   "/enrol": {
     methods: ["GET", "POST"],
+    legacyOnly: true,
     serve: (server, req, res) => (req.method === "GET" ? server.enrolPage(req, res) : server.enrol(req, res)),
   },
-  "/enrol/options": { methods: ["POST"], serve: (server, req, res) => server.enrolOptions(req, res) },
+  "/enrol/options": { methods: ["POST"], legacyOnly: true, serve: (server, req, res) => server.enrolOptions(req, res) },
 };
 
+/** An MCP handler: answers one request of the MCP endpoint. */
+export type McpRequestHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+
 /**
- * Route a request of the HTTP mode: the MCP endpoint (`/mcp`, or `/` under a
- * public URL with a path) to the MCP handler behind the bearer check, the OAuth
- * endpoints to `oauth`, anything else to 404.
+ * Route a request of the HTTP mode: the MCP endpoint of a realm (`/mcp`, or `/`
+ * under a public URL with a path; `/p/<profile>/mcp` for a profile) to its MCP
+ * handler behind the bearer check, the OAuth endpoints to the realm, anything
+ * else to 404. `mcpHandler` serves the legacy profile — at the legacy address
+ * and at the legacy profile's path; any other profile gets its handler from
+ * `profileHandler`, and answers 503 `profile_not_served` after the token check
+ * when there is none (req bea88451).
  */
 export function createOAuthRouter(
-  mcpHandler: (req: IncomingMessage, res: ServerResponse) => Promise<void>,
+  mcpHandler: McpRequestHandler,
   oauth: OAuthServer,
+  profileHandler: (profile: string) => McpRequestHandler | undefined = () => undefined,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   return async (req, res) => {
     const raw = req.url ?? "";
@@ -1004,13 +1160,33 @@ export function createOAuthRouter(
     const query = queryAt === -1 ? "" : raw.slice(queryAt + 1);
     // The socket answers `Expect: 100-continue` here, after the bearer check, never before it.
     const wantsContinue = String(req.headers.expect ?? "").toLowerCase() === "100-continue";
-    if (path === oauth.mcpPath) {
-      if (!oauth.checkBearer(req, res)) return;
-      if (wantsContinue) res.writeContinue();
-      await mcpHandler(req, res);
+    const located = oauth.locate(path);
+    if (located.kind === "none") {
+      req.resume();
+      sendJson(res, 404, { error: "not_found" });
       return;
     }
-    if (await oauth.handle(path, query, req, res)) return;
+    const realm = located.server;
+    if (located.kind === "broken") {
+      // The policy cannot be read: no token is accepted (the bearer check reads it too) and no OAuth endpoint answers.
+      if (located.path === realm.mcpPath && !realm.checkBearer(req, res)) return;
+      req.resume();
+      sendJson(res, 500, { error: "server_error", error_description: "internal error" });
+      return;
+    }
+    if (located.path === realm.mcpPath) {
+      if (!realm.checkBearer(req, res)) return;
+      const handler = realm.legacyProfile ? mcpHandler : profileHandler(realm.profile ?? "");
+      if (handler === undefined) {
+        req.resume();
+        sendJson(res, 503, { error: "profile_not_served", error_description: "this profile is not served yet" });
+        return;
+      }
+      if (wantsContinue) res.writeContinue();
+      await handler(req, res);
+      return;
+    }
+    if (await realm.handle(located.path, query, req, res)) return;
     req.resume();
     sendJson(res, 404, { error: "not_found" });
   };
@@ -1023,8 +1199,7 @@ const unb64u=(s)=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'==
 const msg=(t)=>{document.getElementById('msg').textContent=t;};
 document.getElementById('passkey').addEventListener('click',async()=>{
   try{
-    const cred=await navigator.credentials.get({publicKey:{challenge:unb64u(cfg.challenge),rpId:cfg.rpId,
-      allowCredentials:cfg.ids.map((id)=>({type:'public-key',id:unb64u(id)})),userVerification:'required',timeout:120000}});
+    const cred=await navigator.credentials.get({publicKey:{challenge:unb64u(cfg.challenge),rpId:cfg.rpId,userVerification:'required',timeout:120000}});
     const r=await fetch(cfg.base+'/authorize/passkey',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({txn:cfg.txn,id:cred.id,
       clientDataJSON:b64u(cred.response.clientDataJSON),authenticatorData:b64u(cred.response.authenticatorData),signature:b64u(cred.response.signature)})});
     const out=await r.json();
@@ -1045,7 +1220,7 @@ document.getElementById('enrol').addEventListener('click',async()=>{
     if(!o.ok){msg(o.j.error);return;}
     const cred=await navigator.credentials.create({publicKey:{challenge:unb64u(o.j.challenge),rp:o.j.rp,
       user:{id:unb64u(o.j.user.id),name:o.j.user.name,displayName:o.j.user.displayName},
-      pubKeyCredParams:[{type:'public-key',alg:-7}],authenticatorSelection:{userVerification:'required',residentKey:'preferred'},
+      pubKeyCredParams:[{type:'public-key',alg:-7}],authenticatorSelection:{userVerification:'required',residentKey:'required',requireResidentKey:true},
       attestation:'none',timeout:120000}});
     const r=await post(cfg.base+'/enrol',{t,clientDataJSON:b64u(cred.response.clientDataJSON),attestationObject:b64u(cred.response.attestationObject)});
     msg(r.ok?'Passkey added. You can close this page.':r.j.error);
