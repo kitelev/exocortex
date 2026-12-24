@@ -21,7 +21,8 @@
     "MS2_edits_not_counted": {
       "from": "    if (f.blobSha.toLowerCase() !== baseSha) {",
       "to": "    if ((false as boolean)) {",
-      "expect": ["U1", "U4", "U15"]
+      "expect": ["U1", "U15", "U15b", "U19", "U22", "U4"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: every axis whose loss is an edit goes red — the review-r1 set plus U15b (its stop is an edit after the check), U19 (the file in the moved copy) and U22 (image.png edited)."
     },
     "MS3_adds_not_counted": {
       "from": "      out.push({ path: f.path, kind: \"added\" });\n",
@@ -36,7 +37,23 @@
     "MS4_non_synced_files_ignored": {
       "from": "      if (REMOVAL_IGNORED_NAMES.has(name)) continue;",
       "to": "      continue;",
-      "expect": ["U6", "U9b", "U11", "U12", "U12b", "U13", "U14b", "U14c"]
+      "expect": [
+        "U10",
+        "U11",
+        "U12",
+        "U12b",
+        "U13",
+        "U14",
+        "U14b",
+        "U14c",
+        "U20b",
+        "U23",
+        "U23b",
+        "U31",
+        "U6",
+        "U9b"
+      ],
+      "_note": "Measured by the driver 24.12 on 05c20f21: every file sync never sends is skipped as litter, so every axis that needs such a file goes red: the refusals (U6, U9b, U11-U13, U14b, U14c, U20b, U23, U23b, U31) and the axes that assert the remote is asked for it (U10, U14)."
     },
     "MS6_litter_counted": {
       "from": "      if (REMOVAL_IGNORED_NAMES.has(name)) continue;",
@@ -46,12 +63,14 @@
     "MS7_remote_proof_ignored": {
       "from": "      if (!onRemote.has(`${f.path}\\0${sha}`)) {",
       "to": "      if ((true as boolean)) {",
-      "expect": ["U9", "U10", "U14"]
+      "expect": ["U10", "U11", "U14", "U9"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: U11 too — its remote tree also proves the untouched ci.yml, so with the proof ignored it counts 2 files instead of 1."
     },
     "MS8_remote_proof_by_path_only": {
       "from": "      const sha = f.blobSha.toLowerCase();",
       "to": "      const sha = [...onRemote].find((k) => k.startsWith(`${f.path}\\0`))?.split(\"\\0\")[1] ?? \"\";",
-      "expect": ["U9b", "U11", "U14b", "U14c"]
+      "expect": ["U11", "U14", "U14b", "U14c", "U9b"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: U14 too — by path the base commit's tree 'proves' the changed LICENSE, the loop stops before the mount base's tree, and U14 asserts both trees are asked."
     }
   }
 }

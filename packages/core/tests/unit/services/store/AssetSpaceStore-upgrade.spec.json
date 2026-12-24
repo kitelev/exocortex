@@ -16,8 +16,8 @@
     "SU1_incomplete_held_is_final": {
       "from": "    if (held !== null && heldRevisionStays(held, meta))\n      return { manifest: held, created: false, written: 0 };",
       "to": "    if (held !== null)\n      return { manifest: held, created: false, written: 0 };",
-      "expect": ["S20", "S21"],
-      "_note": "Re-anchored after review r2."
+      "expect": ["S20", "S22", "S23"],
+      "_note": "Re-anchored after review r2. Measured by the driver 24.12 on 05c20f21 (review r3 N1): a held revision is never replaced — S20 sees the complete build kept out; S22 and S23 expect the replacement to throw (a live reader; a failing rename or manifest) and get a quiet return. S21 stays green: with no replacement nothing is left behind; SU2 keeps S21."
     },
     "SU2_replaced_tree_left_behind": {
       "from": "      if (replaced !== null) await this.fs.remove(replaced).catch(() => undefined);\n",
@@ -45,8 +45,9 @@
     "SU6_refused_build_left_behind": {
       "from": "          await this.fs.remove(tmp);\n          throw new StoreRevisionBusyError(",
       "to": "          throw new StoreRevisionBusyError(",
-      "expect": ["S22"],
-      "_note": "Review r2 LOW: the build refused under a live reader leaves its temp tree."
+      "expect": [],
+      "_note": "Review r2 LOW: the build refused under a live reader leaves its temp tree. Measured by the driver 24.12 on 05c20f21: zero red — both callers of commit (putFiles, putDirectory) remove the temp tree in their own catch, so this removal is a second barrier that no input separates. Declared zero; the canary SU4 (the same busy branch) proves the mutation is delivered. The redundant line is a post-merge LOW.",
+      "_canary": "SU4_replaced_under_a_live_reader"
     }
   }
 }

@@ -18,25 +18,36 @@
       "to": "      if ((false as boolean)) reasons.push(reason);\n      else if",
       "expect": [
         "U1",
-        "U2",
-        "U5",
-        "U6",
-        "U7",
-        "U9b",
         "U11",
         "U12",
         "U12b",
         "U13",
         "U14b",
         "U14c",
-        "U16"
+        "U16",
+        "U2",
+        "U20b",
+        "U21",
+        "U22",
+        "U23",
+        "U23b",
+        "U24",
+        "U25",
+        "U25b",
+        "U31",
+        "U4",
+        "U5",
+        "U6",
+        "U7",
+        "U9b"
       ],
-      "_note": "Prediction: a refused folder gets no stored check, so its removal stops as not checked instead of the refusal. (The first form deleted the line and left a dangling else: BROKEN, run of 24.12.)"
+      "_note": "Measured by the driver 24.12 on 05c20f21: a refused folder gets no stored check, so its removal stops as not checked instead of the refusal — every axis that asserts a `remove-refused` text goes red: the review-r1 set plus U4 (its first run is a refusal), U20b-U25b and U31. (The first form deleted the line and left a dangling else: BROKEN, run of 24.12.)"
     },
     "CA2_offline_preflight_off": {
       "from": "    if (this.offline) {\n      for (const target of diff.toMaterialize) {",
       "to": "    if ((false as boolean)) {\n      for (const target of diff.toMaterialize) {",
-      "expect": ["O3"]
+      "expect": ["O12", "O12b", "O3"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: the offline preflight is the only check that the stored revision is there and whole — O3 (not stored), O12 (its directory gone) and O12b (a file of another size) go red."
     },
     "CA3_unpark_checked_offline": {
       "from": "        if (target.source !== \"pull\") continue;\n",
@@ -54,8 +65,19 @@
         "U13",
         "U14",
         "U15",
+        "U15b",
         "U16",
+        "U17",
+        "U18",
+        "U19",
+        "U19b",
         "U2",
+        "U20",
+        "U20b",
+        "U22",
+        "U26",
+        "U28",
+        "U29",
         "U3",
         "U6",
         "U7",
@@ -63,12 +85,13 @@
         "U9",
         "U9b"
       ],
-      "_note": "Prediction: every synced file reads as added. Re-measure after review r1 (2026-12-24)."
+      "_note": "Measured by the driver 24.12 on 05c20f21: with an empty base every synced file reads as added, so every removal is refused at its first check — every axis that needs a removal to pass that check goes red, including the review-r2 axes on the move, the sweep and the stop (U15b, U17-U19b, U26, U28, U29) and the GitLab and file-space axes (U20, U20b, U22)."
     },
     "CA5_no_base_allowed": {
       "from": "    if (base === null || baseRev === null) {\n      return {\n        reason: `remove-refused:",
       "to": "    if ((false as boolean)) {\n      return {\n        reason: `remove-refused:",
-      "expect": ["U5"]
+      "expect": ["U21", "U25", "U25b", "U5"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: U5 and the three axes that reach 'no base' by another path assert the no-base refusal — a watermark of another host (U21), a mount base prefix naming two revisions (U25), a mount base shorter than seven characters (U25b)."
     },
     "CA6_mount_base_store_base_ignored": {
       "from": "      if (hits.length === 1) {\n        base = hits[0].files;",
@@ -79,17 +102,11 @@
       "from": "    await this.preflight(diff);\n",
       "to": "",
       "expect": [
+        "O12",
+        "O12b",
         "O3",
+        "O6",
         "U1",
-        "U2",
-        "U3",
-        "U4",
-        "U5",
-        "U6",
-        "U7",
-        "U8",
-        "U9",
-        "U9b",
         "U10",
         "U11",
         "U12",
@@ -99,9 +116,35 @@
         "U14b",
         "U14c",
         "U15",
-        "U16"
+        "U16",
+        "U17",
+        "U18",
+        "U19",
+        "U19b",
+        "U2",
+        "U20",
+        "U20b",
+        "U21",
+        "U22",
+        "U23",
+        "U23b",
+        "U24",
+        "U25",
+        "U25b",
+        "U26",
+        "U28",
+        "U29",
+        "U3",
+        "U31",
+        "U4",
+        "U5",
+        "U6",
+        "U7",
+        "U8",
+        "U9",
+        "U9b"
       ],
-      "_note": "Prediction: without the first check every removal stops as not checked. Re-measure after review r1 (2026-12-24)."
+      "_note": "Measured by the driver 24.12 on 05c20f21: without the first check every removal stops as not checked and the offline store checks never run — every removal axis and O3, O6, O12, O12b go red. Green stay U15b (no later removal runs either way), U27 (the sweep) and U30 (the lock refusal comes first)."
     },
     "CA8_remote_proof_not_given": {
       "from": "      proven: stored.filter((m) => m.complete).flatMap((m) => m.files),",
@@ -116,7 +159,8 @@
     "R1_remote_tree_proves_without_compare": {
       "from": "        losses = this.lossesOf(hashed, check);\n      }\n    }",
       "to": "        losses = losses.filter((l) => l.kind !== \"not-synced\");\n      }\n    }",
-      "expect": ["U11", "U14b", "U14c"]
+      "expect": ["U11", "U14", "U14b", "U14c"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: U14 too — the base commit's tree now 'proves' every file, the loop stops before the mount base's tree, and U14 asserts both trees are asked."
     },
     "R2_failed_request_proves": {
       "from": "          remoteFailure = `the remote tree of ${rev.sha.slice(0, 12)} could not be read (${redactTokens(err instanceof Error ? err.message : String(err)).slice(0, 200)})`;",
@@ -131,8 +175,8 @@
     "R6_remote_asked_when_the_store_proved": {
       "from": "    if (unproven() && this.remoteTrees !== null && host === GITHUB_HOST) {\n      const reader = this.remoteTrees(owner, repo);\n      const revisions: Array<{ sha: string; treeId?: string }> = [];\n      if (baseRev.sha.length >= 7 || (baseRev.treeId ?? \"\").length > 0) revisions.push(baseRev);\n      if (mountBase !== null && !baseRev.sha.toLowerCase().startsWith(mountBase)) {\n        revisions.push({ sha: mountBase });\n      }\n      for (const rev of revisions) {\n        if (!unproven()) break;\n",
       "to": "    if (this.remoteTrees !== null && host === GITHUB_HOST) {\n      const reader = this.remoteTrees(owner, repo);\n      const revisions: Array<{ sha: string; treeId?: string }> = [];\n      if (baseRev.sha.length >= 7 || (baseRev.treeId ?? \"\").length > 0) revisions.push(baseRev);\n      if (mountBase !== null && !baseRev.sha.toLowerCase().startsWith(mountBase)) {\n        revisions.push({ sha: mountBase });\n      }\n      for (const rev of revisions) {\n",
-      "expect": ["U3", "U4", "U8", "U9", "U15", "U22", "U26"],
-      "_note": "Review r2 MEDIUM-5: both barriers go in one mutant (the outer `unproven()` and the `break` inside the loop) — either alone is masked by the other. Prediction: every online removal asks the remote; the axes' remote answers 500 by default, so clean folders are refused."
+      "expect": ["U15", "U20", "U20b", "U22", "U9"],
+      "_note": "Review r2 MEDIUM-5: both barriers go in one mutant (the outer `unproven()` and the `break` inside the loop) — either alone is masked by the other. Measured by the driver 24.12 on 05c20f21 (review r3 N1 gave the mechanism): every online removal of a GitHub space asks the remote; the axes' remote answers 500 by default, but a failed tree request with no losses still lets a clean folder go (`if (losses.length === 0)` comes before the failure is used), so U3, U4, U8, U26 stay green. Red are the axes that assert no request was made while the GitHub testlib is removed: U9, U15, U22, and the GitLab axes U20, U20b (their run removes testlib too)."
     },
     "R7_second_tree_not_asked": {
       "from": "        revisions.push({ sha: mountBase });",
@@ -158,13 +202,14 @@
     "R13_removal_without_the_move": {
       "from": "        staged = this.mount.stageRemoval(this.vaultPath, target.folderName);",
       "to": "        staged = null;",
-      "expect": ["U17", "U18", "U19", "U19b"],
-      "_note": "Re-anchored after review r2 (the move sits in a try)."
+      "expect": ["U17", "U18", "U19", "U19b", "U29"],
+      "_note": "Re-anchored after review r2 (the move sits in a try). Measured by the driver 24.12 on 05c20f21: U29 too — without the move there is no copy whose check a new folder could follow."
     },
     "R14_moved_copy_not_checked": {
       "from": "        const after = await this.folderLosses(staged, check as RemovalCheck);",
       "to": "        const after: FolderLoss[] = [];",
-      "expect": ["U19", "U19b"]
+      "expect": ["U19"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: U19b stays green since review r2 — with the moved copy unchecked the removal reaches finishRemoval, whose own check (a folder at the mount path stops it and keeps both, axis U29) gives U19b the same outcome. U19b still guards the restore path through R16."
     },
     "R15_not_moved_back": {
       "from": "            this.mount.restoreRemoval(this.vaultPath, target.folderName, staged);",

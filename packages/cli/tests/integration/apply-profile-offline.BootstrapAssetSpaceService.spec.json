@@ -16,7 +16,8 @@
     "BS1_offline_not_passed_to_pipeline": {
       "from": "        ...(this.offline ? { offline: true } : {}),\n",
       "to": "",
-      "expect": ["O1", "O7"]
+      "expect": ["O1", "O11", "O7"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: the mount goes to the network — O1 and O7 see requests, O11 misses the store line that names the revision and its source."
     },
     "BS2_no_pipeline_downloads": {
       "from": "    if (this.offline && this.pipeline === undefined) {",
@@ -49,13 +50,13 @@
       "from": "            this.removeTree(join(vaultPath, rel));\n            out.push(`removed the rest",
       "to": "            out.push(`removed the rest",
       "expect": ["U17", "U28"],
-      "_note": "Re-anchored after review r2 (the delete sits in a try). Prediction: U28 too — its stuck copy is never deleted, so its failure is never named."
+      "_note": "Re-anchored after review r2 (the delete sits in a try). Measured by the driver 24.12 on 05c20f21: U28 too — its stuck copy is never deleted, so its failure is never named."
     },
     "R18_pending_copy_deleted": {
       "from": "        if (tail[1] === \"checked\") {",
       "to": "        if (tail[1] === \"checked\" || tail[1] === \"pending\") {",
       "expect": ["U18", "U27"],
-      "_note": "Re-anchored after review r2 (the state is read from the tail). Prediction: U27 too — its pending copy is deleted."
+      "_note": "Re-anchored after review r2 (the state is read from the tail). Measured by the driver 24.12 on 05c20f21: U27 too — its pending copy is deleted."
     },
     "R30_stanza_kept": {
       "from": "    if (existsSync(target)) throw new Error(reappearedMessage(submodulePath, stagedRel));\n    this.removeGitmodulesEntry(vaultPath, submodulePath);\n",

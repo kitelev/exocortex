@@ -16,34 +16,38 @@
     "AP1_offline_not_given_to_service": {
       "from": "        offline,\n        ...(deps.env !== undefined ? { lock: { env: deps.env } } : {}),",
       "to": "        ...(deps.env !== undefined ? { lock: { env: deps.env } } : {}),",
-      "expect": ["O3"],
-      "_note": "Re-anchored after review r2 (the lock options follow)."
+      "expect": ["O12", "O12b", "O3", "U13"],
+      "_note": "Re-anchored after review r2 (the lock options follow). Measured by the driver 24.12 on 05c20f21: the service runs online — its offline preflight (O3, O12, O12b) does not run, and U13 gets requests and the online hint instead of the store-fetch hint."
     },
     "AP2_mount_online": {
       "from": "          ...(offline ? { offline: true } : { token }),",
       "to": "          ...({ token }),",
-      "expect": ["O1", "O7"]
+      "expect": ["O1", "O11", "O7"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: the mount goes to the network — O1 and O7 see requests, O11 misses the store line that names the revision and its source."
     },
     "AP3_store_not_given_to_service": {
       "from": "        store: pipeline.store,\n",
       "to": "",
-      "expect": ["O1", "O3", "O4", "O7"]
+      "expect": ["O1", "O11", "O12", "O12b", "O3", "O4", "O7"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: without the store the offline preflight finds no revision and the mount has none to take — the review-r1 set plus O11 (the store line), O12 and O12b (the stored-tree checks)."
     },
     "AP4_refusal_not_reported": {
       "from": "    if (e instanceof ApplyProfileRefusedError) {\n      for (const reason of e.reasons) err(`[apply-profile] Refused: ${reason}`);\n      return { exitCode: ExitCodes.OPERATION_FAILED, stdout, stderr };\n    }\n",
       "to": "",
-      "expect": ["U1"]
+      "expect": ["U1", "U30"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: U30 too — the vault-lock refusal is reported through the same branch."
     },
     "AP5_stop_not_reported": {
       "from": "    if (e instanceof ApplyProfileStoppedError) {",
       "to": "    if ((false as boolean)) {",
-      "expect": ["U15"]
+      "expect": ["U15", "U15b", "U19"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: no stop is reported — U15 (an edit after the check), U15b (asserts the stop text before no later removal) and U19 (a file not on the remote in the moved copy)."
     },
     "AP6_sweep_not_run": {
       "from": "  for (const note of await service.sweepRemovals()) err(`[apply-profile] ${note}`);\n",
       "to": "",
-      "expect": ["U17", "U18"],
-      "_note": "Re-anchored after review r2 (the sweep is awaited)."
+      "expect": ["U17", "U18", "U28"],
+      "_note": "Re-anchored after review r2 (the sweep is awaited). Measured by the driver 24.12 on 05c20f21: U28 too — the copy the sweep cannot delete and the copy of a running removal are the sweep's."
     }
   }
 }

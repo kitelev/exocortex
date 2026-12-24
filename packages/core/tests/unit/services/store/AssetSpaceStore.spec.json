@@ -16,8 +16,8 @@
     "MA1_manifest_before_tree": {
       "from": "      await this.fs.rename(tmp, final);\n",
       "to": "      await this.fs.writeTextAtomic(this.manifestPath(key), \"{}\");\n      await this.fs.rename(tmp, final);\n",
-      "expect": ["S10", "S3b"],
-      "_note": "A manifest written before the tree is in place: the S10 spy sees the write while the tree is missing; S3b (failed rename) finds the early manifest file left behind."
+      "expect": ["S10", "S23", "S3b"],
+      "_note": "A manifest written before the tree is in place: the S10 spy sees the write while the tree is missing; S3b (failed rename) finds the early manifest file left behind. Measured by the driver 24.12 on 05c20f21: S23 too — its failing rename leaves the early empty manifest over the held one."
     },
     "MA3_no_clone_from_previous_revision": {
       "from": "      (m) => m.sha !== key.sha,\n",
@@ -39,8 +39,8 @@
     "MA6_gc_ignores_keep": {
       "from": "if (i < opts.keep || rooted) {",
       "to": "if (rooted) {",
-      "expect": ["L2", "L4", "S6", "S6b"],
-      "_note": "Every unrooted revision goes: L2 and L4 keep revisions only through --keep, S6/S6b assert the newest is kept."
+      "expect": ["L1", "L2", "L4", "S6", "S6b"],
+      "_note": "Every unrooted revision goes: L2 and L4 keep revisions only through --keep, S6/S6b assert the newest is kept. Measured by the driver 24.12 on 05c20f21: L1 too — it keeps the newest revision only through keep: 1 (its dry run expects nothing removed)."
     },
     "MA7_verify_misses_altered_file": {
       "from": "      else if (d.blobSha !== f.blobSha || d.size !== f.size)\n",
