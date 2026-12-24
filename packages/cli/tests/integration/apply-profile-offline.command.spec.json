@@ -37,6 +37,11 @@
       "from": "    if (e instanceof ApplyProfileStoppedError) {",
       "to": "    if ((false as boolean)) {",
       "expect": ["U15"]
+    },
+    "AP6_sweep_not_run": {
+      "from": "  for (const note of service.sweepRemovals()) err(`[apply-profile] ${note}`);\n",
+      "to": "",
+      "expect": ["U17", "U18"]
     }
   }
 }

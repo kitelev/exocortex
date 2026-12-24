@@ -288,7 +288,9 @@ export class AssetSpaceStore {
 
   /**
    * Store the revision `key` from its files (an archive). Idempotent: a
-   * revision already held is returned untouched.
+   * revision already held is returned untouched — except a revision held
+   * INCOMPLETE (stored from a vault folder: its synced files only) when this
+   * build is complete: the complete tree replaces it (RFC daa1988f Ч2).
    */
   async putFiles(
     input: RevisionKey,
@@ -298,7 +300,8 @@ export class AssetSpaceStore {
     const key = canonicalKey(input);
     assertRevisionKey(key);
     const held = await this.readManifest(key);
-    if (held !== null) return { manifest: held, created: false, written: 0 };
+    if (held !== null && (held.complete || !meta.complete))
+      return { manifest: held, created: false, written: 0 };
 
     const wanted = new Map<
       string,
@@ -649,12 +652,23 @@ export class AssetSpaceStore {
   ): Promise<{ manifest: RevisionManifest; created: boolean }> {
     await this.fs.setFilesWritable(tmp, false);
     const final = this.treeDir(key);
+    let replaced: string | null = null;
     if (await this.fs.exists(final)) {
       const raced = await this.readManifest(key);
-      if (raced !== null) {
+      if (raced !== null && (raced.complete || !meta.complete)) {
         await this.fs.remove(tmp);
         return { manifest: raced, created: false };
       }
+      if (raced !== null) {
+        // Held incomplete, built complete: the complete tree replaces it. A
+        // live lease means a materialisation (or a build) is reading it.
+        if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {
+          throw new StoreWriteError(
+            `store: ${formatRevisionKey(key)} is being read by another process — retry`,
+          );
+        }
+        replaced = await this.newTempDir(key);
+      } else {
       if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {
         // Another live process is between its rename and its manifest.
         throw new StoreWriteError(
@@ -664,12 +678,17 @@ export class AssetSpaceStore {
       // A tree without a manifest: an earlier commit stopped between the
       // rename and the manifest — never readable, safe to replace.
       await this.fs.remove(final);
+      }
     }
     // The build holds a lease from the rename until the manifest exists, so
     // a concurrent gc never takes the fresh tree for an orphan.
     const lease = this.leasePath(key);
     await this.fs.writeTextAtomic(lease, this.now().toISOString());
     try {
+      // The incomplete tree moves aside under a temp name (gc reclaims it if
+      // this process stops), the complete one takes its place, the manifest
+      // follows.
+      if (replaced !== null) await this.fs.rename(final, replaced);
       await this.fs.rename(tmp, final);
       const manifest: RevisionManifest = {
         version: 1,
@@ -687,6 +706,7 @@ export class AssetSpaceStore {
         this.manifestPath(key),
         JSON.stringify(manifest),
       );
+      if (replaced !== null) await this.fs.remove(replaced).catch(() => undefined);
       return { manifest, created: true };
     } finally {
       await this.fs.remove(lease).catch(() => undefined);

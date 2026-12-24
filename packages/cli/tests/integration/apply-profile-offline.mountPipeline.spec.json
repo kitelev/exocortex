@@ -16,13 +16,14 @@
     "MP1_offline_goes_to_network": {
       "from": "      if (req.offline === true) {\n",
       "to": "      if ((false as boolean)) {\n",
-      "expect": ["O1", "O7"],
-      "_note": "The silent-network mutant of AC1(a): a registered vault resolves the head and the commit online."
+      "expect": ["O1", "O11", "O7"],
+      "_note": "The silent-network mutant of AC1(a): a registered vault resolves the head and the commit online. O11 measured on 24.12: it mounts the watermark's revision offline and checks the source it is chosen from."
     },
     "MP2_watermark_not_preferred": {
       "from": "  if (watermark !== null) {\n    const hit",
       "to": "  if ((false as boolean)) {\n    const hit",
-      "expect": ["O2"]
+      "expect": ["O11", "O2"],
+      "_note": "O11 measured on 24.12: it mounts the watermark's revision offline and checks the source it is chosen from."
     },
     "MP3_mount_base_ignored": {
       "from": "  if (mountBase !== null && mountBase.length >= 7) {",

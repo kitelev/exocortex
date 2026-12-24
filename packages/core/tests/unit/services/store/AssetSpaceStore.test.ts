@@ -487,6 +487,41 @@ describe(`AssetSpaceStore (req ${REQ})`, () => {
     expect(report.extra).toEqual(["planted"]);
   });
 
+  it(`S20 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a complete build replaces a revision held incomplete; an incomplete build never replaces`, async () => {
+    const store = makeStore();
+    const partial = FILES_A.filter((f) => f.path.endsWith(".md"));
+    await store.putFiles(key(SHA_A), partial, { treeId: "", complete: false, source: "vault" });
+    const again = await store.putFiles(key(SHA_A), FILES_A, { treeId: "", complete: false, source: "vault" });
+    expect(again.created).toBe(false);
+    expect((await store.readManifest(key(SHA_A)))?.files).toHaveLength(2);
+    const full = await store.putFiles(key(SHA_A), FILES_A, { treeId: "t".repeat(40), complete: true, source: "archive" });
+    expect(full.created).toBe(true);
+    const m = await store.readManifest(key(SHA_A));
+    expect([m?.complete, m?.files.length]).toEqual([true, 3]);
+    expect((await store.verify(key(SHA_A))).ok).toBe(true);
+    const held = await store.putFiles(key(SHA_A), partial, { treeId: "", complete: true, source: "archive" });
+    expect(held.created).toBe(false);
+  });
+
+  it(`S21 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 the replaced incomplete tree leaves nothing behind`, async () => {
+    const store = makeStore();
+    await store.putFiles(key(SHA_A), FILES_A.slice(0, 2), { treeId: "", complete: false, source: "vault" });
+    await store.putFiles(key(SHA_A), FILES_A, { treeId: "", complete: true, source: "archive" });
+    const repoDir = path.join(root, "personal", "revs", "github.com", "owner", "repo");
+    expect(fs.readdirSync(repoDir).sort()).toEqual([SHA_A, `${SHA_A}.json`].sort());
+  });
+
+  it(`S22 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a revision held incomplete is not replaced while another live process reads it`, async () => {
+    const store = makeStore(nodeFs(), { alive: (pid) => pid === 777 });
+    await store.putFiles(key(SHA_A), FILES_A.slice(0, 2), { treeId: "", complete: false, source: "vault" });
+    const repoDir = path.dirname(store.treeDir(key(SHA_A)));
+    fs.writeFileSync(path.join(repoDir, `${SHA_A}.lease-777`), "live");
+    await expect(
+      store.putFiles(key(SHA_A), FILES_A, { treeId: "", complete: true, source: "archive" }),
+    ).rejects.toThrow(/being read by another process/);
+    expect((await store.readManifest(key(SHA_A)))?.complete).toBe(false);
+  });
+
   it(`S13 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 host, owner and repository are case-insensitive; a dot-named repository is listed`, async () => {
     const meta = { treeId: "", complete: true, source: "archive" as const };
     const store = makeStore();

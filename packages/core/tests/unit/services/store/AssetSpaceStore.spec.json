@@ -49,10 +49,10 @@
       "_note": "verify compares sizes only; S5 alters a file keeping its length."
     },
     "MA12_held_revision_rebuilt": {
-      "from": "    if (held !== null) return { manifest: held, created: false, written: 0 };\n\n    const wanted",
-      "to": "    if ((false as boolean) && held !== null) return { manifest: held, created: false, written: 0 };\n\n    const wanted",
+      "from": "    if (held !== null && (held.complete || !meta.complete))\n      return { manifest: held, created: false, written: 0 };\n\n    const wanted",
+      "to": "    if ((false as boolean) && held !== null && (held.complete || !meta.complete))\n      return { manifest: held, created: false, written: 0 };\n\n    const wanted",
       "expect": ["S1"],
-      "_note": "Without the early return the commit's race check still answers created=false; S1 counts the bytes written by a second put (0)."
+      "_note": "Without the early return the commit's race check still answers created=false; S1 counts the bytes written by a second put (0). Re-anchored 2026-12-24 (RFC daa1988f Ч2): a complete build now replaces a revision held incomplete, so the early return gained that condition."
     },
     "MA13_materialized_files_read_only": {
       "from": "      await this.fs.setFilesWritable(dst, true);\n",
@@ -105,9 +105,10 @@
       "expect": ["L4"]
     },
     "MA23_commit_race_ignored": {
-      "from": "      if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {",
-      "to": "      if (false as boolean) {",
-      "expect": ["L5"]
+      "from": "      if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {\n        // Another live process is between its rename and its manifest.",
+      "to": "      if (false as boolean) {\n        // Another live process is between its rename and its manifest.",
+      "expect": ["L5"],
+      "_note": "Re-anchored 2026-12-24 (RFC daa1988f Ч2): a second lease check (the replacement of a revision held incomplete) holds the same call, so the anchor carries the comment that follows it."
     },
     "MA24_link_stored": {
       "from": "    if (strict && walked.special.length > 0) {",

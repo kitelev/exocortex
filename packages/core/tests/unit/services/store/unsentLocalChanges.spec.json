@@ -19,7 +19,7 @@
       "expect": ["U2"]
     },
     "MS2_edits_not_counted": {
-      "from": "    if ((await gitBlobSha(f.content, params.sha1)) !== baseSha) {",
+      "from": "    if (f.blobSha.toLowerCase() !== baseSha) {",
       "to": "    if ((false as boolean)) {",
       "expect": ["U1", "U4", "U15"]
     },
@@ -49,7 +49,7 @@
       "expect": ["U9", "U10", "U14"]
     },
     "MS8_remote_proof_by_path_only": {
-      "from": "      const sha = await gitBlobSha(f.content, params.sha1);",
+      "from": "      const sha = f.blobSha.toLowerCase();",
       "to": "      const sha = [...onRemote].find((k) => k.startsWith(`${f.path}\\0`))?.split(\"\\0\")[1] ?? \"\";",
       "expect": ["U9b", "U11", "U14b", "U14c"]
     }

@@ -185,7 +185,9 @@ export async function fetchIntoStore(params: {
     sha: resolved.sha,
   };
   const held = await store.readManifest(key);
-  if (held !== null) {
+  // RFC daa1988f Ч2 — a revision stored from a vault folder holds its synced
+  // files only: a fetch downloads the archive and stores it complete.
+  if (held !== null && held.complete) {
     return {
       key,
       manifest: held,

@@ -252,6 +252,10 @@ export async function runApplyProfile(
     return { exitCode: ExitCodes.SUCCESS, stdout, stderr };
   }
 
+  // RFC daa1988f Ч2 — what an interrupted earlier removal left (only under
+  // `.exocortex/removing/`), before anything else changes.
+  for (const note of service.sweepRemovals()) err(`[apply-profile] ${note}`);
+
   // Idempotent no-op: target already in mount-state ⇒ nothing to mutate.
   // ems__Bug 0057f5c9 — parking (req `d4ccc901`, PR #4033) is a mutation too: it
   // moves the mount folder under `.exocortex/parked/`. A parks-only plan is NOT a

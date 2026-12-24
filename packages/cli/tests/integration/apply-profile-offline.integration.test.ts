@@ -426,6 +426,57 @@ describe("apply-profile --offline (RFC daa1988f Ч2)", () => {
     );
   });
 
+  it("O12 @req:afc17753-8fc2-49c0-adb5-70a06d458bc7 a stored revision whose directory is gone refuses the offline switch before any change", async () => {
+    const v = await newVault("v", { register: true, otherMounted: true });
+    await storeRevision(HEAD);
+    await heldBefore(v, HEAD);
+    fs.rmSync(openStore().treeDir(key(HEAD)), { recursive: true, force: true });
+    const calls: string[] = [];
+    const r = await apply(v, P_NOTES, calls, true);
+    expect(r.exitCode).not.toBe(ExitCodes.SUCCESS);
+    expect(r.errText).toContain(`offline: github.com/${OWNER}/${REPO} — the stored revision ${HEAD.slice(0, 12)} is damaged (its directory is missing)`);
+    expect(fs.existsSync(path.join(v, MOUNT_OTHER, "x.md"))).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it("O12b @req:afc17753-8fc2-49c0-adb5-70a06d458bc7 a stored file of another size refuses the offline switch before any change", async () => {
+    const v = await newVault("v", { register: true });
+    await storeRevision(HEAD);
+    await heldBefore(v, HEAD);
+    const f = path.join(openStore().treeDir(key(HEAD)), "notes/b.md");
+    fs.chmodSync(f, 0o644);
+    fs.writeFileSync(f, "# b, longer now\n");
+    const calls: string[] = [];
+    const r = await apply(v, P_NOTES, calls, true);
+    expect(r.exitCode).not.toBe(ExitCodes.SUCCESS);
+    expect(r.errText).toContain(`notes/b.md has ${Buffer.byteLength("# b, longer now\n")} bytes, the manifest says ${Buffer.byteLength(FILES["notes/b.md"])}`);
+    expect(fs.existsSync(path.join(v, MOUNT_NOTES))).toBe(false);
+  });
+
+  it("O13 @req:afc17753-8fc2-49c0-adb5-70a06d458bc7 an offline service reads no remote tree", async () => {
+    await expect(
+      new BootstrapAssetSpaceService({ offline: true }).remoteTreeReader(OWNER, REPO).treeOf(HEAD),
+    ).rejects.toThrow(/offline: network request refused/);
+  });
+
+  it("O14 @req:5822b8f4-9779-4f28-a6d9-5f2783ea0be4 @req:842520ce-5b80-4e2c-ac3f-fe4daa704020 a revision held incomplete is downloaded once and stored complete, then mounted from the store", async () => {
+    const v = await newVault("v", { register: true });
+    await openStore().putFiles(
+      key(HEAD),
+      ["notes/a.md", "notes/b.md"].map((p) => ({ path: p, content: enc(FILES[p]) })),
+      { treeId: TREE, complete: false, source: "vault" },
+    );
+    await heldBefore(v, HEAD);
+    const calls: string[] = [];
+    const r = await apply(v, P_NOTES, calls, false);
+    expect(r.exitCode).toBe(ExitCodes.SUCCESS);
+    expect(calls.filter((u) => u.includes("/tarball/"))).toHaveLength(1);
+    const m = await openStore().readManifest(key(HEAD));
+    expect(m?.complete).toBe(true);
+    expect(m?.files.map((f) => f.path).sort()).toEqual(Object.keys(FILES).sort());
+    expect(readTree(path.join(v, MOUNT_NOTES))).toEqual(FILES);
+  });
+
   it("O8 @req:afc17753-8fc2-49c0-adb5-70a06d458bc7 without --offline the head and the commit are still asked from the remote", async () => {
     const v = await newVault("v", { register: true });
     await storeRevision(HEAD);

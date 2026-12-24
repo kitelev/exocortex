@@ -183,14 +183,14 @@ export const REMOVAL_IGNORED_NAMES: ReadonlySet<string> = new Set([
  *
  * Sorted by path.
  */
-export async function unsentLocalChanges(params: {
-  files: ReadonlyArray<MountedTreeFile>;
+export function unsentLocalChanges(params: {
+  /** Every file of the folder with its git blob sha (hashed by the caller, file by file). */
+  files: ReadonlyArray<{ path: string; blobSha: string }>;
   base: ReadonlyArray<{ path: string; blobSha: string }>;
-  /** Files of complete stored revisions of the repository (proof for non-synced files). */
+  /** Files shown to be on the remote (complete stored revisions, remote trees). */
   remoteFiles?: ReadonlyArray<{ path: string; blobSha: string }>;
   fileMode: boolean;
-  sha1: Sha1Fn;
-}): Promise<UnsentLocalChange[]> {
+}): UnsentLocalChange[] {
   const synced = (p: string): boolean =>
     params.fileMode ? isFileSpaceSyncablePath(p) : isSyncablePath(p);
   const base = new Map<string, string>();
@@ -207,7 +207,7 @@ export async function unsentLocalChanges(params: {
     if (!synced(f.path)) {
       const name = f.path.slice(f.path.lastIndexOf("/") + 1);
       if (REMOVAL_IGNORED_NAMES.has(name)) continue;
-      const sha = await gitBlobSha(f.content, params.sha1);
+      const sha = f.blobSha.toLowerCase();
       if (!onRemote.has(`${f.path}\0${sha}`)) {
         out.push({ path: f.path, kind: "not-synced" });
       }
@@ -219,7 +219,7 @@ export async function unsentLocalChanges(params: {
       out.push({ path: f.path, kind: "added" });
       continue;
     }
-    if ((await gitBlobSha(f.content, params.sha1)) !== baseSha) {
+    if (f.blobSha.toLowerCase() !== baseSha) {
       out.push({ path: f.path, kind: "edited" });
     }
   }

@@ -37,7 +37,9 @@ import {
   TS_FLOOR_AS_UID_SHARED_IDENTITIES,
 } from "../../../src/services/CliProfileResolver.js";
 import { CliApplyProfileService } from "../../../src/services/CliApplyProfileService.js";
-import { BootstrapAssetSpaceService } from "../../../src/services/BootstrapAssetSpaceService.js";
+import { BootstrapAssetSpaceService, REMOVING_ROOT } from "../../../src/services/BootstrapAssetSpaceService.js";
+import { collectVaultSpecs } from "../../../src/commands/exosync-parity.js";
+import { FileSystemVaultAdapter } from "../../../src/adapters/FileSystemVaultAdapter.js";
 import { InvalidArgumentsError, VaultNotFoundError } from "../../../src/utils/errors/index.js";
 import { ExitCodes } from "../../../src/utils/ExitCodes.js";
 import {
@@ -993,6 +995,7 @@ describe("CLI — apply-profile removes an asset space only without unsent edits
     const r = await narrow();
     expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
     expect(r.errText).toContain("holds 2 file(s) not on the remote: new.md (added), note.md (deleted)");
+    expect(r.errText).toContain("a sync of the vault would DELETE note.md on the remote too");
     expect(existsSync(path.join(testlib, "new.md"))).toBe(true);
   });
 
@@ -1068,7 +1071,15 @@ describe("CLI — apply-profile removes an asset space only without unsent edits
     expect(existsSync(testlib)).toBe(false);
   });
 
-  async function storeWith(revisions: Array<{ sha: string; text: string; complete: boolean }>): Promise<AssetSpaceStore> {
+  async function storeWith(
+    revisions: Array<{
+      sha: string;
+      text: string;
+      complete: boolean;
+      files?: Array<{ path: string; content: Uint8Array }>;
+    }>,
+    where: { host?: string; owner?: string } = {},
+  ): Promise<AssetSpaceStore> {
     const store = new AssetSpaceStore({
       root: path.join(vaultRoot, ".store-for-test"),
       audience: "personal",
@@ -1078,8 +1089,8 @@ describe("CLI — apply-profile removes an asset space only without unsent edits
     });
     for (const r of revisions) {
       await store.putFiles(
-        { host: "github.com", owner: "kitelev", repo: "exoas-testlib", sha: r.sha },
-        [{ path: ".github/workflows/ci.yml", content: new TextEncoder().encode(r.text) }],
+        { host: where.host ?? "github.com", owner: where.owner ?? "kitelev", repo: "exoas-testlib", sha: r.sha },
+        r.files ?? [{ path: ".github/workflows/ci.yml", content: new TextEncoder().encode(r.text) }],
         { treeId: "", complete: r.complete, source: r.complete ? "archive" : "vault" },
       );
     }
@@ -1197,7 +1208,7 @@ describe("CLI — apply-profile removes an asset space only without unsent edits
     const r = await narrow({}, { offline: true });
     expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
     expect(r.errText).toContain("holds 2 file(s) not on the remote: .github/workflows/ci.yml (not-synced), LICENSE (not-synced)");
-    expect(r.errText).toContain("`exocortex-cli store fetch kitelev/exoas-testlib`");
+    expect(r.errText).toContain(`\`exocortex-cli store fetch kitelev/exoas-testlib --vault ${vaultRoot}\``);
     expect(calls).toEqual([]);
     expect(existsSync(testlib)).toBe(true);
   });
@@ -1275,6 +1286,288 @@ describe("CLI — apply-profile removes an asset space only without unsent edits
     expect(readFileSync(path.join(testlib, "note.md"), "utf-8")).toBe("edited after the check\n");
     expect(gitmodules()).toBe(before);
     expect(calls).toEqual([]);
+  });
+
+  const GITLAB_UID = "dddddddd-0000-4000-8000-00000000d001";
+  const GITLAB_SRC = "https://gitlab.example.org/team/notes";
+  const MOUNT_GITLAB = "assetspaces/team/notes";
+
+  /** A mounted GitLab asset space that leaves with the narrower profile. */
+  async function withGitLabSpace(extra: Record<string, string> = {}): Promise<string> {
+    await writeAssets(vaultRoot, [
+      { relPath: `assetspaces/_registry/${GITLAB_UID}.md`, frontmatter: asDescriptor(GITLAB_UID, GITLAB_SRC) },
+    ]);
+    const dir = path.join(vaultRoot, MOUNT_GITLAB);
+    fs.ensureDirSync(dir);
+    writeFileSync(path.join(dir, "note.md"), "# gitlab\n");
+    await writeCleanWatermark(vaultRoot, MOUNT_GITLAB);
+    const wmStore = nodeWatermarkStore(vaultRoot);
+    const wm = await wmStore.get("team/notes#main");
+    await wmStore.set("team/notes#main", { ...wm!, host: "gitlab.example.org" });
+    for (const [p, t] of Object.entries(extra)) writeFileSync(path.join(dir, p), t);
+    fs.appendFileSync(
+      path.join(vaultRoot, ".gitmodules"),
+      `[submodule "${MOUNT_GITLAB}"]\n\tpath = ${MOUNT_GITLAB}\n\turl = ${GITLAB_SRC}\n`,
+    );
+    return dir;
+  }
+
+  const service = (mount: BootstrapAssetSpaceService, store?: AssetSpaceStore) => (_o: unknown, vp: string) =>
+    new CliApplyProfileService({ vaultPath: vp, mount, ...(store ? { store } : {}) });
+
+  it("U17 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 an interrupted delete leaves the checked copy outside the sync and the loader, and the next run removes it", async () => {
+    const testlib = await setup();
+    class KilledDuringDelete extends BootstrapAssetSpaceService {
+      protected override removeTree(): void {
+        throw new Error("killed during the delete");
+      }
+    }
+    const first = await narrow({ applyServiceFactory: service(new KilledDuringDelete({ fetchImpl: spyFetch })) });
+    expect(first.exitCode).not.toBe(ExitCodes.SUCCESS);
+    expect(existsSync(testlib)).toBe(false);
+    const removing = path.join(vaultRoot, REMOVING_ROOT, "kitelev");
+    const left = fs.readdirSync(removing);
+    expect(left).toHaveLength(1);
+    expect(left[0]).toMatch(/^exoas-testlib\.checked-/);
+    expect(gitmodules()).not.toContain(`"${MOUNT_TESTLIB}"`);
+    // Neither the sync nor the vault loader sees the copy.
+    expect(collectVaultSpecs(vaultRoot).specs.some((x) => x.localPath.startsWith(".exocortex"))).toBe(false);
+    expect(new FileSystemVaultAdapter(vaultRoot).getAllFiles().some((f) => f.path.startsWith(".exocortex"))).toBe(false);
+
+    const second = await narrow();
+    expect(second.errText).toContain(
+      `[apply-profile] removed the rest of an interrupted removal: ${REMOVING_ROOT}/kitelev/${left[0]}`,
+    );
+    expect(fs.readdirSync(removing)).toEqual([]);
+    expect(second.exitCode).toBe(ExitCodes.SUCCESS);
+  });
+
+  it("U18 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a copy moved before its last check is kept and named, never deleted", async () => {
+    const testlib = await setup();
+    class KilledAfterMove extends BootstrapAssetSpaceService {
+      override stageRemoval(vp: string, sp: string): string | null {
+        super.stageRemoval(vp, sp);
+        throw new Error("killed after the move");
+      }
+    }
+    await narrow({ applyServiceFactory: service(new KilledAfterMove({ fetchImpl: spyFetch })) });
+    expect(existsSync(testlib)).toBe(false);
+    const removing = path.join(vaultRoot, REMOVING_ROOT, "kitelev");
+    const [left] = fs.readdirSync(removing);
+    expect(left).toMatch(/^exoas-testlib\.pending-/);
+    const second = await narrow();
+    expect(second.errText).toContain(
+      `[apply-profile] an interrupted removal left ${REMOVING_ROOT}/kitelev/${left} unchecked — it was moved there before its last check; move it back to assetspaces/kitelev/exoas-testlib or delete it by hand`,
+    );
+    expect(existsSync(path.join(removing, left, "note.md"))).toBe(true);
+  });
+
+  it("U19 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a file not on the remote found in the moved copy moves the folder back and stops", async () => {
+    const testlib = await setup();
+    class WriterAfterMove extends BootstrapAssetSpaceService {
+      override stageRemoval(vp: string, sp: string): string | null {
+        const rel = super.stageRemoval(vp, sp);
+        if (rel !== null) writeFileSync(path.join(vp, rel, "note.md"), "written into the moved copy\n");
+        return rel;
+      }
+    }
+    const before = gitmodules();
+    const r = await narrow({ applyServiceFactory: service(new WriterAfterMove({ fetchImpl: spyFetch })) });
+    expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
+    expect(r.errText).toContain(
+      "[apply-profile] Stopped: kitelev/exoas-testlib holds 1 file(s) not on the remote since the first check: note.md (edited); the folder was moved back",
+    );
+    expect(readFileSync(path.join(testlib, "note.md"), "utf-8")).toBe("written into the moved copy\n");
+    expect(fs.readdirSync(path.join(vaultRoot, REMOVING_ROOT, "kitelev"))).toEqual([]);
+    expect(gitmodules()).toBe(before);
+  });
+
+  it("U19b @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a folder that appeared at the mount path is never overwritten: both are kept and named", async () => {
+    const testlib = await setup();
+    class NewFolderAfterMove extends BootstrapAssetSpaceService {
+      override stageRemoval(vp: string, sp: string): string | null {
+        const rel = super.stageRemoval(vp, sp);
+        if (rel !== null) {
+          writeFileSync(path.join(vp, rel, "note.md"), "written into the moved copy\n");
+          fs.ensureDirSync(path.join(vp, sp));
+          writeFileSync(path.join(vp, sp, "fresh.md"), "# fresh\n");
+        }
+        return rel;
+      }
+    }
+    const r = await narrow({ applyServiceFactory: service(new NewFolderAfterMove({ fetchImpl: spyFetch })) });
+    expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
+    expect(r.errText).toContain(
+      `a new folder appeared at ${MOUNT_TESTLIB} while its copy at ${REMOVING_ROOT}/kitelev/exoas-testlib.pending-`,
+    );
+    expect(readFileSync(path.join(testlib, "fresh.md"), "utf-8")).toBe("# fresh\n");
+    const [left] = fs.readdirSync(path.join(vaultRoot, REMOVING_ROOT, "kitelev"));
+    expect(readFileSync(path.join(vaultRoot, REMOVING_ROOT, "kitelev", left, "note.md"), "utf-8")).toBe(
+      "written into the moved copy\n",
+    );
+  });
+
+  it("U20 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a GitLab asset space equal to its watermark is removed with no request", async () => {
+    await setup();
+    const notes = await withGitLabSpace();
+    const r = await narrow();
+    expect(r.errText).not.toContain("Refused");
+    expect(r.exitCode).toBe(ExitCodes.SUCCESS);
+    expect(existsSync(notes)).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it("U20b @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 on GitLab a file sync never sends is refused with the honest reason and no request (no GitHub token leaves for it)", async () => {
+    await setup();
+    const notes = await withGitLabSpace({ LICENSE: "MIT\n" });
+    const r = await narrow();
+    expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
+    expect(r.errText).toContain("remove-refused: team/notes holds 1 file(s) not on the remote: LICENSE (not-synced)");
+    expect(r.errText).toContain("on gitlab.example.org only a complete stored revision shows such a file is on the remote");
+    expect(r.errText).toContain(`store fetch https://gitlab.example.org/team/notes --platform gitlab --vault ${vaultRoot}`);
+    expect(calls).toEqual([]);
+    expect(existsSync(notes)).toBe(true);
+  });
+
+  it("U21 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a watermark of another host is not the base", async () => {
+    const testlib = await setup();
+    const wmStore = nodeWatermarkStore(vaultRoot);
+    const wm = await wmStore.get("kitelev/exoas-testlib#main");
+    await wmStore.set("kitelev/exoas-testlib#main", { ...wm!, host: "gitlab.example.org" });
+    const r = await narrow();
+    expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
+    expect(r.errText).toContain("kitelev/exoas-testlib — no watermark and no stored revision of its mount base");
+    expect(existsSync(testlib)).toBe(true);
+  });
+
+  it("U22 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 in a file space every file is synced and compared with the watermark", async () => {
+    const testlib = await setup();
+    writeFileSync(path.join(testlib, "image.png"), "png v1");
+    const wmStore = nodeWatermarkStore(vaultRoot);
+    const wm = await wmStore.get("kitelev/exoas-testlib#main");
+    await wmStore.set("kitelev/exoas-testlib#main", {
+      ...wm!,
+      spaceKind: "file",
+      files: [...wm!.files, { path: "image.png", blobSha: gitBlob("png v1") }],
+    });
+    writeFileSync(path.join(testlib, "image.png"), "png v2");
+    const refused = await narrow();
+    expect(refused.exitCode).toBe(ExitCodes.OPERATION_FAILED);
+    expect(refused.errText).toContain("holds 1 file(s) not on the remote: image.png (edited)");
+    writeFileSync(path.join(testlib, "image.png"), "png v1");
+    const removed = await narrow();
+    expect(removed.exitCode).toBe(ExitCodes.SUCCESS);
+    expect(existsSync(testlib)).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it("U23 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a stored revision of another repository proves nothing", async () => {
+    const testlib = await setup();
+    withCi(testlib, "on: push\n");
+    const store = await storeWith([{ sha: "5".repeat(40), text: "on: push\n", complete: true }], { owner: "someone" });
+    const r = await narrow({ applyServiceFactory: service(new BootstrapAssetSpaceService({ fetchImpl: spyFetch }), store) });
+    expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
+    expect(r.errText).toContain(".github/workflows/ci.yml (not-synced)");
+  });
+
+  it("U23b @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a stored revision of the same repository on another host proves nothing", async () => {
+    const testlib = await setup();
+    withCi(testlib, "on: push\n");
+    const store = await storeWith([{ sha: "5".repeat(40), text: "on: push\n", complete: true }], {
+      host: "gitlab.example.org",
+    });
+    const r = await narrow({ applyServiceFactory: service(new BootstrapAssetSpaceService({ fetchImpl: spyFetch }), store) });
+    expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
+    expect(r.errText).toContain(".github/workflows/ci.yml (not-synced)");
+  });
+
+  it("U24 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a directory that cannot be read is never proven", async () => {
+    const testlib = await setup();
+    const sub = path.join(testlib, "sub");
+    fs.ensureDirSync(sub);
+    writeFileSync(path.join(sub, "inner.md"), "# inner\n");
+    chmodSync(sub, 0o000);
+    try {
+      const r = await narrow();
+      if (process.getuid?.() !== 0) {
+        expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
+        expect(r.errText).toContain("sub (unreadable)");
+        expect(existsSync(testlib)).toBe(true);
+      }
+    } finally {
+      chmodSync(sub, 0o700);
+    }
+  });
+
+  async function withoutWatermarkOfTestlib(): Promise<void> {
+    fs.removeSync(path.join(vaultRoot, ".obsidian/plugins/exocortex/exosync-watermarks.local.json"));
+    for (const m of [MOUNT_EXO, MOUNT_EXOCMD, MOUNT_SHARED]) await writeCleanWatermark(vaultRoot, m);
+  }
+
+  it("U25 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a mount base prefix that names two stored revisions is no base", async () => {
+    const testlib = await setup();
+    await withoutWatermarkOfTestlib();
+    await nodeMountBaseStore(vaultRoot).set("kitelev/exoas-testlib#main", "5555555");
+    const store = await storeWith([
+      { sha: `5555555${"a".repeat(33)}`, text: "on: push\n", complete: true, files: filesUnder(testlib) },
+      { sha: `5555555${"b".repeat(33)}`, text: "on: push\n", complete: true, files: filesUnder(testlib) },
+    ]);
+    const r = await narrow({ applyServiceFactory: service(new BootstrapAssetSpaceService({ fetchImpl: spyFetch }), store) });
+    expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
+    expect(r.errText).toContain("no watermark and no stored revision of its mount base");
+    expect(existsSync(testlib)).toBe(true);
+  });
+
+  it("U25b @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a mount base shorter than seven characters is no base", async () => {
+    const testlib = await setup();
+    await withoutWatermarkOfTestlib();
+    await nodeMountBaseStore(vaultRoot).set("kitelev/exoas-testlib#main", "55555");
+    const store = await storeWith([
+      { sha: `55555${"a".repeat(35)}`, text: "on: push\n", complete: true, files: filesUnder(testlib) },
+    ]);
+    const r = await narrow({ applyServiceFactory: service(new BootstrapAssetSpaceService({ fetchImpl: spyFetch }), store) });
+    expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
+    expect(r.errText).toContain("no watermark and no stored revision of its mount base");
+  });
+
+  it("U26 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a folder gone before its removal holds nothing to lose: the stanza is stripped", async () => {
+    const testlib = await setup();
+    class GoneAfterCheck extends CliApplyProfileService {
+      override async preflight(diff: Parameters<CliApplyProfileService["preflight"]>[0]): Promise<void> {
+        await super.preflight(diff);
+        fs.removeSync(testlib);
+      }
+    }
+    const r = await narrow({
+      applyServiceFactory: (_o: unknown, vp: string) =>
+        new GoneAfterCheck({ vaultPath: vp, mount: new BootstrapAssetSpaceService({ fetchImpl: spyFetch }) }),
+    });
+    expect(r.exitCode).toBe(ExitCodes.SUCCESS);
+    expect(gitmodules()).not.toContain(`"${MOUNT_TESTLIB}"`);
+  });
+
+  it("U15b @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 after a stop no later removal runs", async () => {
+    const testlib = await setup();
+    const notes = await withGitLabSpace();
+    class EditFirstAfterCheck extends CliApplyProfileService {
+      override async preflight(diff: Parameters<CliApplyProfileService["preflight"]>[0]): Promise<void> {
+        await super.preflight(diff);
+        const first = diff.toDestroy[0].folderName;
+        writeFileSync(path.join(vaultRoot, first, "note.md"), "edited after the check\n");
+      }
+    }
+    const r = await narrow({
+      applyServiceFactory: (_o: unknown, vp: string) =>
+        new EditFirstAfterCheck({ vaultPath: vp, mount: new BootstrapAssetSpaceService({ fetchImpl: spyFetch }) }),
+    });
+    expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
+    expect(r.errText).toContain("[apply-profile] Stopped:");
+    expect(r.errText).toContain("already removed: none");
+    // Both folders and both stanzas are still in place.
+    expect(existsSync(testlib)).toBe(true);
+    expect(existsSync(notes)).toBe(true);
+    expect(gitmodules()).toContain(`"${MOUNT_TESTLIB}"`);
+    expect(gitmodules()).toContain(`"${MOUNT_GITLAB}"`);
   });
 
   it("U16 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a symbolic link and a file that cannot be read are never proven", async () => {

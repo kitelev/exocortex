@@ -26,9 +26,8 @@
     "BS3_offline_transport_not_refusing": {
       "from": "    this.fetchImpl = opts.fetchImpl ?? (this.offline ? refuseNetwork : globalThis.fetch);",
       "to": "    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;",
-      "expect": [],
-      "_canary": "BS1_offline_not_passed_to_pipeline",
-      "_note": "Defence in depth: every offline path is served by the store before a transport is used, so no axis can reach the refusing transport; the canary proves the spec's mutants reach the harness."
+      "expect": ["O13"],
+      "_note": "Review r1: the refusing transport is reached by a direct remoteTreeReader call (O13); the canary is no longer needed."
     },
     "R8_short_sha_not_resolved": {
       "from": "          if (!/^[0-9a-f]{40}$/.test(full)) {",
@@ -39,6 +38,26 @@
       "from": "            if (!/^[0-9a-f]{40}$/.test(got) || !got.startsWith(full)) {",
       "to": "            if (!/^[0-9a-f]{40}$/.test(got)) {",
       "expect": ["U14c"]
+    },
+    "R16_restore_overwrites": {
+      "from": "    if (existsSync(target)) {\n      throw new Error(\n        `a new folder appeared",
+      "to": "    if ((false as boolean)) {\n      throw new Error(\n        `a new folder appeared",
+      "expect": ["U19b"]
+    },
+    "R17_checked_copy_kept": {
+      "from": "          this.removeTree(join(vaultPath, rel));\n",
+      "to": "",
+      "expect": ["U17"]
+    },
+    "R18_pending_copy_deleted": {
+      "from": "        if (e.name.includes(CHECKED_INFIX)) {",
+      "to": "        if (e.name.includes(CHECKED_INFIX) || e.name.includes(PENDING_INFIX)) {",
+      "expect": ["U18"]
+    },
+    "R30_stanza_kept": {
+      "from": "    this.removeGitmodulesEntry(vaultPath, submodulePath);\n    const checked = staged.replace(PENDING_INFIX, CHECKED_INFIX);",
+      "to": "    const checked = staged.replace(PENDING_INFIX, CHECKED_INFIX);",
+      "expect": ["U3", "U17"]
     }
   }
 }

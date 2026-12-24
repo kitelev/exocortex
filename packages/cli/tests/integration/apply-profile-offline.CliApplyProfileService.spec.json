@@ -14,8 +14,8 @@
   "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
   "mutants": {
     "CA1_removal_guard_off": {
-      "from": "      if (reason !== null) reasons.push(reason);\n",
-      "to": "",
+      "from": "      if (reason !== null) reasons.push(reason);\n      else if",
+      "to": "      if ((false as boolean)) reasons.push(reason);\n      else if",
       "expect": [
         "U1",
         "U2",
@@ -31,7 +31,7 @@
         "U14c",
         "U16"
       ],
-      "_note": "Prediction: a refused folder gets no stored check, so its removal stops with 'was not checked' instead of the refusal."
+      "_note": "Prediction: a refused folder gets no stored check, so its removal stops as not checked instead of the refusal. (The first form deleted the line and left a dangling else: BROKEN, run of 24.12.)"
     },
     "CA2_offline_preflight_off": {
       "from": "    if (this.offline) {\n      for (const target of diff.toMaterialize) {",
@@ -49,20 +49,21 @@
       "expect": [
         "O6",
         "U1",
+        "U10",
+        "U11",
+        "U13",
+        "U14",
+        "U15",
+        "U16",
         "U2",
         "U3",
         "U6",
         "U7",
         "U8",
         "U9",
-        "U10",
-        "U11",
-        "U13",
-        "U14",
-        "U15",
-        "U16"
+        "U9b"
       ],
-      "_note": "Prediction: every synced file reads as added."
+      "_note": "Prediction: every synced file reads as added. Re-measure after review r1 (2026-12-24)."
     },
     "CA5_no_base_allowed": {
       "from": "    if (base === null || baseRev === null) {\n      return {\n        reason: `remove-refused:",
@@ -100,7 +101,7 @@
         "U15",
         "U16"
       ],
-      "_note": "Prediction: without the first check every removal stops as not checked."
+      "_note": "Prediction: without the first check every removal stops as not checked. Re-measure after review r1 (2026-12-24)."
     },
     "CA8_remote_proof_not_given": {
       "from": "      proven: stored.filter((m) => m.complete).flatMap((m) => m.files),",
@@ -113,7 +114,7 @@
       "expect": ["U9b"]
     },
     "R1_remote_tree_proves_without_compare": {
-      "from": "        losses = await this.folderLosses(folderName, check);\n      }\n    }",
+      "from": "        losses = this.lossesOf(hashed, check);\n      }\n    }",
       "to": "        losses = losses.filter((l) => l.kind !== \"not-synced\");\n      }\n    }",
       "expect": ["U11", "U14b", "U14c"]
     },
@@ -128,9 +129,9 @@
       "expect": ["U13"]
     },
     "R6_remote_asked_when_the_store_proved": {
-      "from": "    if (unproven() && this.remoteTrees !== null) {",
-      "to": "    if (this.remoteTrees !== null) {",
-      "expect": ["U3", "U4", "U8", "U9", "U15"],
+      "from": "    if (unproven() && this.remoteTrees !== null && host === GITHUB_HOST) {",
+      "to": "    if (this.remoteTrees !== null && host === GITHUB_HOST) {",
+      "expect": ["U3", "U4", "U8", "U9", "U15", "U22", "U26"],
       "_note": "Prediction: every online removal asks the remote; the axes' remote answers 500 by default, so clean folders are refused."
     },
     "R7_second_tree_not_asked": {
@@ -138,21 +139,91 @@
       "to": "        void mountBase;",
       "expect": ["U14", "U14b", "U14c"]
     },
-    "R10_recheck_removed": {
-      "from": "      if (check === undefined || losses.length > 0) {",
-      "to": "      if ((false as boolean)) {",
-      "expect": ["U15"]
-    },
     "R11_unreadable_not_counted": {
-      "from": "    for (const p of unreadable) changes.push({ path: p, kind: \"unreadable\" });\n",
+      "from": "    for (const p of hashed.unreadable) changes.push({ path: p, kind: \"unreadable\" });\n",
       "to": "",
-      "expect": ["U16"]
+      "expect": ["U16", "U24"]
     },
     "R12_symlink_skipped": {
       "from": "        if (!e.isFile()) {\n          unreadable.push(rel(abs));\n          continue;\n        }",
       "to": "        if (!e.isFile()) continue;",
       "expect": ["U16"],
       "_note": "U16 then names one unreadable file instead of two."
+    },
+    "R10_recheck_before_the_move_removed": {
+      "from": "      if (before.length > 0) {\n        stop(",
+      "to": "      if ((false as boolean)) {\n        stop(",
+      "expect": ["U15"]
+    },
+    "R13_removal_without_the_move": {
+      "from": "      const staged = this.mount.stageRemoval(this.vaultPath, target.folderName);",
+      "to": "      const staged: string | null = null;",
+      "expect": ["U17", "U18", "U19", "U19b"]
+    },
+    "R14_moved_copy_not_checked": {
+      "from": "        const after = await this.folderLosses(staged, check as RemovalCheck);",
+      "to": "        const after: FolderLoss[] = [];",
+      "expect": ["U19", "U19b"]
+    },
+    "R15_not_moved_back": {
+      "from": "            this.mount.restoreRemoval(this.vaultPath, target.folderName, staged);",
+      "to": "            void staged;",
+      "expect": ["U19", "U19b"]
+    },
+    "R19_watermark_of_any_host": {
+      "from": "      wm !== null && (wm.host ?? GITHUB_HOST).toLowerCase() === host ? wm : null;",
+      "to": "      wm;",
+      "expect": ["U21"]
+    },
+    "R20_remote_proof_on_another_host": {
+      "from": "    if (unproven() && this.remoteTrees !== null && host === GITHUB_HOST) {",
+      "to": "    if (unproven() && this.remoteTrees !== null) {",
+      "expect": ["U20b"]
+    },
+    "R21_stored_revision_of_any_host": {
+      "from": "              m.host === host &&\n",
+      "to": "",
+      "expect": ["U23b"]
+    },
+    "R22_stored_revision_of_any_owner": {
+      "from": "              m.owner === owner.toLowerCase() &&\n",
+      "to": "",
+      "expect": ["U23"]
+    },
+    "R23_ambiguous_mount_base_taken": {
+      "from": "      if (hits.length === 1) {\n        base = hits[0].files;",
+      "to": "      if (hits.length >= 1) {\n        base = hits[0].files;",
+      "expect": ["U25"]
+    },
+    "R24_short_mount_base_taken": {
+      "from": "    const mountBase = mb !== null && mb.length >= 7 ? mb.toLowerCase() : null;",
+      "to": "    const mountBase = mb !== null && mb.length >= 1 ? mb.toLowerCase() : null;",
+      "expect": ["U25b"]
+    },
+    "R25_gone_folder_loses_its_base": {
+      "from": "    if (hashed.missing) return [];\n",
+      "to": "",
+      "expect": ["U26"]
+    },
+    "R26_unreadable_directory_skipped": {
+      "from": "        unreadable.push(dir === root ? \".\" : rel(dir));\n",
+      "to": "",
+      "expect": ["U24"]
+    },
+    "R27_offline_tree_not_checked": {
+      "from": "          if (damage !== null) {",
+      "to": "          if ((false as boolean)) {",
+      "expect": ["O12", "O12b"]
+    },
+    "R28_deletion_hint_silent": {
+      "from": "    if (kinds.has(\"deleted\")) {",
+      "to": "    if ((false as boolean)) {",
+      "expect": ["U2"]
+    },
+    "R29_damage_by_count_only": {
+      "from": "      if (size !== f.size) return",
+      "to": "      if ((false as boolean)) return",
+      "expect": ["O12b"]
     }
   }
 }

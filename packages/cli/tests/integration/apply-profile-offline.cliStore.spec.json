@@ -1,0 +1,22 @@
+{
+  "_doc": "Revert-verify for reqs afc17753-8fc2-49c0-adb5-70a06d458bc7 (apply-profile --offline) and 9000c1d8-9d32-47e3-848e-55f1c2cff8c1 (removal only without unsent edits), RFC daa1988f Ч2; axes O1-O10 in tests/integration/apply-profile-offline.integration.test.ts, U1-U7 in tests/integration/commands/apply-profile.integration.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts -t '(O|U)[0-9]+[a-z]? @req' --maxWorkers=2 --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/store/cliStore.ts",
+  "mutants": {
+    "F1_incomplete_revision_is_a_hit": {
+      "from": "  if (held !== null && held.complete) {",
+      "to": "  if (held !== null) {",
+      "expect": ["O14"]
+    }
+  }
+}

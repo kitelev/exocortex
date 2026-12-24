@@ -103,6 +103,11 @@ export interface BootstrapServiceOptions {
   offline?: boolean;
 }
 
+/** RFC daa1988f Ч2 — where a removal moves a mount folder before deleting it. */
+export const REMOVING_ROOT = ".exocortex/removing";
+const PENDING_INFIX = ".pending-";
+const CHECKED_INFIX = ".checked-";
+
 /**
  * Reads the blobs of one revision from the remote — paths and blob shas only,
  * never an archive or a blob (RFC daa1988f Ч2: the removal check of
@@ -142,10 +147,12 @@ export class BootstrapAssetSpaceService {
   }
 
   /**
-   * The GitHub remote of the staging pipeline: archive requests ride the
-   * bootstrap's own tarball transport (its headers, timeout, 50 MB cap and
-   * actionable 403/404 messages), every other read — the branch head and the
-   * commit, asked only when the full sha is needed — the CLI REST transport.
+   * RFC daa1988f Ч2 — the reader of remote trees with which the removal check
+   * of `apply-profile` proves that a file sync never sends is on GitHub as it
+   * is: paths and blob shas of one revision through the git data API, an
+   * abbreviated sha first resolved through the commits API. Never built for
+   * a host other than github.com, so this service's GitHub token never leaves
+   * for another host.
    */
   remoteTreeReader(owner: string, repo: string): RemoteTreeReader {
     const remote = this.pipelineGitHubRemote(owner, repo);
@@ -181,6 +188,12 @@ export class BootstrapAssetSpaceService {
     };
   }
 
+  /**
+   * The GitHub remote of the staging pipeline: archive requests ride the
+   * bootstrap's own tarball transport (its headers, timeout, 50 MB cap and
+   * actionable 403/404 messages), every other read — the branch head and the
+   * commit, asked only when the full sha is needed — the CLI REST transport.
+   */
   private pipelineGitHubRemote(owner: string, repo: string): RemoteRepository {
     const tarball = this.tarballTransport();
     const rest = new RestPushService({
@@ -632,6 +645,99 @@ export class BootstrapAssetSpaceService {
     if (existsSync(target)) {
       rmSync(target, { recursive: true, force: true });
     }
+  }
+
+  /**
+   * RFC daa1988f Ч2 — the first step of a removal: MOVE the mount folder to
+   * `.exocortex/removing/<owner>/<repo>.pending-<pid>-<time>` with one rename
+   * on the vault's volume. Neither a sync nor the vault loader looks there, so
+   * an interrupted removal can no longer leave a partial folder in place that
+   * a sync would read as deletions. The caller checks the moved copy, then
+   * {@link finishRemoval} or {@link restoreRemoval}.
+   *
+   * @returns the vault-relative path of the moved copy, or `null` when
+   *   nothing is mounted.
+   */
+  stageRemoval(vaultPath: string, submodulePath: string): string | null {
+    const target = this.assertSafeVaultTarget(vaultPath, submodulePath, "stageRemoval");
+    if (!existsSync(target)) return null;
+    const segments = submodulePath.split("/").filter((x) => x.length > 0);
+    const repo = segments[segments.length - 1];
+    const owner = segments[segments.length - 2];
+    const stagedRel = `${REMOVING_ROOT}/${owner}/${repo}${PENDING_INFIX}${process.pid}-${Date.now()}`;
+    const staged = this.assertSafeVaultTarget(vaultPath, stagedRel, "stageRemoval", {
+      requireAssetspacesRoot: false,
+    });
+    mkdirSync(dirname(staged), { recursive: true });
+    renameSync(target, staged);
+    return stagedRel;
+  }
+
+  /**
+   * RFC daa1988f Ч2 — undo {@link stageRemoval}: move the copy back onto its
+   * mount folder. Refuses — overwriting nothing — when a folder appeared at
+   * the mount path in the meantime: both are kept and named.
+   */
+  restoreRemoval(vaultPath: string, submodulePath: string, stagedRel: string): void {
+    const target = this.assertSafeVaultTarget(vaultPath, submodulePath, "restoreRemoval");
+    const staged = this.assertSafeVaultTarget(vaultPath, stagedRel, "restoreRemoval", {
+      requireAssetspacesRoot: false,
+    });
+    if (existsSync(target)) {
+      throw new Error(
+        `a new folder appeared at ${submodulePath} while its copy at ${stagedRel} was being checked; both are kept — resolve by hand`,
+      );
+    }
+    renameSync(staged, target);
+  }
+
+  /**
+   * RFC daa1988f Ч2 — the last step of a removal whose moved copy passed its
+   * check: strip the `.gitmodules` stanza, mark the copy checked (a rename),
+   * then delete it. A delete that stops part-way leaves a checked copy, which
+   * the next {@link sweepRemovals} deletes.
+   */
+  finishRemoval(vaultPath: string, submodulePath: string, stagedRel: string): void {
+    const staged = this.assertSafeVaultTarget(vaultPath, stagedRel, "finishRemoval", {
+      requireAssetspacesRoot: false,
+    });
+    this.removeGitmodulesEntry(vaultPath, submodulePath);
+    const checked = staged.replace(PENDING_INFIX, CHECKED_INFIX);
+    renameSync(staged, checked);
+    this.removeTree(checked);
+  }
+
+  /**
+   * RFC daa1988f Ч2 — what an interrupted removal left under
+   * `.exocortex/removing/`, and only there: a checked copy is deleted; a
+   * pending copy (moved, not yet checked) is kept and named — it may hold
+   * work the check did not see. Returns one line per copy found.
+   */
+  sweepRemovals(vaultPath: string): string[] {
+    const root = join(vaultPath, REMOVING_ROOT);
+    const out: string[] = [];
+    if (!existsSync(root)) return out;
+    for (const owner of readdirSync(root, { withFileTypes: true })) {
+      if (!owner.isDirectory()) continue;
+      for (const e of readdirSync(join(root, owner.name), { withFileTypes: true })) {
+        const rel = `${REMOVING_ROOT}/${owner.name}/${e.name}`;
+        if (e.name.includes(CHECKED_INFIX)) {
+          this.removeTree(join(vaultPath, rel));
+          out.push(`removed the rest of an interrupted removal: ${rel}`);
+        } else if (e.name.includes(PENDING_INFIX)) {
+          const repo = e.name.slice(0, e.name.indexOf(PENDING_INFIX));
+          out.push(
+            `an interrupted removal left ${rel} unchecked — it was moved there before its last check; move it back to assetspaces/${owner.name}/${repo} or delete it by hand`,
+          );
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Delete a moved copy (a seam: tests interrupt a removal here). */
+  protected removeTree(abs: string): void {
+    rmSync(abs, { recursive: true, force: true });
   }
 
   /**
