@@ -666,8 +666,13 @@ npx @kitelev/exocortex-cli apply-profile <profile-uid> --vault ~/vault --yes --v
 | `--verbose`       | off          | Print the plan summary to stderr before deciding                                 |
 | `--ref <branch>`  | `main`       | Git ref to pull when materializing AssetSpaces                                   |
 | `--token <pat>`   | —            | GitHub PAT for private-repo materialization (or env `GITHUB_TOKEN` / `GH_TOKEN`) |
+| `--offline`       | off          | Make no network request: every AssetSpace comes from the device store (see below) |
 
 Refuses (exit `5`) when profile resolution is degraded or the plan would strip the TS-floor AssetSpaces. Use `find --class exo__Profile` to list available profiles.
+
+**Removing an AssetSpace needs zero unsent edits.** An AssetSpace that leaves the profile over a hard edge (`tbox`) is removed only when its folder holds no edit that has not reached the remote: its synced files (`.md` outside `.local.` and `.conflict.`) are compared with the vault's sync watermark of the repository — or, without one, with the stored revision the vault's mount base records. An edited, added or deleted synced file refuses the whole switch before any change and names the repository and up to five paths; so does a folder with no base to compare with. A file sync never sends (`.local.`, `.conflict.`, a non-`.md` file) refuses it too, unless a complete stored revision of the repository holds the same path with the same bytes (files the tarball brings, such as `.github/`) or it is operating-system litter (`.DS_Store`, `Thumbs.db`, `desktop.ini`). Run `exosync sync` first and move away the files sync never sends. Parked (`reference`) AssetSpaces are moved aside as before.
+
+**`--offline`.** No branch head, commit, archive or blob is requested, and no token is needed. Every AssetSpace the switch brings back comes from the store of the vault's audience: the revision the vault's watermark records, else the one its mount base records, else the most recently stored complete revision. Offline, the vault's own record stands in for the token's access check: an AssetSpace this vault never mounted or synced is refused (mount it once with the network). Any AssetSpace without a stored revision — or a vault that is not registered in the store — refuses the whole switch before any change. Parks, unparks and removals need no network and run offline as they are. `--ref` has no effect offline.
 
 ### bootstrap
 

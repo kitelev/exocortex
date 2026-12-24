@@ -1,0 +1,76 @@
+{
+  "_doc": "Revert-verify for reqs afc17753-8fc2-49c0-adb5-70a06d458bc7 (apply-profile --offline) and 9000c1d8-9d32-47e3-848e-55f1c2cff8c1 (removal only without unsent edits), RFC daa1988f Ч2; axes O1-O10 in tests/integration/apply-profile-offline.integration.test.ts, U1-U7 in tests/integration/commands/apply-profile.integration.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/store/mountPipeline.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "mutants": {
+    "MP1_offline_goes_to_network": {
+      "from": "      if (req.offline === true) {\n",
+      "to": "      if ((false as boolean)) {\n",
+      "expect": [
+        "O1",
+        "O7"
+      ],
+      "_note": "The silent-network mutant of AC1(a): a registered vault resolves the head and the commit online."
+    },
+    "MP2_watermark_not_preferred": {
+      "from": "  if (watermark !== null) {\n    const hit",
+      "to": "  if ((false as boolean)) {\n    const hit",
+      "expect": [
+        "O2"
+      ]
+    },
+    "MP3_mount_base_ignored": {
+      "from": "  if (mountBase !== null && mountBase.length >= 7) {",
+      "to": "  if ((false as boolean)) {",
+      "expect": [
+        "O2"
+      ]
+    },
+    "MP4_never_held_allowed": {
+      "from": "  if (watermark === null && mountBase === null) {",
+      "to": "  if ((false as boolean)) {",
+      "expect": [
+        "O2b",
+        "O4"
+      ]
+    },
+    "MP5_foreign_host_record_used": {
+      "from": "    wm !== null && (wm.host === undefined || wm.host.toLowerCase() === host)",
+      "to": "    wm !== null",
+      "expect": [
+        "O2b"
+      ]
+    },
+    "MP6_incomplete_revision_chosen": {
+      "from": "        m.complete &&\n",
+      "to": "",
+      "expect": [
+        "O2b"
+      ]
+    },
+    "MP7_oldest_instead_of_newest": {
+      "from": "      a.storedAt < b.storedAt ? 1 : a.storedAt > b.storedAt ? -1 : 0,",
+      "to": "      a.storedAt < b.storedAt ? -1 : a.storedAt > b.storedAt ? 1 : 0,",
+      "expect": [
+        "O2"
+      ]
+    },
+    "MP8_no_store_not_refused": {
+      "from": "  if (params.store === null) {",
+      "to": "  if ((false as boolean)) {",
+      "expect": [
+        "O5"
+      ]
+    }
+  }
+}

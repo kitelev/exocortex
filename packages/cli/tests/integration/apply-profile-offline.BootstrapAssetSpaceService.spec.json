@@ -1,0 +1,39 @@
+{
+  "_doc": "Revert-verify for reqs afc17753-8fc2-49c0-adb5-70a06d458bc7 (apply-profile --offline) and 9000c1d8-9d32-47e3-848e-55f1c2cff8c1 (removal only without unsent edits), RFC daa1988f Ч2; axes O1-O10 in tests/integration/apply-profile-offline.integration.test.ts, U1-U7 in tests/integration/commands/apply-profile.integration.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/BootstrapAssetSpaceService.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "mutants": {
+    "BS1_offline_not_passed_to_pipeline": {
+      "from": "        ...(this.offline ? { offline: true } : {}),\n",
+      "to": "",
+      "expect": [
+        "O1",
+        "O7"
+      ]
+    },
+    "BS2_no_pipeline_downloads": {
+      "from": "    if (this.offline && this.pipeline === undefined) {",
+      "to": "    if ((false as boolean)) {",
+      "expect": [
+        "O10"
+      ]
+    },
+    "BS3_offline_transport_not_refusing": {
+      "from": "    this.fetchImpl = opts.fetchImpl ?? (this.offline ? refuseNetwork : globalThis.fetch);",
+      "to": "    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;",
+      "expect": [],
+      "_canary": "BS1_offline_not_passed_to_pipeline",
+      "_note": "Defence in depth: every offline path is served by the store before a transport is used, so no axis can reach the refusing transport; the canary proves the spec's mutants reach the harness."
+    }
+  }
+}
