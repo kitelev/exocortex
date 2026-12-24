@@ -31,6 +31,7 @@ import type { AssetSpaceManager, AssetSpaceInfo } from "./AssetSpaceManager";
 import type { ICacheLayer } from "./SwitchCacheLayer";
 import type { GitSubmoduleOps } from "./GitSubmoduleOps";
 import type { RestAssetSpaceMount } from "./RestAssetSpaceMount";
+import { MountPathOccupiedError, ParkingConflictError } from "./RestAssetSpaceMount";
 import type { UncommittedChangesGuard } from "./UncommittedChangesGuard";
 import type { PluginLocalDataStore } from "./PluginLocalDataStore";
 
@@ -179,6 +180,9 @@ export interface SwitchJournalEntry {
     // #3548 — REST partial-failure rollback: a freshly-mounted AssetSpace was
     // unmounted to restore the pre-apply mount-state after a mid-apply failure.
     | "rest-rollback-unmounted"
+    // bug 48199d43 — an unparked AssetSpace was moved back to parking by the
+    // same rollback (a rename, not a delete).
+    | "rest-rollback-parked"
     | "recovery-restoring"
     // #1d1bcde0 — REST-aware crash recovery resumed an interrupted apply by
     // re-running the idempotent REST apply to the target (mount-delta resume).
@@ -416,6 +420,13 @@ interface DesktopApplyMutationContext {
 
 /** Post-confirm REST/mobile apply mutation context (Issue #3532 watchdog parity). */
 interface RestApplyMutationContext {
+  /**
+   * bug 48199d43 (review LOW-5) — mount folders present before the switch.
+   * Two descriptors of one repository share one folder; the one the mounted
+   * state was recorded under is "active", the other "absent", and without
+   * this set the second switch refused its own folder as occupied.
+   */
+  activeFolders: ReadonlySet<string>;
   targetProfileUid: string;
   targetProfileLabel: string;
   startedAt: number;
@@ -519,6 +530,45 @@ export class NoPreviousProfileError extends Error {
     super(message);
     this.name = "NoPreviousProfileError";
   }
+}
+
+/**
+ * bug 48199d43 — a folder the REST apply put on a mount path THIS run, and how
+ * it got there. The rollback of a failed apply reads `source` to decide between
+ * a move back to parking (`unpark` — the bytes came from this device and may
+ * hold edits that are not on the remote) and an unmount (`pull` — the bytes are
+ * this run's download).
+ */
+interface RestMountedThisRun {
+  asUid: string;
+  submodulePath: string;
+  source: "pull" | "unpark";
+}
+
+/** bug 48199d43 — defined next to the mount that throws them; re-exported here. */
+export { MountPathOccupiedError, ParkingConflictError };
+
+/**
+ * bug 48199d43 (review HIGH-2) — a REST apply that the never-hang watchdog gave
+ * up on noticed that a NEWER apply has started since. Its stuck step returned
+ * late; everything it would do from here on — a rollback, a destroy, a park,
+ * a journal entry, a state write — would undo or overwrite the newer apply's
+ * result, so it stops without touching anything. Never shown to the user: the
+ * watchdog already rejected this run's caller.
+ */
+class ApplyAbandonedError extends Error {
+  constructor() {
+    super("applyProfile: abandoned by the watchdog — a newer apply has started; this run stops without changes");
+    this.name = "ApplyAbandonedError";
+  }
+}
+
+/** bug 48199d43 (review LOW-7, MEDIUM-4) — what a REST rollback could not undo. */
+interface RestRollbackLeftovers {
+  /** Unparked folders that could not be moved back to parking (left in place). */
+  notParked: string[];
+  /** Downloads of this run that could not be deleted (part of a download remains). */
+  notRemoved: string[];
 }
 
 export class ProfileApplyManager {
@@ -1735,12 +1785,19 @@ export class ProfileApplyManager {
     // reach `filesToDestroy` and the confirm card's "files to remove" count
     // stays literally true.
     const canPark = this.canPark();
+    // bug 48199d43 (review MEDIUM-4) — a folder that is mounted while a parked
+    // copy of it also exists (a refused unpark left both): nothing below moves
+    // either, and the user has to choose by hand, so say so before the switch.
+    const bothCopies = new Set<string>();
     for (const info of allInfos) {
       const state: MountState = currentAsUids.has(info.uid)
         ? "active"
         : (await this.isParkedOnDisk(info.folderName))
           ? "parked"
           : "absent";
+      if (state === "active" && (await this.isParkedOnDisk(info.folderName))) {
+        bothCopies.add(info.folderName);
+      }
       const label = info.namespace || info.uid.slice(0, 8);
       const transition = classifyMountTransition({
         state,
@@ -1769,6 +1826,13 @@ export class ProfileApplyManager {
           });
           break;
       }
+    }
+    if (bothCopies.size > 0) {
+      this.notify(
+        `Exocortex: ${[...bothCopies]
+          .map((folder) => `"${folder}" is mounted and a parked copy also exists at "${parkedPathFor(folder)}"`)
+          .join("; ")} — one of the two may hold work the other does not; resolve by hand.`,
+      );
     }
 
     // Vision Lock #5 parity (#3548) — uncommitted-changes abort on the REST
@@ -1901,6 +1965,9 @@ export class ProfileApplyManager {
           toMaterialize,
           restMount,
           localDataStore,
+          activeFolders: new Set(
+            allInfos.filter((i) => currentAsUids.has(i.uid)).map((i) => i.folderName),
+          ),
         }),
       targetProfileLabel,
       () => this.clearStuckLocalState(localDataStore),
@@ -1940,12 +2007,25 @@ export class ProfileApplyManager {
       toMaterialize,
       restMount,
       localDataStore,
+      activeFolders,
     } = ctx;
+    // Review round 3 B1 — the generation is read BEFORE the first await. A run
+    // the watchdog gave up on while it waited for `.exocortex/` or for the lock
+    // must not wake up, claim the newest generation and apply its old plan
+    // over the switch that ran meanwhile.
+    const startGen = this.applyGeneration;
     // Ensure `.exocortex/` exists before the lock/journal writes (Issue #3532).
     await this.ensureExocortexDir();
     const acquired = await this.lockMgr.acquireLock(`apply-rest-${targetProfileUid}`);
     if (!acquired) {
       throw new Error("Another profile switch is in progress (lock held). Try again shortly.");
+    }
+    if (this.applyGeneration !== startGen) {
+      // A newer apply started while this one waited: give the lock back and
+      // stop. (Known limit: if that apply is still running, this late lock
+      // write replaced its lock, and this release removes it.)
+      await this.lockMgr.releaseLock().catch(() => undefined);
+      throw new ApplyAbandonedError();
     }
     // Generation claim AFTER acquire (code-review LOW) — see runApplyMutation.
     const myGen = ++this.applyGeneration;
@@ -1953,7 +2033,39 @@ export class ProfileApplyManager {
     // #3548 atomicity bookkeeping: AssetSpaces mounted THIS run (for rollback on
     // mount-failure) + whether the mount loop completed (so the catch surfaces
     // "rolled back to previous profile" vs "partially applied — re-run").
-    const mountedThisRun: Array<{ asUid: string; submodulePath: string }> = [];
+    //
+    // bug 48199d43 — each entry carries HOW its folder arrived, because the
+    // rollback may remove only what this run downloaded: an unparked folder goes
+    // back to parking (its bytes may hold edits that are not on the remote), a
+    // downloaded one is unmounted. Folders the rollback could not move back are
+    // named in the failure message instead of being deleted.
+    const mountedThisRun: RestMountedThisRun[] = [];
+    // Review HIGH-1 — a failed network mount is part of the rollback only once
+    // it began WRITING: a download that failed earlier put nothing on disk, so
+    // whatever is at its path now is someone else's.
+    let failedDownload: RestMountedThisRun | null = null;
+    // Review HIGH-2 — whether a newer apply has started since this one claimed
+    // its generation (the watchdog released the lock and a retry ran). Checked
+    // after every step that can return late and before every change.
+    const abandoned = (): boolean => this.applyGeneration !== myGen;
+    // Review round 2 — EVERY change this run makes (journal, state write,
+    // mount, unmount, park, unpark, reindex, success notice, and the rollback's
+    // own moves and deletes) goes through `guarded`: the generation is checked
+    // before the change and right after its await. A run the watchdog gave up
+    // on therefore stops at the first boundary it reaches; the mount itself
+    // asks `shouldContinue` before every file. No change of this run is called
+    // directly — that is how four unchecked places survived round 1.
+    const guarded = async <T>(op: () => Promise<T>): Promise<T> => {
+      if (abandoned()) throw new ApplyAbandonedError();
+      const result = await op();
+      if (abandoned()) throw new ApplyAbandonedError();
+      return result;
+    };
+    const journalStep = (entry: SwitchJournalEntry): Promise<void> =>
+      guarded(() => this.appendJournal(entry));
+    const notifyStep = (message: string): Promise<void> =>
+      guarded(async () => this.notify(message));
+    let leftovers: RestRollbackLeftovers = { notParked: [], notRemoved: [] };
     let mountsComplete = false;
     try {
       // ExoSync D11 re-check (code-reviewer MEDIUM, PR #3461) — same
@@ -1963,16 +2075,16 @@ export class ProfileApplyManager {
           "applyProfile: ExoSync run started during apply pre-flight (D11 guard) — retry after it finishes",
         );
       }
-      await this.appendJournal({
+      await journalStep({
         phase: "apply-starting",
         targetUid: targetProfileUid,
         ts: new Date(startedAt).toISOString(),
       });
       const localState = localDataStore.snapshot();
-      await localDataStore.save({
+      await guarded(() => localDataStore.save({
         activeProfileUid: localState.activeProfileUid,
         _switchInProgress: true,
-      });
+      }));
       heartbeatTimer = setInterval(() => {
         if (this.applyGeneration !== myGen) return; // abandoned (see myGen)
         void this.lockMgr.heartbeat();
@@ -1989,6 +2101,14 @@ export class ProfileApplyManager {
       // Mount new AssetSpaces (REST tarball → vault folder + .gitmodules entry).
       for (let i = 0; i < toMaterialize.length; i++) {
         const target = toMaterialize[i];
+        // Review LOW-8 — two descriptors naming one repository share one mount
+        // folder: the first of them already put it there in this run.
+        if (
+          mountedThisRun.some((m) => m.submodulePath === target.submodulePath) ||
+          activeFolders.has(target.submodulePath)
+        ) {
+          continue;
+        }
         // Live progress BEFORE the mount so a long apply shows "Mounting X
         // (2 of 5)" as it runs — the journal entry below only fires AFTER.
         this.emitProgress({
@@ -2000,22 +2120,42 @@ export class ProfileApplyManager {
         });
         // req `d4ccc901` — ONE arrival loop. An unpark differs only in how the
         // bytes are acquired (local rename vs tarball); everything downstream —
-        // the rollback bookkeeping below, the journal entry, `mountedThisRun` —
-        // is shared, so an unparked AssetSpace cannot end up in a half-tracked
+        // the rollback bookkeeping, the journal entry, `mountedThisRun` — is
+        // shared, so an unparked AssetSpace cannot end up in a half-tracked
         // state that a mounted one avoids.
+        //
+        // bug 48199d43 — every failure below is rolled back ONCE, in the catch
+        // of this try (review MEDIUM-5): an entry is recorded in
+        // `mountedThisRun` before anything after it can throw (a journal write
+        // included), so whatever fails, the rollback sees every folder this run
+        // put on a mount path.
         if (target.source === "unpark") {
           try {
-            await this.unparkAssetSpace(target.submodulePath);
+            await guarded(() => this.unparkAssetSpace(target.submodulePath));
           } catch (unparkErr) {
-            await this.rollbackRestMounts(
-              restMount,
-              [...mountedThisRun, { asUid: target.asUid, submodulePath: target.submodulePath }],
-              targetProfileUid,
-            );
+            // (а) A refusal moved nothing: whatever occupies the mount path
+            // belongs to someone else. Any other failure came from the move
+            // itself (review P4) — if the parked copy is gone and the mount
+            // path is there, the folder did move and is ours to move back.
+            if (
+              !(unparkErr instanceof ParkingConflictError) &&
+              !(await this.app.vault.adapter.exists(parkedPathFor(target.submodulePath))) &&
+              (await this.app.vault.adapter.exists(target.submodulePath))
+            ) {
+              mountedThisRun.push({
+                asUid: target.asUid,
+                submodulePath: target.submodulePath,
+                source: "unpark",
+              });
+            }
             throw unparkErr;
           }
-          mountedThisRun.push({ asUid: target.asUid, submodulePath: target.submodulePath });
-          await this.appendJournal({
+          mountedThisRun.push({
+            asUid: target.asUid,
+            submodulePath: target.submodulePath,
+            source: "unpark",
+          });
+          await journalStep({
             phase: "phase2-unparked",
             targetUid: targetProfileUid,
             as: target.asUid,
@@ -2023,15 +2163,28 @@ export class ProfileApplyManager {
           });
           continue;
         }
+        // bug 48199d43 (б) — the plan saw this path free, but the confirm card
+        // sits between the plan and here: a folder that appeared meanwhile is
+        // not ours. Refused before the download; the mount repeats the check
+        // right before its first write (`intoFreePathOnly`, review HIGH-1), for
+        // a folder that appears during the download.
+        if (await this.app.vault.adapter.exists(target.submodulePath)) {
+          throw new MountPathOccupiedError(target.submodulePath);
+        }
+        let startedWriting = false;
+        // Review round 3 B2 — set once the mount itself has returned: a run
+        // abandoned right after a COMPLETE download has nothing partial to name.
+        let mountReturned = false;
         try {
           // Finer within-AS progress (#al-activitylog-progress) — the mount core
           // reports fetch → extract → materialize so a slow mount shows its
           // current phase beyond the single "Mounting X (N of M)" marker above.
-          await restMount.mount(
+          await guarded(() =>
+            restMount.mount(
             target.gitUrl,
             target.submodulePath,
             target.ref,
-            (step, progress) =>
+            (step, progress) => {
               this.emitProgress({
                 op: "mount",
                 step,
@@ -2043,23 +2196,42 @@ export class ProfileApplyManager {
                 // only on throttled `materialize` ticks for a large AssetSpace.
                 fileProcessed: progress?.processed,
                 fileTotal: progress?.total,
-              }),
+              });
+            },
+            {
+              intoFreePathOnly: true,
+              // Review round 2 — asked before the first write and before
+              // every file: an abandoned run writes nothing more.
+              shouldContinue: () => !abandoned(),
+              // Called after the occupied-path check, right before the first
+              // write: from here on the path holds this mount's bytes.
+              onWriteStart: () => {
+                startedWriting = true;
+              },
+            },
+            ).then(() => {
+              mountReturned = true;
+            }),
           );
         } catch (mountErr) {
-          // Roll back EVERY AssetSpace mounted this run (incl. the partial
-          // failed one — `unmount` is idempotent: it strips the `.gitmodules`
-          // stanza and removes the folder even if `mount` threw before its
-          // `.gitmodules` append). `toDestroy` was never touched, so this
-          // restores the EXACT pre-apply mount-state.
-          await this.rollbackRestMounts(
-            restMount,
-            [...mountedThisRun, { asUid: target.asUid, submodulePath: target.submodulePath }],
-            targetProfileUid,
-          );
+          // The failed mount itself is ours only if it began writing and did
+          // not finish (it failed or was interrupted), and was not refused for
+          // an occupied path.
+          if (startedWriting && !mountReturned) {
+            failedDownload = {
+              asUid: target.asUid,
+              submodulePath: target.submodulePath,
+              source: "pull",
+            };
+          }
           throw mountErr;
         }
-        mountedThisRun.push({ asUid: target.asUid, submodulePath: target.submodulePath });
-        await this.appendJournal({
+        mountedThisRun.push({
+          asUid: target.asUid,
+          submodulePath: target.submodulePath,
+          source: "pull",
+        });
+        await journalStep({
           phase: "phase2-materialized",
           targetUid: targetProfileUid,
           as: target.asUid,
@@ -2082,8 +2254,8 @@ export class ProfileApplyManager {
           index: i + 1,
           total: toDestroy.length,
         });
-        await restMount.unmount(target.submodulePath);
-        await this.appendJournal({
+        await guarded(() => restMount.unmount(target.submodulePath));
+        await journalStep({
           phase: "phase2-destroyed",
           targetUid: targetProfileUid,
           as: target.asUid,
@@ -2119,13 +2291,13 @@ export class ProfileApplyManager {
         // leave. The inverse window is benign and self-announcing: if the move
         // then fails, recovery's `unpark` finds nothing parked, throws, and the
         // catch journals the error (same trade the destroy path already makes).
-        await this.appendJournal({
+        await journalStep({
           phase: "phase2-parked",
           targetUid: targetProfileUid,
           as: target.asUid,
           ts: this.now().toISOString(),
         });
-        await this.parkAssetSpace(target.submodulePath);
+        await guarded(() => this.parkAssetSpace(target.submodulePath));
       }
 
       // Persist the applied profile as last-applied cache + clear in-progress,
@@ -2133,7 +2305,7 @@ export class ProfileApplyManager {
       // when this apply genuinely switched profile (old ≠ new).
       const persistState = localDataStore.snapshot();
       const priorActiveUid = persistState.activeProfileUid;
-      await localDataStore.save({
+      await guarded(() => localDataStore.save({
         ...persistState,
         previousProfileUid: this.computeUndoTarget(
           priorActiveUid,
@@ -2142,15 +2314,15 @@ export class ProfileApplyManager {
         ),
         activeProfileUid: targetProfileUid,
         _switchInProgress: false,
-      });
+      }));
       // Announce the apply-tail reindex (#al-activitylog-progress) — previously
       // silent and the longest phase. The live N-of-M file counter during this
       // refresh comes from the indexer's own convertVault progress feed.
       this.emitProgress({ op: "reindex" });
-      await this.rdfIndexer.refresh();
+      await guarded(() => this.rdfIndexer.refresh());
 
       const elapsedMs = this.now().getTime() - startedAt;
-      await this.appendJournal({
+      await journalStep({
         phase: "apply-completed",
         targetUid: targetProfileUid,
         ts: this.now().toISOString(),
@@ -2162,34 +2334,70 @@ export class ProfileApplyManager {
       // would churn assertions that have nothing to do with this feature.
       const parkedSuffix =
         toPark.length > 0 ? `, ${toPark.length} parked` : "";
-      this.notify(
-        `Applied "${targetProfileLabel}": ${toMaterialize.length} mounted, ${toDestroy.length} unmounted${parkedSuffix} (${elapsedMs}ms, REST).`,
+      await notifyStep(
+        `Applied "${targetProfileLabel}": ${mountedThisRun.length} mounted, ${toDestroy.length} unmounted${parkedSuffix} (${elapsedMs}ms, REST).`,
       );
     } catch (e) {
-      await this.appendJournal({
-        phase: "apply-failed",
-        targetUid: targetProfileUid,
-        ts: this.now().toISOString(),
-        error: this.redactError(String(e)),
-      });
+      // Review HIGH-2 — a run the watchdog gave up on, whose late failure (or
+      // late success) arrives after a newer apply started: a rollback here
+      // would undo the newer apply's mounts, and a journal/state write would
+      // overwrite its record. Stop without touching anything.
+      if (abandoned()) {
+        // An abandoned run touches neither the disk, nor the journal, nor the
+        // flag. Only a download it began and did not finish (the mount failed
+        // or was interrupted) is reported; it stays where it is, and the user
+        // may already have edited it, so the notice asks to check first.
+        // (Assigned inside the try; the cast keeps the type the narrowing loses.)
+        const partial = failedDownload as RestMountedThisRun | null;
+        if (partial !== null) {
+          this.notify(
+            `Exocortex: "${partial.submodulePath}" may hold an incomplete download from an apply that timed out and was abandoned; it was left in place — check it for your own edits before deleting it.`,
+          );
+        }
+        throw e;
+      }
+      // #3548 + bug 48199d43 — a failure before every arrival is in place is
+      // rolled back here, and only here (review MEDIUM-5): one call, whatever
+      // threw. The rollback never masks the original error.
+      if (!mountsComplete) {
+        try {
+          leftovers = await this.rollbackRestMounts(
+            restMount,
+            failedDownload === null ? mountedThisRun : [...mountedThisRun, failedDownload],
+            targetProfileUid,
+            guarded,
+          );
+        } catch {
+          // rollbackRestMounts journals best-effort and does not throw; this
+          // guard keeps the original error even if that ever changes.
+        }
+      }
+      try {
+        await journalStep({
+          phase: "apply-failed",
+          targetUid: targetProfileUid,
+          ts: this.now().toISOString(),
+          error: this.redactError(String(e)),
+        });
+      } catch {
+        // The original error takes precedence over a failing journal.
+      }
       // #3548 — actionable user-facing failure message describing the
       // partial-applied state + recovery action. `mountsComplete` distinguishes
       // the two outcomes: pre-unmount failure → rolled back to the previous
       // profile (nothing lost); post-mount failure → superset left mounted.
-      this.notify(
-        mountsComplete
-          ? `Apply failed during cleanup of "${targetProfileLabel}" — the new AssetSpaces are mounted but the old set was not fully removed. ` +
-              `No data was lost; re-run Apply to reconcile.`
-          : `Apply failed — vault rolled back to the previous profile (no changes applied). ` +
-              `Check your connection / GitHub token and re-run Apply.`,
-      );
+      try {
+        await notifyStep(this.restApplyFailureMessage(e, mountsComplete, targetProfileLabel, leftovers));
+      } catch {
+        // Abandoned in the meantime: the newer apply speaks for the vault.
+      }
       // Clear in-progress so subsequent operations don't see stuck state.
       try {
         const s = localDataStore.snapshot();
-        await localDataStore.save({
+        await guarded(() => localDataStore.save({
           activeProfileUid: s.activeProfileUid,
           _switchInProgress: false,
-        });
+        }));
       } catch {
         // Swallow — original error takes precedence.
       }
@@ -2219,40 +2427,133 @@ export class ProfileApplyManager {
   }
 
   /**
-   * #3548 — roll back AssetSpaces freshly mounted during a REST apply that then
-   * failed. Each {@link RestAssetSpaceMount.unmount} is idempotent (strips the
-   * `.gitmodules` stanza + removes the folder, no-op if absent), so this safely
-   * cleans up both fully-mounted and partially-materialized AssetSpaces. Since
-   * the to-destroy set is never touched until ALL mounts succeed, unmounting
-   * only what we added restores the EXACT pre-apply mount-state. Best-effort: a
-   * failed rollback unmount is journalled but never masks the original error
-   * (leaving a freshly-pulled AssetSpace in place is a benign superset that a
-   * re-run reconciles — never user data loss).
+   * bug 48199d43 — the failure notice of a REST apply: what was rolled back,
+   * and every folder the rollback could not undo, named.
+   */
+  private restApplyFailureMessage(
+    e: unknown,
+    mountsComplete: boolean,
+    targetProfileLabel: string,
+    leftovers: RestRollbackLeftovers,
+  ): string {
+    const both =
+      "Both were left as they are; resolve by hand — one of the two may hold work the other does not.";
+    let head: string;
+    if (mountsComplete) {
+      head =
+        e instanceof ParkingConflictError && e.reason === "parked-copy-exists"
+          ? `Apply failed during cleanup of "${targetProfileLabel}" — "${e.mountPath}" could not be parked: a parked copy already exists at "${e.parkedPath}". ${both}`
+          : `Apply failed during cleanup of "${targetProfileLabel}" — the new AssetSpaces are mounted but the old set was not fully removed. ` +
+            `No data was lost; re-run Apply to reconcile.`;
+    } else if (e instanceof MountPathOccupiedError) {
+      head =
+        `Apply failed — "${e.submodulePath}" appeared on disk after the plan was made; it was not mounted over and not removed. ` +
+        `The rest of the vault was rolled back to the previous profile. Move that folder aside and re-run Apply.`;
+    } else if (e instanceof ParkingConflictError && e.reason === "mount-path-occupied") {
+      head =
+        `Apply failed — "${e.mountPath}" is occupied, so the parked copy at "${e.parkedPath}" could not come back. ${both} ` +
+        `The rest of the vault was rolled back to the previous profile.`;
+    } else if (e instanceof ParkingConflictError && e.reason === "nothing-parked") {
+      head =
+        `Apply failed — there is no parked copy at "${e.parkedPath}" to bring back to "${e.mountPath}"; nothing was moved. ` +
+        `The rest of the vault was rolled back to the previous profile.`;
+    } else {
+      head =
+        `Apply failed — vault rolled back to the previous profile (no changes applied). ` +
+        `Check your connection / GitHub token and re-run Apply.`;
+    }
+    const quote = (paths: string[]): string => paths.map((path) => `"${path}"`).join(", ");
+    return (
+      head +
+      (leftovers.notParked.length > 0
+        ? ` These folders could not be moved back to .exocortex/parked/ and were left in place: ${quote(leftovers.notParked)}.`
+        : "") +
+      (leftovers.notRemoved.length > 0
+        ? ` These folders could not be removed and hold part of a download: ${quote(leftovers.notRemoved)} — delete them before re-running Apply.`
+        : "")
+    );
+  }
+
+  /**
+   * #3548 — roll back AssetSpaces mounted during a REST apply that then failed.
+   * A downloaded one (`source: "pull"`) is unmounted: each
+   * {@link RestAssetSpaceMount.unmount} is idempotent (strips the `.gitmodules`
+   * stanza + removes the folder, no-op if absent), so this safely cleans up both
+   * fully-mounted and partially-materialized AssetSpaces. An unparked one
+   * (`source: "unpark"`, bug 48199d43) is moved back to `.exocortex/parked/` —
+   * its bytes came from this device, not from this run. Since the to-destroy set
+   * is never touched until ALL mounts succeed, this restores the EXACT pre-apply
+   * mount-state. Best-effort: a failed rollback step is journalled but never
+   * masks the original error. Returns the mount paths of unparked folders that
+   * could not be moved back — they stay where they are and the caller names
+   * them (leaving a freshly-pulled AssetSpace in place is a benign superset that
+   * a re-run reconciles — never user data loss).
    */
   private async rollbackRestMounts(
     restMount: RestAssetSpaceMount,
-    mounted: ReadonlyArray<{ asUid: string; submodulePath: string }>,
+    mounted: ReadonlyArray<RestMountedThisRun>,
     targetProfileUid: string,
-  ): Promise<void> {
-    for (const target of mounted) {
+    guarded: <T>(op: () => Promise<T>) => Promise<T>,
+  ): Promise<RestRollbackLeftovers> {
+    const leftInPlace: string[] = [];
+    const notRemoved: string[] = [];
+    const journal = async (entry: SwitchJournalEntry): Promise<void> => {
       try {
-        await restMount.unmount(target.submodulePath);
-        await this.appendJournal({
-          phase: "rest-rollback-unmounted",
-          targetUid: targetProfileUid,
-          as: target.asUid,
-          ts: this.now().toISOString(),
-        });
+        await guarded(() => this.appendJournal(entry));
       } catch (err) {
-        await this.appendJournal({
-          phase: "rest-rollback-unmounted",
+        if (err instanceof ApplyAbandonedError) throw err;
+        // Best-effort (review MEDIUM-5): a failing journal must neither stop
+        // the rollback nor replace the original apply error.
+      }
+    };
+    for (const target of mounted) {
+      // bug 48199d43 — an unparked folder was not downloaded by this run: move
+      // it back to parking (a rename, its bytes untouched). If the move fails it
+      // stays on the mount path and is NAMED — never deleted, because the bytes
+      // may hold edits that are not on the remote.
+      if (target.source === "unpark") {
+        // The journal write is outside the move's try: a folder that WAS moved
+        // back must not be reported as left in place because the log failed.
+        let moveBackError: unknown;
+        try {
+          await guarded(() => restMount.park(target.submodulePath));
+        } catch (err) {
+          if (err instanceof ApplyAbandonedError) throw err;
+          moveBackError = err;
+          // Review LOW-6 — a move that threw may still have moved: the folder
+          // is "left in place" only if it is still on the mount path.
+          if (await this.app.vault.adapter.exists(target.submodulePath).catch(() => true)) {
+            leftInPlace.push(target.submodulePath);
+          }
+        }
+        await journal({
+          phase: "rest-rollback-parked",
           targetUid: targetProfileUid,
           as: target.asUid,
           ts: this.now().toISOString(),
-          error: this.redactError(String(err)),
+          ...(moveBackError !== undefined ? { error: this.redactError(String(moveBackError)) } : {}),
         });
+        continue;
       }
+      let removeError: unknown;
+      try {
+        await guarded(() => restMount.unmount(target.submodulePath));
+      } catch (err) {
+        if (err instanceof ApplyAbandonedError) throw err;
+        removeError = err;
+        // Review LOW-7 — part of a download stays on the mount path; a re-run
+        // would take it for a mounted AssetSpace, so the message names it.
+        notRemoved.push(target.submodulePath);
+      }
+      await journal({
+        phase: "rest-rollback-unmounted",
+        targetUid: targetProfileUid,
+        as: target.asUid,
+        ts: this.now().toISOString(),
+        ...(removeError !== undefined ? { error: this.redactError(String(removeError)) } : {}),
+      });
     }
+    return { notParked: leftInPlace, notRemoved };
   }
 
   /**

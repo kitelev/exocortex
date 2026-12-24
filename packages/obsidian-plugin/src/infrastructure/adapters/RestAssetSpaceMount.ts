@@ -139,6 +139,20 @@ export class RestAssetSpaceMount {
      * bootstrap/fetch-tracked callers (zero cost).
      */
     onProgress?: (phase: MountProgressPhase, progress?: MountFileProgress) => void,
+    /**
+     * bug 48199d43 (review HIGH-1) — `intoFreePathOnly`: refuse with
+     * {@link MountPathOccupiedError} when the mount path exists right before
+     * the first write (after the download), instead of writing over it. The
+     * profile apply passes it: its plan saw the path free, so anything there
+     * now is not this mount's.
+     *
+     * `shouldContinue` (review round 2) is asked before the first write and
+     * before every file; `false` stops the mount with {@link MountAbortedError}.
+     * `onWriteStart` is called once, right before the first write — after the
+     * occupied-path check — so the caller knows the path holds this mount's
+     * bytes from then on.
+     */
+    opts?: { intoFreePathOnly?: boolean; shouldContinue?: () => boolean; onWriteStart?: () => void },
   ): Promise<RestMountResult> {
     const safePath = validateVaultPathArg(submodulePath);
     // Allowlist + owner/repo extraction (throws on traversal / non-github).
@@ -147,7 +161,7 @@ export class RestAssetSpaceMount {
 
     const result = await mountAssetSpaceFiles({
       http: this.httpPort(),
-      fs: this.fsPort(),
+      fs: this.fsPort(opts ?? {}),
       owner,
       repo,
       ref,
@@ -283,7 +297,10 @@ export class RestAssetSpaceMount {
     const parkedPath = validateVaultPathArg(parkedPathFor(safePath));
     if (!(await this.adapter.exists(safePath))) return;
     if (await this.adapter.exists(parkedPath)) {
-      throw new Error(
+      throw new ParkingConflictError(
+        "parked-copy-exists",
+        safePath,
+        parkedPath,
         `park: refusing to park "${safePath}" — a parked copy already exists at "${parkedPath}". Resolve by hand: one of the two holds work the other does not.`,
       );
     }
@@ -307,10 +324,20 @@ export class RestAssetSpaceMount {
     const safePath = validateVaultPathArg(submodulePath);
     const parkedPath = validateVaultPathArg(parkedPathFor(safePath));
     if (!(await this.adapter.exists(parkedPath))) {
-      throw new Error(`unpark: nothing parked at "${parkedPath}" for "${safePath}"`);
+      throw new ParkingConflictError(
+        "nothing-parked",
+        safePath,
+        parkedPath,
+        `unpark: nothing parked at "${parkedPath}" for "${safePath}"`,
+      );
     }
     if (await this.adapter.exists(safePath)) {
-      throw new Error(`unpark: refusing to unpark onto existing mount "${safePath}"`);
+      throw new ParkingConflictError(
+        "mount-path-occupied",
+        safePath,
+        parkedPath,
+        `unpark: refusing to unpark onto existing mount "${safePath}"`,
+      );
     }
     await this.ensureParentDir(safePath);
     await this.adapter.rename(parkedPath, safePath);
@@ -408,7 +435,9 @@ export class RestAssetSpaceMount {
    * adapter's historic **additive direct-write** strategy verbatim (ensure the
    * mount folder + each parent chain, then `writeBinary` each file).
    */
-  private fsPort(): FileSystemPort {
+  private fsPort(
+    guard: { intoFreePathOnly?: boolean; shouldContinue?: () => boolean; onWriteStart?: () => void } = {},
+  ): FileSystemPort {
     const adapter = this.adapter;
     return {
       exists: (p) => adapter.exists(p),
@@ -435,9 +464,21 @@ export class RestAssetSpaceMount {
           }
         };
 
+        // bug 48199d43 (review HIGH-1) — the last moment before the first write:
+        // a folder that appeared during the download is not ours to write over.
+        if (guard.intoFreePathOnly === true && (await adapter.exists(targetPath))) {
+          throw new MountPathOccupiedError(targetPath);
+        }
+        if (guard.shouldContinue !== undefined && !guard.shouldContinue()) {
+          throw new MountAbortedError(targetPath, 0);
+        }
+        guard.onWriteStart?.();
         await ensureDir(targetPath);
         let count = 0;
         for (const file of files) {
+          if (guard.shouldContinue !== undefined && !guard.shouldContinue()) {
+            throw new MountAbortedError(targetPath, count);
+          }
           const target = `${targetPath}/${file.relPath}`;
           // Defense-in-depth — the core already rejected `..` / non-wrapper
           // entries; confirm the joined target stays under the mount folder.
@@ -474,6 +515,58 @@ export class RestAssetSpaceMount {
     const rewritten = stripGitmodulesEntry(original, submodulePath);
     if (rewritten === original) return;
     await this.adapter.write(GITMODULES, rewritten);
+  }
+}
+
+/**
+ * bug 48199d43 (review HIGH-1) — a network mount refused to write onto a mount
+ * path that was free when the plan was made and is occupied now: something
+ * wrote there while the confirm card was open or while the tarball was being
+ * downloaded. Thrown BEFORE the first byte is written, so the folder at that
+ * path is not this mount's, and a rollback must leave it alone.
+ */
+export class MountPathOccupiedError extends Error {
+  constructor(public readonly submodulePath: string) {
+    super(
+      `mount: refusing to mount onto "${submodulePath}" — the folder appeared after the plan was made; nothing was written to it`,
+    );
+    this.name = "MountPathOccupiedError";
+  }
+}
+
+/**
+ * bug 48199d43 (review MEDIUM-4) — {@link RestAssetSpaceMount.park} or
+ * {@link RestAssetSpaceMount.unpark} refused BEFORE moving anything. The two
+ * paths are carried so the caller can name both copies: a refusal of this kind
+ * always leaves a folder somewhere the user has to look at by hand.
+ */
+export class ParkingConflictError extends Error {
+  constructor(
+    public readonly reason: "nothing-parked" | "mount-path-occupied" | "parked-copy-exists",
+    public readonly mountPath: string,
+    public readonly parkedPath: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ParkingConflictError";
+  }
+}
+
+/**
+ * bug 48199d43 (review round 2) — a network mount stopped before a write
+ * because its caller said not to continue (`shouldContinue` returned false:
+ * the profile apply that started it was abandoned by the watchdog and a newer
+ * apply has started). `written` files were already on disk.
+ */
+export class MountAbortedError extends Error {
+  constructor(
+    public readonly submodulePath: string,
+    public readonly written: number,
+  ) {
+    super(
+      `mount: stopped writing "${submodulePath}" after ${written} file(s) — the apply that started it was abandoned`,
+    );
+    this.name = "MountAbortedError";
   }
 }
 
