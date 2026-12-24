@@ -12,7 +12,7 @@
  *
  * Axis ids come first in every title (the mutant driver keys on them).
  */
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from "fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, symlinkSync, chmodSync } from "fs";
 import { join } from "path";
 import { request } from "http";
 import { EventEmitter } from "events";
@@ -1013,6 +1013,16 @@ describe("mcp --http OAuth owners — the sign-in shows nobody's passkeys", () =
   });
 });
 
+describe("mcp --http OAuth owners — the sign-in names its profile", () => {
+  it(`P8d @req:bea88451-7536-4a91-88b1-3c89cabf3d2c the login page of a profile names the profile; the legacy page names none`, async () => {
+    await withStand(async (s) => {
+      const clientId = await register(s);
+      expect((await authorize(s, clientId, { profile: "dev" })).body).toContain("Profile: <b>dev</b>");
+      expect((await authorize(s, clientId)).body).not.toContain("Profile:");
+    });
+  });
+});
+
 // ================================================================== broken policy
 
 function fakeProc(): EventEmitter & { exit: () => void; umask: () => number; stderr: { write: (text: string) => boolean; text: string } } {
@@ -1101,6 +1111,64 @@ describe("mcp --http OAuth owners — a broken access policy fails closed", () =
   });
 });
 
+describe("mcp --http OAuth owners — every OAuth endpoint reads the policy", () => {
+  it(`P9f @req:bea88451-7536-4a91-88b1-3c89cabf3d2c under a broken policy a code issued without one is not exchanged, and registration and the legacy documents answer 500`, async () => {
+    await withStand(
+      async (s) => {
+        const clientId = await register(s);
+        const { code, verifier } = await codeFor(s, clientId);
+        writePolicy(s.dir, "{ broken");
+        expect((await exchange(s, { code, verifier, clientId })).status).toBe(500);
+        expect((await postJson(s, "/register", { redirect_uris: [CLAUDE_CALLBACK], client_name: "Late" })).status).toBe(500);
+        expect((await send(s.socket, "GET", "/.well-known/oauth-protected-resource")).status).toBe(500);
+      },
+      { policy: null },
+    );
+  });
+});
+
+describe("mcp --http OAuth owners — the file of the policy", () => {
+  const stand = (): { dir: string; store: AuthStore } => {
+    const dir = ensureStateDir(join(mkdtempSync(join(root, "f-")), "auth"));
+    return { dir, store: new AuthStore(dir) };
+  };
+
+  it(`P10ze @req:bea88451-7536-4a91-88b1-3c89cabf3d2c access.json that is a symbolic link is refused`, () => {
+    const { dir, store } = stand();
+    const outside = join(dir, "..", "elsewhere.json");
+    writeFileSync(outside, JSON.stringify(POLICY), { mode: 0o600 });
+    symlinkSync(outside, join(dir, STATE_FILES.access));
+    expect(() => store.policy()).toThrow(/symbolic link/);
+  });
+
+  it(`P10zf @req:bea88451-7536-4a91-88b1-3c89cabf3d2c access.json writable by group or others is refused`, () => {
+    const { dir, store } = stand();
+    writePolicy(dir, POLICY);
+    chmodSync(join(dir, STATE_FILES.access), 0o620);
+    expect(() => store.policy()).toThrow(/writable by group or others/);
+    chmodSync(join(dir, STATE_FILES.access), 0o644);
+    expect(store.policy().explicit).toBe(true);
+  });
+
+  it(`P10zg @req:bea88451-7536-4a91-88b1-3c89cabf3d2c access.json that is not a regular file is refused`, () => {
+    const { dir, store } = stand();
+    mkdirSync(join(dir, STATE_FILES.access));
+    expect(() => store.policy()).toThrow(/not a regular file/);
+  });
+
+  it(`P10zh @req:bea88451-7536-4a91-88b1-3c89cabf3d2c access.json of another user is refused`, () => {
+    const { dir, store } = stand();
+    writePolicy(dir, POLICY);
+    const real = process.getuid;
+    process.getuid = () => (real?.() ?? 0) + 1;
+    try {
+      expect(() => store.policy()).toThrow(/belongs to another user/);
+    } finally {
+      process.getuid = real;
+    }
+  });
+});
+
 // ================================================================== strict validation
 
 describe("mcp --http OAuth owners — access.json is validated strictly", () => {
@@ -1137,6 +1205,10 @@ describe("mcp --http OAuth owners — access.json is validated strictly", () => 
     ["P10z", variant((p) => (p.owners.olya = "Olya")), /owner "olya" must be an object/],
     ["P10za", variant((p) => (p.profiles.dev = ["andrey"])), /profile "dev" must be an object/],
     ["P10zb", variant((p) => (p.profiles.dev.owners = "andrey")), /non-empty owners list/],
+    ["P10zc", JSON.stringify(POLICY).replace('"dev":{', '"dev":{"owners":["andrey"],"sensitive":false},"dev":{'), /the key "dev" appears twice/],
+    ["P10zd", JSON.stringify(POLICY).replace('"sensitive":true}', '"sensitive":true,"sensitive":false}'), /the key "sensitive" appears twice/],
+    ["P10zi", JSON.stringify(POLICY).replace('"olya":{', '"ol\\"ya":{'), /owner id "ol"ya"/],
+    ["P10zj", JSON.stringify(POLICY).replace('"family":{', '"d\\u0065v":{'), /the key "dev" appears twice/],
   ];
   for (const [axis, text, reason] of cases) {
     it(`${axis} @req:bea88451-7536-4a91-88b1-3c89cabf3d2c a policy is refused: ${reason.source}`, () => {
@@ -1190,6 +1262,124 @@ describe("mcp --http OAuth owners — the journal of a profile realm", () => {
       });
     });
   }
+});
+
+// ================================================================== review round 1
+
+/** A software authenticator that presents the credential id of `victim` with a key of its own. */
+function forgedWithIdOf(victim: Authenticator): Authenticator {
+  const forged = new Authenticator();
+  Object.defineProperty(forged, "id", { value: victim.id });
+  return forged;
+}
+
+describe("mcp --http OAuth owners — a passkey of one owner cannot be replaced through the link of another", () => {
+  it(`P13 @req:bea88451-7536-4a91-88b1-3c89cabf3d2c an enrolment through olya's link that presents andrey's credential id is refused, and andrey still signs in`, async () => {
+    await withStand(async (s) => {
+      const andrey = new Authenticator();
+      expect((await enrol(s, andrey, "andrey")).status).toBe(200);
+      const answer = await enrol(s, forgedWithIdOf(andrey), "olya");
+      expect(answer.status).toBe(400);
+      expect(s.store.listPasskeys().map((passkey) => passkey.owner)).toEqual(["andrey"]);
+      expect((await passkeyTokens(s, andrey, "dev")).access).not.toBe("");
+    });
+  });
+
+  it(`P13b @req:bea88451-7536-4a91-88b1-3c89cabf3d2c without a policy, and for the same owner, a credential id enrolled again replaces the record as before`, async () => {
+    await withStand(
+      async (s) => {
+        const first = new Authenticator();
+        await enrol(s, first);
+        expect((await enrol(s, forgedWithIdOf(first))).status).toBe(200);
+        expect(s.store.listPasskeys()).toHaveLength(1);
+      },
+      { policy: null },
+    );
+    await withStand(async (s) => {
+      const first = new Authenticator();
+      await enrol(s, first, "olya");
+      expect((await enrol(s, forgedWithIdOf(first), "olya")).status).toBe(200);
+      expect(s.store.listPasskeys().map((passkey) => passkey.owner)).toEqual(["olya"]);
+    });
+  });
+});
+
+describe("mcp --http OAuth owners — access.json gone missing", () => {
+  it(`P14 @req:bea88451-7536-4a91-88b1-3c89cabf3d2c the access token of a family written under the policy is refused while access.json is missing, and accepted again when it is back`, async () => {
+    await withStand(async (s) => {
+      const tokens = await tokensFor(s);
+      rmSync(join(s.dir, STATE_FILES.access));
+      expect((await mcpCall(s, tokens.access)).status).toBe(401);
+      writePolicy(s.dir, POLICY);
+      expect((await mcpCall(s, tokens.access)).status).toBe(200);
+    });
+  });
+
+  it(`P14b @req:bea88451-7536-4a91-88b1-3c89cabf3d2c a family written under the policy gets no refresh while access.json is missing`, async () => {
+    await withStand(async (s) => {
+      const tokens = await tokensFor(s);
+      rmSync(join(s.dir, STATE_FILES.access));
+      expect(json(await refreshGrant(s, tokens.refresh, tokens.clientId)).error).toBe("invalid_grant");
+      writePolicy(s.dir, POLICY);
+      expect((await refreshGrant(s, tokens.refresh, tokens.clientId)).status).toBe(200);
+    });
+  });
+
+  it(`P14c @req:bea88451-7536-4a91-88b1-3c89cabf3d2c mcp-auth tokens lists a family written under the policy as not active while access.json is missing`, async () => {
+    await withStand(async (s) => {
+      await tokensFor(s);
+      rmSync(join(s.dir, STATE_FILES.access));
+      expect(s.store.listFamilies().map((family) => family.active)).toEqual([false]);
+    });
+  });
+
+  it(`P15 @req:bea88451-7536-4a91-88b1-3c89cabf3d2c while access.json is missing a passkey or TOTP secret with an owner signs in nowhere, and nothing is issued`, async () => {
+    await withStand(async (s) => {
+      const olya = new Authenticator();
+      await enrol(s, olya, "olya");
+      rmSync(join(s.dir, STATE_FILES.access));
+      const clientId = await register(s);
+      expect((await passkeyLogin(s, olya, clientId)).status).toBe(401);
+      const page = await authorize(s, clientId);
+      expect(page.body).not.toContain("/authorize/totp");
+      expect((await loginTotp(s, String(cfgOf(page).txn), totp(s))).status).toBe(403);
+      writePolicy(s.dir, POLICY);
+      expect(tokenFile(s).families).toEqual({});
+    });
+  });
+});
+
+describe("mcp --http OAuth owners — mcp-auth tokens shows what is still usable", () => {
+  it(`P16 @req:bea88451-7536-4a91-88b1-3c89cabf3d2c a family whose owner is removed from its profile is listed as no longer active`, async () => {
+    await withStand(async (s) => {
+      const olya = new Authenticator();
+      await enrol(s, olya, "olya");
+      await passkeyTokens(s, olya, "family");
+      expect(s.store.listFamilies().map((family) => family.active)).toEqual([true]);
+      const policy = clone(POLICY);
+      policy.profiles.family.owners = ["andrey"];
+      writePolicy(s.dir, policy);
+      expect(s.store.listFamilies().map((family) => family.active)).toEqual([false]);
+    });
+  });
+});
+
+describe("mcp --http OAuth owners — the owner of an enrolment comes from the link that was checked", () => {
+  it(`P17 @req:bea88451-7536-4a91-88b1-3c89cabf3d2c a new link issued while an enrolment completes does not change the owner of the passkey`, async () => {
+    await withStand(async (s) => {
+      const token = enrolmentToken(s, "olya");
+      const optionsAnswer = await postJson(s, "/enrol/options", { t: token });
+      const original = s.store.checkEnrolment.bind(s.store);
+      s.store.checkEnrolment = (value: string) => {
+        const link = original(value);
+        s.store.createEnrolment("andrey");
+        return link;
+      };
+      const answer = await postJson(s, "/enrol", { t: token, ...new Authenticator().attestation(String(json(optionsAnswer).challenge)) });
+      expect(answer.status).toBe(200);
+      expect(s.store.listPasskeys().map((passkey) => passkey.owner)).toEqual(["olya"]);
+    });
+  });
 });
 
 // ================================================================== the MCP endpoint of a profile

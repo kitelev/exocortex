@@ -19,6 +19,7 @@
 import {
   chmodSync,
   closeSync,
+  constants as fsConstants,
   existsSync,
   fstatSync,
   ftruncateSync,
@@ -36,7 +37,7 @@ import type { JsonWebKey } from "crypto";
 import { randomBytes } from "crypto";
 import { base32Decode, base32Encode, constantTimeEqual, randomToken, tokenHash, verifyTotp } from "./crypto.js";
 import type { RegisteredPasskey } from "./webauthn.js";
-import { ACCESS_POLICY_FILE, IMPLICIT_POLICY, isAdmitted, isSensitive, parseAccessPolicy, type AccessPolicy } from "./accessPolicy.js";
+import { ACCESS_POLICY_FILE, AccessPolicyError, IMPLICIT_POLICY, isAdmitted, isSensitive, parseAccessPolicy, type AccessPolicy } from "./accessPolicy.js";
 
 /** Lifetime of an access token. */
 export const ACCESS_TOKEN_TTL_MS = 15 * 60_000;
@@ -385,12 +386,25 @@ export class AuthStore {
    * file throws, and every caller fails closed.
    */
   policy(): AccessPolicy {
+    let fd: number;
+    try {
+      // Not through a symbolic link: the policy is the administrator's own file in the state directory.
+      fd = openSync(join(this.dir, STATE_FILES.access), fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return IMPLICIT_POLICY;
+      if (code === "ELOOP") throw new AccessPolicyError("it is a symbolic link");
+      throw error;
+    }
     let text: string;
     try {
-      text = readFileSync(join(this.dir, STATE_FILES.access), "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return IMPLICIT_POLICY;
-      throw error;
+      const stat = fstatSync(fd);
+      if (!stat.isFile()) throw new AccessPolicyError("it is not a regular file");
+      if ((stat.mode & 0o022) !== 0) throw new AccessPolicyError("it is writable by group or others");
+      if (typeof process.getuid === "function" && stat.uid !== process.getuid()) throw new AccessPolicyError("it belongs to another user");
+      text = readFileSync(fd, "utf8");
+    } finally {
+      closeSync(fd);
     }
     return parseAccessPolicy(text);
   }
@@ -404,6 +418,11 @@ export class AuthStore {
   private sessionEnd(family: FamilyRecord, policy: AccessPolicy, profile: string | undefined): number | null {
     if (!isSensitive(policy, profile)) return null;
     return (family.authenticatedAt ?? family.createdAt) + SENSITIVE_SESSION_MS;
+  }
+
+  /** Whether a family may still be used: its owner admitted to its profile; without a policy, only a family written without owner and profile. */
+  private standing(family: FamilyRecord, identity: { owner: string | undefined; profile: string | undefined }, policy: AccessPolicy): boolean {
+    return policy.explicit ? isAdmitted(policy, identity.owner, identity.profile) : family.owner === undefined && family.profile === undefined;
   }
 
   /** The profile a realm opens: its own, or (`null`, the legacy realm) the legacy profile. */
@@ -565,6 +584,9 @@ export class AuthStore {
       if (!isAdmitted(policy, identity.owner, identity.profile)) return null;
       const accessSessionEnd = this.sessionEnd(family, policy, identity.profile);
       if (accessSessionEnd !== null && this.now() >= accessSessionEnd) return null;
+    } else if (family.owner !== undefined || family.profile !== undefined) {
+      // Written under an access policy that is now missing: it cannot be judged without it, so it is refused.
+      return null;
     }
     const pair = record.refresh === undefined ? undefined : state.refresh[record.refresh];
     if (pair !== undefined && record.refresh !== undefined) {
@@ -636,6 +658,8 @@ export class AuthStore {
       if (sessionEnd !== null && this.now() >= sessionEnd) {
         return { ok: false, error: "invalid_grant", reused: false, client: family.client, family: record.family, owner };
       }
+    } else if (family.owner !== undefined || family.profile !== undefined) {
+      return { ok: false, error: "invalid_grant", reused: false, client: family.client, family: record.family };
     }
     if (requested !== undefined && requested !== resource) {
       return { ok: false, error: "invalid_target", reused: false, client: family.client, family: record.family };
@@ -674,6 +698,7 @@ export class AuthStore {
       const active =
         !record.revoked &&
         (sessionEnd === null || now < sessionEnd) &&
+        this.standing(record, identity, policy) &&
         Object.values(state.refresh).some((token) => token.family === family && !token.rotated && token.expiresAt > now && token.issuedAt > revokedBefore);
       return {
         family,
@@ -783,22 +808,19 @@ export class AuthStore {
     return { token, expiresAt };
   }
 
-  /** The owner the enrolment link `hash` was created for; `undefined` for a link without one. */
-  enrolmentOwner(hash: string): string | undefined {
-    const enrolment = readJson<{ tokenHash: string; owner?: string }>(this.dir, STATE_FILES.enrolment);
-    if (enrolment === undefined || enrolment.tokenHash !== hash) return undefined;
-    return enrolment.owner;
-  }
-
-  /** The hash of a valid, unexpired, unused enrolment token; `null` otherwise. */
-  checkEnrolment(token: string): string | null {
-    const enrolment = readJson<{ tokenHash: string; expiresAt: number }>(this.dir, STATE_FILES.enrolment);
+  /**
+   * The hash of a valid, unexpired, unused enrolment token and the owner the link
+   * was created for (`undefined` for a link without one), from one read of the
+   * file; `null` otherwise.
+   */
+  checkEnrolment(token: string): { hash: string; owner: string | undefined } | null {
+    const enrolment = readJson<{ tokenHash: string; expiresAt: number; owner?: string }>(this.dir, STATE_FILES.enrolment);
     if (enrolment === undefined) return null;
     if (!constantTimeEqual(tokenHash(token), enrolment.tokenHash)) return null;
     if (enrolment.expiresAt <= this.now()) return null;
     const used = readJson<{ tokenHash: string }>(this.dir, STATE_FILES.enrolmentUsed);
     if (used !== undefined && used.tokenHash === enrolment.tokenHash) return null;
-    return enrolment.tokenHash;
+    return { hash: enrolment.tokenHash, owner: enrolment.owner };
   }
 
   consumeEnrolment(hash: string): void {

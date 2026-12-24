@@ -344,14 +344,23 @@ export class OAuthServer {
     return { kind: "realm", server: this.forProfile(profile, profile === policy.legacy?.profile), path: rest };
   }
 
-  /** Owner of a credential under `policy`: its own, else the legacy owner; none without an access policy. */
+  /** Owner of a credential under `policy`: its own, else the legacy owner; without an access policy only its own (a credential of req 4153eb29 has none). */
   private ownerOf(owner: string | undefined, policy: AccessPolicy): string | undefined {
-    return policy.explicit ? (owner ?? policy.legacy?.owner) : undefined;
+    return policy.explicit ? (owner ?? policy.legacy?.owner) : owner;
   }
 
   /** Whether `owner` may sign in here: always without an access policy (req 4153eb29), else when admitted to this realm's profile. */
   private admits(owner: string | undefined, policy: AccessPolicy): boolean {
     return !policy.explicit || isAdmitted(policy, owner, this.profile ?? policy.legacy?.profile);
+  }
+
+  /**
+   * Whether a credential (its recorded owner, `raw`) may sign in here. Without an
+   * access policy only a credential without an owner does: one with an owner exists
+   * because a policy named it, so while access.json is missing it signs in nowhere.
+   */
+  private admitsCredential(raw: string | undefined, policy: AccessPolicy): boolean {
+    return policy.explicit ? this.admits(this.ownerOf(raw, policy), policy) : raw === undefined;
   }
 
   /** Owner and profile a sign-in by `owner` here grants; none without an access policy. */
@@ -408,6 +417,8 @@ export class OAuthServer {
     }
     if (String(req.headers.expect ?? "").toLowerCase() === "100-continue") res.writeContinue();
     try {
+      // Every OAuth endpoint reads the access policy first: a broken one fails the request closed.
+      this.store.policy();
       await route.serve(this, req, res, query);
     } catch (error) {
       if (!res.headersSent) {
@@ -645,11 +656,12 @@ export class OAuthServer {
     const passkeys = this.store.listPasskeys();
     const policy = this.store.policy();
     // The code form is offered only where the owner of the TOTP secret may sign in.
-    const hasTotp = this.store.hasTotp() && this.admits(this.ownerOf(this.store.totpOwner(), policy), policy);
+    const hasTotp = this.store.hasTotp() && this.admitsCredential(this.store.totpOwner(), policy);
     const target = new URL(pending.redirectUri);
     const parts = [
       `<h1>Sign in to Exocortex</h1>`,
       `<p class="muted">${htmlEscape(clientName ?? "A client")} asks for read-only access; you will return to ${htmlEscape(target.host)}.</p>`,
+      this.profile === null ? "" : `<p class="muted">Profile: <b>${htmlEscape(this.profile)}</b></p>`,
       error === null ? "" : `<p class="err">${htmlEscape(error)}</p>`,
     ];
     if (passkeys.length > 0) {
@@ -749,7 +761,7 @@ export class OAuthServer {
     }
     const policy = this.store.policy();
     const owner = this.ownerOf(this.store.totpOwner(), policy);
-    if (!this.admits(owner, policy)) {
+    if (!this.admitsCredential(this.store.totpOwner(), policy)) {
       // Refused before the code is checked: it is neither spent nor counted as a guess.
       this.journal({ event: "login", method: "totp", client: pending.clientId, outcome: "not-admitted", owner, noise: true });
       this.errorPage(res, 403, "Sign-in with a code is not available at this address.");
@@ -817,7 +829,7 @@ export class OAuthServer {
     }
     // The owner is the passkey's, and only the passkey's: one not admitted to this realm's profile gets no code.
     const owner = passkey === undefined ? undefined : this.ownerOf(passkey.owner, policy);
-    if (passkey === undefined || signCount === null || !this.admits(owner, policy)) {
+    if (passkey === undefined || signCount === null || !this.admitsCredential(passkey.owner, policy)) {
       const dropped = this.loginFailed(pending, "passkey");
       sendJson(res, dropped ? 429 : 401, { error: dropped ? "Too many failed attempts; start again from your client." : "The passkey was not accepted." });
       return;
@@ -989,7 +1001,8 @@ export class OAuthServer {
     this.sendPage(res, 200, "Add a passkey", body, randomToken(16), `const cfg=${scriptJson({ base: this.basePath })};` + PASSKEY_ENROL_SCRIPT);
   }
 
-  private enrolToken(body: unknown): string | null {
+  /** The enrolment link a body names (its hash and owner, read once); `null` when invalid, used or expired. */
+  private enrolToken(body: unknown): { hash: string; owner: string | undefined } | null {
     const token = (body as { t?: unknown }).t;
     if (typeof token !== "string" || token === "") return null;
     return this.store.checkEnrolment(token);
@@ -1000,7 +1013,7 @@ export class OAuthServer {
     if (body === undefined) return;
     this.prune();
     // A wrong link token is not a TOTP guess: it never counts towards the TOTP limits (the token is 256-bit).
-    const hash = this.enrolToken(body);
+    const hash = this.enrolToken(body)?.hash ?? null;
     if (hash === null) {
       this.journal({ event: "enrol", method: "passkey", client: null, outcome: "fail", noise: true });
       sendJson(res, 403, { error: "This enrolment link is invalid, used or expired." });
@@ -1019,7 +1032,8 @@ export class OAuthServer {
     const body = await this.readJson(req, res);
     if (body === undefined) return;
     this.prune();
-    const hash = this.enrolToken(body);
+    const link = this.enrolToken(body);
+    const hash = link === null ? null : link.hash;
     const issued = hash === null ? undefined : this.enrolChallenges.get(hash);
     const input = body as { clientDataJSON?: unknown; attestationObject?: unknown };
     let passkey = null;
@@ -1038,7 +1052,15 @@ export class OAuthServer {
       sendJson(res, hash === null ? 403 : 400, { error: "The passkey was not enrolled." });
       return;
     }
-    this.store.addPasskey(passkey, this.store.enrolmentOwner(hash));
+    // A credential id already enrolled for another owner is refused: replacing it would take that owner's passkey away.
+    const policy = this.store.policy();
+    const taken = this.store.listPasskeys().find((existing) => existing.id === passkey.id);
+    if (taken !== undefined && this.ownerOf(taken.owner, policy) !== this.ownerOf(link?.owner, policy)) {
+      this.journal({ event: "enrol", method: "passkey", client: null, outcome: "taken", noise: true });
+      sendJson(res, 400, { error: "This passkey is already enrolled for another owner." });
+      return;
+    }
+    this.store.addPasskey(passkey, link?.owner);
     this.store.consumeEnrolment(hash);
     this.enrolChallenges.delete(hash);
     this.journal({ event: "enrol", method: "passkey", client: null, outcome: "ok" });

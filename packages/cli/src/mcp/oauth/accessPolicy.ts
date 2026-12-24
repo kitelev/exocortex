@@ -62,6 +62,42 @@ export class AccessPolicyError extends Error {
 
 const own = (value: object, key: string): boolean => Object.prototype.hasOwnProperty.call(value, key);
 
+/**
+ * A key that appears twice in one object of `text` (valid JSON). JSON.parse keeps
+ * the last one silently, so such a file would say two things at once.
+ */
+function repeatedKey(text: string): string | undefined {
+  const objects: Array<Set<string> | null> = [];
+  let keyNext = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '"') {
+      let end = i + 1;
+      while (text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+      const keys = objects[objects.length - 1];
+      if (keyNext && keys !== null && keys !== undefined) {
+        const key = JSON.parse(text.slice(i, end + 1)) as string;
+        if (keys.has(key)) return key;
+        keys.add(key);
+        keyNext = false;
+      }
+      i = end;
+    } else if (ch === "{") {
+      objects.push(new Set());
+      keyNext = true;
+    } else if (ch === "[") {
+      objects.push(null);
+      keyNext = false;
+    } else if (ch === "}" || ch === "]") {
+      objects.pop();
+      keyNext = false;
+    } else if (ch === ",") {
+      keyNext = objects[objects.length - 1] instanceof Set;
+    }
+  }
+  return undefined;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -84,6 +120,8 @@ export function parseAccessPolicy(text: string): AccessPolicy {
     throw new AccessPolicyError(`it is not valid JSON (${error instanceof Error ? error.message : String(error)})`);
   }
   if (!isPlainObject(raw)) throw new AccessPolicyError("it is not a JSON object");
+  const repeated = repeatedKey(text);
+  if (repeated !== undefined) throw new AccessPolicyError(`the key ${JSON.stringify(repeated)} appears twice in one object`);
   onlyKeys(raw, ["version", "owners", "profiles", "legacy"], "the policy");
   if (raw.version !== ACCESS_POLICY_VERSION) throw new AccessPolicyError(`version must be ${ACCESS_POLICY_VERSION}`);
 
