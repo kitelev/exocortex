@@ -50,6 +50,7 @@ import {
 } from "@kitelev/exocortex-core";
 import { FileSystemVaultAdapter } from "../../src/adapters/FileSystemVaultAdapter.js";
 import {
+  cacheFileIO,
   CacheManager,
   CACHE_FORMAT_VERSION,
   serializeNode,
@@ -815,7 +816,7 @@ describe(`CacheManager — per-file manifest, delta refresh, shared loader (#426
     // The write protocol itself: nothing is ever written IN PLACE — every
     // JSON write targets a sibling temp file that is then renamed over the
     // cache path (a reader can only ever see a complete file).
-    const writeJson = jest.spyOn(fs, "writeJson");
+    const writeJson = jest.spyOn(cacheFileIO, "write");
     const rename = jest.spyOn(fs, "rename");
     const [r1, r2] = await Promise.all([
       new CacheManager(vaultPath).loadOrBuild(),
