@@ -223,6 +223,8 @@ import {
   buildRestAssetSpaceMount,
   type ApplyDeps,
 } from "./infrastructure/adapters/ApplyDepsFactory";
+import { buildRemovalCheckPorts } from "./infrastructure/adapters/RemovalCheckPortsFactory";
+import { closeEditorsUnder } from "./infrastructure/adapters/closeEditorsUnder";
 import { StoreSnapshotCacheLayer } from "./infrastructure/adapters/StoreSnapshotCacheLayer";
 import {
   checkGitHubMountHost,
@@ -2086,6 +2088,10 @@ export default class ExocortexPlugin extends Plugin {
     // reloaded plugin's notifications don't fan into this (now-stale) buffer.
     setDefaultNotificationActivityRecorder(undefined);
 
+    // RFC daa1988f Ч2 (review r3 C2 of PR-2) — a profile switch still in
+    // flight stops before its next write.
+    this.profileApplyManager?.abandonRuns();
+
     // Dispose timer manager first to prevent any more timer callbacks from firing
     if (this.timerManager) {
       this.timerManager.dispose();
@@ -3568,6 +3574,10 @@ export default class ExocortexPlugin extends Plugin {
           notifier: this.notifier,
         }),
       uncommittedGuard: applyDeps?.uncommittedGuard,
+      // RFC daa1988f Ч2 (req 9000c1d8) — the removal check, on BOTH platforms:
+      // everything it reads goes through `vault.adapter` / `requestUrl`.
+      removalCheckPorts: () => buildRemovalCheckPorts({ app: this.app }),
+      closeEditorsUnder: (folders) => closeEditorsUnder(this.app, folders),
       confirmGate,
       // RFC daa1988f Ф1 (req 76106713): recovery copies are snapshots in the
       // device store; the archive cache of an earlier version (the wired
@@ -4268,6 +4278,10 @@ export default class ExocortexPlugin extends Plugin {
     // soft recoverIfNeeded() would (pre-fix) re-trigger a no-op refresh + leave
     // the vault filesystem partial-applied while prematurely declaring it
     // Applied.
+    // RFC daa1988f Ч2 — settle what an interrupted removal left under
+    // `.exocortex/removing/` before the recovery reads the mount state (both
+    // platforms; never throws).
+    await switchMgr.sweepRemovalLeftovers();
     try {
       const result = await switchMgr.recoverIncompleteSwitch();
       if (result.resumed) {
@@ -4830,7 +4844,12 @@ export default class ExocortexPlugin extends Plugin {
         );
         return formatUnmountRiskWarning(risk, chosen.label);
       },
-      unmount: (submodulePath) => restMount.unmount(submodulePath),
+      // The removal goes through `.exocortex/removing/` (RFC daa1988f Ч2); this
+      // command does not check for edits not on the remote (outside req 9000c1d8).
+      unmount: async (submodulePath) => {
+        // Review r1 LOW-5 of PR-2 — under the switch lock, like a switch.
+        await switchMgr.withSwitchLock("unmount-assetspace", () => restMount.unmount(submodulePath));
+      },
       // #3540 follow-up — toast auto-records into the activity log via notifier.
       notify: (message) => this.notifier.info(message),
       onUnmounted: () => {

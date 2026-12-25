@@ -1,0 +1,203 @@
+{
+  "_doc": "Revert-verify mutants for req d8949e7d (profile processes of `mcp --http`, RFC a9bfd970 phase 3), subject mcp.ts: each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145). S* axes run on macOS only (sandbox-exec); on another platform they are skipped and a mutant expecting them shows them missing.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› ([PS]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/mcp.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-profiles-d8949e7d.integration.test.ts --verbose --forceExit 2>&1",
+  "mutants": {
+    "MM1_profiles_unwired": {
+      "from": "(served.has(name) ? pool?.handler(name) : undefined)",
+      "to": "(served.has(name) ? undefined : undefined)",
+      "expect": ["P17", "P17b", "P17c", "P20", "P20b", "P39", "P48"],
+      "_note": "a served profile answers 503 profile_not_served: every axis that needs a profile process fails."
+    },
+    "MM2_unlisted_not_reported": {
+      "from": "    const served = pool.profiles().filter((name) => names.includes(name) && name !== legacy);",
+      "to": "    const served = pool.profiles();",
+      "expect": ["P17d"],
+      "_note": "entries the policy does not serve by a process are not named as ignored."
+    },
+    "MM3_store_unchecked": {
+      "from": "    await sourceAudiences(prepared.sources, env);\n",
+      "to": "",
+      "expect": ["P19"],
+      "_note": "a source outside the server's store starts."
+    },
+    "MM4_no_sweep_at_start": {
+      "from": "      await profiles.pool.sweep();\n",
+      "to": "",
+      "expect": ["P25"],
+      "_note": "copies of an earlier run stay."
+    },
+    "MM5_pool_not_closed": {
+      "from": "    void pool?.close();\n",
+      "to": "",
+      "expect": ["P20", "P20b", "P39"],
+      "_note": "the server's stop leaves the profile processes running (P39: the call still waiting for its build holds the server open)."
+    },
+    "MM6_copy_symlinks_served": {
+      "from": "  if (copyLinks.length !== 0) {",
+      "to": "  if (false) {",
+      "expect": ["P21"],
+      "_note": "a profile process serves a copy with symbolic links."
+    },
+    "MM7_pipe_close_ignored": {
+      "from": "  deps.stdin.on(\"end\", onPipeClosed);\n  deps.stdin.on(\"close\", onPipeClosed);\n",
+      "to": "",
+      "expect": ["P22", "P37"],
+      "_note": "the profile process outlives the server's pipe."
+    },
+    "MM8_journal_without_profile": {
+      "from": "profile: settings.profileName, ...entry",
+      "to": "...entry",
+      "expect": ["P22d"],
+      "_note": "journal lines of the process do not name the profile."
+    },
+    "MM9_no_ready_line": {
+      "from": "  deps.proc.stdout.write(\"ready\\n\");\n",
+      "to": "",
+      "expect": ["P22", "S2"],
+      "_note": "the router never learns the process listens (S2: the real process under the sandbox never gets ready)."
+    },
+    "MM10_umask_kept": {
+      "from": "  deps.proc.umask(0o077); // the graph cache",
+      "to": "  // the graph cache",
+      "expect": ["P22b"],
+      "_note": "the copy's graph cache is written with the inherited umask."
+    },
+    "MM11_secret_unchecked": {
+      "from": "    if (given === null || given.length !== expected.length || !timingSafeEqual(given, expected)) {",
+      "to": "    if (given === null) {",
+      "expect": ["P22c"],
+      "_note": "a request with a wrong secret is served."
+    },
+    "MM12_copies_in_legacy_vault": {
+      "from": "      [\"--vault\", vaultReal],\n",
+      "to": "",
+      "expect": ["P32"],
+      "_note": "copies inside the legacy vault are accepted."
+    },
+    "MM13_copies_in_auth": {
+      "from": "      [\"--auth-state\", authReal],\n",
+      "to": "",
+      "expect": ["P32b"],
+      "_note": "copies inside the auth state are accepted."
+    },
+    "MM14_copies_holding_profiles": {
+      "from": "      [\"the profiles file\", profilesReal],\n",
+      "to": "",
+      "expect": ["P32c"],
+      "_note": "a copies directory holding the profiles file is accepted."
+    },
+    "MM15_copies_in_store": {
+      "from": "      [\"the store\", storeReal],\n",
+      "to": "",
+      "expect": ["P32d"],
+      "_note": "copies inside the store are accepted."
+    },
+    "MM16_auth_not_denied": {
+      "from": "const denied = [prepared.copies, ...prepared.sources.values(), authReal, vaultReal, profilesReal];",
+      "to": "const denied = [prepared.copies, ...prepared.sources.values(), vaultReal, profilesReal];",
+      "expect": ["P40b"],
+      "_note": "the auth state is not denied to profile processes."
+    },
+    "MM17_vault_not_denied": {
+      "from": "...prepared.sources.values(), authReal, vaultReal, profilesReal];",
+      "to": "...prepared.sources.values(), authReal, profilesReal];",
+      "expect": ["P40c"],
+      "_note": "the legacy vault is not denied to profile processes."
+    },
+    "MM18_profiles_not_denied": {
+      "from": "authReal, vaultReal, profilesReal];",
+      "to": "authReal, vaultReal];",
+      "expect": ["P40d"],
+      "_note": "the profiles file is not denied to profile processes."
+    },
+    "MM19_store_not_denied": {
+      "from": "    if (existsSync(storeRoot)) denied.push(storeReal);\n",
+      "to": "",
+      "expect": ["P40e"],
+      "_note": "the store is not denied to profile processes."
+    },
+    "MM20_wrong_home": {
+      "from": "home: realpathSync.native(env.HOME !== undefined && env.HOME !== \"\" ? env.HOME : homedir()) });",
+      "to": "home: \"/nonexistent\" });",
+      "expect": ["P40f"],
+      "_note": "the launcher is told a home that is not the server's."
+    },
+    "MM21_lock_released_first": {
+      "from": "    void pool?.close();\n    releaseLock();",
+      "to": "    releaseLock();\n    void pool?.close();",
+      "expect": ["P20b"],
+      "_note": "the lock goes before the profile processes are stopped."
+    },
+    "MM22_exit_does_not_kill": {
+      "from": "deps.proc.once(\"exit\", () => pool.killAll());",
+      "to": "deps.proc.once(\"exit\", () => void pool.close());",
+      "expect": ["P48"],
+      "_note": "the exit only asks: a process ignoring SIGTERM and the end of stdin outlives the server."
+    },
+    "MM24_runner_own_groups": {
+      "from": "  return (running) => createGroupKillingCliRunner(entryPath, { timeoutMs, running, inProcessGroup: true });",
+      "to": "  return (running) => createGroupKillingCliRunner(entryPath, { timeoutMs, running });",
+      "expect": ["P52"],
+      "_note": "a profile process runs each call in a group of its own: the server's group kill misses them."
+    },
+    "MM25_stop_kills_groups": {
+      "from": "    killRunningCalls(running); // no run of the copy outlives its process",
+      "to": "    killRunningGroups(running); // no run of the copy outlives its process",
+      "expect": ["P53"],
+      "_note": "the stop of a profile process signals groups its calls do not lead: they survive."
+    },
+    "MM26_exit_kills_groups": {
+      "from": "    killRunningCalls(running); // any other way out, too",
+      "to": "    killRunningGroups(running); // any other way out, too",
+      "expect": ["P53b"],
+      "_note": "the exit of a profile process signals groups its calls do not lead: they survive."
+    },
+    "MM27_server_paths_unchecked": {
+      "from": "      if (problem !== null) throw new Error(`the profile processes cannot start: ${problem}`);\n",
+      "to": "",
+      "expect": ["P15h", "P15j", "P15k", "P15l"],
+      "_note": "the server's paths through the /System firmlink start: they reach the sandbox profile unchecked."
+    },
+    "MM28_vault_unchecked": {
+      "from": "[[\"--vault\", vaultReal], [\"--auth-state\", authReal]",
+      "to": "[[\"--auth-state\", authReal]",
+      "expect": ["P15h"],
+      "_note": "a --vault through the firmlink starts."
+    },
+    "MM29_auth_unchecked": {
+      "from": ", [\"--auth-state\", authReal], [\"the profiles file\"",
+      "to": ", [\"the profiles file\"",
+      "expect": ["P15j"],
+      "_note": "an auth state through the firmlink starts."
+    },
+    "MM30_profiles_unchecked": {
+      "from": ", [\"the profiles file\", profilesReal], [\"the store\"",
+      "to": ", [\"the store\"",
+      "expect": ["P15k"],
+      "_note": "a profiles file through the firmlink starts."
+    },
+    "MM31_store_unchecked": {
+      "from": ", [\"the store\", storeReal]] as const) {",
+      "to": "] as const) {",
+      "expect": ["P15l"],
+      "_note": "a store through the firmlink starts."
+    },
+    "MM23_secret_shape_unchecked": {
+      "from": "if (secret === null || !/^[0-9a-f]{64}$/.test(secret)) {",
+      "to": "if (secret === null) {",
+      "expect": ["P22e"],
+      "_note": "a profile process starts with a malformed secret."
+    }
+  }
+}

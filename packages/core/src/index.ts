@@ -953,6 +953,33 @@ export {
   type MountedTreeFile,
   type UnsentLocalChange,
 } from "./services/store/mountStaging";
+// RFC daa1988f Ч2 — the removal check of a profile switch, shared by the CLI
+// and the plugin (desktop and iPhone).
+export {
+  REMOVAL_TAIL,
+  REMOVING_ROOT,
+  PLUGIN_MOUNTS_ROOT,
+  pluginMountMarkerPath,
+  UNSENT_PATHS_SHOWN,
+  checkRemoval,
+  gitHubRemovalTreeReader,
+  removalCopyPath,
+  describeRemovalLosses,
+  formatRemovalRefusal,
+  hashRemovalFolder,
+  removalFolderLosses,
+  removalLossesOf,
+  removalOwnerRepoOf,
+  type HashedFolder,
+  type RemovalCheck,
+  type RemovalCheckPorts,
+  type RemovalFolderEntry,
+  type RemovalFolderPort,
+  type RemovalLoss,
+  type RemovalRefusal,
+  type RemovalRemoteTreeReader,
+  type RemovalWording,
+} from "./services/store/removalCheck";
 
 // ExoSync A1 — platform-free sync core (RFC 4e4dc453): ChangeDetector
 // (uid-keyed diff vs per-device watermark, D8/D18/D22) + SyncEngine

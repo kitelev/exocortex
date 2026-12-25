@@ -1281,7 +1281,7 @@ describe("CLI — apply-profile removes an asset space only without unsent edits
     });
     expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
     expect(r.errText).toContain(
-      "[apply-profile] Stopped: kitelev/exoas-testlib holds 1 file(s) not on the remote since the first check: note.md (edited)",
+      "[apply-profile] Stopped: kitelev/exoas-testlib holds 1 file(s) not on the remote since the first check: note.md (edited); it was not removed, and nothing after it ran; run the switch again once the files are on the remote (already removed: none)",
     );
     // The recheck BEFORE the move found it: the folder never left its place.
     expect(r.errText).not.toContain("moved back");
@@ -1341,8 +1341,28 @@ describe("CLI — apply-profile removes an asset space only without unsent edits
     expect(second.errText).toContain(
       `[apply-profile] removed the rest of an interrupted removal: ${REMOVING_ROOT}/kitelev/${left[0]}`,
     );
-    expect(fs.readdirSync(removing)).toEqual([]);
+    // LOW r3 (c) of PR #4772 — the emptied `.exocortex/removing` goes too,
+    // so the next run has nothing to sweep (and takes no lock for it).
+    expect(existsSync(removing)).toBe(false);
+    expect(existsSync(path.join(vaultRoot, REMOVING_ROOT))).toBe(false);
     expect(second.exitCode).toBe(ExitCodes.SUCCESS);
+  });
+
+  it("U32 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a sweep that throws is named and the switch still runs (LOW r3 (d) of PR #4772)", async () => {
+    const testlib = await setup();
+    class SweepThrows extends BootstrapAssetSpaceService {
+      override sweepRemovals(): string[] {
+        throw new Error("permission denied on .exocortex/removing");
+      }
+    }
+    // The sweep runs only when the folder is there.
+    fs.ensureDirSync(path.join(vaultRoot, REMOVING_ROOT, "kitelev"));
+    const r = await narrow({ applyServiceFactory: service(new SweepThrows({ fetchImpl: spyFetch })) });
+    expect(r.errText).toContain(
+      "[apply-profile] could not sweep .exocortex/removing/: permission denied on .exocortex/removing",
+    );
+    expect(r.exitCode).toBe(ExitCodes.SUCCESS);
+    expect(existsSync(testlib)).toBe(false);
   });
 
   it("U18 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a copy moved before its last check is kept and named, never deleted", async () => {
@@ -1378,7 +1398,7 @@ describe("CLI — apply-profile removes an asset space only without unsent edits
     const r = await narrow({ applyServiceFactory: service(new WriterAfterMove({ fetchImpl: spyFetch })) });
     expect(r.exitCode).toBe(ExitCodes.OPERATION_FAILED);
     expect(r.errText).toContain(
-      "[apply-profile] Stopped: kitelev/exoas-testlib holds 1 file(s) not on the remote since the first check: note.md (edited); the folder was moved back",
+      "[apply-profile] Stopped: kitelev/exoas-testlib holds 1 file(s) not on the remote since the first check: note.md (edited); the folder was moved back; nothing after it ran; run the switch again once the files are on the remote (already removed: none)",
     );
     expect(readFileSync(path.join(testlib, "note.md"), "utf-8")).toBe("written into the moved copy\n");
     expect(fs.readdirSync(path.join(vaultRoot, REMOVING_ROOT, "kitelev"))).toEqual([]);
@@ -1403,6 +1423,10 @@ describe("CLI — apply-profile removes an asset space only without unsent edits
     expect(r.errText).toContain(
       `a new folder appeared at ${MOUNT_TESTLIB} while its copy at ${REMOVING_ROOT}/kitelev/exoas-testlib.pending-`,
     );
+    // LOW r3 (a) of PR #4772 — no "it was not removed … once the files are on
+    // the remote" here: the folder was moved and a new one took its path.
+    expect(r.errText).toContain("; nothing after it ran (already removed: none)");
+    expect(r.errText).not.toContain("it was not removed");
     expect(readFileSync(path.join(testlib, "fresh.md"), "utf-8")).toBe("# fresh\n");
     const [left] = fs.readdirSync(path.join(vaultRoot, REMOVING_ROOT, "kitelev"));
     expect(readFileSync(path.join(vaultRoot, REMOVING_ROOT, "kitelev", left, "note.md"), "utf-8")).toBe(

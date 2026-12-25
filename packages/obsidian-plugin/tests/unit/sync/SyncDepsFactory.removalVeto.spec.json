@@ -1,0 +1,33 @@
+{
+  "_doc": "Revert-verify for RFC daa1988f Ч2 (review r1 of PR-2, decision A): the plugin sync refuses a repository while an unchecked copy of it is under .exocortex/removing/ (probe E3). Axis S3 on the real SyncEngine. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/SyncDepsFactory.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/sync/RemovalThroughRemoving.sync.integration.test.ts --verbose 2>&1",
+  "red_re": "› (S\\d+[a-e]?) ",
+  "mutants": {
+    "V2_plugin_marker_not_refused": {
+      "from": "        if (await opts.adapter.exists(pluginMountMarkerPath(spec.owner, spec.repo))) {",
+      "to": "        if ((false as boolean)) {",
+      "expect": ["S4", "S5"]
+    },
+    "V3_not_told_to_the_user": {
+      "from": "            reason: `the download of ${spec.owner}/${spec.repo} by a profile switch has not finished — the next switch (or a reload) settles it`,\n            tellUser: true,",
+      "to": "            reason: `the download of ${spec.owner}/${spec.repo} by a profile switch has not finished — the next switch (or a reload) settles it`,",
+      "expect": ["S4"]
+    },
+    "V1_pending_copy_not_refused": {
+      "from": "          if (copy !== undefined) {\n            return {\n              fullyMaterialized: false,\n              reason: `an interrupted removal left ${copy} unchecked",
+      "to": "          if ((false as boolean)) {\n            return {\n              fullyMaterialized: false,\n              reason: `an interrupted removal left ${copy} unchecked",
+      "expect": ["S3"]
+    }
+  }
+}

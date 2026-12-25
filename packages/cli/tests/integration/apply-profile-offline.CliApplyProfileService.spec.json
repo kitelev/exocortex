@@ -54,50 +54,6 @@
       "to": "",
       "expect": ["O9"]
     },
-    "CA4_watermark_base_ignored": {
-      "from": "      base = watermark.files;",
-      "to": "      base = [];",
-      "expect": [
-        "O6",
-        "U1",
-        "U10",
-        "U11",
-        "U13",
-        "U14",
-        "U15",
-        "U15b",
-        "U16",
-        "U17",
-        "U18",
-        "U19",
-        "U19b",
-        "U2",
-        "U20",
-        "U20b",
-        "U22",
-        "U26",
-        "U28",
-        "U29",
-        "U3",
-        "U6",
-        "U7",
-        "U8",
-        "U9",
-        "U9b"
-      ],
-      "_note": "Measured by the driver 24.12 on 05c20f21: with an empty base every synced file reads as added, so every removal is refused at its first check — every axis that needs a removal to pass that check goes red, including the review-r2 axes on the move, the sweep and the stop (U15b, U17-U19b, U26, U28, U29) and the GitLab and file-space axes (U20, U20b, U22)."
-    },
-    "CA5_no_base_allowed": {
-      "from": "    if (base === null || baseRev === null) {\n      return {\n        reason: `remove-refused:",
-      "to": "    if ((false as boolean)) {\n      return {\n        reason: `remove-refused:",
-      "expect": ["U21", "U25", "U25b", "U5"],
-      "_note": "Measured by the driver 24.12 on 05c20f21: U5 and the three axes that reach 'no base' by another path assert the no-base refusal — a watermark of another host (U21), a mount base prefix naming two revisions (U25), a mount base shorter than seven characters (U25b)."
-    },
-    "CA6_mount_base_store_base_ignored": {
-      "from": "      if (hits.length === 1) {\n        base = hits[0].files;",
-      "to": "      if ((false as boolean)) {\n        base = hits[0].files;",
-      "expect": ["U4"]
-    },
     "CA7_execute_skips_preflight": {
       "from": "    await this.preflight(diff);\n",
       "to": "",
@@ -136,6 +92,7 @@
         "U29",
         "U3",
         "U31",
+        "U32",
         "U4",
         "U5",
         "U6",
@@ -144,55 +101,12 @@
         "U9",
         "U9b"
       ],
-      "_note": "Measured by the driver 24.12 on 05c20f21: without the first check every removal stops as not checked and the offline store checks never run — every removal axis and O3, O6, O12, O12b go red. Green stay U15b (no later removal runs either way), U27 (the sweep) and U30 (the lock refusal comes first)."
-    },
-    "CA8_remote_proof_not_given": {
-      "from": "      proven: stored.filter((m) => m.complete).flatMap((m) => m.files),",
-      "to": "      proven: [],",
-      "expect": ["U9"]
-    },
-    "CA9_incomplete_revision_proves": {
-      "from": "stored.filter((m) => m.complete).flatMap",
-      "to": "stored.flatMap",
-      "expect": ["U9b"]
-    },
-    "R1_remote_tree_proves_without_compare": {
-      "from": "        losses = this.lossesOf(hashed, check);\n      }\n    }",
-      "to": "        losses = losses.filter((l) => l.kind !== \"not-synced\");\n      }\n    }",
-      "expect": ["U11", "U14", "U14b", "U14c"],
-      "_note": "Measured by the driver 24.12 on 05c20f21: U14 too — the base commit's tree now 'proves' every file, the loop stops before the mount base's tree, and U14 asserts both trees are asked."
-    },
-    "R2_failed_request_proves": {
-      "from": "          remoteFailure = `the remote tree of ${rev.sha.slice(0, 12)} could not be read (${redactTokens(err instanceof Error ? err.message : String(err)).slice(0, 200)})`;",
-      "to": "          losses = losses.filter((l) => l.kind !== \"not-synced\");",
-      "expect": ["U6", "U9b", "U12", "U12b", "U14b", "U14c"]
+      "_note": "Measured by the driver 24.12 on 05c20f21: without the first check every removal stops as not checked and the offline store checks never run — every removal axis and O3, O6, O12, O12b go red. Green stay U15b (no later removal runs either way), U27 (the sweep) and U30 (the lock refusal comes first). Matrix 25.12 (b1886363, driver, load ≤31 and single-thread at load ~10): U32 (added after this expect) reds too: it asserts the switch removed testlib, which needs the check the skipped preflight makes."
     },
     "R4_offline_asks_the_remote": {
       "from": "    this.remoteTrees = this.offline\n      ? null",
       "to": "    this.remoteTrees = (false as boolean)\n      ? null",
       "expect": ["U13"]
-    },
-    "R6_remote_asked_when_the_store_proved": {
-      "from": "    if (unproven() && this.remoteTrees !== null && host === GITHUB_HOST) {\n      const reader = this.remoteTrees(owner, repo);\n      const revisions: Array<{ sha: string; treeId?: string }> = [];\n      if (baseRev.sha.length >= 7 || (baseRev.treeId ?? \"\").length > 0) revisions.push(baseRev);\n      if (mountBase !== null && !baseRev.sha.toLowerCase().startsWith(mountBase)) {\n        revisions.push({ sha: mountBase });\n      }\n      for (const rev of revisions) {\n        if (!unproven()) break;\n",
-      "to": "    if (this.remoteTrees !== null && host === GITHUB_HOST) {\n      const reader = this.remoteTrees(owner, repo);\n      const revisions: Array<{ sha: string; treeId?: string }> = [];\n      if (baseRev.sha.length >= 7 || (baseRev.treeId ?? \"\").length > 0) revisions.push(baseRev);\n      if (mountBase !== null && !baseRev.sha.toLowerCase().startsWith(mountBase)) {\n        revisions.push({ sha: mountBase });\n      }\n      for (const rev of revisions) {\n",
-      "expect": ["U15", "U20", "U20b", "U22", "U9"],
-      "_note": "Review r2 MEDIUM-5: both barriers go in one mutant (the outer `unproven()` and the `break` inside the loop) — either alone is masked by the other. Measured by the driver 24.12 on 05c20f21 (review r3 N1 gave the mechanism): every online removal of a GitHub space asks the remote; the axes' remote answers 500 by default, but a failed tree request with no losses still lets a clean folder go (`if (losses.length === 0)` comes before the failure is used), so U3, U4, U8, U26 stay green. Red are the axes that assert no request was made while the GitHub testlib is removed: U9, U15, U22, and the GitLab axes U20, U20b (their run removes testlib too)."
-    },
-    "R7_second_tree_not_asked": {
-      "from": "        revisions.push({ sha: mountBase });",
-      "to": "        void mountBase;",
-      "expect": ["U14", "U14b", "U14c"]
-    },
-    "R11_unreadable_not_counted": {
-      "from": "    for (const p of hashed.unreadable) changes.push({ path: p, kind: \"unreadable\" });\n",
-      "to": "",
-      "expect": ["U16", "U24"]
-    },
-    "R12_symlink_skipped": {
-      "from": "        if (!e.isFile()) {\n          unreadable.push(rel(abs));\n          continue;\n        }",
-      "to": "        if (!e.isFile()) continue;",
-      "expect": ["U16"],
-      "_note": "U16 then names one unreadable file instead of two."
     },
     "R10_recheck_before_the_move_removed": {
       "from": "      if (before.length > 0) {\n        stop(",
@@ -216,55 +130,10 @@
       "to": "            void staged;",
       "expect": ["U19", "U19b"]
     },
-    "R19_watermark_of_any_host": {
-      "from": "      wm !== null && (wm.host ?? GITHUB_HOST).toLowerCase() === host ? wm : null;",
-      "to": "      wm;",
-      "expect": ["U21"]
-    },
-    "R20_remote_proof_on_another_host": {
-      "from": "    if (unproven() && this.remoteTrees !== null && host === GITHUB_HOST) {",
-      "to": "    if (unproven() && this.remoteTrees !== null) {",
-      "expect": ["U20b"]
-    },
-    "R21_stored_revision_of_any_host": {
-      "from": "              m.host === host &&\n",
-      "to": "",
-      "expect": ["U23b"]
-    },
-    "R22_stored_revision_of_any_owner": {
-      "from": "              m.owner === owner.toLowerCase() &&\n",
-      "to": "",
-      "expect": ["U23"]
-    },
-    "R23_ambiguous_mount_base_taken": {
-      "from": "      if (hits.length === 1) {\n        base = hits[0].files;",
-      "to": "      if (hits.length >= 1) {\n        base = hits[0].files;",
-      "expect": ["U25"]
-    },
-    "R24_short_mount_base_taken": {
-      "from": "    const mountBase = mb !== null && mb.length >= 7 ? mb.toLowerCase() : null;",
-      "to": "    const mountBase = mb !== null && mb.length >= 1 ? mb.toLowerCase() : null;",
-      "expect": ["U25b"]
-    },
-    "R25_gone_folder_loses_its_base": {
-      "from": "    if (hashed.missing) return [];\n",
-      "to": "",
-      "expect": ["U26"]
-    },
-    "R26_unreadable_directory_skipped": {
-      "from": "        unreadable.push(dir === root ? \".\" : rel(dir));\n",
-      "to": "",
-      "expect": ["U24"]
-    },
     "R27_offline_tree_not_checked": {
       "from": "          if (damage !== null) {",
       "to": "          if ((false as boolean)) {",
       "expect": ["O12", "O12b"]
-    },
-    "R28_deletion_hint_silent": {
-      "from": "    if (kinds.has(\"deleted\")) {",
-      "to": "    if ((false as boolean)) {",
-      "expect": ["U2"]
     },
     "R29_damage_by_count_only": {
       "from": "      if (size !== f.size) return",
@@ -277,11 +146,17 @@
       "expect": ["U30"],
       "_note": "Review r2 MEDIUM-4: the removals run beside a held vault lock (a sync reading the folder)."
     },
-    "R32_another_repository_proves": {
-      "from": "              m.owner === owner.toLowerCase() &&\n              m.repo === repo.toLowerCase(),",
-      "to": "              m.owner === owner.toLowerCase(),",
-      "expect": ["U31"],
-      "_note": "Review r2 MEDIUM-5: a stored revision of another repository of the same owner proves a file."
+    "CA20_moved_back_said_not_removed": {
+      "from": "            \"nothing after it ran; run the switch again once the files are on the remote\",",
+      "to": "            NOT_REMOVED,",
+      "expect": ["U19"],
+      "_note": "LOW r3 of PR #4772, added in PR-2 review r2. Predicted, to be measured by the driver."
+    },
+    "CA21_reappeared_said_not_removed": {
+      "from": "            stop(`${lost}; ${messageOf(err)}`, \"nothing after it ran\");",
+      "to": "            stop(`${lost}; ${messageOf(err)}`, NOT_REMOVED);",
+      "expect": ["U19b"],
+      "_note": "LOW r3 of PR #4772, added in PR-2 review r2. Predicted, to be measured by the driver."
     }
   }
 }

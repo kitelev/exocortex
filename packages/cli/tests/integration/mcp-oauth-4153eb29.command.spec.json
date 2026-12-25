@@ -26,10 +26,10 @@
       "_note": "a start that fails after taking the lock keeps it, so the next start is refused (review round 2, MEDIUM)."
     },
     "P4_shutdown_keeps_lock": {
-      "from": "    releaseLock();\n    killRunningGroups(running);",
-      "to": "    killRunningGroups(running);",
+      "from": "    void pool?.close();\n    releaseLock();",
+      "to": "    void pool?.close();",
       "expect": ["O85d", "O90"],
-      "_note": "SIGTERM leaves the lock taken (O90 restarts on the same state)."
+      "_note": "SIGTERM leaves the lock taken (O90 restarts on the same state). Re-anchored 2026-12-25 (req d8949e7d): the lock is now released after the profile processes are stopped."
     },
     "P2_no_warning": {
       "from": "  if (store.listPasskeys().length === 0) {",

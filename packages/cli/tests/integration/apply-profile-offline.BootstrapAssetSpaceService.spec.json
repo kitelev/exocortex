@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for reqs afc17753-8fc2-49c0-adb5-70a06d458bc7 (apply-profile --offline) and 9000c1d8-9d32-47e3-848e-55f1c2cff8c1 (removal only without unsent edits), RFC daa1988f Ч2; axes O1-O10 in tests/integration/apply-profile-offline.integration.test.ts, U1-U7 in tests/integration/commands/apply-profile.integration.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "_doc": "Revert-verify for reqs afc17753-8fc2-49c0-adb5-70a06d458bc7 (apply-profile --offline) and 9000c1d8-9d32-47e3-848e-55f1c2cff8c1 (removal only without unsent edits), RFC daa1988f Ч2; axes O1-O10 in tests/integration/apply-profile-offline.integration.test.ts, U1-U7 in tests/integration/commands/apply-profile.integration.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout. PR-2 review r1 (25.12): R8 and R9 moved to apply-profile-offline.removalCheck.spec.json — the GitHub tree reader of the removal check (abbreviated-sha resolution) moved from the CLI into core (`gitHubRemovalTreeReader`), shared with the plugin; the CLI delegates to it.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/BootstrapAssetSpaceService.ts",
   "symlink_node_modules": [
@@ -29,16 +29,6 @@
       "to": "    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;",
       "expect": ["O13"],
       "_note": "Review r1: the refusing transport is reached by a direct remoteTreeReader call (O13); the canary is no longer needed."
-    },
-    "R8_short_sha_not_resolved": {
-      "from": "          if (!/^[0-9a-f]{40}$/.test(full)) {",
-      "to": "          if ((false as boolean)) {",
-      "expect": ["U14b", "U14c"]
-    },
-    "R9_resolved_commit_not_checked_against_the_prefix": {
-      "from": "            if (!/^[0-9a-f]{40}$/.test(got) || !got.startsWith(full)) {",
-      "to": "            if (!/^[0-9a-f]{40}$/.test(got)) {",
-      "expect": ["U14c"]
     },
     "R16_restore_overwrites": {
       "from": "    if (existsSync(target)) throw new Error(reappearedMessage(submodulePath, stagedRel));\n    renameSync(staged, target);",
@@ -93,6 +83,18 @@
       "to": "    this.removeGitmodulesEntry(vaultPath, submodulePath);\n",
       "expect": ["U29"],
       "_note": "Review r2 MEDIUM-3: a folder that appeared at the mount path does not stop the removal, so the next sync deletes on the remote what it lacks."
+    },
+    "BA20_empty_removing_root_kept": {
+      "from": "      rmdirSync(root);",
+      "to": "      void root;",
+      "expect": ["U17"],
+      "_note": "LOW r3 of PR #4772, added in PR-2 review r2. Predicted, to be measured by the driver."
+    },
+    "BA21_empty_owner_folder_kept": {
+      "from": "        rmdirSync(join(root, owner.name));",
+      "to": "        void owner;",
+      "expect": ["U17"],
+      "_note": "LOW r3 of PR #4772, added in PR-2 review r2. Predicted, to be measured by the driver."
     }
   }
 }

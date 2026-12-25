@@ -77,10 +77,13 @@ export function journalEntryToActivity(
 
 /** Present-tense verbs for the live per-AssetSpace progress feed. */
 const PROGRESS_VERBS: Record<
-  "pull" | "mount" | "unmount" | "park" | "unpark",
+  "pull" | "mount" | "unmount" | "park" | "unpark" | "check",
   string
 > = {
   pull: "Pulling",
+  // RFC daa1988f Ч2 — the removal check reads every file of a folder before the
+  // switch changes anything; on the iPhone it must not look like a hang.
+  check: "Checking for edits not on the remote",
   mount: "Mounting",
   unmount: "Unmounting",
   // req `d4ccc901` — a park must never read as an unmount here. The activity log
@@ -148,6 +151,15 @@ export function progressToActivity(
       category: "progress",
       level: "info",
       message: `${verb} ${labelPart}: ${event.fileProcessed} of ${event.fileTotal} files (${pct}%)`,
+    };
+  }
+  // RFC daa1988f Ч2 (review r1 LOW-3 of PR-2) — the removal check reads a
+  // folder of unknown size: a count of the files read so far.
+  if (event.fileProcessed !== undefined) {
+    return {
+      category: "progress",
+      level: "info",
+      message: `${verb} ${labelPart}: ${event.fileProcessed} files read (${event.index} of ${event.total})`,
     };
   }
   return {

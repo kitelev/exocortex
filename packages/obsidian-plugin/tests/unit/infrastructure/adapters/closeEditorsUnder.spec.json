@@ -1,0 +1,39 @@
+{
+  "_doc": "Revert-verify for RFC daa1988f Ч2 (review r1 MEDIUM-3 of PR-2): the open editors under a leaving folder are saved, then closed; a failed save is reported. Axes CE1/CE2. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/closeEditorsUnder.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/infrastructure/adapters/closeEditorsUnder.test.ts --verbose 2>&1",
+  "red_re": "› (CE\\d) ",
+  "mutants": {
+    "C1_not_saved": {
+      "from": "      if (typeof view.save === \"function\") await view.save();\n",
+      "to": "",
+      "expect": ["CE1", "CE2"]
+    },
+    "C2_not_closed": {
+      "from": "      leaf.detach();\n",
+      "to": "",
+      "expect": ["CE1", "CE3"],
+      "_note": "Matrix 25.12 (b1886363, driver, load ≤31 and single-thread at load ~10): CE3 reds too: it asserts the editor of a file under the folder is detached (detached = [\"editor\"]) while the side panel stays; with no detach the list is empty."
+    },
+    "C4_side_panel_closed": {
+      "from": "    if (view?.navigation === false) return;\n",
+      "to": "",
+      "expect": ["CE3"]
+    },
+    "C3_prefix_without_slash": {
+      "from": "folders.some((d) => p === d || p.startsWith(`${d}/`))",
+      "to": "folders.some((d) => p.startsWith(d))",
+      "expect": ["CE1"]
+    }
+  }
+}
