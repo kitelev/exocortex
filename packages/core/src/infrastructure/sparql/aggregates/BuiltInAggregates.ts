@@ -99,7 +99,7 @@ export const medianAggregate: CustomAggregate = {
   step(state: AggregateState, value: Term): void {
     const medianState = state as MedianState;
     const num = getNumericValue(value);
-    if (!isNaN(num)) {
+    if (Number.isFinite(num)) {
       medianState.values.push(num);
     }
   },
@@ -161,7 +161,7 @@ export const varianceAggregate: CustomAggregate = {
   step(state: AggregateState, value: Term): void {
     const varState = state as VarianceState;
     const num = getNumericValue(value);
-    if (!isNaN(num)) {
+    if (Number.isFinite(num)) {
       varState.values.push(num);
     }
   },
@@ -181,7 +181,8 @@ export const varianceAggregate: CustomAggregate = {
     const variance =
       values.reduce((sum, v) => sum + Math.pow(v - mean, 2), 0) / values.length;
 
-    return createDecimalLiteral(variance);
+    // Squared deviations overflow beyond ~1e154 even for finite input (bug 8bb5e8ac).
+    return finiteDecimal(variance);
   },
 };
 
@@ -230,7 +231,7 @@ export const stddevAggregate: CustomAggregate = {
       values.reduce((sum, v) => sum + Math.pow(v - mean, 2), 0) / values.length;
 
     // Standard deviation is square root of variance
-    return createDecimalLiteral(Math.sqrt(variance));
+    return finiteDecimal(Math.sqrt(variance));
   },
 };
 
@@ -343,7 +344,7 @@ export function createPercentileAggregate(percentile: number): CustomAggregate {
     step(state: AggregateState, value: Term): void {
       const percState = state as PercentileState;
       const num = getNumericValue(value);
-      if (!isNaN(num)) {
+      if (Number.isFinite(num)) {
         percState.values.push(num);
       }
     },
