@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 48009c63-78fa-402b-80f2-c7782b4994ee (RFC 40ac205a phase 1): relations of an asset by its Layout computed in the core and drawn by the plugin. Axes R1-R13b (core, layoutRelations.test.ts), P1-P3 (plugin parity, relationsByLayout.parity.test.ts) and P4-P7 (the Relations table below a coexisting Layout, UniversalLayoutRenderer.relationsRemainder.test.ts).",
+  "_doc": "Revert-verify mutants for req 48009c63-78fa-402b-80f2-c7782b4994ee (RFC 40ac205a phase 1): relations of an asset by its Layout computed in the core and drawn by the plugin. Axes R1-R16 (core, layoutRelations.test.ts), P1-P3 (plugin parity, relationsByLayout.parity.test.ts) and P4-P10 (the Relations table below a coexisting Layout, UniversalLayoutRenderer.relationsRemainder.test.ts).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/domain/layout/LayoutBlock.ts",
   "symlink_node_modules": [
@@ -18,6 +18,16 @@
       "from": "  if (!Array.isArray(value)) return null;\n",
       "to": "  if (!Array.isArray(value)) return [];\n",
       "expect": ["R13a"]
+    },
+    "BM3_empty_string_hides_nothing": {
+      "from": "    return trimmed.length > 0 ? [trimmed] : null;\n",
+      "to": "    return trimmed.length > 0 ? [trimmed] : [];\n",
+      "expect": ["R13c"]
+    },
+    "BM4_empty_items_hide_nothing": {
+      "from": "  return links.length > 0 ? links : null;\n",
+      "to": "  return links;\n",
+      "expect": ["R13d"]
     },
     "BM2_include_subclasses_not_read": {
       "from": "      frontmatter[\"exo__BacklinksTableBlock_includeSubclasses\"],\n",

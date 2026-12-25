@@ -25,10 +25,15 @@ import { PanelResolver } from '@plugin/application/services/PanelResolver';
 import { DailyTasksRenderer } from "./DailyTasksRenderer";
 
 import { AreaTreeRenderer } from "./layout/AreaTreeRenderer";
-import { RelationsRenderer, UniversalLayoutConfig } from "./layout/RelationsRenderer";
+import {
+  RELATIONS_ALL_SHOWN_TEXT,
+  RelationsRenderer,
+  UniversalLayoutConfig,
+} from "./layout/RelationsRenderer";
 import { createRelationRowContext } from "./layout/relationRowContext";
 import { relationsBelowLayout } from "./layout/relationsBelowLayout";
 import type { AssetRelation } from "./layout/types";
+import type { DefaultViewRelations } from "./helpers/IncrementalUpdateHandler";
 import { AssetMetadataService } from "./layout/helpers/AssetMetadataService";
 import { LayoutSection, PropertyDependencyResolver } from '@plugin/application/services/PropertyDependencyResolver';
 import { FrontmatterDeltaDetector } from '@plugin/application/services/FrontmatterDeltaDetector';
@@ -569,7 +574,7 @@ export class UniversalLayoutRenderer {
 
       await this.areaTreeRenderer.render(el, currentFile, relations, renderHeader, this.sectionStateManager.isCollapsed("area-tree"));
       if (defaultRelations !== null) {
-        await this.relationsRenderer.render(el, defaultRelations, config, renderHeader, this.sectionStateManager.isCollapsed("relations"), currentFile);
+        await this.relationsRenderer.render(el, defaultRelations.rows, config, renderHeader, this.sectionStateManager.isCollapsed("relations"), currentFile, defaultRelations.emptyText);
       }
 
       this.currentFilePath = currentFile.path;
@@ -586,20 +591,22 @@ export class UniversalLayoutRenderer {
   }
 
   /**
-   * The relations the default Relations table shows (RFC 40ac205a phase 1):
-   * all of them without an active Layout; below a `coexistsWithDefault` Layout
-   * the remainder ({@link relationsBelowLayout}); `null` — no table — below a
-   * Layout that replaces the default view or whose blocks took every relation.
+   * What the default Relations table shows (RFC 40ac205a phase 1): all
+   * relations without an active Layout; below a `coexistsWithDefault` Layout
+   * the remainder ({@link relationsBelowLayout}) — with the «shown above»
+   * empty text when the blocks took every relation; `null` — no table — below
+   * a Layout that replaces the default view (defensive: that render never
+   * reaches here, and its page has no Relations section to update).
    * Shared by the full render and the incremental re-render.
    */
   private async defaultViewRelations(
     layout: Layout | null,
     relations: AssetRelation[],
-  ): Promise<AssetRelation[] | null> {
-    if (layout === null) return relations;
+  ): Promise<DefaultViewRelations | null> {
+    if (layout === null) return { rows: relations };
     if (!layout.coexistsWithDefault) return null;
     const snapshot = this.exoLayoutRepository?.getSnapshot();
-    if (snapshot === undefined) return relations;
+    if (snapshot === undefined) return { rows: relations };
     const resolveBlock = (rawRef: string): LayoutBlock | null => {
       const normalized = WikiLinkHelpers.normalize(rawRef);
       if (!normalized) return null;
@@ -609,13 +616,16 @@ export class UniversalLayoutRenderer {
         null
       );
     };
-    return relationsBelowLayout(
+    const below = await relationsBelowLayout(
       layout,
       relations,
       resolveBlock,
       this.relationContext,
       this.queryBody,
     );
+    return below.allShown
+      ? { rows: below.rows, emptyText: RELATIONS_ALL_SHOWN_TEXT }
+      : { rows: below.rows };
   }
 
   private resolveLayoutForFile(

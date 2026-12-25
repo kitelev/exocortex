@@ -7,10 +7,11 @@
  * The remainder is the core's (`layoutRemainderExclusions` +
  * `computeRelationsRemainder`): the relations without the assets the Layout's
  * backlinks blocks matched and the groups its query blocks bind to
- * `$currentAsset`. When the blocks took EVERY relation the table is not drawn
- * at all (`null`): its empty state «No related assets yet» would contradict the
- * rows right above it. An asset with no relations at all keeps the empty state
- * and its «+ Add relation» affordance (`[]`).
+ * `$currentAsset`. When the blocks took EVERY relation `allShown` is set: the
+ * section stays (its «+ Add relation» is the page's way to add a relation) but
+ * says the relations are shown above instead of «No related assets yet», which
+ * would contradict the rows right above it. An asset with no relations at all
+ * keeps the plain empty state.
  *
  * @module presentation/renderers/layout
  */
@@ -24,13 +25,20 @@ import {
   type RelationRowLike,
 } from "@kitelev/exocortex-core";
 
+export interface RelationsBelowLayout<R> {
+  /** The remainder the Relations table shows. */
+  readonly rows: R[];
+  /** The Layout's blocks show every relation (and there is at least one). */
+  readonly allShown: boolean;
+}
+
 export async function relationsBelowLayout<R extends RelationRowLike>(
   layout: Layout,
   relations: R[],
   resolveBlock: (ref: string) => LayoutBlock | null,
   context: RelationRowContext,
   queryBody?: (queryUid: string) => Promise<string | null>,
-): Promise<R[] | null> {
+): Promise<RelationsBelowLayout<R>> {
   const exclusions = await layoutRemainderExclusions(
     layout,
     resolveBlock,
@@ -39,6 +47,8 @@ export async function relationsBelowLayout<R extends RelationRowLike>(
     queryBody,
   );
   const remainder = computeRelationsRemainder(relations, exclusions, context);
-  if (remainder.length === 0 && relations.length > 0) return null;
-  return remainder;
+  return {
+    rows: remainder,
+    allShown: remainder.length === 0 && relations.length > 0,
+  };
 }

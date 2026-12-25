@@ -227,21 +227,24 @@ function coerceVisible(value: unknown): boolean | undefined {
 
 /**
  * A list of status links, or `null` for «take the defaults of the status
- * rule». A list — `[]` included — is the block's own and replaces the defaults
- * (`[]` hides, or closes, nothing). `null` comes from an absent key, an
- * empty-valued key (`hiddenStatuses:`, YAML null) and a value that is neither a
- * string nor a list (a stray `true` does not silently hide nothing).
+ * rule». Only an EMPTY LIST (`[]`) means «none» (hides, or closes, nothing);
+ * a list with links is the block's own. `null` comes from an absent key, an
+ * empty-valued key (`hiddenStatuses:`, YAML null), an empty string, a list of
+ * only empty entries (Obsidian's empty `- ` item) and a value that is neither
+ * a string nor a list — none of them silently stops hiding the trash.
  */
 function statusList(value: unknown): readonly string[] | null {
   if (typeof value === "string") {
     const trimmed = value.trim();
-    return trimmed.length > 0 ? [trimmed] : [];
+    return trimmed.length > 0 ? [trimmed] : null;
   }
   if (!Array.isArray(value)) return null;
-  return value
+  if (value.length === 0) return [];
+  const links = value
     .filter((entry): entry is string => typeof entry === "string")
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
+  return links.length > 0 ? links : null;
 }
 
 function parseInteger(value: unknown): number | null {

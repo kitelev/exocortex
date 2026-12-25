@@ -64,6 +64,13 @@ export const RELATIONS_EMPTY_TEXT = "No related assets yet";
 export const RELATIONS_EMPTY_ADD_TEXT = "+ Add relation";
 
 /**
+ * RFC 40ac205a phase 1 (req 48009c63) — the empty-state text below a
+ * coexisting Layout whose blocks show every related asset: the section stays
+ * (with its «+ Add relation»), and it does not claim there are none.
+ */
+export const RELATIONS_ALL_SHOWN_TEXT = "All related assets are shown above";
+
+/**
  * Legacy hardcoded fallback map for `groupSpecificProperties`.
  *
  * Captures the exact behaviour shipped pre-RFC be70f741 so that existing
@@ -346,6 +353,9 @@ export class RelationsRenderer {
     // asset's property-editor). Optional → legacy callers render no affordance
     // (additive, zero read-view regression).
     currentFile?: TFile,
+    // RFC 40ac205a phase 1 — the empty-state text: «No related assets yet», or
+    // RELATIONS_ALL_SHOWN_TEXT when a Layout's blocks show every relation.
+    emptyText: string = RELATIONS_EMPTY_TEXT,
   ): Promise<void> {
     const container = el.createDiv({ cls: "exocortex-assets-relations" });
 
@@ -376,7 +386,7 @@ export class RelationsRenderer {
     if (relations.length === 0) {
       const emptyEl = contentContainer.createDiv({
         cls: "exocortex-relations-empty",
-        text: RELATIONS_EMPTY_TEXT,
+        text: emptyText,
       });
       // PDD `4d7decb9` — empty-state «+ Add relation» affordance. The ≥1-branch
       // block-level «Edit relations» button never renders here (no relations to

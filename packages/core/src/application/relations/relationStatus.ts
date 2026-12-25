@@ -12,6 +12,8 @@
  */
 
 import { WikiLinkHelpers } from "../../utilities/WikiLinkHelpers";
+import { EffortStatus } from "../../domain/constants/EffortStatus";
+import { EFFORT_STATUS_UID } from "../../domain/constants/EffortStatusCanon";
 
 /** UUID → label of its asset (`exo__Asset_label`), or nothing when unknown. */
 export type RelationUidResolver = (uuid: string) => string | null | undefined;
@@ -23,16 +25,21 @@ export interface RelationStatusRef {
 }
 
 export const RELATION_STATUS_TRASHED: RelationStatusRef = Object.freeze({
-  label: "ems__EffortStatusTrashed",
-  uid: "5d14f18d-db2b-4847-9ac1-144cb93b2541",
+  label: EffortStatus.TRASHED,
+  uid: EFFORT_STATUS_UID[EffortStatus.TRASHED],
 });
+/**
+ * Cancelled is a status of the vault's `ems` vocabulary that the effort
+ * status canon (`EffortStatus` / `EFFORT_STATUS_UID`) does not carry — no
+ * transition of the engine sets it — so its identity lives here.
+ */
 export const RELATION_STATUS_CANCELLED: RelationStatusRef = Object.freeze({
   label: "ems__EffortStatusCancelled",
   uid: "cf6269e4-6c5e-418e-b9f2-115aea5fcfb6",
 });
 export const RELATION_STATUS_DONE: RelationStatusRef = Object.freeze({
-  label: "ems__EffortStatusDone",
-  uid: "7b9b3116-7c3c-438c-9618-94fe301320a6",
+  label: EffortStatus.DONE,
+  uid: EFFORT_STATUS_UID[EffortStatus.DONE],
 });
 
 /** Statuses hidden when a block does not name its own. */

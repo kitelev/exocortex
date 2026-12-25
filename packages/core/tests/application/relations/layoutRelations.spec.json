@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 48009c63-78fa-402b-80f2-c7782b4994ee (RFC 40ac205a phase 1): relations of an asset by its Layout computed in the core and drawn by the plugin. Axes R1-R13b (core, layoutRelations.test.ts), P1-P3 (plugin parity, relationsByLayout.parity.test.ts) and P4-P7 (the Relations table below a coexisting Layout, UniversalLayoutRenderer.relationsRemainder.test.ts).",
+  "_doc": "Revert-verify mutants for req 48009c63-78fa-402b-80f2-c7782b4994ee (RFC 40ac205a phase 1): relations of an asset by its Layout computed in the core and drawn by the plugin. Axes R1-R16 (core, layoutRelations.test.ts), P1-P3 (plugin parity, relationsByLayout.parity.test.ts) and P4-P10 (the Relations table below a coexisting Layout, UniversalLayoutRenderer.relationsRemainder.test.ts).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/application/relations/layoutRelations.ts",
   "symlink_node_modules": [
@@ -93,6 +93,26 @@
       "from": "        isCurrentAsset(triple.subject) &&\n",
       "to": "        false &&\n",
       "expect": ["R10d"]
+    },
+    "LM20_depth_cap_removed": {
+      "from": "  for (let depth = 0; depth < MAX_SUPERCLASS_DEPTH && frontier.length > 0; depth++) {\n",
+      "to": "  for (let depth = 0; frontier.length > 0; depth++) {\n",
+      "expect": ["R2b"]
+    },
+    "LM21_archived_shown": {
+      "from": "    if (!block.showArchived && r.isArchived) continue;\n    const verdict = classifyRelationStatus(r.metadata, policy, resolveUid);\n    if (verdict.hidden) continue;\n    kept",
+      "to": "    const verdict = classifyRelationStatus(r.metadata, policy, resolveUid);\n    if (verdict.hidden) continue;\n    kept",
+      "expect": ["R14a"]
+    },
+    "LM22_desc_ignored": {
+      "from": "  const dir = block.sortOrder === \"desc\" ? -1 : 1;\n",
+      "to": "  const dir = 1;\n",
+      "expect": ["R14b"]
+    },
+    "LM23_limit_before_closed": {
+      "from": "? ordered.slice(0, block.limit) : ordered;",
+      "to": "? openFirst(sorted.slice(0, block.limit)) : ordered;",
+      "expect": ["R14c"]
     },
     "LM15_variable_named_like_asset": {
       "from": "    isObject(term) && term.termType === \"NamedNode\" && term.value === CURRENT_ASSET_MARK\n",

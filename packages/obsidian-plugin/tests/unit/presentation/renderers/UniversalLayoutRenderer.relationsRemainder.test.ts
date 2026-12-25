@@ -7,10 +7,14 @@
  *   P5  the incremental re-render of the Relations section draws the SAME
  *       remainder (a property edit of the open asset must not bring the
  *       block's rows back below the blocks);
- *   P6a/P6b  when the blocks took every relation no Relations table is drawn
- *       (its «No related assets yet» would contradict the rows above) — in the
- *       full render (an asset with no relations keeps the empty state) and in
- *       the incremental one;
+ *   P6a/P6b  when the blocks took every relation the Relations section stays
+ *       empty with «All related assets are shown above» (not «No related assets
+ *       yet», which would contradict the rows above) — in the full render (an
+ *       asset with no relations keeps the plain empty state) and in the
+ *       incremental one;
+ *   P9  the groups a query-table block binds to $currentAsset leave the
+ *       remainder — the query text read through the renderer's own body
+ *       resolver (the production path);
  *   P7  the incremental re-render uses the Layout of the last full render (the
  *       blocks on the page), not one re-resolved from a frontmatter that has
  *       changed since.
@@ -27,7 +31,9 @@ import {
   type Layout,
   type LayoutBlock,
 } from "@kitelev/exocortex-core";
+import { TFile } from "obsidian";
 import { UniversalLayoutRenderer } from "../../../../src/presentation/renderers/UniversalLayoutRenderer";
+import { RELATIONS_ALL_SHOWN_TEXT } from "../../../../src/presentation/renderers/layout/RelationsRenderer";
 import { LayoutSection } from "../../../../src/application/services/PropertyDependencyResolver";
 import type { ExocortexSettings } from "../../../../src/domain/settings/ExocortexSettings";
 
@@ -36,11 +42,16 @@ const REQ = "@req:48009c63-78fa-402b-80f2-c7782b4994ee";
 function enhance(el: HTMLElement): HTMLElement {
   const any = el as unknown as Record<string, unknown>;
   any.setAttr = (k: string, v: string) => el.setAttribute(k, v);
-  any.createDiv = (options?: { cls?: string; attr?: Record<string, string>; text?: string }) => {
+  any.createDiv = (options?: {
+    cls?: string;
+    attr?: Record<string, string>;
+    text?: string;
+  }) => {
     const child = document.createElement("div");
     if (options?.cls) child.className = options.cls;
     if (options?.text) child.textContent = options.text;
-    for (const [k, v] of Object.entries(options?.attr ?? {})) child.setAttribute(k, v);
+    for (const [k, v] of Object.entries(options?.attr ?? {}))
+      child.setAttribute(k, v);
     el.appendChild(child as unknown as Node);
     return enhance(child);
   };
@@ -83,6 +94,47 @@ const goalLayout: Layout = {
   sourcePath: "layout-goal.md",
 };
 
+const QUERY_UID = "c9d0e1f2-0001-4c00-8c00-00000000a0e1";
+const queryBlock = {
+  kind: "query-table",
+  uid: "block-query",
+  title: "Tasks by contribution",
+  collapsed: false,
+  layoutRef: "layout-goal",
+  order: 2,
+  sourcePath: "block-query.md",
+  query: QUERY_UID,
+  limit: 50,
+  emptyText: "",
+} as LayoutBlock;
+const QUERY_FILE = new (TFile as unknown as new (p: string) => TFile)(
+  `queries/${QUERY_UID}.md`,
+);
+const QUERY_NOTE = `---
+exo__Asset_uid: ${QUERY_UID}
+---
+\`\`\`sparql
+PREFIX demo: <https://exocortex.my/ontology/demo#>
+SELECT ?task WHERE {
+  ?c demo:Contribution_objective $currentAsset .
+  ?c demo:Contribution_effort ?task .
+}
+\`\`\`
+`;
+const CONTRIBUTION = {
+  path: "contributions/c1.md",
+  file: { path: "contributions/c1.md", basename: "c1" },
+  title: "Contribution",
+  metadata: {
+    exo__Asset_uid: "c1",
+    exo__Instance_class: "[[demo__Contribution]]",
+  },
+  propertyName: "demo__Contribution_objective",
+  isBodyLink: false,
+  created: 0,
+  modified: 0,
+};
+
 const TASK = {
   path: "tasks/t1.md",
   file: { path: "tasks/t1.md", basename: "t1" },
@@ -111,15 +163,25 @@ describe("UniversalLayoutRenderer — the Relations table below a coexisting Lay
   beforeEach(() => {
     resetContainer();
     mockApp = {
-      vault: { getMarkdownFiles: jest.fn().mockReturnValue([]) },
+      vault: {
+        getMarkdownFiles: jest.fn().mockReturnValue([QUERY_FILE]),
+        getAbstractFileByPath: jest.fn((path: string) =>
+          path === QUERY_FILE.path ? QUERY_FILE : null,
+        ),
+        cachedRead: jest.fn(async () => QUERY_NOTE),
+      },
       metadataCache: {
-        getFileCache: jest.fn().mockReturnValue({
-          frontmatter: { exo__Instance_class: ["[[demo__Goal]]"] },
-        }),
+        getFileCache: jest.fn((file: { path: string }) =>
+          file?.path === QUERY_FILE.path
+            ? { frontmatter: { exo__Asset_uid: QUERY_UID } }
+            : { frontmatter: { exo__Instance_class: ["[[demo__Goal]]"] } },
+        ),
         getFirstLinkpathDest: jest.fn(),
       },
       workspace: {
-        getActiveFile: jest.fn().mockReturnValue({ path: "goals/g.md", basename: "g" }),
+        getActiveFile: jest
+          .fn()
+          .mockReturnValue({ path: "goals/g.md", basename: "g" }),
         openLinkText: jest.fn(),
       },
     };
@@ -129,36 +191,45 @@ describe("UniversalLayoutRenderer — the Relations table below a coexisting Lay
     };
     container.register(DI_TOKENS.IVaultAdapter, { useValue: mockVaultAdapter });
     container.register(DI_TOKENS.ILogger, {
-      useValue: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() },
+      useValue: {
+        info: jest.fn(),
+        error: jest.fn(),
+        warn: jest.fn(),
+        debug: jest.fn(),
+      },
     });
     registerCoreServices();
   });
 
   afterEach(() => resetContainer());
 
-  function build(relations: unknown[]) {
-    const blocks = [tasksBlock];
+  function build(relations: unknown[], withQueryBlock = false) {
+    const blocks = withQueryBlock ? [tasksBlock, queryBlock] : [tasksBlock];
+    const layout: Layout = { ...goalLayout, blocks: blocks.map((b) => b.uid) };
     const renderer = new UniversalLayoutRenderer(
       mockApp,
       { enableExoLayoutRenderer: true } as ExocortexSettings,
       { saveSettings: jest.fn() } as never,
       mockVaultAdapter,
       {
-        layoutSelector: new LayoutSelector({ all: [goalLayout] }),
+        layoutSelector: new LayoutSelector({ all: [layout] }),
         exoLayoutRepository: {
           getSnapshot: () => ({
-            layouts: [goalLayout],
+            layouts: [layout],
             blocks,
             blocksByUid: new Map(blocks.map((b) => [b.uid, b])),
             blocksByLabel: new Map(),
           }),
         } as never,
-        queryBody: async () => null,
+        // P9 reads the query through the renderer's own resolver (production).
+        ...(withQueryBlock ? {} : { queryBody: async () => null }),
       },
     );
     const internals = renderer as any;
     internals.dailyNavRenderer = { render: jest.fn() };
-    internals.dailyTasksRenderer = { render: jest.fn().mockResolvedValue(undefined) };
+    internals.dailyTasksRenderer = {
+      render: jest.fn().mockResolvedValue(undefined),
+    };
     internals.buttonGroupsBuilder = { build: jest.fn().mockResolvedValue([]) };
     const relationsRenderer = {
       getAssetRelations: jest.fn().mockResolvedValue(relations),
@@ -168,7 +239,8 @@ describe("UniversalLayoutRenderer — the Relations table below a coexisting Lay
     internals.relationsRenderer = relationsRenderer;
     internals.areaTreeRenderer = areaTreeRenderer;
     // The incremental handler captured the original renderers at construction.
-    internals.incrementalUpdateHandler.deps.relationsRenderer = relationsRenderer;
+    internals.incrementalUpdateHandler.deps.relationsRenderer =
+      relationsRenderer;
     internals.incrementalUpdateHandler.deps.areaTreeRenderer = areaTreeRenderer;
     internals.exoLayoutRenderer = {
       render: jest.fn().mockResolvedValue({ rendered: true, blockCount: 1 }),
@@ -195,9 +267,15 @@ describe("UniversalLayoutRenderer — the Relations table below a coexisting Lay
 
   it(`P4 ${REQ} the full render draws the remainder; the AreaTree keeps every relation`, async () => {
     const b = build([TASK, NOTE]);
-    await b.renderer.render("", enhance(document.createElement("div")), {} as never);
+    await b.renderer.render(
+      "",
+      enhance(document.createElement("div")),
+      {} as never,
+    );
     expect(b.relationsRenderer.render).toHaveBeenCalledTimes(1);
-    expect(pathsOf(b.relationsRenderer.render.mock.calls[0])).toEqual([NOTE.path]);
+    expect(pathsOf(b.relationsRenderer.render.mock.calls[0])).toEqual([
+      NOTE.path,
+    ]);
     expect(pathsOf(b.areaTreeRenderer.render.mock.calls[0]?.slice(1))).toEqual([
       TASK.path,
       NOTE.path,
@@ -206,42 +284,89 @@ describe("UniversalLayoutRenderer — the Relations table below a coexisting Lay
 
   it(`P5 ${REQ} the incremental re-render of the Relations section draws the same remainder`, async () => {
     const b = build([TASK, NOTE]);
-    await b.renderer.render("", enhance(document.createElement("div")), {} as never);
+    await b.renderer.render(
+      "",
+      enhance(document.createElement("div")),
+      {} as never,
+    );
     b.relationsRenderer.render.mockClear();
     await incremental(b);
     expect(b.relationsRenderer.render).toHaveBeenCalledTimes(1);
-    expect(pathsOf(b.relationsRenderer.render.mock.calls[0])).toEqual([NOTE.path]);
+    expect(pathsOf(b.relationsRenderer.render.mock.calls[0])).toEqual([
+      NOTE.path,
+    ]);
   });
 
   it(`P6a ${REQ} blocks took every relation: the full render draws no Relations table; no relations at all keeps the empty state`, async () => {
     const claimed = build([TASK]);
-    await claimed.renderer.render("", enhance(document.createElement("div")), {} as never);
-    expect(claimed.relationsRenderer.render).not.toHaveBeenCalled();
+    await claimed.renderer.render(
+      "",
+      enhance(document.createElement("div")),
+      {} as never,
+    );
+    expect(claimed.relationsRenderer.render).toHaveBeenCalledTimes(1);
+    expect(pathsOf(claimed.relationsRenderer.render.mock.calls[0])).toEqual([]);
+    expect(claimed.relationsRenderer.render.mock.calls[0][6]).toBe(
+      RELATIONS_ALL_SHOWN_TEXT,
+    );
 
     const none = build([]);
-    await none.renderer.render("", enhance(document.createElement("div")), {} as never);
+    await none.renderer.render(
+      "",
+      enhance(document.createElement("div")),
+      {} as never,
+    );
     expect(none.relationsRenderer.render).toHaveBeenCalledTimes(1);
     expect(pathsOf(none.relationsRenderer.render.mock.calls[0])).toEqual([]);
+    expect(none.relationsRenderer.render.mock.calls[0][6]).toBeUndefined();
   });
 
   it(`P6b ${REQ} blocks took every relation: the incremental re-render draws no Relations table`, async () => {
     const claimed = build([TASK]);
-    await claimed.renderer.render("", enhance(document.createElement("div")), {} as never);
+    await claimed.renderer.render(
+      "",
+      enhance(document.createElement("div")),
+      {} as never,
+    );
+    claimed.relationsRenderer.render.mockClear();
     await incremental(claimed);
-    expect(claimed.relationsRenderer.render).not.toHaveBeenCalled();
+    expect(claimed.relationsRenderer.render).toHaveBeenCalledTimes(1);
+    expect(pathsOf(claimed.relationsRenderer.render.mock.calls[0])).toEqual([]);
+    expect(claimed.relationsRenderer.render.mock.calls[0][6]).toBe(
+      RELATIONS_ALL_SHOWN_TEXT,
+    );
+  });
+
+  it(`P9 ${REQ} the groups a query-table block binds to $currentAsset leave the remainder (query read by the renderer's resolver)`, async () => {
+    const b = build([TASK, NOTE, CONTRIBUTION], true);
+    await b.renderer.render(
+      "",
+      enhance(document.createElement("div")),
+      {} as never,
+    );
+    expect(b.relationsRenderer.render).toHaveBeenCalledTimes(1);
+    expect(pathsOf(b.relationsRenderer.render.mock.calls[0])).toEqual([
+      NOTE.path,
+    ]);
   });
 
   it(`P7 ${REQ} the incremental re-render keeps the Layout of the last full render`, async () => {
     const b = build([TASK, NOTE]);
-    await b.renderer.render("", enhance(document.createElement("div")), {} as never);
+    await b.renderer.render(
+      "",
+      enhance(document.createElement("div")),
+      {} as never,
+    );
     b.relationsRenderer.render.mockClear();
     // The class changed since the page was drawn: no Layout targets it, but the
     // blocks on the page are still the goal Layout's.
-    mockApp.metadataCache.getFileCache.mockReturnValue({
+    mockApp.metadataCache.getFileCache.mockImplementation(() => ({
       frontmatter: { exo__Instance_class: ["[[demo__Other]]"] },
-    });
+    }));
     await incremental(b);
     expect(b.relationsRenderer.render).toHaveBeenCalledTimes(1);
-    expect(pathsOf(b.relationsRenderer.render.mock.calls[0])).toEqual([NOTE.path]);
+    expect(pathsOf(b.relationsRenderer.render.mock.calls[0])).toEqual([
+      NOTE.path,
+    ]);
   });
 });

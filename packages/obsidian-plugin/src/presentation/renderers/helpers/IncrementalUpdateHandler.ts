@@ -26,19 +26,25 @@ interface RendererDependencies {
   areaTreeRenderer: AreaTreeRenderer;
   relationsRenderer: RelationsRenderer;
   /**
-   * RFC 40ac205a phase 1 (req 48009c63) — the relations the Relations section
-   * shows: below a coexisting Layout the remainder, `null` for no section. The
-   * SAME rule as the full render (`UniversalLayoutRenderer`). Absent ⇒ all of
-   * them.
+   * RFC 40ac205a phase 1 (req 48009c63) — what the Relations section shows:
+   * below a coexisting Layout the remainder (and its empty text), `null` for
+   * no section. The SAME rule as the full render (`UniversalLayoutRenderer`).
+   * Absent ⇒ all of them.
    */
   defaultViewRelations?: (
     file: TFile,
     relations: AssetRelation[],
-  ) => Promise<AssetRelation[] | null>;
+  ) => Promise<DefaultViewRelations | null>;
   reactRenderer: ReactRenderer;
   backlinksCacheManager: BacklinksCacheManager;
   sectionStateManager: SectionStateManager;
   eventListenerManager: EventListenerManager;
+}
+
+/** What the default Relations section shows: its rows and, optionally, its empty-state text. */
+export interface DefaultViewRelations {
+  readonly rows: AssetRelation[];
+  readonly emptyText?: string;
 }
 
 /**
@@ -241,10 +247,10 @@ export class IncrementalUpdateHandler {
       case LayoutSection.RELATIONS: {
         const shown = this.deps.defaultViewRelations
           ? await this.deps.defaultViewRelations(file, relations)
-          : relations;
+          : { rows: relations };
         if (shown === null) break;
         await this.deps.relationsRenderer.render(
-          parent, shown, config, renderHeader, ssm.isCollapsed("relations"), file);
+          parent, shown.rows, config, renderHeader, ssm.isCollapsed("relations"), file, shown.emptyText);
         break;
       }
     }

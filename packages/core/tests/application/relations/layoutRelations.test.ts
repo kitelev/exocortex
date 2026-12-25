@@ -20,9 +20,14 @@
  *   R11 a query row without an asset is not a core row but counts in the
  *       block total, as in the plugin footer
  *   R12 rows with equal sort keys keep one order whatever order they arrive in
- *   R13a/R13b  the status lists of a backlinks block (absent/empty-valued →
- *       defaults, a list — also [] — its own, any other value → defaults) /
- *       includeSubclasses
+ *   R13a–R13d  the status lists of a backlinks block (absent / YAML null /
+ *       a stray value → defaults, `[]` → none, a list → its own; an empty
+ *       string and a list of empty items → defaults) / R13b includeSubclasses
+ *   R14a–R14c  showArchived, sortOrder desc, the limit after closed rows go last
+ *   R15 a [[uid]] status matches the built-in defaults without a resolver
+ *   R16 a source referencing the asset only through exo__Statement_* is not a
+ *       relation; R2b a superclass chain is followed MAX_SUPERCLASS_DEPTH deep;
+ *       R3b a block hiding Done shows Trashed
  *
  * Fixtures are synthetic. Revert-verify: mutant-driver spec
  * `layoutRelations.spec.json` next to this file.
@@ -45,7 +50,9 @@ import {
   RELATION_STATUS_CANCELLED,
   RELATION_STATUS_DONE,
   RELATION_STATUS_TRASHED,
+  isHiddenInDefaultView,
 } from "../../../src/application/relations/relationStatus";
+import { collectAssetRelations } from "../../../src/application/relations/collectAssetRelations";
 import type { Layout } from "../../../src/domain/layout/Layout";
 import {
   BACKLINKS_TABLE_BLOCK_CLASS_UID,
@@ -338,14 +345,14 @@ describe("relations by Layout in the core (req 48009c63)", () => {
 // objective's contributions ∪ tasks whose ems__Effort_parent is the objective.
 // ---------------------------------------------------------------------------
 
-const OKR = "https://exocortex.my/ontology/okr#";
+const DEMO = "https://exocortex.my/ontology/demo#";
 const EMS = "https://exocortex.my/ontology/ems#";
-const TASKS_OF_OBJECTIVE = `PREFIX okr: <${OKR}>
+const TASKS_OF_OBJECTIVE = `PREFIX demo: <${DEMO}>
 PREFIX ems: <${EMS}>
 SELECT DISTINCT ?task WHERE {
   {
-    ?contribution okr:Contribution_objective $currentAsset .
-    ?contribution okr:Contribution_effort ?task .
+    ?contribution demo:Contribution_objective $currentAsset .
+    ?contribution demo:Contribution_effort ?task .
   }
   UNION
   {
@@ -364,14 +371,14 @@ async function objectiveStore(): Promise<InMemoryTripleStore> {
   await store.add(
     new Triple(
       iri(CONTRIBUTION),
-      new IRI(`${OKR}Contribution_objective`),
+      new IRI(`${DEMO}Contribution_objective`),
       iri(GOAL),
     ),
   );
   await store.add(
     new Triple(
       iri(CONTRIBUTION),
-      new IRI(`${OKR}Contribution_effort`),
+      new IRI(`${DEMO}Contribution_effort`),
       iri(BY_CONTRIBUTION),
     ),
   );
@@ -426,7 +433,7 @@ function layoutOf(
     layout: {
       uid: "layout-objective",
       label: "Objective",
-      targetClass: "okr__Objective",
+      targetClass: "demo__Objective",
       blocks: blocks.map((b) => `[[${b.uid}]]`),
       priority: 0,
       coexistsWithDefault,
@@ -477,8 +484,8 @@ describe("default view and remainder (req 48009c63)", () => {
   const contribution = relation(
     T5,
     "Contribution",
-    { exo__Instance_class: "[[okr__Contribution]]" },
-    "okr__Contribution_objective",
+    { exo__Instance_class: "[[demo__Contribution]]" },
+    "demo__Contribution_objective",
   );
   const all = [open, trashed, archived, cancelled, contribution];
 
@@ -539,7 +546,7 @@ describe("default view and remainder (req 48009c63)", () => {
   test("R9a @req:48009c63-78fa-402b-80f2-c7782b4994ee the properties a query binds to $currentAsset", () => {
     expect(
       queryPropertiesBoundToCurrentAsset(TASKS_OF_OBJECTIVE).sort(),
-    ).toEqual(["ems__Effort_parent", "okr__Contribution_objective"]);
+    ).toEqual(["demo__Contribution_objective", "ems__Effort_parent"]);
   });
 
   test("R9b @req:48009c63-78fa-402b-80f2-c7782b4994ee the remainder leaves out the groups a query block binds to $currentAsset", async () => {
@@ -561,7 +568,7 @@ describe("default view and remainder (req 48009c63)", () => {
     });
     expect(view.groups.map((g) => g.property)).toEqual(["exo__Asset_relates"]);
     expect(
-      view.groups.some((g) => g.property === "okr__Contribution_objective"),
+      view.groups.some((g) => g.property === "demo__Contribution_objective"),
     ).toBe(false);
   });
 });
@@ -678,11 +685,170 @@ describe("query bindings, totals, order and status lists (req 48009c63)", () => 
     ).toEqual([`[[${RELATION_STATUS_TRASHED.uid}]]`]);
   });
 
+  test("R13c @req:48009c63-78fa-402b-80f2-c7782b4994ee an empty string is not «none»: defaults", () => {
+    expect(
+      parse({ exo__BacklinksTableBlock_hiddenStatuses: "" }).hiddenStatuses,
+    ).toBeNull();
+  });
+
+  test("R13d @req:48009c63-78fa-402b-80f2-c7782b4994ee a list of empty items (Obsidian's empty `- `) is not «none»: defaults", () => {
+    expect(
+      parse({ exo__BacklinksTableBlock_hiddenStatuses: [null] }).hiddenStatuses,
+    ).toBeNull();
+    expect(
+      parse({ exo__BacklinksTableBlock_hiddenStatuses: [""] }).hiddenStatuses,
+    ).toBeNull();
+  });
+
   test("R13b @req:48009c63-78fa-402b-80f2-c7782b4994ee includeSubclasses is read from the block, false when absent", () => {
     expect(parse({}).includeSubclasses).toBe(false);
     expect(
       parse({ exo__BacklinksTableBlock_includeSubclasses: true })
         .includeSubclasses,
     ).toBe(true);
+  });
+});
+
+describe("block rules moved from the plugin, and the edges (req 48009c63)", () => {
+  const task = (
+    uid: string,
+    title: string,
+    fm: Record<string, unknown> = {},
+    extra: Partial<RelationRowLike> = {},
+  ) =>
+    relation(
+      uid,
+      title,
+      { exo__Instance_class: `[[${TASK_CLASS}]]`, ...fm },
+      "ems__Effort_parent",
+      extra,
+    );
+
+  test("R2b @req:48009c63-78fa-402b-80f2-c7782b4994ee a superclass chain longer than MAX_SUPERCLASS_DEPTH is not followed to its end", () => {
+    const chain = Array.from({ length: 40 }, (_, i) => `chain-${i}`);
+    const deep: RelationRowContext = {
+      resolveUid: context.resolveUid,
+      superClassesOf: (ref) => {
+        const i = chain.indexOf(ref.replace(/^\[\[/, "").replace(/\]\]$/, ""));
+        if (i < 0) return [];
+        return [
+          i + 1 < chain.length ? `[[${chain[i + 1]}]]` : `[[${TASK_CLASS}]]`,
+        ];
+      },
+    };
+    const near = relation(T1, "Near", {
+      exo__Instance_class: `[[${chain[30]}]]`,
+    });
+    const far = relation(T2, "Far", { exo__Instance_class: `[[${chain[0]}]]` });
+    const rows = selectBacklinksBlockRows(
+      [near, far],
+      backlinksBlock({ includeSubclasses: true }),
+      deep,
+    );
+    expect(uidsOf(rows.rows)).toEqual([T1]);
+  });
+
+  test("R3b @req:48009c63-78fa-402b-80f2-c7782b4994ee hiddenStatuses naming Done hides Done and shows Trashed", () => {
+    const rows = selectBacklinksBlockRows(
+      [
+        task(T1, "Done one", {
+          ems__Effort_status: `[[${RELATION_STATUS_DONE.uid}]]`,
+        }),
+        task(T2, "Trashed one", {
+          ems__Effort_status: `[[${RELATION_STATUS_TRASHED.uid}]]`,
+        }),
+      ],
+      backlinksBlock({ hiddenStatuses: [`[[${RELATION_STATUS_DONE.uid}]]`] }),
+      context,
+    );
+    expect(uidsOf(rows.rows)).toEqual([T2]);
+  });
+
+  test("R14a @req:48009c63-78fa-402b-80f2-c7782b4994ee an archived row is hidden unless the block shows archived", () => {
+    const relations = [
+      task(T1, "Open"),
+      task(T2, "Archived", {}, { isArchived: true }),
+    ];
+    expect(
+      uidsOf(
+        selectBacklinksBlockRows(relations, backlinksBlock(), context).rows,
+      ),
+    ).toEqual([T1]);
+    expect(
+      uidsOf(
+        selectBacklinksBlockRows(
+          relations,
+          backlinksBlock({ showArchived: true }),
+          context,
+        ).rows,
+      ),
+    ).toEqual([T2, T1]);
+  });
+
+  test("R14b @req:48009c63-78fa-402b-80f2-c7782b4994ee sortOrder desc reverses the order", () => {
+    const relations = [task(T1, "Alpha"), task(T2, "Beta")];
+    expect(
+      uidsOf(
+        selectBacklinksBlockRows(
+          relations,
+          backlinksBlock({ sortOrder: "desc" }),
+          context,
+        ).rows,
+      ),
+    ).toEqual([T2, T1]);
+  });
+
+  test("R14c @req:48009c63-78fa-402b-80f2-c7782b4994ee the limit applies after closed rows go last", () => {
+    const relations = [
+      task(T1, "A done", {
+        ems__Effort_status: `[[${RELATION_STATUS_DONE.uid}]]`,
+      }),
+      task(T2, "B open"),
+    ];
+    const rows = selectBacklinksBlockRows(
+      relations,
+      backlinksBlock({ limit: 1 }),
+      context,
+    );
+    expect(uidsOf(rows.rows)).toEqual([T2]);
+    expect(rows.total).toBe(2);
+  });
+
+  test("R15 @req:48009c63-78fa-402b-80f2-c7782b4994ee without a resolver a [[uid]] status still matches the built-in [[uid|label]] defaults", () => {
+    expect(
+      isHiddenInDefaultView({
+        metadata: { ems__Effort_status: `[[${RELATION_STATUS_TRASHED.uid}]]` },
+      }),
+    ).toBe(true);
+    expect(
+      isHiddenInDefaultView({
+        metadata: { ems__Effort_status: "[[ems__EffortStatusDoing]]" },
+      }),
+    ).toBe(false);
+  });
+
+  test("R16 @req:48009c63-78fa-402b-80f2-c7782b4994ee a source that references the asset only through exo__Statement_* is not a relation", async () => {
+    const fm: Record<string, Record<string, unknown>> = {
+      [`goals/${T5}.md`]: { exo__Asset_uid: T5 },
+      [`statements/${T3}.md`]: {
+        exo__Asset_uid: T3,
+        exo__Statement_object: `[[${T5}]]`,
+      },
+      [`tasks/${T1}.md`]: {
+        exo__Asset_uid: T1,
+        ems__Effort_parent: `[[${T5}]]`,
+      },
+    };
+    const relations = await collectAssetRelations(
+      { path: `goals/${T5}.md`, basename: T5 },
+      {
+        backlinks: () => [`statements/${T3}.md`, `tasks/${T1}.md`],
+        file: (path) => (fm[path] ? {} : null),
+        frontmatter: (path) => fm[path] ?? null,
+      },
+    );
+    expect(relations.map((r) => [r.path, r.propertyName])).toEqual([
+      [`tasks/${T1}.md`, "ems__Effort_parent"],
+    ]);
   });
 });
