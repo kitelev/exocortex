@@ -310,6 +310,13 @@ export class AggregateExecutor {
     // Initialize accumulator state
     const state = aggregate.init();
 
+    // DISTINCT: each value (each pair, for a two-argument aggregate) reaches step once,
+    // keyed by String(value) — the lexical text for a variable, the N-Triples form for a
+    // term an expression yields; an unbound value gets its own key, so it cannot collide
+    // with the literal "null". Aggregates get no distinct flag, so they cannot honour it
+    // themselves (ems__Bug c53550cd).
+    const seen = expr.distinct ? new Set<string>() : null;
+
     // Extract and process values
     for (const solution of solutions) {
       let value: Term = null;
@@ -324,8 +331,6 @@ export class AggregateExecutor {
         value = 1;
       }
 
-      // For DISTINCT, we'd need to track seen values
-      // For now, custom aggregates handle DISTINCT internally if needed
       // Second column for a two-argument aggregate. Evaluated per solution like the
       // first, and left undefined when the aggregate takes one column — so every
       // existing aggregate sees exactly the call it saw before #3994.
@@ -333,6 +338,13 @@ export class AggregateExecutor {
       if (expr.expression2) {
         const evaluated2 = this.evaluateExpression(expr.expression2, solution);
         value2 = evaluated2 === undefined ? null : (evaluated2 as Term);
+      }
+
+      if (seen) {
+        const keyOf = (v: unknown): string => (v === null || v === undefined ? "\u0000unbound" : String(v));
+        const key = expr.expression2 ? JSON.stringify([keyOf(value), keyOf(value2)]) : keyOf(value);
+        if (seen.has(key)) continue;
+        seen.add(key);
       }
 
       aggregate.step(state, value, value2);
