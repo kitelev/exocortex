@@ -310,6 +310,11 @@ export class AggregateExecutor {
     // Initialize accumulator state
     const state = aggregate.init();
 
+    // DISTINCT: each value (each pair, for a two-argument aggregate) reaches step once,
+    // keyed by its text as COUNT(DISTINCT) does. Aggregates get no distinct flag, so they
+    // cannot honour it themselves (ems__Bug c53550cd).
+    const seen = expr.distinct ? new Set<string>() : null;
+
     // Extract and process values
     for (const solution of solutions) {
       let value: Term = null;
@@ -324,8 +329,6 @@ export class AggregateExecutor {
         value = 1;
       }
 
-      // For DISTINCT, we'd need to track seen values
-      // For now, custom aggregates handle DISTINCT internally if needed
       // Second column for a two-argument aggregate. Evaluated per solution like the
       // first, and left undefined when the aggregate takes one column — so every
       // existing aggregate sees exactly the call it saw before #3994.
@@ -333,6 +336,12 @@ export class AggregateExecutor {
       if (expr.expression2) {
         const evaluated2 = this.evaluateExpression(expr.expression2, solution);
         value2 = evaluated2 === undefined ? null : (evaluated2 as Term);
+      }
+
+      if (seen) {
+        const key = expr.expression2 ? JSON.stringify([String(value), String(value2)]) : String(value);
+        if (seen.has(key)) continue;
+        seen.add(key);
       }
 
       aggregate.step(state, value, value2);
