@@ -911,6 +911,41 @@ describe("references by name and date sort keys (req 66b5d674)", () => {
     expect(relations[0].title).toBe("Alpha");
   });
 
+  test("R17b @req:66b5d674-f338-44de-a435-1ff3ddfa9198 the name lookup adds to the uid lookup, and matches the link target exactly", async () => {
+    const fm: Record<string, Record<string, unknown>> = {
+      [`goals/${T5}.md`]: {
+        exo__Asset_uid: T5,
+        exo__Asset_label: "Main goal",
+        aliases: ["Index"],
+      },
+      // uid in one property, the alias in another: both are relations.
+      [`tasks/${T1}.md`]: {
+        exo__Asset_uid: T1,
+        exo__Asset_relates: `[[${T5}]]`,
+        tst__Task_goal: "[[Index]]",
+      },
+      // a link to ANOTHER file whose name ends like the alias is not the target's.
+      [`tasks/${T2}.md`]: {
+        exo__Asset_uid: T2,
+        exo__Asset_relates: "[[notes/Index]]",
+        tst__Task_goal: "[[Main goal#Plan|the plan]]",
+      },
+    };
+    const relations = await collectAssetRelations(
+      { path: `goals/${T5}.md`, basename: T5 },
+      {
+        backlinks: () => [`tasks/${T1}.md`, `tasks/${T2}.md`],
+        file: (path) => (fm[path] ? {} : null),
+        frontmatter: (path) => fm[path] ?? null,
+      },
+    );
+    expect(relations.map((r) => [r.path, r.propertyName ?? null])).toEqual([
+      [`tasks/${T1}.md`, "exo__Asset_relates"],
+      [`tasks/${T1}.md`, "tst__Task_goal"],
+      [`tasks/${T2}.md`, "tst__Task_goal"],
+    ]);
+  });
+
   test("R18 @req:66b5d674-f338-44de-a435-1ff3ddfa9198 a Date sort key (an unquoted YAML timestamp) sorts by its date, not by its text", () => {
     // 2026-12-19 is a Saturday, 2026-12-21 a Monday: by `String(date)` "Mon…" < "Sat…".
     const relations = [

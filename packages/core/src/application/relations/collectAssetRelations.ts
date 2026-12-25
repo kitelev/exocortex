@@ -207,8 +207,12 @@ export interface CollectAssetRelationsTarget {
  * target by one of its NAMES: a wikilink to its `exo__Asset_label` or to one of
  * its `aliases` (`[[Main goal]]`, `[[tst__Task]]`), or — for a `prefix__Name`
  * label — the bare value `prefix__Name` the converter reads as the target's
- * symbolic IRI. Used only after the file name and the uid matched nothing, so a
- * link of any of these forms is a property relation, not a body link.
+ * symbolic IRI. Added to the properties found by file name and uid, so a link of
+ * any of these forms is a property relation, not a body link.
+ *
+ * The match is EXACT: the link target (before `|` and `#`) equals the name. A
+ * path-suffix match (`[[notes/Index]]` against the alias `Index`), which the
+ * file-name lookup allows, would credit the target with a link to another file.
  */
 export function referencingPropertiesByName(
   metadata: Record<string, unknown>,
@@ -235,12 +239,20 @@ export function referencingPropertiesByName(
   const add = (key: string): void => {
     if (!properties.includes(key)) properties.push(key);
   };
-  // The same wikilink matcher the file-name and uid lookups use, once per name.
-  for (const name of names) {
-    for (const key of MetadataHelpers.findAllReferencingProperties(metadata, name)) add(key);
-  }
+  const linksByName = (value: unknown): boolean => {
+    if (typeof value === "string") {
+      const wikiLink = /\[\[([^[\]]+)\]\]/g;
+      let match: RegExpExecArray | null;
+      while ((match = wikiLink.exec(value)) !== null) {
+        const linkTarget = match[1].split("|")[0].split("#")[0].trim();
+        if (names.has(linkTarget)) return true;
+      }
+      return false;
+    }
+    return Array.isArray(value) && value.some(linksByName);
+  };
   for (const [key, value] of Object.entries(metadata)) {
-    if (isBareSymbolic(value)) add(key);
+    if (linksByName(value) || isBareSymbolic(value)) add(key);
   }
   return properties;
 }
@@ -308,14 +320,15 @@ export async function collectAssetRelations(
           );
         }
       }
-      // req 66b5d674 — the last fallback, like the uid one: a property naming the
-      // target by its label, an alias or its bare `prefix__Name` is a relation,
-      // not a body link.
-      if (referencingProperties.length === 0) {
-        referencingProperties = referencingPropertiesByName(
-          metadata,
-          port.frontmatter(target.path),
-        );
+      // req 66b5d674 — a property naming the target by its label, an alias or
+      // its bare `prefix__Name` is a relation too, beside the ones found by file
+      // name or uid (a source may use several forms in different properties).
+      const byName = referencingPropertiesByName(
+        metadata,
+        port.frontmatter(target.path),
+      ).filter((key) => !referencingProperties.includes(key));
+      if (byName.length > 0) {
+        referencingProperties = [...referencingProperties, ...byName];
       }
 
       // A source referencing the asset ONLY via exo__Statement_* slots is a

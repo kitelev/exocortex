@@ -6,10 +6,11 @@
  * relation; a class referred to by symbolic IRI; an inferred body link is not a source), R4
  * (`--use-cache` leaves stdout byte-identical), R5 (the text output names the blocks).
  */
-import { describe, it, expect, beforeAll, afterAll } from "@jest/globals";
+import { describe, it, expect, beforeAll, afterAll, jest } from "@jest/globals";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { InMemoryTripleStore } from "@kitelev/exocortex-core";
 import { cardCommand } from "../../src/commands/card.js";
 import { sparqlIndexCommand } from "../../src/commands/sparql-index.js";
 import { runCli } from "./helpers/card-fixture-5a88440e.js";
@@ -110,6 +111,27 @@ describe("@req:66b5d674-f338-44de-a435-1ff3ddfa9198 card relations", () => {
           t.object.value.endsWith(GOAL_PATH),
       ),
     ).toBe(true);
+  }, 120_000);
+
+  it("@req:66b5d674-f338-44de-a435-1ff3ddfa9198 R2i the buttons still read the whole graph: the inferred layer is added after the relations", async () => {
+    // Runs after R2p: the cache built by index (with its inferred layer) is in place.
+    const cache = JSON.parse(
+      fs.readFileSync(path.join(root, ".exocortex", "cache", "triples.json"), "utf-8"),
+    ) as { metadata: { tripleCount: number; inferredCount: number } };
+    expect(cache.metadata.inferredCount).toBeGreaterThan(0);
+    const addAll = jest.spyOn(InMemoryTripleStore.prototype, "addAll");
+    try {
+      const cached = await runCli(cardCommand, [GOAL_PATH, "--vault", root, "--json", "--use-cache"]);
+      expect(cached.exitCode).toBe(0);
+      const sizes = addAll.mock.calls.map(([triples]) => triples.length);
+      // Two steps into one store: the explicit graph, then exactly the inferred layer.
+      expect(sizes).toEqual([
+        cache.metadata.tripleCount - cache.metadata.inferredCount,
+        cache.metadata.inferredCount,
+      ]);
+    } finally {
+      addAll.mockRestore();
+    }
   }, 120_000);
 
   it("@req:66b5d674-f338-44de-a435-1ff3ddfa9198 R5 the text output lists the blocks and the groups", async () => {

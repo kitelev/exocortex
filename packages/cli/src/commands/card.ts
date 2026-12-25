@@ -378,8 +378,27 @@ export async function buildCard(
     if (skippedNotice !== null) options.log?.(skippedNotice);
     const targetNotice = targetSkippedNotice(loaded, vaultRelative);
     if (targetNotice !== null) options.log?.(targetNotice);
+    // The store is filled in two steps: the relations (req 66b5d674) read the EXPLICIT graph,
+    // so they are computed after the first step. A cache built by `index` also carries an
+    // inferred layer (prototype inheritance); query blocks and reified relations over it would
+    // make the output depend on --use-cache (item 8). The second step adds that layer for the
+    // buttons — the same store a one-step fill gives (same triples, same order; `addAll`
+    // clears the store's query cache), without a second copy of the graph.
+    const explicitTriples = loaded.triples.slice(0, loaded.explicitCount);
     const tripleStore = new InMemoryTripleStore();
-    await tripleStore.addAll(loaded.triples);
+    await tripleStore.addAll(explicitTriples);
+
+    // ── relations (req 66b5d674) — over the graph loaded above, in this process ──
+    const relations = await buildCardRelations({
+      resolvedVault,
+      vaultAdapter,
+      vaultRelative,
+      tripleStore,
+      explicitTriples,
+    });
+    if (loaded.explicitCount < loaded.triples.length) {
+      await tripleStore.addAll(loaded.triples.slice(loaded.explicitCount));
+    }
 
     // ── buttons (requirement items 7-9) ──
     const set = await resolveCommandButtonSet({
@@ -493,23 +512,6 @@ export async function buildCard(
       return typeof label === "string" && label.trim() !== "" ? label.trim() : text;
     });
 
-    // ── relations (req 66b5d674) — over the graph loaded above, in this process ──
-    // They read the EXPLICIT graph: a cache built by `index` also carries an inferred layer
-    // (prototype inheritance), and query blocks or reified relations over it would make the
-    // output depend on --use-cache (item 8). A full parse has no such layer: same store.
-    const explicitTriples = loaded.triples.slice(0, loaded.explicitCount);
-    let relationStore = tripleStore;
-    if (loaded.explicitCount < loaded.triples.length) {
-      relationStore = new InMemoryTripleStore();
-      await relationStore.addAll(explicitTriples);
-    }
-    const relations = await buildCardRelations({
-      resolvedVault,
-      vaultAdapter,
-      vaultRelative,
-      tripleStore: relationStore,
-      explicitTriples,
-    });
 
     const self = displayNameOf(vaultRelative);
     const rawUid = typedFm["exo__Asset_uid"];

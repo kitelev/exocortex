@@ -31,28 +31,39 @@
       "expect": ["R1", "R1u", "R2p", "R3", "R5"]
     },
     "M4_relations_not_in_document": {
-      "_note": "«relations not in the document».",
+      "_note": "«relations not in the document». Every axis that reads `relations`.",
       "from": "      buttons: { groups, hidden },\n      relations,\n",
       "to": "      buttons: { groups, hidden },\n      relations: undefined as unknown as AssetRelationsView,\n",
-      "expect": ["R1", "R1k", "R1u", "R2", "R2c", "R2p", "R3", "R5"]
+      "expect": [
+        "R1",
+        "R1k",
+        "R1u",
+        "R2",
+        "R2c",
+        "R2l",
+        "R2p",
+        "R2t",
+        "R3",
+        "R5"
+      ]
     },
     "M5_inferred_layer_as_source": {
       "_note": "«backlinks from the inferred layer too»: the explicit slice becomes the whole loaded graph — a prototype instance's inherited body link becomes a source and the query block sees the inherited effort (only a cache built by index carries that layer).",
       "from": "const explicitTriples = loaded.triples.slice(0, loaded.explicitCount);",
       "to": "const explicitTriples = loaded.triples;",
-      "expect": ["R2p"]
+      "expect": ["R2i", "R2p"]
     },
     "M6_sources_unsorted": {
-      "_note": "«sources unsorted»: the incoming relations in walk order — the prototype in a folder is walked before the root notes, while path order puts it after.",
+      "_note": "«sources unsorted»: the incoming relations in walk order — the prototype in a folder is walked before the root notes, while path order puts it after. Red wherever the goal's relations are compared: R1, R1u, R2p and R3 (R5 checks names, not their order).",
       "from": "  collected.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));\n",
       "to": "",
-      "expect": []
+      "expect": ["R1", "R1u", "R2p", "R3"]
     },
     "M7_no_symbolic_target_iri": {
-      "_note": "A class is referred to by its symbolic IRI: without it the class has no incoming relations.",
+      "_note": "A class is referred to by its symbolic IRI: without it the class has no incoming relations. R2l too: the task class is named by its symbolic label `[[tst__Task]]`.",
       "from": "  if (symbolic) targetIris.add(symbolic.value);\n",
       "to": "",
-      "expect": ["R2c"]
+      "expect": ["R2c", "R2l"]
     },
     "M8_no_superclass_walk": {
       "_note": "includeSubclasses needs the super classes: without them the memo (a subclass of the note class) leaves the Notes about block.",
@@ -67,10 +78,10 @@
       "expect": ["R1", "R1u", "R2p", "R3"]
     },
     "M10_rules_without_uid_resolver": {
-      "_note": "The block and status rules compare canonical forms: without the uid resolver a row class written as a bare uid no longer matches a block's class named by label.",
+      "_note": "The block and status rules compare canonical forms: without the uid resolver a row class written as a bare uid no longer matches a block's class named by label. R2l too: the Tasks block names its row class by label.",
       "from": "  const context: RelationRowContext = {\n    resolveUid,\n",
       "to": "  const context: RelationRowContext = {\n    resolveUid: () => null,\n",
-      "expect": ["R1", "R1u", "R2p", "R3", "R5"]
+      "expect": ["R1", "R1u", "R2l", "R2p", "R3", "R5"]
     },
     "M11_second_graph_load": {
       "_note": "«a second load for the relations».",
@@ -88,19 +99,26 @@
       "_note": "A label-named file `prefix__Name.md` linked as [[prefix__Name]] is referred to by the symbolic IRI of its FILE NAME: without it the file has no incoming relations.",
       "from": "  if (symbolicName) targetIris.add(symbolicName.value);\n",
       "to": "",
-      "expect": []
+      "expect": ["R2t"]
     },
     "M14_alias_fallback_in_uid_resolver": {
-      "_note": "The uid resolver does not resolve by alias (the plugin's metadataCache does not either).",
+      "_note": "Declared zero — defensive: the resolver is given a uid, and no fixture asset carries a uid as an alias, so the alias fallback cannot change a row here; it keeps the CLI from resolving what the plugin's metadataCache cannot. Canary: M13 in the same spec reddens R2t.",
       "from": "    const file = vaultAdapter.getFirstLinkpathDest(uuid, \"\", { allowAliasFallback: false });",
       "to": "    const file = vaultAdapter.getFirstLinkpathDest(uuid, \"\");",
-      "expect": []
+      "expect": [],
+      "_canary": "M13_no_symbolic_file_name"
     },
     "M15_query_over_inferred_layer": {
-      "_note": "Query blocks and reified relations over the whole store: with a cache built by index the Contributed block gains the task an instance inherits from its prototype.",
+      "_note": "Relations over the whole store: with a cache built by index the Contributed block gains the task an instance inherits from its prototype.",
+      "from": "    await tripleStore.addAll(explicitTriples);\n",
+      "to": "    await tripleStore.addAll(loaded.triples);\n",
+      "expect": ["R2i", "R2p"]
+    },
+    "M16_buttons_without_inferred_layer": {
+      "_note": "The buttons read the whole graph: the second fill step adds the inferred layer.",
       "from": "    if (loaded.explicitCount < loaded.triples.length) {",
       "to": "    if (false) {",
-      "expect": ["R2p"]
+      "expect": ["R2i"]
     }
   }
 }
