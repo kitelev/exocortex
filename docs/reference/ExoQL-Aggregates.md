@@ -68,6 +68,28 @@ SELECT (agg:corr(?x, ?y) AS ?r) (agg:slope(?x, ?y) AS ?b) (agg:intercept(?x, ?y)
 WHERE { ?s ex:x ?x . ?s ex:y ?y }
 ```
 
+## Two-group comparison
+
+| Aggregate | Returns |
+| --- | --- |
+| `agg:meanDiff(?grp, ?v)` | mean of the second group minus the first, groups ordered by key (`"no"`/`"yes"` ⇒ yes − no) |
+| `agg:mannWhitneyP(?grp, ?v)` | two-sided Mann–Whitney p-value (exact for a group ≤ 8 without ties, else normal with tie and continuity corrections — as `scipy.stats.mannwhitneyu`) |
+| `agg:welchP(?grp, ?v)` | two-sided Welch t-test p-value (as `scipy.stats.ttest_ind(equal_var=False)`) |
+
+The first argument is the group key, the second the measured value:
+`BIND(IF(BOUND(?event), "yes", "no") AS ?grp)`. A row counts only when the key is bound
+and the value is numeric and finite. Keys are compared by their string value in
+code-point order — an integer `1` and a string `"1"` are one group, and numeric keys sort
+as text (`"10"` before `"9"`), so prefer string labels. Not exactly two groups ⇒ `NaN`;
+Welch needs two values per group and some spread; every value tied gives Mann–Whitney
+p = 1 (as scipy). All three keep every value — O(n) memory, like `agg:median`; the exact
+Mann–Whitney path costs O(m²·n) time for a small group of m against n values.
+
+```sparql
+SELECT (agg:meanDiff(?grp, ?mood) AS ?d) (agg:mannWhitneyP(?grp, ?mood) AS ?pmw) (agg:welchP(?grp, ?mood) AS ?pw)
+WHERE { ?o k:SelfObservation_mood ?mood . OPTIONAL { ?o ex:afterWorkout ?w } BIND(IF(BOUND(?w), "yes", "no") AS ?grp) }
+```
+
 A pair is counted **only when both columns are numeric**: an unbound or non-numeric `?y`
 skips that pair rather than shifting the `?x`-only sums.
 
