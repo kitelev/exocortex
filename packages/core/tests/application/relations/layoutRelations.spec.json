@@ -1,0 +1,78 @@
+{
+  "_doc": "Revert-verify mutants for req 48009c63-78fa-402b-80f2-c7782b4994ee (RFC 40ac205a phase 1): relations of an asset by its Layout computed in the core and drawn by the plugin. Axes R1-R9 (core, layoutRelations.test.ts) and P1-P3 (plugin parity, relationsByLayout.parity.test.ts).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/application/relations/layoutRelations.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/application/relations/layoutRelations.test.ts --verbose 2>&1; cd packages/obsidian-plugin && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/presentation/renderers/layout/relationsByLayout.parity.test.ts --verbose 2>&1",
+  "mutants": {
+    "LM1_no_superclass_walk": {
+      "from": "  if (!includeSubclasses || context.superClassesOf === undefined) return false;\n",
+      "to": "  if (true) return false;\n",
+      "expect": ["R2"]
+    },
+    "LM2_no_dedup_backlinks": {
+      "from": "    if (matchedKeys.has(key)) continue; // one row per asset — the first stays\n",
+      "to": "",
+      "expect": ["R4"]
+    },
+    "LM3_hidden_not_claimed": {
+      "from": "    matchedKeys.add(key);\n    if (!block.showArchived && r.isArchived) continue;\n    const verdict = classifyRelationStatus(r.metadata, policy, resolveUid);\n    if (verdict.hidden) continue;\n",
+      "to": "    if (!block.showArchived && r.isArchived) continue;\n    const verdict = classifyRelationStatus(r.metadata, policy, resolveUid);\n    if (verdict.hidden) continue;\n    matchedKeys.add(key);\n",
+      "expect": ["R8"]
+    },
+    "LM4_block_status_ignored": {
+      "from": "    const verdict = classifyRelationStatus(r.metadata, policy, resolveUid);\n    if (verdict.hidden) continue;\n",
+      "to": "    const verdict = classifyRelationStatus(r.metadata, policy, resolveUid);\n",
+      "expect": ["R3", "P1"]
+    },
+    "LM5_closed_not_last": {
+      "from": "  const ordered = openFirst(sorted);\n",
+      "to": "  const ordered = sorted;\n",
+      "expect": ["R3"]
+    },
+    "LM6_no_dedup_query": {
+      "from": "    if (seen.has(key)) continue; // one row per asset — the first stays\n",
+      "to": "",
+      "expect": ["R4", "P3"]
+    },
+    "LM7_query_status_ignored": {
+      "from": "    const verdict = classifyRelationStatus(described.metadata, policy, context.resolveUid);\n    if (verdict.hidden) continue;\n",
+      "to": "    const verdict = classifyRelationStatus(described.metadata, policy, context.resolveUid);\n",
+      "expect": ["R5", "P3"]
+    },
+    "LM8_first_value_lost": {
+      "from": "  const first = variables[0];\n",
+      "to": "  const first = variables[variables.length];\n",
+      "expect": ["R6a", "R6b", "P3"]
+    },
+    "LM9_query_bindings_not_read": {
+      "from": "        for (const p of lastHops(triple.predicate)) out.add(p);\n",
+      "to": "",
+      "expect": ["R9"]
+    },
+    "LM10_remainder_keeps_claimed": {
+      "from": "    if (exclusions.claimedKeys.has(relationRowKey(r))) return false;\n",
+      "to": "",
+      "expect": ["R8"]
+    },
+    "LM11_remainder_keeps_query_groups": {
+      "from": "      exclusions.excludedProperties.has(\n",
+      "to": "      false && exclusions.excludedProperties.has(\n",
+      "expect": ["R9"]
+    },
+    "LM12_default_view_shows_hidden": {
+      "from": "      : rows.filter((r) => !isHiddenInDefaultView(r, context.resolveUid));\n",
+      "to": "      : [...rows];\n",
+      "expect": ["R7", "P2"]
+    }
+  }
+}

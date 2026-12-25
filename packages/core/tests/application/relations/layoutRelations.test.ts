@@ -1,0 +1,478 @@
+/**
+ * Relations of an asset by its Layout, computed in the core (RFC 40ac205a
+ * phase 1, req 48009c63-78fa-402b-80f2-c7782b4994ee).
+ *
+ * One axis per scenario of the requirement:
+ *   R1  rowClass / referencingProperty match in either link form
+ *   R2  subclasses match only with includeSubclasses
+ *   R3  the status rule (defaults and a block's own lists)
+ *   R4  one row per asset (backlinks and query blocks)
+ *   R5  the row contract of a query-table block
+ *   R6a/R6b  a task reached by either path of a query (engine-backed)
+ *   R7  the default view hides archived, Trashed and Cancelled under one toggle
+ *   R8  the remainder leaves out what the blocks show, hidden rows included
+ *   R9  the remainder leaves out the groups a query binds to $currentAsset
+ *
+ * Fixtures are synthetic. Revert-verify: mutant-driver spec
+ * `layoutRelations.spec.json` next to this file.
+ */
+
+import "reflect-metadata";
+import {
+  buildAssetRelationsView,
+  computeRelationsRemainder,
+  firstValueVaultPath,
+  layoutRemainderExclusions,
+  queryPropertiesBoundToCurrentAsset,
+  selectBacklinksBlockRows,
+  selectQueryBlockRows,
+  type RelationRowAsset,
+  type RelationRowContext,
+  type RelationRowLike,
+} from "../../../src/application/relations/layoutRelations";
+import {
+  RELATION_STATUS_CANCELLED,
+  RELATION_STATUS_DONE,
+  RELATION_STATUS_TRASHED,
+} from "../../../src/application/relations/relationStatus";
+import type { Layout } from "../../../src/domain/layout/Layout";
+import type {
+  BacklinksTableBlock,
+  LayoutBlock,
+  QueryTableBlock,
+} from "../../../src/domain/layout/LayoutBlock";
+import { InMemoryTripleStore } from "../../../src/infrastructure/rdf/InMemoryTripleStore";
+import { NamedQueryRunner } from "../../../src/services/NamedQueryRunner";
+import { IRI } from "../../../src/domain/models/rdf/IRI";
+import { Triple } from "../../../src/domain/models/rdf/Triple";
+import { vaultPathToIRI } from "../../../src/infrastructure/vault/iri";
+import type { IQueryBodyResolver } from "../../../src/interfaces/IQueryBodyResolver";
+
+const TASK_CLASS = "a1b2c3d4-0001-4a00-8a00-0000000c1a55";
+const ERRAND_CLASS = "a1b2c3d4-0002-4a00-8a00-0000000c1a55";
+const LOOP_A_CLASS = "a1b2c3d4-0003-4a00-8a00-0000000c1a55";
+const LOOP_B_CLASS = "a1b2c3d4-0004-4a00-8a00-0000000c1a55";
+const PARENT_PROP = "b2c3d4e5-0001-4b00-8b00-00000000beef";
+
+const LABELS: Record<string, string> = {
+  [TASK_CLASS]: "ems__Task",
+  [ERRAND_CLASS]: "demo__Errand",
+  [LOOP_A_CLASS]: "demo__LoopA",
+  [LOOP_B_CLASS]: "demo__LoopB",
+  [PARENT_PROP]: "ems__Effort_parent",
+  [RELATION_STATUS_TRASHED.uid]: RELATION_STATUS_TRASHED.label,
+  [RELATION_STATUS_CANCELLED.uid]: RELATION_STATUS_CANCELLED.label,
+  [RELATION_STATUS_DONE.uid]: RELATION_STATUS_DONE.label,
+};
+const SUPER: Record<string, string[]> = {
+  [ERRAND_CLASS]: [`[[${TASK_CLASS}]]`],
+  [LOOP_A_CLASS]: [`[[${LOOP_B_CLASS}]]`],
+  [LOOP_B_CLASS]: [`[[${LOOP_A_CLASS}]]`],
+};
+
+/** UUID → label; the uid of a `[[uid|…]]` reference → its super classes. */
+const context: RelationRowContext = {
+  resolveUid: (uuid) => LABELS[uuid] ?? null,
+  superClassesOf: (ref) => {
+    const target = ref.replace(/^\[\[/, "").replace(/\]\]$/, "").split("|")[0];
+    return SUPER[target] ?? [];
+  },
+};
+
+function relation(
+  uid: string,
+  title: string,
+  fm: Record<string, unknown>,
+  propertyName: string | undefined = "ems__Effort_parent",
+  extra: Partial<RelationRowLike> = {},
+): RelationRowLike {
+  return {
+    path: `tasks/${uid}.md`,
+    title,
+    metadata: { exo__Asset_uid: uid, exo__Asset_label: title, ...fm },
+    propertyName,
+    ...extra,
+  };
+}
+
+function backlinksBlock(overrides: Partial<BacklinksTableBlock> = {}): BacklinksTableBlock {
+  return {
+    kind: "backlinks-table",
+    uid: overrides.uid ?? "block-tasks",
+    title: "Tasks",
+    collapsed: false,
+    layoutRef: null,
+    order: null,
+    sourcePath: "block-tasks.md",
+    rowClass: TASK_CLASS,
+    referencingProperty: PARENT_PROP,
+    columns: ["exo__Asset_label"],
+    sortBy: null,
+    sortOrder: "asc",
+    limit: null,
+    showArchived: false,
+    ...overrides,
+  };
+}
+
+const uidsOf = (rows: readonly { readonly uid: string | null }[]): (string | null)[] =>
+  rows.map((r) => r.uid);
+
+const T1 = "c3d4e5f6-0001-4c00-8c00-00000000aa51";
+const T2 = "c3d4e5f6-0002-4c00-8c00-00000000aa52";
+const T3 = "c3d4e5f6-0003-4c00-8c00-00000000aa53";
+const T4 = "c3d4e5f6-0004-4c00-8c00-00000000aa54";
+const T5 = "c3d4e5f6-0005-4c00-8c00-00000000aa55";
+
+describe("relations by Layout in the core (req 48009c63)", () => {
+  test("R1 @req:48009c63-78fa-402b-80f2-c7782b4994ee rowClass and referencingProperty match in [[uid]] and [[uid|label]] forms", () => {
+    const relations = [
+      relation(T1, "First", { exo__Instance_class: `[[${TASK_CLASS}]]` }),
+      relation(T2, "Second", { exo__Instance_class: [`[[${TASK_CLASS}|ems__Task]]`] }),
+    ];
+    // normalizeRef of `[[uid]]` gives the uid, of `[[uid|label]]` the label.
+    const forms: Array<[string, string]> = [
+      [TASK_CLASS, PARENT_PROP],
+      [TASK_CLASS, "ems__Effort_parent"],
+      ["ems__Task", PARENT_PROP],
+      ["ems__Task", "ems__Effort_parent"],
+    ];
+    for (const [rowClass, referencingProperty] of forms) {
+      const selection = selectBacklinksBlockRows(
+        relations,
+        backlinksBlock({ rowClass, referencingProperty }),
+        context,
+      );
+      expect({ rowClass, referencingProperty, rows: uidsOf(selection.rows) }).toEqual({
+        rowClass,
+        referencingProperty,
+        rows: [T1, T2],
+      });
+    }
+  });
+
+  test("R2 @req:48009c63-78fa-402b-80f2-c7782b4994ee a subclass matches through exo__Class_superClass only with includeSubclasses", () => {
+    const relations = [
+      relation(T1, "Task", { exo__Instance_class: `[[${TASK_CLASS}]]` }),
+      relation(T2, "Errand", { exo__Instance_class: `[[${ERRAND_CLASS}]]` }),
+      relation(T3, "Loop", { exo__Instance_class: `[[${LOOP_A_CLASS}]]` }),
+    ];
+    const without = selectBacklinksBlockRows(relations, backlinksBlock(), context);
+    expect(uidsOf(without.rows)).toEqual([T1]);
+    const withSub = selectBacklinksBlockRows(
+      relations,
+      backlinksBlock({ includeSubclasses: true }),
+      context,
+    );
+    // The errand's class is a subclass of the task class; the loop's chain is a
+    // cycle that never reaches it and ends.
+    expect(uidsOf(withSub.rows)).toEqual([T2, T1]);
+  });
+
+  test("R3 @req:48009c63-78fa-402b-80f2-c7782b4994ee the status rule: Trashed and Cancelled hidden, Done last and closed; a block's own lists win", () => {
+    const relations = [
+      relation(T1, "B open", { exo__Instance_class: `[[${TASK_CLASS}]]` }),
+      relation(T2, "A done", {
+        exo__Instance_class: `[[${TASK_CLASS}]]`,
+        ems__Effort_status: `[[${RELATION_STATUS_DONE.uid}]]`,
+      }),
+      relation(T3, "C trashed", {
+        exo__Instance_class: `[[${TASK_CLASS}]]`,
+        ems__Effort_status: `[[${RELATION_STATUS_TRASHED.uid}]]`,
+      }),
+      relation(T4, "D cancelled", {
+        exo__Instance_class: `[[${TASK_CLASS}]]`,
+        ems__Effort_status: "[[ems__EffortStatusCancelled]]",
+      }),
+    ];
+    const byDefault = selectBacklinksBlockRows(relations, backlinksBlock(), context);
+    expect(byDefault.rows.map((r) => [r.uid, r.closed])).toEqual([
+      [T1, false],
+      [T2, true],
+    ]);
+    expect(byDefault.total).toBe(2);
+
+    const own = selectBacklinksBlockRows(
+      relations,
+      backlinksBlock({
+        hiddenStatuses: [],
+        closedStatuses: [`[[${RELATION_STATUS_TRASHED.uid}|${RELATION_STATUS_TRASHED.label}]]`],
+      }),
+      context,
+    );
+    expect(own.rows.map((r) => [r.uid, r.closed])).toEqual([
+      [T2, false],
+      [T1, false],
+      [T4, false],
+      [T3, true],
+    ]);
+  });
+
+  test("R4 @req:48009c63-78fa-402b-80f2-c7782b4994ee one row per asset in a backlinks block and in a query block", () => {
+    const relations = [
+      relation(T1, "Twice", { exo__Instance_class: `[[${TASK_CLASS}]]` }),
+      relation(T1, "Twice", { exo__Instance_class: [`[[${TASK_CLASS}]]`, "[[demo__Other]]"] }),
+    ];
+    const backlinks = selectBacklinksBlockRows(relations, backlinksBlock(), context);
+    expect(uidsOf(backlinks.rows)).toEqual([T1]);
+
+    const describe = (path: string): RelationRowAsset | null =>
+      path === `tasks/${T1}.md`
+        ? { metadata: { exo__Asset_uid: T1 }, basename: T1 }
+        : null;
+    const query = selectQueryBlockRows(
+      [`tasks/${T1}.md`, `tasks/${T1}.md`],
+      (row) => row,
+      describe,
+      context,
+    );
+    expect(query.rows.map((r) => r.asset?.uid)).toEqual([T1]);
+  });
+
+  test("R5 @req:48009c63-78fa-402b-80f2-c7782b4994ee a query row is the asset of its first value: uid, name, classes, status, closed; non-asset rows stay", () => {
+    const assets: Record<string, RelationRowAsset> = {
+      [`tasks/${T1}.md`]: {
+        metadata: {
+          exo__Asset_uid: T1,
+          exo__Asset_label: "Labelled",
+          exo__Instance_class: `[[${TASK_CLASS}]]`,
+        },
+        basename: T1,
+      },
+      [`tasks/${T2}.md`]: {
+        metadata: {
+          exo__Asset_uid: T2,
+          ems__Effort_status: `[[${RELATION_STATUS_DONE.uid}]]`,
+        },
+        basename: "unlabelled-file",
+      },
+      [`tasks/${T3}.md`]: {
+        metadata: {
+          exo__Asset_uid: T3,
+          ems__Effort_status: `[[${RELATION_STATUS_TRASHED.uid}]]`,
+        },
+        basename: T3,
+      },
+    };
+    const rows = [`tasks/${T2}.md`, "https://example.org/x", `tasks/${T3}.md`, `tasks/${T1}.md`];
+    const selection = selectQueryBlockRows(
+      rows,
+      (row) => (row.startsWith("https:") ? null : row),
+      (path) => assets[path] ?? null,
+      context,
+    );
+    expect(selection.rows.map((r) => [r.item, r.asset])).toEqual([
+      ["https://example.org/x", null],
+      [
+        `tasks/${T1}.md`,
+        {
+          path: `tasks/${T1}.md`,
+          uid: T1,
+          name: "Labelled",
+          classes: [`[[${TASK_CLASS}]]`],
+          status: null,
+          closed: false,
+        },
+      ],
+      [
+        `tasks/${T2}.md`,
+        {
+          path: `tasks/${T2}.md`,
+          uid: T2,
+          name: "unlabelled-file",
+          classes: [],
+          status: RELATION_STATUS_DONE.label,
+          closed: true,
+        },
+      ],
+    ]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The «Tasks» block of an objective (RFC 40ac205a §Решения): tasks through the
+// objective's contributions ∪ tasks whose ems__Effort_parent is the objective.
+// ---------------------------------------------------------------------------
+
+const OKR = "https://exocortex.my/ontology/okr#";
+const EMS = "https://exocortex.my/ontology/ems#";
+const TASKS_OF_OBJECTIVE = `PREFIX okr: <${OKR}>
+PREFIX ems: <${EMS}>
+SELECT DISTINCT ?task WHERE {
+  {
+    ?contribution okr:Contribution_objective $currentAsset .
+    ?contribution okr:Contribution_effort ?task .
+  }
+  UNION
+  {
+    ?task ems:Effort_parent $currentAsset .
+  }
+}`;
+
+const GOAL = `objectives/${T5}.md`;
+const BY_CONTRIBUTION = `tasks/${T1}.md`;
+const BY_PARENT = `tasks/${T2}.md`;
+const CONTRIBUTION = `contributions/${T3}.md`;
+
+async function objectiveStore(): Promise<InMemoryTripleStore> {
+  const store = new InMemoryTripleStore();
+  const iri = (path: string): IRI => new IRI(vaultPathToIRI(path));
+  await store.add(
+    new Triple(iri(CONTRIBUTION), new IRI(`${OKR}Contribution_objective`), iri(GOAL)),
+  );
+  await store.add(
+    new Triple(iri(CONTRIBUTION), new IRI(`${OKR}Contribution_effort`), iri(BY_CONTRIBUTION)),
+  );
+  await store.add(new Triple(iri(BY_PARENT), new IRI(`${EMS}Effort_parent`), iri(GOAL)));
+  return store;
+}
+
+async function tasksOfObjective(): Promise<string[]> {
+  const resolver = { resolveSparql: async () => TASKS_OF_OBJECTIVE } as unknown as IQueryBodyResolver;
+  const runner = new NamedQueryRunner(resolver, await objectiveStore());
+  const result = await runner.run("d4e5f6a7-0001-4d00-8d00-00000000a0e1", {
+    currentAsset: vaultPathToIRI(GOAL),
+  });
+  if (result === null || result.kind !== "select") throw new Error("no SELECT result");
+  const selection = selectQueryBlockRows(
+    result.rows,
+    (row) => firstValueVaultPath(row, result.variables),
+    (path) => ({ metadata: { exo__Asset_uid: path }, basename: path }),
+    context,
+  );
+  return selection.rows.map((r) => r.asset?.path ?? "");
+}
+
+describe("the Tasks block of an objective (req 48009c63)", () => {
+  test("R6a @req:48009c63-78fa-402b-80f2-c7782b4994ee a task linked only by a contribution is a row", async () => {
+    expect(await tasksOfObjective()).toContain(BY_CONTRIBUTION);
+  });
+
+  test("R6b @req:48009c63-78fa-402b-80f2-c7782b4994ee a task linked only by ems__Effort_parent is a row", async () => {
+    expect(await tasksOfObjective()).toContain(BY_PARENT);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The default view and the remainder below a coexisting Layout.
+// ---------------------------------------------------------------------------
+
+function layoutOf(blocks: LayoutBlock[], coexistsWithDefault = true): {
+  layout: Layout;
+  resolveBlock: (ref: string) => LayoutBlock | null;
+} {
+  const byUid = new Map(blocks.map((b) => [b.uid, b]));
+  return {
+    layout: {
+      uid: "layout-objective",
+      label: "Objective",
+      targetClass: "okr__Objective",
+      blocks: blocks.map((b) => `[[${b.uid}]]`),
+      priority: 0,
+      coexistsWithDefault,
+      sourcePath: "layout-objective.md",
+    },
+    resolveBlock: (ref) => byUid.get(ref.replace(/^\[\[/, "").replace(/\]\]$/, "")) ?? null,
+  };
+}
+
+const queryBlock: QueryTableBlock = {
+  kind: "query-table",
+  uid: "block-query",
+  title: "Tasks",
+  collapsed: false,
+  layoutRef: null,
+  order: null,
+  sourcePath: "block-query.md",
+  query: "d4e5f6a7-0001-4d00-8d00-00000000a0e1",
+  limit: 50,
+  emptyText: "",
+};
+
+describe("default view and remainder (req 48009c63)", () => {
+  const open = relation(T1, "Open", { exo__Instance_class: `[[${TASK_CLASS}]]` });
+  const trashed = relation(T2, "Trashed", {
+    exo__Instance_class: `[[${TASK_CLASS}]]`,
+    ems__Effort_status: `[[${RELATION_STATUS_TRASHED.uid}]]`,
+  });
+  const archived = relation(
+    T3,
+    "Archived",
+    { exo__Instance_class: "[[demo__Note]]" },
+    "exo__Asset_relates",
+    { isArchived: true },
+  );
+  const cancelled = relation(
+    T4,
+    "Cancelled",
+    {
+      exo__Instance_class: "[[demo__Note]]",
+      ems__Effort_status: `[[${RELATION_STATUS_CANCELLED.uid}|${RELATION_STATUS_CANCELLED.label}]]`,
+    },
+    "exo__Asset_relates",
+  );
+  const contribution = relation(
+    T5,
+    "Contribution",
+    { exo__Instance_class: "[[okr__Contribution]]" },
+    "okr__Contribution_objective",
+  );
+  const all = [open, trashed, archived, cancelled, contribution];
+
+  test("R7 @req:48009c63-78fa-402b-80f2-c7782b4994ee without a Layout the default view hides archived, Trashed and Cancelled; the toggle shows them all", async () => {
+    const hidden = await buildAssetRelationsView({
+      relations: all,
+      layout: null,
+      resolveBlock: () => null,
+      context,
+      describeAsset: () => null,
+    });
+    const shown = (view: typeof hidden): (string | null)[] =>
+      view.groups.flatMap((g) => g.rows.map((r) => r.uid)).sort();
+    expect(hidden.layoutUid).toBeNull();
+    expect(hidden.blocks).toEqual([]);
+    expect(shown(hidden)).toEqual([T1, T5].sort());
+    const toggled = await buildAssetRelationsView({
+      relations: all,
+      layout: null,
+      resolveBlock: () => null,
+      context,
+      describeAsset: () => null,
+      showHidden: true,
+    });
+    expect(shown(toggled)).toEqual([T1, T2, T3, T4, T5].sort());
+  });
+
+  test("R8 @req:48009c63-78fa-402b-80f2-c7782b4994ee the remainder leaves out every asset a backlinks block matched, the ones it hides included", async () => {
+    const { layout, resolveBlock } = layoutOf([backlinksBlock()]);
+    const exclusions = await layoutRemainderExclusions(layout, resolveBlock, all, context);
+    const remainder = computeRelationsRemainder(all, exclusions, context);
+    // The open task is shown by the block; the trashed one is hidden BY the
+    // block and must not come back through the remainder.
+    expect(remainder.map((r) => r.metadata.exo__Asset_uid)).toEqual([T3, T4, T5]);
+  });
+
+  test("R9 @req:48009c63-78fa-402b-80f2-c7782b4994ee the remainder leaves out the groups a query block binds to $currentAsset", async () => {
+    expect(queryPropertiesBoundToCurrentAsset(TASKS_OF_OBJECTIVE).sort()).toEqual(
+      ["ems__Effort_parent", "okr__Contribution_objective"],
+    );
+    const note = relation(
+      "c3d4e5f6-0006-4c00-8c00-00000000aa56",
+      "Note",
+      { exo__Instance_class: "[[demo__Note]]" },
+      "exo__Asset_relates",
+    );
+    const { layout, resolveBlock } = layoutOf([queryBlock]);
+    const view = await buildAssetRelationsView({
+      relations: [...all, note],
+      layout,
+      resolveBlock,
+      context,
+      describeAsset: () => null,
+      runQuery: async () => ({ kind: "select", rows: [], variables: ["task"] }),
+      queryBody: async () => TASKS_OF_OBJECTIVE,
+    });
+    expect(view.groups.map((g) => g.property)).toEqual(["exo__Asset_relates"]);
+    expect(view.groups.some((g) => g.property === "okr__Contribution_objective")).toBe(false);
+  });
+});
