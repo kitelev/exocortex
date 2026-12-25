@@ -636,7 +636,7 @@ function pairsStep(state: AggregateState, value: Term, value2?: Term): void {
 
 /** 1-based ranks; tied values get the AVERAGE of the ranks they span. */
 function averageRanks(values: number[]): number[] {
-  const order = values.map((v, i) => i).sort((a, b) => values[a] - values[b]);
+  const order = values.map((_, i) => i).sort((a, b) => values[a] - values[b]);
   const ranks = new Array<number>(values.length);
   let i = 0;
   while (i < order.length) {
