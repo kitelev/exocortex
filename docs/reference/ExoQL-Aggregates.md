@@ -50,11 +50,15 @@ The error lists what IS registered, so a typo (`agg:medain`) is self-correcting.
 | `agg:corr(?x, ?y)`      | Pearson correlation r                  |
 | `agg:slope(?x, ?y)`     | least-squares slope b in `y = a + b·x` |
 | `agg:intercept(?x, ?y)` | least-squares intercept a              |
+| `agg:corrP(?x, ?y)`     | two-sided p-value of Pearson's r (H0 ρ = 0; t with df = n − 2) |
+| `agg:spearman(?x, ?y)`  | Spearman's ρ — Pearson over ranks, ties get the average rank |
+| `agg:spearmanP(?x, ?y)` | two-sided p-value of Spearman's ρ (same t-approximation as `scipy.stats.spearmanr`) |
 
 Accumulation is single-pass and O(1) in group size — running means and centred
 co-moments (Welford), so data far from zero (hours, epoch seconds) keeps full
 precision and a constant column yields exactly zero variance. No pair is retained,
-unlike `agg:median`.
+unlike `agg:median`. `agg:spearman` and `agg:spearmanP` are the exception: ranking needs
+every pair, so they keep O(n) memory, like `agg:median`.
 
 ```sparql
 SELECT (agg:corr(?x, ?y) AS ?r) (agg:slope(?x, ?y) AS ?b) (agg:intercept(?x, ?y) AS ?a)

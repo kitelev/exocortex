@@ -511,6 +511,180 @@ export const interceptAggregate: CustomAggregate = {
   },
 };
 
+// ─── Significance and rank correlation (req 49391b6e, RFC ee363d41 Ф2) ──────────
+
+/** ln Γ(z) for z > 0 — Lanczos approximation (g = 7, 9 terms), |error| < 1e-13. */
+function lnGamma(z: number): number {
+  const c = [
+    0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
+    -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6,
+    1.5056327351493116e-7,
+  ];
+  if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - lnGamma(1 - z);
+  const x = z - 1;
+  let a = c[0];
+  const t = x + 7.5;
+  for (let i = 1; i < 9; i++) a += c[i] / (x + i);
+  return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+}
+
+/** Continued fraction for the incomplete beta (modified Lentz). */
+function betaContinuedFraction(a: number, b: number, x: number): number {
+  const TINY = 1e-300;
+  const qab = a + b;
+  const qap = a + 1;
+  const qam = a - 1;
+  let c = 1;
+  let d = 1 - (qab * x) / qap;
+  if (Math.abs(d) < TINY) d = TINY;
+  d = 1 / d;
+  let h = d;
+  for (let m = 1; m <= 300; m++) {
+    const m2 = 2 * m;
+    let aa = (m * (b - m) * x) / ((qam + m2) * (a + m2));
+    d = 1 + aa * d;
+    if (Math.abs(d) < TINY) d = TINY;
+    c = 1 + aa / c;
+    if (Math.abs(c) < TINY) c = TINY;
+    d = 1 / d;
+    h *= d * c;
+    aa = (-(a + m) * (qab + m) * x) / ((a + m2) * (qap + m2));
+    d = 1 + aa * d;
+    if (Math.abs(d) < TINY) d = TINY;
+    c = 1 + aa / c;
+    if (Math.abs(c) < TINY) c = TINY;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) < 1e-15) break;
+  }
+  return h;
+}
+
+/** Regularised incomplete beta I_x(a, b), 0 ≤ x ≤ 1. */
+export function regularizedIncompleteBeta(a: number, b: number, x: number): number {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const lnFront = lnGamma(a + b) - lnGamma(a) - lnGamma(b) + a * Math.log(x) + b * Math.log(1 - x);
+  const front = Math.exp(lnFront);
+  // The continued fraction converges fast for x < (a+1)/(a+b+2); use symmetry otherwise.
+  if (x < (a + 1) / (a + b + 2)) return (front * betaContinuedFraction(a, b, x)) / a;
+  return 1 - (front * betaContinuedFraction(b, a, 1 - x)) / b;
+}
+
+/**
+ * Two-sided p-value of a correlation coefficient r over n pairs under H0 ρ = 0, by
+ * Student's t with df = n − 2: t² = r²·df/(1−r²), p = I_{df/(df+t²)}(df/2, 1/2).
+ * This is what `scipy.stats.pearsonr` and `spearmanr` report. |r| = 1 ⇒ p = 0.
+ */
+function correlationPValue(r: number, n: number): Literal {
+  if (n < 3 || Number.isNaN(r)) return new Literal("NaN", XSD_DOUBLE);
+  const df = n - 2;
+  const r2 = r * r;
+  // Defensive: at r² = 1 the arithmetic already gives t² = ∞ ⇒ I_0 = 0 (axis C3 stays
+  // green without this line); kept so the boundary does not rest on IEEE division.
+  if (r2 >= 1) return new Literal("0", XSD_DECIMAL);
+  const t2 = (r2 * df) / (1 - r2);
+  const p = regularizedIncompleteBeta(df / 2, 0.5, df / (df + t2));
+  return new Literal(String(Math.max(0, Math.min(1, p))), XSD_DECIMAL);
+}
+
+/** r from the centred state, or NaN when it is undefined (shared by corr and corrP). */
+function pearsonFromState(st: BivariateState): number {
+  if (st.n < 2) return NaN;
+  if (isConstant(st.minX, st.maxX) || isConstant(st.minY, st.maxY)) return NaN;
+  if (st.m2x <= 0 || st.m2y <= 0) return NaN;
+  return Math.max(-1, Math.min(1, st.cxy / Math.sqrt(st.m2x * st.m2y)));
+}
+
+/**
+ * Two-sided p-value of Pearson's r (H0 ρ = 0). Same single-pass O(1) state as
+ * `agg:corr`. NaN when n < 3 or r is undefined (a constant column).
+ */
+export const corrPAggregate: CustomAggregate = {
+  arity: 2,
+  init: bivariateInit,
+  step: bivariateStep,
+  finalize(state: AggregateState): Literal {
+    const st = state as BivariateState;
+    return correlationPValue(pearsonFromState(st), st.n);
+  },
+};
+
+interface PairsState extends AggregateState {
+  xs: number[];
+  ys: number[];
+}
+
+function pairsInit(): PairsState {
+  return { xs: [], ys: [] };
+}
+
+function pairsStep(state: AggregateState, value: Term, value2?: Term): void {
+  const st = state as PairsState;
+  const x = getNumericValue(value);
+  const y = getNumericValue(value2 as Term);
+  if (isNaN(x) || isNaN(y)) return;
+  st.xs.push(x);
+  st.ys.push(y);
+}
+
+/** 1-based ranks; tied values get the AVERAGE of the ranks they span. */
+function averageRanks(values: number[]): number[] {
+  const order = values.map((v, i) => i).sort((a, b) => values[a] - values[b]);
+  const ranks = new Array<number>(values.length);
+  let i = 0;
+  while (i < order.length) {
+    let j = i;
+    while (j + 1 < order.length && values[order[j + 1]] === values[order[i]]) j++;
+    const avg = (i + j) / 2 + 1;
+    for (let k = i; k <= j; k++) ranks[order[k]] = avg;
+    i = j + 1;
+  }
+  return ranks;
+}
+
+/**
+ * Spearman's ρ = Pearson's r over average ranks. ⛔ NOT 1 − 6Σd²/(n(n²−1)): that
+ * shortcut assumes no ties and drifts (≈0.014 on self-observation data) once values
+ * repeat, which they do for scores and rounded times. NaN when n < 2 or a column is
+ * all ties.
+ */
+function spearmanRho(st: PairsState): number {
+  const n = st.xs.length;
+  if (n < 2) return NaN;
+  const rx = averageRanks(st.xs);
+  const ry = averageRanks(st.ys);
+  const ranked = bivariateInit();
+  for (let i = 0; i < n; i++) {
+    bivariateStep(ranked, new Literal(String(rx[i]), XSD_DECIMAL), new Literal(String(ry[i]), XSD_DECIMAL));
+  }
+  return pearsonFromState(ranked);
+}
+
+/** Spearman rank correlation. Keeps every pair: O(n) memory, like `agg:median`. */
+export const spearmanAggregate: CustomAggregate = {
+  arity: 2,
+  init: pairsInit,
+  step: pairsStep,
+  finalize(state: AggregateState): Literal {
+    const rho = spearmanRho(state as PairsState);
+    if (Number.isNaN(rho)) return new Literal("NaN", XSD_DOUBLE);
+    return new Literal(String(rho), XSD_DECIMAL);
+  },
+};
+
+/** Two-sided p-value of Spearman's ρ by the same t-approximation as `scipy.stats.spearmanr`. */
+export const spearmanPAggregate: CustomAggregate = {
+  arity: 2,
+  init: pairsInit,
+  step: pairsStep,
+  finalize(state: AggregateState): Literal {
+    const st = state as PairsState;
+    return correlationPValue(spearmanRho(st), st.xs.length);
+  },
+};
+
 /**
  * Map of built-in aggregate IRIs to their implementations.
  */
@@ -528,4 +702,7 @@ export const BUILT_IN_AGGREGATES: Record<string, CustomAggregate> = {
   [`${EXO_AGGREGATE_NS}corr`]: corrAggregate,
   [`${EXO_AGGREGATE_NS}slope`]: slopeAggregate,
   [`${EXO_AGGREGATE_NS}intercept`]: interceptAggregate,
+  [`${EXO_AGGREGATE_NS}corrP`]: corrPAggregate,
+  [`${EXO_AGGREGATE_NS}spearman`]: spearmanAggregate,
+  [`${EXO_AGGREGATE_NS}spearmanP`]: spearmanPAggregate,
 };
