@@ -16,7 +16,7 @@
 
 import type { App } from "obsidian";
 import type { RelationRowContext } from "@kitelev/exocortex-core";
-import { createMetadataClassResolver } from "@plugin/infrastructure/services/ServiceRegistryPopulator";
+import { createMetadataClassResolver } from "@plugin/infrastructure/services/metadataClassResolver";
 
 /** The link target of a reference: `[[a|b]]` → `a`, `[[a#h]]` → `a`, `a` → `a`. */
 function linkTarget(ref: string): string {
