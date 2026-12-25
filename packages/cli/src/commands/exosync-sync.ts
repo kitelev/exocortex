@@ -55,6 +55,9 @@ import {
   WATERMARK_STORE_FILENAME,
   aggregateTimings,
   mountMarkerPath,
+  REMOVING_ROOT,
+  REMOVAL_TAIL,
+  pluginMountMarkerPath,
   foreignWatermarkHost,
   formatQuota,
   formatRepoTimings,
@@ -549,6 +552,40 @@ export function nodeMaterializationCheck(
           fullyMaterialized: false,
           reason: `mount of ${spec.owner}/${spec.repo} is in progress or was interrupted (${marker})`,
         };
+      }
+      // RFC daa1988f Ч2 (review r2 of the plugin PR-2) — a download of the
+      // plugin's profile switch has not finished: the folder may be partial.
+      // The CLI does not settle it (the plugin does, at its next load or switch).
+      const pluginMarker = pluginMountMarkerPath(spec.owner, spec.repo);
+      if (existsSync(path.join(vaultPath, pluginMarker))) {
+        return {
+          fullyMaterialized: false,
+          reason: `a download of ${spec.owner}/${spec.repo} by the Obsidian plugin has not finished (${pluginMarker}) — open the vault in Obsidian to settle it, or move ${spec.localPath} away and delete the marker by hand`,
+        };
+      }
+      // RFC daa1988f Ч2 (review r1 of PR-2, decision A) — an unchecked copy of
+      // this repository is under `.exocortex/removing/`: the folder on the
+      // mount path may be a new one; no deletion may be inferred from it.
+      const ownerDir = path.join(vaultPath, REMOVING_ROOT, spec.owner);
+      if (existsSync(ownerDir)) {
+        let names: string[] = [];
+        try {
+          names = await fsp.readdir(ownerDir);
+        } catch {
+          return {
+            fullyMaterialized: false,
+            reason: `${REMOVING_ROOT}/${spec.owner} could not be checked for an interrupted removal`,
+          };
+        }
+        const copy = names.find(
+          (n) => n.startsWith(`${spec.repo}.pending-`) && REMOVAL_TAIL.test(n),
+        );
+        if (copy !== undefined) {
+          return {
+            fullyMaterialized: false,
+            reason: `an interrupted removal left ${REMOVING_ROOT}/${spec.owner}/${copy} unchecked — move it back or delete it by hand first`,
+          };
+        }
       }
       const dir = path.join(vaultPath, spec.localPath);
       if (!existsSync(dir)) {

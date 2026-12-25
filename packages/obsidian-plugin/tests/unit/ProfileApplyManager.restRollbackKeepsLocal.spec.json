@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for bug 48199d43 — the rollback of a failed REST apply removes only what the run downloaded: an unparked folder goes back to .exocortex/parked/ with its bytes (left in place and named when the move fails), a refused unpark leaves the occupant of the mount path alone, a network mount refuses a path occupied after the plan (before the download and again before the first write), a failed download joins the rollback only once it began writing, one rollback runs whatever threw, and a run abandoned by the watchdog rolls nothing back. Axes RB1..RB19 in ProfileApplyManager.restRollbackKeepsLocal.test.ts (real RestAssetSpaceMount over an in-memory vault.adapter, real tarballs). Review round 1 of #4774 added RB5..RB19 and the X* mutants. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "_doc": "Revert-verify for bug 48199d43 — the rollback of a failed REST apply removes only what the run downloaded: an unparked folder goes back to .exocortex/parked/ with its bytes (left in place and named when the move fails), a refused unpark leaves the occupant of the mount path alone, a network mount refuses a path occupied after the plan (before the download and again before the first write), a failed download joins the rollback only once it began writing, one rollback runs whatever threw, and a run abandoned by the watchdog rolls nothing back. Axes RB1..RB19 in ProfileApplyManager.restRollbackKeepsLocal.test.ts (real RestAssetSpaceMount over an in-memory vault.adapter, real tarballs). Review round 1 of #4774 added RB5..RB19 and the X* mutants. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>. PR-2 review r1 (25.12): RB_B2, RB_G5, RB_G6, RB_M6, RB_M6b are retired with the code they flipped — the profile switch now downloads through `.exocortex/staging/` and reaches the mount path by one rename (RFC daa1988f Ч2): a failed or abandoned download never stands on its mount path, so there is no partial download for the rollback to take or for a notice to name. Its guarantees are the mutants of RestAssetSpaceMount.removal.spec.json (staging, cleanup of a failed download) and RB15/RB15b/RB25.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -35,72 +35,37 @@
       "_note": "A failed move back keeps the folder, but the failure message no longer names it.",
       "from": "          leftInPlace.push(target.submodulePath);",
       "to": "          void target;",
-      "expect": [
-        "RB2b"
-      ]
+      "expect": ["RB2b"]
     },
     "RB_M3_refused_unpark_counted_as_moved": {
       "_note": "Branch (а): a refused unpark is treated as a move. With the parked copy still present the move back is itself refused (RB3 stays green), so only RB20 — the parked copy gone, the mount path taken by someone else — shows the occupant being parked away.",
       "from": "              !(unparkErr instanceof ParkingConflictError) &&\n              !(await this.app.vault.adapter.exists(parkedPathFor(target.submodulePath))) &&\n              (await this.app.vault.adapter.exists(target.submodulePath))",
       "to": "              true",
-      "expect": [
-        "RB20"
-      ]
+      "expect": ["RB20"]
     },
     "RB_M3b_moved_unpark_not_rolled_back": {
       "_note": "Probe P4: a rename that moved the folder and then threw leaves it on the mount path.",
       "from": "              !(unparkErr instanceof ParkingConflictError) &&\n              !(await this.app.vault.adapter.exists(parkedPathFor(target.submodulePath))) &&\n              (await this.app.vault.adapter.exists(target.submodulePath))",
       "to": "              false",
-      "expect": [
-        "RB8"
-      ]
+      "expect": ["RB8"]
     },
     "RB_M4_no_occupied_check_before_download": {
       "_note": "The check before the download is gone; the check before the first write still refuses, but only after a wasted download (RB4: a request is made). RB11 reddens too: its injected failure sits in this check, so without it the run fails on the network instead.",
       "from": "        if (await this.app.vault.adapter.exists(target.submodulePath)) {\n          throw new MountPathOccupiedError",
       "to": "        if (false) {\n          throw new MountPathOccupiedError",
-      "expect": [
-        "RB11",
-        "RB29",
-        "RB4"
-      ]
+      "expect": ["RB11", "RB29", "RB4"]
     },
     "RB_M4b_written_over_during_download": {
       "_note": "Review HIGH-1 (probe P2): a folder that appeared during the download is written over.",
       "from": "              intoFreePathOnly: true,",
       "to": "              intoFreePathOnly: false,",
-      "expect": [
-        "RB7"
-      ]
+      "expect": ["RB7"]
     },
     "RB_M5_occupied_message_generic": {
       "_note": "The occupied path is refused correctly, but the message blames the connection instead of naming it.",
       "from": "    } else if (e instanceof MountPathOccupiedError) {",
       "to": "    } else if (false) {",
-      "expect": [
-        "RB4b"
-      ]
-    },
-    "RB_M6_failed_download_not_rolled_back": {
-      "_note": "A download that failed part-way through its writes is left behind (and, when it cannot be deleted, not named).",
-      "from": "          if (startedWriting && !mountReturned) {",
-      "to": "          if (false) {",
-      "expect": [
-        "RB15",
-        "RB25",
-        "RB5"
-      ]
-    },
-    "RB_M6b_failed_download_always_rolled_back": {
-      "_note": "Review HIGH-1 (probe P1): a download that failed before writing takes the folder written onto its path with it.",
-      "from": "          if (startedWriting && !mountReturned) {",
-      "to": "          if (true) {",
-      "expect": [
-        "RB27",
-        "RB30",
-        "RB6",
-        "RB7"
-      ]
+      "expect": ["RB4b"]
     },
     "RB_M7_unpark_recorded_as_pull": {
       "_note": "The bookkeeping half of RB_M1: the unparked entry is labelled as a download, so the rollback deletes it.",
@@ -122,23 +87,18 @@
       "_note": "The move back (and its failure) is journalled under the unmount phase.",
       "from": "          phase: \"rest-rollback-parked\",\n          targetUid: targetProfileUid,\n          as: target.asUid,\n          ts: this.now().toISOString(),\n          ...(moveBackError",
       "to": "          phase: \"rest-rollback-unmounted\",\n          targetUid: targetProfileUid,\n          as: target.asUid,\n          ts: this.now().toISOString(),\n          ...(moveBackError",
-      "expect": [
-        "RB1",
-        "RB2"
-      ]
+      "expect": ["RB1", "RB2"]
     },
     "RB_X1_rollback_stops_after_first_unpark": {
-      "_note": "Review mutant X1: the rollback returns after its first unpark, leaving every later arrival behind (RB17 orders the unpark first).",
+      "_note": "Review mutant X1: the rollback returns after its first unpark, leaving every later arrival behind (RB17 orders the unpark first). Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): RB2b reds too: the failure message names the folders left in place, and the rollback stopped before reaching them.",
       "from": "        continue;\n      }\n      let removeError",
       "to": "        return { notParked: leftInPlace, notRemoved };\n      }\n      let removeError",
-      "expect": [
-        "RB17"
-      ]
+      "expect": ["RB17", "RB2b"]
     },
     "RB_X2X3_catch_rolls_back_nothing": {
-      "_note": "Review mutants X2/X3: on the reviewed head the occupied-path branch and the refused unpark each rolled back their own list; review MEDIUM-5 merged every rollback into this one call, so the two mutants share this anchor now.",
-      "from": "            failedDownload === null ? mountedThisRun : [...mountedThisRun, failedDownload],",
-      "to": "            [],",
+      "_note": "Review mutants X2/X3: on the reviewed head the occupied-path branch and the refused unpark each rolled back their own list; review MEDIUM-5 merged every rollback into this one call, so the two mutants share this anchor now. PR-2 review r1 (25.12): re-anchored — the rollback list is `mountedThisRun` (no failed download joins it any more) and the removal of a download goes through the record of its watermark first; expect re-measured by the driver. Re-anchored in review r2 of PR-2: the rollback list now also carries the download that failed half way (direct writes again); RB33 predicted red with it. Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): RB34 (new) reds as RB33 does: nothing is rolled back.",
+      "from": "          leftovers = await this.rollbackRestMounts(\n            restMount,\n            failedDownload === null ? mountedThisRun : [...mountedThisRun, failedDownload],",
+      "to": "          leftovers = await this.rollbackRestMounts(\n            restMount,\n            [],",
       "expect": [
         "RB1",
         "RB10",
@@ -150,51 +110,37 @@
         "RB2",
         "RB28",
         "RB2b",
+        "RB33",
+        "RB34",
         "RB5",
         "RB8",
         "RB9"
       ]
     },
     "RB_X4_download_never_removed": {
-      "_note": "Review mutant X4: the rollback never deletes a download.",
-      "from": "        await guarded(() => restMount.unmount(target.submodulePath));\n      } catch (err) {\n        if (err instanceof ApplyAbandonedError) throw err;\n        removeError = err;",
-      "to": "      } catch (err) {\n        if (err instanceof ApplyAbandonedError) throw err;\n        removeError = err;",
-      "expect": [
-        "RB10",
-        "RB15",
-        "RB17",
-        "RB18",
-        "RB19",
-        "RB5"
-      ]
+      "_note": "Review mutant X4: the rollback never deletes a download. PR-2 review r1 (25.12): re-anchored — the rollback list is `mountedThisRun` (no failed download joins it any more) and the removal of a download goes through the record of its watermark first; expect re-measured by the driver. Re-anchored in review r3 of PR-2: the rollbackSha line it sat on is gone (the rollback of a download records no watermark any more, r3 C1). Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): RB33 and RB34 (new) red too: the failed download is never removed.",
+      "from": "      const written = target.written;",
+      "to": "      const written = target.written;\n      if (written !== undefined || written === undefined) continue;",
+      "expect": ["RB10", "RB15", "RB17", "RB18", "RB19", "RB33", "RB34", "RB5"]
     },
     "RB_H2_abandoned_run_rolls_back": {
-      "_note": "Review HIGH-2: the explicit abandoned branch of the catch is disabled. Since round 2 the rollback's own moves, deletes and journal writes also go through `guarded`, so the rollback of an abandoned run stops at its first step anyway (RB12 stays green); what is lost is only the notice naming its half download (RB25).",
+      "_note": "Review HIGH-2: the explicit abandoned branch of the catch is disabled. Since round 2 the rollback's own moves, deletes and journal writes also go through `guarded`, so the rollback of an abandoned run stops at its first step anyway (RB12 stays green); what is lost is only the notice naming its half download (RB25). Matrix 25.12 (b1886363): 0 red at load ≤31 and again single-thread at load ~10 — a declared zero: with the explicit branch disabled, the rollback's park, removal and journal, the failure notice and the state save all go through `guarded`, which throws ApplyAbandonedError at the first step (caught); disk, journal, notices and flag stay as they were — the double guard of review r2. The canary RB_G1 (guarded itself checks nothing) reds RB21/RB22/RB24/RB26/RB29.",
       "from": "      if (abandoned()) {\n        // An abandoned run touches neither",
       "to": "      if ((false as boolean)) {\n        // An abandoned run touches neither",
-      "expect": [
-        "RB25"
-      ]
+      "expect": [],
+      "_canary": "RB_G1_guarded_checks_nothing"
     },
     "RB_G1_guarded_checks_nothing": {
       "_note": "Review round 2 (Y1-Y5 merged): every change of the run goes through `guarded`, so the reviewer's five per-place mutants (no check after a mount, after an unpark, before a destroy, before a park, before the state write) are one mutant here — the helper checks nothing.",
       "from": "      if (abandoned()) throw new ApplyAbandonedError();\n      const result = await op();\n      if (abandoned()) throw new ApplyAbandonedError();",
       "to": "      const result = await op();",
-      "expect": [
-        "RB21",
-        "RB22",
-        "RB24",
-        "RB26",
-        "RB29"
-      ]
+      "expect": ["RB21", "RB22", "RB24", "RB26", "RB29"]
     },
     "RB_G2_guarded_no_check_before": {
       "_note": "Only the check before a change is gone. An abandoned run whose occupied-path check (a read, not a change) returns late then starts the download it should not (RB29, review round 3 L2).",
       "from": "      if (abandoned()) throw new ApplyAbandonedError();\n      const result = await op();",
       "to": "      const result = await op();",
-      "expect": [
-        "RB29"
-      ]
+      "expect": ["RB29"]
     },
     "RB_G3_guarded_no_check_after": {
       "_note": "Only the check right after a change's await is gone. Zero by construction (review round 3 L2, measured): every change of the run is followed by another guarded change, whose check before it stops the run; the last one (the success notice) has nothing after it to protect. The one place where this check used to show — an abandoned run naming a complete download as partial (N8) — is now decided by `mountReturned` (RB_B2). RB_G1 (both checks gone) is the canary.",
@@ -204,63 +150,28 @@
       "_canary": "RB_G1_guarded_checks_nothing"
     },
     "RB_G4_mount_continues_when_abandoned": {
-      "_note": "Review round 2 (N3): the mount of an abandoned run writes its late download.",
+      "_note": "Review round 2 (N3): the mount of an abandoned run writes its late download. Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): RB25 reds too: the abandoned download goes on writing, so the next switch does not find the half RB25 sets up.",
       "from": "              shouldContinue: () => !abandoned(),",
       "to": "              shouldContinue: () => true,",
-      "expect": [
-        "RB23"
-      ]
-    },
-    "RB_G5_half_download_not_named": {
-      "_note": "Review round 2 MEDIUM-3 (N5): the half download of an abandoned run is not named.",
-      "from": "`Exocortex: \"${partial.submodulePath}\" may hold an incomplete download from an apply that timed out and was abandoned; it was left in place — check it for your own edits before deleting it.`,",
-      "to": "\"\",",
-      "expect": [
-        "RB25"
-      ]
-    },
-    "RB_G6_writing_counted_before_download": {
-      "_note": "Review round 2 Y6, reshaped: on the reviewed head the signal came from the `extract` progress; it now comes from `onWriteStart`, so the mutant counts the write as started before the download at all. A broken archive then takes the folder written onto its path (RB27). RB_M6b reds RB30 as well: it also counts a complete download as unfinished.",
-      "from": "        let startedWriting = false;",
-      "to": "        let startedWriting = true;",
-      "expect": [
-        "RB27",
-        "RB6",
-        "RB7"
-      ]
+      "expect": ["RB23", "RB25"]
     },
     "RB_G7_folder_of_twin_descriptor_refused": {
       "_note": "Review round 2 LOW-5 (N7): the second switch with two descriptors of one repository refuses its own folder.",
       "from": "          activeFolders.has(target.submodulePath)",
       "to": "          false",
-      "expect": [
-        "RB13"
-      ]
+      "expect": ["RB13"]
     },
     "RB_G8_moved_back_reported_left": {
       "_note": "Review round 2 LOW-6: a move back that moved and then threw is reported as left in place.",
       "from": "          if (await this.app.vault.adapter.exists(target.submodulePath).catch(() => true)) {\n            leftInPlace.push(target.submodulePath);",
       "to": "          if ((true as boolean)) {\n            leftInPlace.push(target.submodulePath);",
-      "expect": [
-        "RB28"
-      ]
+      "expect": ["RB28"]
     },
     "RB_B1_generation_read_after_lock": {
       "_note": "Review round 3 B1 (N9): the check that the generation did not move while the run waited for `.exocortex/` and for the lock is gone.",
       "from": "    if (this.applyGeneration !== startGen) {",
       "to": "    if ((false as boolean)) {",
-      "expect": [
-        "RB31",
-        "RB32"
-      ]
-    },
-    "RB_B2_complete_download_counted_partial": {
-      "_note": "Review round 3 B2 (N8): a mount that returned is still counted as unfinished, so an abandoned run names a complete download as partial.",
-      "from": "              mountReturned = true;",
-      "to": "              mountReturned = false;",
-      "expect": [
-        "RB30"
-      ]
+      "expect": ["RB31", "RB32"]
     }
   }
 }
