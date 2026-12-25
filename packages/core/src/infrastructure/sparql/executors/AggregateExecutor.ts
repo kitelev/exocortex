@@ -175,13 +175,13 @@ export class AggregateExecutor {
       }
 
       case "sum": {
-        const { nums, dropped } = this.numericValues(values);
+        const { nums, dropped } = this.numericValues(expr.distinct ? this.distinctValues(values) : values);
         if (nums.length === 0 && dropped > 0) return new Literal("NaN", XSD_DOUBLE);
         return this.finiteDecimal(nums.reduce((acc, n) => acc + n, 0));
       }
 
       case "avg": {
-        const { nums, dropped } = this.numericValues(values);
+        const { nums, dropped } = this.numericValues(expr.distinct ? this.distinctValues(values) : values);
         if (nums.length === 0) return dropped > 0 ? new Literal("NaN", XSD_DOUBLE) : new Literal("0", XSD_DECIMAL);
         // Σ/n as before; only when the sum overflows (finite values ~1e308) fall back to a
         // running mean, so ordinary groups keep byte-identical results.
@@ -451,6 +451,20 @@ export class AggregateExecutor {
       // This matches SPARQL semantics where errors result in unbound values
       return undefined;
     }
+  }
+
+  /**
+   * SUM(DISTINCT) / AVG(DISTINCT): the same key COUNT(DISTINCT) dedups by (the value's text),
+   * first occurrence kept. Before, sum/avg ignored DISTINCT (ems__Bug fca69faa).
+   */
+  private distinctValues(values: unknown[]): unknown[] {
+    const seen = new Set<string>();
+    return values.filter((v) => {
+      const key = String(v);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }
 
   private computeCount(values: unknown[], distinct: boolean): number {
