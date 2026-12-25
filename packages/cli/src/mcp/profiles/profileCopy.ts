@@ -17,7 +17,7 @@ export class ProfileBuildError extends Error {
 }
 
 export interface CopyPlan {
-  /** `owner/repo` of every AssetSpace of the effective set that is copied, sorted. */
+  /** Every AssetSpace of the effective set, once: `owner/repo` of its mount folder, or `<uid> (floor, no folder)`; sorted. */
   effective: string[];
   /** Mount folders to copy, relative to the vault (`assetspaces/<owner>/<repo>`), sorted. */
   folders: string[];
@@ -50,6 +50,7 @@ export async function planCopy(source: string, exoProfile: string): Promise<Copy
     foldersOf.set(uid, list);
   }
   const folders = new Set<string>();
+  const names = new Set<string>();
   for (const uid of outcome.result.effective) {
     const mounted: string[] = [];
     for (const folder of foldersOf.get(uid) ?? []) {
@@ -65,14 +66,17 @@ export async function planCopy(source: string, exoProfile: string): Promise<Copy
       }
     }
     if (mounted.length === 0) {
-      if (TS_FLOOR_ASSETSPACE_UIDS.has(uid)) continue;
+      if (TS_FLOOR_ASSETSPACE_UIDS.has(uid)) {
+        names.add(`${uid} (floor, no folder)`);
+        continue;
+      }
       throw new ProfileBuildError(`the AssetSpace ${uid} of the effective set has no mount folder in the source`);
     }
+    names.add(mounted.map((folder) => folder.slice("assetspaces/".length)).sort().join(" + "));
     for (const folder of mounted) folders.add(folder);
   }
   if (folders.size === 0) throw new ProfileBuildError(`the effective set of ${exoProfile} has no mount folder in the source`);
-  const sorted = [...folders].sort();
-  return { effective: sorted.map((folder) => folder.slice("assetspaces/".length)), folders: sorted };
+  return { effective: [...names].sort(), folders: [...folders].sort() };
 }
 
 /**
@@ -124,9 +128,8 @@ export async function cloneFolders(source: string, folders: string[], dest: stri
   const worker = async (): Promise<void> => {
     while (next < files.length) {
       const [src, to] = files[next++];
+      // copyFile follows a link that replaced the file after the walk (a local writer of the source only): a known limit of req d8949e7d.
       await fsp.copyFile(src, to, fsConstants.COPYFILE_FICLONE);
-      // A file swapped for a link after the walk is cloned as the link itself: refuse it before chmod would follow it.
-      if (!(await fsp.lstat(to)).isFile()) throw new ProfileBuildError(`the source changed while it was copied: ${src.slice(source.length + 1)}`);
       await fsp.chmod(to, 0o600);
     }
   };

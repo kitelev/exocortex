@@ -249,10 +249,20 @@ export async function startProfileProcess(
     stdin: NodeJS.ReadableStream;
   },
 ): Promise<Server> {
+  // The pipe may close while the process still starts (even right after the secret): watch it before reading, stop once the socket is up.
+  let pipeClosed = false;
+  let stopOnClose: () => void = () => {
+    pipeClosed = true;
+  };
+  const onPipeClosed = (): void => stopOnClose();
+  deps.stdin.on("end", onPipeClosed);
+  deps.stdin.on("close", onPipeClosed);
+  deps.stdin.on("error", onPipeClosed);
   const secret = await firstLine(deps.stdin);
   if (secret === null || !/^[0-9a-f]{64}$/.test(secret)) {
     throw new Error("a profile process reads its generation secret from the first line of stdin, and got none");
   }
+  deps.stdin.resume();
   const copyLinks = findSymlinks(settings.vault);
   if (copyLinks.length !== 0) {
     throw new Error(`the copy holds symbolic links (${copyLinks.join(", ")}); a profile process serves only a copy without them`);
@@ -272,7 +282,8 @@ export async function startProfileProcess(
   // The socket is owner-only, and the sandbox keeps other profile processes from connecting; the secret is the second layer.
   const listening = await listenOnSocket(async (req, res) => {
     const got = req.headers[GENERATION_SECRET_HEADER];
-    if (typeof got !== "string" || got.length !== secret.length || !timingSafeEqual(Buffer.from(got), expected)) {
+    const given = typeof got === "string" ? Buffer.from(got) : null;
+    if (given === null || given.length !== expected.length || !timingSafeEqual(given, expected)) {
       req.resume();
       const text = JSON.stringify({ error: "invalid_secret" });
       res.writeHead(401, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(text)) });
@@ -293,10 +304,11 @@ export async function startProfileProcess(
   deps.proc.once("exit", () => {
     killRunningGroups(running); // any other way out, too
   });
-  deps.stdin.on("end", shutdown);
-  deps.stdin.on("close", shutdown);
-  deps.stdin.on("error", shutdown);
-  deps.stdin.resume();
+  stopOnClose = shutdown;
+  if (pipeClosed) {
+    shutdown();
+    return listening;
+  }
   deps.proc.stdout.write("ready\n");
   return listening;
 }
@@ -341,8 +353,8 @@ export async function startHttpMode(
     const config = readProfilesConfig(settings.profiles);
     const prepared = prepareCopies(config);
     await sourceAudiences(prepared.sources, env);
-    const vaultReal = realpathSync(settings.vault);
-    const authReal = realpathSync(store.dir);
+    const vaultReal = realpathSync.native(settings.vault);
+    const authReal = realpathSync.native(store.dir);
     for (const [what, path] of [["--vault", vaultReal], ["--auth-state", authReal]] as const) {
       // A copies directory inside the legacy vault would be served to legacy tokens; inside the auth state it would mix with its files.
       if (within(prepared.copies, path) || within(path, prepared.copies)) {
@@ -350,9 +362,9 @@ export async function startHttpMode(
       }
     }
     const storeRoot = resolveStoreRoot(undefined, env);
-    const denied = [prepared.copies, ...prepared.sources.values(), authReal, vaultReal, realpathSync(settings.profiles)];
-    if (existsSync(storeRoot)) denied.push(realpathSync(storeRoot));
-    const launcher = deps.makeProfileLauncher({ denied: [...new Set(denied)], home: realpathSync(env.HOME !== undefined && env.HOME !== "" ? env.HOME : homedir()) });
+    const denied = [prepared.copies, ...prepared.sources.values(), authReal, vaultReal, realpathSync.native(settings.profiles)];
+    if (existsSync(storeRoot)) denied.push(realpathSync.native(storeRoot));
+    const launcher = deps.makeProfileLauncher({ denied: [...new Set(denied)], home: realpathSync.native(env.HOME !== undefined && env.HOME !== "" ? env.HOME : homedir()) });
     const log = (line: string): void => void deps.proc.stderr.write(line + "\n");
     const pool = new ProfilePool({ config, copies: prepared.copies, sources: prepared.sources, launcher, log, now: deps.now });
     const names = Object.keys(policy.profiles);
@@ -389,10 +401,10 @@ export async function startHttpMode(
     throw error;
   });
   const shutdown = (): void => {
-    releaseLock();
     killRunningGroups(running);
-    // Every profile process is stopped; their copies go with the next start's sweep if the removal does not finish.
+    // Every profile process is stopped before the lock goes; their copies go with the next start's sweep if the removal does not finish.
     void pool?.close();
+    releaseLock();
     // Closing a unix-socket server removes the socket file at once (libuv unlinks it on close).
     listening.close();
     deps.proc.exit(0);

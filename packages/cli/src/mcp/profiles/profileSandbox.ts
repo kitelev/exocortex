@@ -130,12 +130,12 @@ function environment(spec: LaunchSpec): NodeJS.ProcessEnv {
 
 /** The real path of the CLI package the entry belongs to (`<package>/dist/index.js` → `<package>`). */
 export function cliPackageDir(entry: string): string {
-  return dirname(dirname(realpathSync(entry)));
+  return dirname(dirname(realpathSync.native(entry)));
 }
 
 /** The real path of the node installation (`<prefix>/bin/node` → `<prefix>`). */
 export function nodePrefix(execPath: string = process.execPath): string {
-  return dirname(dirname(realpathSync(execPath)));
+  return dirname(dirname(realpathSync.native(execPath)));
 }
 
 /** The server paths a profile process must not reach, and the server's home. */
@@ -149,14 +149,14 @@ export function sandboxLauncher(entry: string, callTimeoutSeconds: number, guard
   if (process.platform !== "darwin" || !existsSync(SANDBOX_EXEC)) {
     throw new Error(`--profiles needs ${SANDBOX_EXEC} (macOS): a profile process never runs without the sandbox`);
   }
-  const node = realpathSync(execPath);
+  const node = realpathSync.native(execPath);
   const readOnly = [nodePrefix(execPath), cliPackageDir(entry)];
   checkReadOnly(readOnly, guard.denied, guard.home);
   return {
     sandboxed: true,
     launch(spec) {
       const profile = sandboxProfile({ generation: spec.generation, readOnly, denied: guard.denied, node });
-      return spawn(SANDBOX_EXEC, ["-p", profile, node, ...profileProcessArgs(realpathSync(entry), spec, callTimeoutSeconds)], {
+      return spawn(SANDBOX_EXEC, ["-p", profile, node, ...profileProcessArgs(realpathSync.native(entry), spec, callTimeoutSeconds)], {
         cwd: spec.generation,
         env: environment(spec),
         stdio: ["pipe", "pipe", "pipe"],

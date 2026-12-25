@@ -161,7 +161,8 @@ export function prepareCopies(config: ProfilesConfig): { copies: string; sources
   for (const profile of config.profiles.values()) {
     let real: string;
     try {
-      real = realpathSync(profile.source);
+      // The native real path: the case of every component as on disk, so comparisons and the sandbox agree.
+      real = realpathSync.native(profile.source);
     } catch {
       throw new ProfilesConfigError(`profile "${profile.name}": source ${profile.source} does not exist`);
     }
@@ -182,7 +183,9 @@ export function prepareCopies(config: ProfilesConfig): { copies: string; sources
   if (!stats.isDirectory()) throw new ProfilesConfigError(`copies ${config.copies} is not a directory`);
   if (typeof process.getuid === "function" && stats.uid !== process.getuid()) throw new ProfilesConfigError(`copies ${config.copies} belongs to another user`);
   if ((stats.mode & 0o077) !== 0) throw new ProfilesConfigError(`copies ${config.copies} is open to group or others; run chmod 700 on it`);
-  const copies = realpathSync(config.copies);
+  const copies = realpathSync.native(config.copies);
+  // Reached through a symbolic link anywhere on its path (or written in another case): refused, not followed.
+  if (copies !== config.copies) throw new ProfilesConfigError(`copies ${config.copies} is not its own real path (${copies}): a symbolic link or another case on its path`);
   checkSandboxPath(copies, "copies");
   for (const name of config.profiles.keys()) {
     // A generation's socket: <copies>/<profile>/<generation id, at most 16 characters>/s.sock — a unix socket path holds at most 103 bytes.

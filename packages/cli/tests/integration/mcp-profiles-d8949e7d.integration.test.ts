@@ -16,7 +16,7 @@
  * Axis ids come first in every title (the mutant driver keys on them).
  */
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readdirSync, readFileSync, symlinkSync, chmodSync, statSync, realpathSync } from "fs";
-import { join } from "path";
+import { dirname, join } from "path";
 import { request } from "http";
 import { EventEmitter, once } from "events";
 import { PassThrough } from "stream";
@@ -83,13 +83,16 @@ import { spawnSync } from "child_process";
 const arg = (n) => { const i = process.argv.indexOf(n); return i === -1 ? "" : process.argv[i + 1]; };
 const socket = arg("--socket"), vault = arg("--vault"), profile = arg("--profile-name");
 const list = (rel = "") => { const out = []; for (const e of readdirSync(join(vault, rel), { withFileTypes: true })) { const r = rel ? rel + "/" + e.name : e.name; if (e.isDirectory()) out.push(...list(r)); else out.push(r); } return out; };
+let secret = null;
 const server = createServer((req, res) => {
+  if (secret === null || req.headers["x-exocortex-generation-secret"] !== secret) { res.writeHead(401); res.end(); return; }
   const chunks = [];
   req.on("data", (c) => chunks.push(c));
   req.on("end", () => {
     let msg = {};
     try { msg = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch {}
     const args = (msg.params && msg.params.arguments) || {};
+    if (args.unauthorized === true) { res.writeHead(401); res.end(); return; }
     const answer = () => {
       let read = null, wrote = null, exec = null;
       if (typeof args.read === "string") { try { readFileSync(args.read); read = "ok"; } catch (e) { read = e.code; } }
@@ -116,6 +119,8 @@ const server = createServer((req, res) => {
 if (existsSync(socket)) unlinkSync(socket);
 server.listen(socket, () => process.stdout.write("ready\\n"));
 process.on("SIGTERM", () => {});
+let buffered = "";
+process.stdin.on("data", (c) => { if (secret === null) { buffered += c; const at = buffered.indexOf("\\n"); if (at !== -1) secret = buffered.slice(0, at); } });
 process.stdin.on("end", () => setTimeout(() => process.exit(0), 300));
 process.stdin.resume();
 `;
@@ -349,6 +354,8 @@ describe("mcp --http profile processes — the copy", () => {
         const line = s.logs.find((l) => l.includes("profile dev: effective set"));
         expect(line).toContain("acme/exoas-a");
         expect(line).toContain("acme/exoas-b");
+        // The floor ({exo}) is part of the set even without a mount folder: named by uid, once.
+        expect(line?.match(/49fd2e56-4656-4ca7-a789-f472b16ea260 \(floor, no folder\)/g)?.length).toBe(1);
         expect(beforeCopy).toEqual([true]);
       },
       {
@@ -678,6 +685,56 @@ describe("mcp --http profile processes — failures and bounds", () => {
     });
   });
 
+  it(`P35 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a method other than POST answers 405 and starts no build`, async () => {
+    await withPool(async (s) => {
+      const handler = s.pool.handler("dev");
+      if (handler === undefined) throw new Error("no handler");
+      const { createServer } = await import("http");
+      const socket = join(mkdtempSync(join(root, "h-")), "h.sock");
+      const server = createServer((req, res) => void handler(req, res));
+      await new Promise<void>((done) => server.listen(socket, () => done()));
+      try {
+        const answer = await send(socket, "GET", "/mcp");
+        expect(answer.status).toBe(405);
+        expect(answer.headers.allow).toBe("POST");
+        expect(s.pool.buildLog).toHaveLength(0);
+      } finally {
+        await new Promise<void>((done) => server.close(() => done()));
+      }
+    });
+  });
+
+  it(`P36 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a profile process refusing the router answers the client 502, not 401`, async () => {
+    await withPool(async (s) => {
+      seen(await poolCall(s, "personal"));
+      const answer = await poolCall(s, "personal", { unauthorized: true });
+      expect(answer.status).toBe(502);
+      expect(JSON.parse(answer.body).error).toBe("profile_process_failed");
+    });
+  });
+
+  it(`P38 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a build running when the server stops starts no process`, async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    await withPool(
+      async (s) => {
+        const waiting = poolCall(s, "dev");
+        await until(() => s.pool.snapshot("dev").building);
+        const closing = s.pool.close();
+        release();
+        expect((await waiting).status).toBe(503);
+        await closing;
+        expect(s.launcher.launches).toHaveLength(0);
+      },
+      {
+        plan: async (source, exo) => {
+          if (exo === EXO.dev) await gate;
+          return planCopy(source, exo);
+        },
+      },
+    );
+  });
+
   it(`P34 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the server names the profile of a relayed journal line itself; a process cannot pass for another`, async () => {
     await withPool(async (s) => {
       const own = seen(await poolCall(s, "personal"));
@@ -735,7 +792,7 @@ describe("mcp --http profile processes — the profiles file", () => {
     expect(() => readProfilesConfig(join(base, "link.json"))).toThrow(/symbolic link/);
   });
 
-  it(`P15 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the copies directory is made owner-only and refused inside a source, around a source, open to others or too long for a socket`, () => {
+  it(`P15 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the copies directory is made owner-only and refused inside a source, around a source, open to others, too long for a socket, or reached through a link on its path`, () => {
     const base = mkdtempSync(join(root, "d-"));
     const source = join(base, "source");
     mkdirSync(source);
@@ -750,6 +807,10 @@ describe("mcp --http profile processes — the profiles file", () => {
     expect(() => prepareCopies(parse(join(base, "c".repeat(90))))).toThrow(/too long for the socket/);
     symlinkSync(join(base, "copies"), join(base, "copies-link"));
     expect(() => prepareCopies(parse(join(base, "copies-link")))).toThrow(/symbolic link/);
+    // A link on the PARENT's path is refused too: the copies directory must be its own real path.
+    mkdirSync(join(base, "real-parent"));
+    symlinkSync(join(base, "real-parent"), join(base, "parent-link"));
+    expect(() => prepareCopies(parse(join(base, "parent-link", "copies")))).toThrow(/not its own real path/);
     expect(() => prepareCopies(parse(join(base, "copies2"), join(base, "nope")))).toThrow(/does not exist/);
   });
 });
@@ -976,6 +1037,24 @@ describe("mcp --http profile processes — the profile process", () => {
     ).rejects.toThrow(/generation secret/);
   });
 
+  it(`P37 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a profile process whose pipe closes while it starts stops once its socket is up`, async () => {
+    const base = mkdtempSync(join(root, "q-"));
+    mkdirSync(join(base, "vault"));
+    const proc = fakeProc();
+    const stdin = new PassThrough();
+    stdin.end(`${"d".repeat(64)}\n`);
+    const listening = await startProfileProcess(settingsIn(join(base, "vault")), {
+      version: "t",
+      makeRunner: () => async () => ({ stdout: "{}", stderr: "", exitCode: 0 }),
+      proc,
+      stdin,
+    });
+    await until(() => proc.exits.length > 0);
+    expect(proc.exits).toEqual([0]);
+    expect(proc.stdout.text).toBe("");
+    if (listening.listening) listening.close();
+  });
+
   it(`P22 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the profile process reads its secret, prints ready, answers only requests with the secret, journals each call with its profile, and exits when its stdin closes`, async () => {
     const base = mkdtempSync(join(root, "q-"));
     mkdirSync(join(base, "vault"));
@@ -999,6 +1078,9 @@ describe("mcp --http profile processes — the profile process", () => {
       expect(refused.status).toBe(401);
       const wrong = await send(settings.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json", "x-exocortex-generation-secret": "c".repeat(64) });
       expect(wrong.status).toBe(401);
+      // 64 characters but more bytes: refused, and the process lives on.
+      const wide = await send(settings.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json", "x-exocortex-generation-secret": "\u00e9".repeat(64) });
+      expect(wide.status).toBe(401);
       expect(proc.stderr.text).toBe("");
       const answer = await send(settings.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json", "x-exocortex-generation-secret": secret });
       expect(answer.status).toBe(200);
@@ -1102,6 +1184,27 @@ darwinOnly("mcp --http profile processes — the sandbox (macOS)", () => {
       },
       { launcher: sandboxed },
     );
+  });
+
+  it(`S6 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec an installation that holds the copies does not reopen them: the re-deny comes after it`, async () => {
+    const { spawn } = await import("child_process");
+    const base = realpathSync(mkdtempSync(join(root, "r-")));
+    const copies = join(base, "copies");
+    const gen = join(copies, "p", "g1");
+    mkdirSync(join(gen, "home"), { recursive: true });
+    mkdirSync(join(copies, "q", "g1"), { recursive: true });
+    writeFileSync(join(copies, "q", "g1", "secret.md"), "q");
+    writeFileSync(join(base, "beside.md"), "installation file");
+    const node = realpathSync(process.execPath);
+    const profile = sandboxProfile({ generation: gen, readOnly: [base, dirname(dirname(node))], denied: [copies], node });
+    const probe = `const fs=require("fs");const r=(p)=>{try{fs.readFileSync(p);return "ok"}catch(e){return e.code}};console.log(JSON.stringify({beside:r(${JSON.stringify(join(base, "beside.md"))}),other:r(${JSON.stringify(join(copies, "q", "g1", "secret.md"))})}))`;
+    const out = await new Promise<string>((resolvePromise) => {
+      const child = spawn("/usr/bin/sandbox-exec", ["-p", profile, node, "-e", probe], { cwd: gen, env: { HOME: join(gen, "home"), PATH: "/usr/bin:/bin" }, stdio: ["ignore", "pipe", "pipe"] });
+      let text = "";
+      child.stdout.on("data", (c: Buffer) => (text += c.toString()));
+      child.on("close", () => resolvePromise(text));
+    });
+    expect(JSON.parse(out.trim())).toEqual({ beside: "ok", other: "EPERM" });
   });
 
   it(`S3 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process writes only into its generation`, async () => {

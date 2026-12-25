@@ -230,6 +230,12 @@ export class ProfilePool {
   // ------------------------------------------------------------ serving
 
   private async serve(state: ProfileState, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // The MCP endpoint takes POST only (the profile process would answer 405): no other method starts a build.
+    if (req.method !== "POST") {
+      req.resume();
+      sendJson(res, 405, { error: "method_not_allowed" }, { Allow: "POST" });
+      return;
+    }
     // The body is read before anything waits, so a slow build never holds a half-read request.
     let body: Buffer | null;
     try {
@@ -351,6 +357,7 @@ export class ProfilePool {
         tmp: join(dir, "tmp"),
       };
       const secret = randomBytes(32).toString("hex");
+      if (this.closed) throw new ProfileBuildError("the server is stopping");
       child = this.options.launcher.launch(spec);
       // A failed spawn (EAGAIN, ENOENT…) and a broken pipe are events, not throws: with no listener they would end the server.
       child.on("error", (error) => this.options.log(`exocortex mcp: profile ${name}: the process of generation ${id} failed: ${error.message}`));
@@ -535,6 +542,13 @@ export class ProfilePool {
         }
       };
       const upstream = request({ socketPath: generation.socket, method: req.method ?? "POST", path: "/mcp", headers }, (answer) => {
+        if (answer.statusCode === 401) {
+          // The process refused the router's own secret: a fault of the server, not of the client's token.
+          answer.resume();
+          sendJson(res, 502, { error: "profile_process_failed", error_description: "the profile process refused the router" });
+          finish();
+          return;
+        }
         const out: Record<string, string> = {};
         for (const name of FORWARDED_RESPONSE_HEADERS) {
           const value = answer.headers[name];
