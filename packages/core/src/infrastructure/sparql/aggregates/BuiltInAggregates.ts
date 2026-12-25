@@ -50,6 +50,16 @@ export function getNumericValue(term: Term): number {
  * @param value - The numeric value
  * @returns A Literal with xsd:decimal datatype
  */
+/**
+ * Result of a single-column aggregate whose group holds no finite value. A truly empty
+ * group keeps the historical 0; a group whose every value was skipped as infinite is
+ * NaN^^xsd:double — 0 would read as a measurement («variance 0 = all equal»), the
+ * finding req 6609ac35 forbids for corr (bug 8bb5e8ac, review of PR #4784).
+ */
+function allSkipped(dropped: number | undefined): Literal {
+  return dropped ? new Literal("NaN", XSD_DOUBLE) : createDecimalLiteral(0);
+}
+
 export function createDecimalLiteral(value: number): Literal {
   return new Literal(String(value), XSD_DECIMAL);
 }
@@ -69,6 +79,8 @@ export function createDoubleLiteral(value: number): Literal {
  */
 interface MedianState extends AggregateState {
   values: number[];
+  /** Values skipped as non-finite: an all-skipped group is NaN, not the empty-group 0. */
+  dropped?: number;
 }
 
 /**
@@ -101,6 +113,8 @@ export const medianAggregate: CustomAggregate = {
     const num = getNumericValue(value);
     if (Number.isFinite(num)) {
       medianState.values.push(num);
+    } else if (!Number.isNaN(num)) {
+      medianState.dropped = (medianState.dropped ?? 0) + 1;
     }
   },
 
@@ -109,7 +123,7 @@ export const medianAggregate: CustomAggregate = {
     const { values } = medianState;
 
     if (values.length === 0) {
-      return createDecimalLiteral(0);
+      return allSkipped(medianState.dropped);
     }
 
     // Sort values for median calculation
@@ -120,9 +134,9 @@ export const medianAggregate: CustomAggregate = {
     // For even length: return average of two middle values
     const median = sorted.length % 2 !== 0
       ? sorted[mid]
-      : (sorted[mid - 1] + sorted[mid]) / 2;
+      : sorted[mid - 1] / 2 + sorted[mid] / 2; // not (a + b) / 2: the sum overflows at ~1e308
 
-    return createDecimalLiteral(median);
+    return finiteDecimal(median);
   },
 };
 
@@ -131,6 +145,8 @@ export const medianAggregate: CustomAggregate = {
  */
 interface VarianceState extends AggregateState {
   values: number[];
+  /** Values skipped as non-finite: an all-skipped group is NaN, not the empty-group 0. */
+  dropped?: number;
 }
 
 /**
@@ -163,6 +179,8 @@ export const varianceAggregate: CustomAggregate = {
     const num = getNumericValue(value);
     if (Number.isFinite(num)) {
       varState.values.push(num);
+    } else if (!Number.isNaN(num)) {
+      varState.dropped = (varState.dropped ?? 0) + 1;
     }
   },
 
@@ -171,7 +189,7 @@ export const varianceAggregate: CustomAggregate = {
     const { values } = varState;
 
     if (values.length === 0) {
-      return createDecimalLiteral(0);
+      return allSkipped(varState.dropped);
     }
 
     // Calculate mean
@@ -220,7 +238,7 @@ export const stddevAggregate: CustomAggregate = {
     const { values } = varState;
 
     if (values.length === 0) {
-      return createDecimalLiteral(0);
+      return allSkipped(varState.dropped);
     }
 
     // Calculate mean
@@ -324,6 +342,8 @@ export const modeAggregate: CustomAggregate = {
  */
 interface PercentileState extends AggregateState {
   values: number[];
+  /** Values skipped as non-finite: an all-skipped group is NaN, not the empty-group 0. */
+  dropped?: number;
   percentile: number;
 }
 
@@ -346,6 +366,8 @@ export function createPercentileAggregate(percentile: number): CustomAggregate {
       const num = getNumericValue(value);
       if (Number.isFinite(num)) {
         percState.values.push(num);
+      } else if (!Number.isNaN(num)) {
+        percState.dropped = (percState.dropped ?? 0) + 1;
       }
     },
 
@@ -354,7 +376,7 @@ export function createPercentileAggregate(percentile: number): CustomAggregate {
       const { values } = percState;
 
       if (values.length === 0) {
-        return createDecimalLiteral(0);
+        return allSkipped(percState.dropped);
       }
 
       const sorted = [...values].sort((a, b) => a - b);
@@ -363,13 +385,13 @@ export function createPercentileAggregate(percentile: number): CustomAggregate {
       const upper = Math.ceil(index);
 
       if (lower === upper) {
-        return createDecimalLiteral(sorted[lower]);
+        return finiteDecimal(sorted[lower]);
       }
 
       // Linear interpolation between values
       const fraction = index - lower;
       const result = sorted[lower] * (1 - fraction) + sorted[upper] * fraction;
-      return createDecimalLiteral(result);
+      return finiteDecimal(result);
     },
   };
 }

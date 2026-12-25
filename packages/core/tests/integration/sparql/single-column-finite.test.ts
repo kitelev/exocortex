@@ -68,6 +68,25 @@ describe("single-column aggregates skip non-finite values (bug 8bb5e8ac)", () =>
     expect(Number((await run("agg:percentile25(?v)")).value)).toBeCloseTo(1.5, 12);
   });
 
+  it("F5 — median of two huge finite values does not overflow (review of PR #4784)", async () => {
+    await seed(["1e308", "1e308"]);
+    expect(Number((await run("agg:median(?v)")).value)).toBe(1e308);
+  });
+
+  it("F6 — a group of only infinite values is NaN^^xsd:double, not the empty-group 0", async () => {
+    await seed(["Infinity", "1e309"]);
+    for (const fn of ["agg:median(?v)", "agg:variance(?v)", "agg:stddev(?v)", "agg:percentile90(?v)"]) {
+      const r = await run(fn);
+      expect(r.value).toBe("NaN");
+      expect(r.datatype?.value).toBe(XSD_DOUBLE);
+    }
+  });
+
+  it("F7 — a truly empty group keeps the historical 0", async () => {
+    await seed(["not-a-number"]);
+    expect(Number((await run("agg:median(?v)")).value)).toBe(0);
+  });
+
   it("F4 — a variance that overflows on finite values is NaN^^xsd:double", async () => {
     await seed(["1e200", "2e200", "3e200"]);
     for (const fn of ["agg:variance(?v)", "agg:stddev(?v)"]) {
