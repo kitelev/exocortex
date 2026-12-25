@@ -35,8 +35,8 @@ const SPEARMAN_P = 0.0004830033444856472;
  *   • drop the n < 3 guard                               → C2 red
  *   • ranks without averaging ties (position order)      → S1, S2, S3 red
  *   • Spearman as 1 − 6Σd²/(n(n²−1))                      → S1, S2, S3 red
- *   • drop the `r² >= 1 ⇒ 0` branch                      → nothing red: defensive
- *     (t² = ∞ makes the beta argument 0, and I_0 = 0 on its own)
+ *   • drop the perfect-line branch (1 − r² ≤ 1e-12 ⇒ 0)  → C3 red (rounding leaves
+ *     r = 0.9999999999999998 and p ≈ 4e-24)
  */
 describe("correlation significance: corrP / spearman / spearmanP", () => {
   let parser: SPARQLParser;
