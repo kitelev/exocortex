@@ -58,6 +58,7 @@ import { PreconditionEvaluator } from "../../../src/services/PreconditionEvaluat
 import { evaluateWithExoEval } from "../../../src/exoql/evaluateWithExoEval";
 import { Triple } from "../../../src/domain/models/rdf/Triple";
 import { Literal } from "../../../src/domain/models/rdf/Literal";
+import { CustomAggregateRegistry } from "../../../src/infrastructure/sparql/aggregates/CustomAggregateRegistry";
 import type { AlgebraOperation } from "../../../src/infrastructure/sparql/algebra/AlgebraOperation";
 
 let seq = 0;
@@ -424,6 +425,27 @@ describe(SUITE, () => {
   it("T17 an aggregate over an expression yielding a tagged constant reads its text", async () => {
     const g = await run(`SELECT (GROUP_CONCAT(IF(true, "a"@en, "b"@en)) AS ?g) (SAMPLE(COALESCE(?u, "x"@en)) AS ?m) WHERE { ${W} }`);
     expect([(g[0].get("g") as Literal).value, (g[0].get("m") as Literal).value]).toEqual(["a a", "x"]);
+  });
+
+  it("T17b a custom aggregate over a tagged constant receives its text, not the term", async () => {
+    // ems__Bug dc6a4d34: since PR #4765 GROUP_CONCAT / SAMPLE unwrap terms themselves, so the
+    // evaluateExpression guard is carried only by the custom-aggregate path — this axis locks it.
+    const SPY = "http://example.org/spy-dc6a4d34";
+    const seen: unknown[] = [];
+    CustomAggregateRegistry.getInstance().register(SPY, {
+      init: () => ({}),
+      step: (_state, value) => {
+        seen.push(value);
+      },
+      finalize: () => new Literal(String(seen.length)),
+    });
+    try {
+      await run(`SELECT (<${SPY}>(IF(true, "a"@en, "b"@en)) AS ?r) WHERE { ${W} }`);
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.every((v) => v === "a")).toBe(true);
+    } finally {
+      CustomAggregateRegistry.getInstance().unregister(SPY);
+    }
   });
 
   it("T18 DATATYPE of a directional constant is rdf:dirLangString", async () => {
