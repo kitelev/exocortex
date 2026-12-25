@@ -41,6 +41,31 @@ describe("SUM / AVG honour DISTINCT (bug fca69faa)", () => {
     expect(await run("AVG(DISTINCT ?v)")).toBe(1.5);
   });
 
+  it("D4 — DISTINCT holds per group and in HAVING", async () => {
+    const store = new InMemoryTripleStore();
+    executor = new QueryExecutor(store);
+    const rows: Array<[string, string]> = [["a", "1"], ["a", "1"], ["a", "2"], ["b", "5"], ["b", "5"]];
+    let i = 0;
+    for (const [g, v] of rows) {
+      const s = new IRI(`${EX}r${i++}`);
+      await store.addAll([
+        new Triple(s, new IRI(`${EX}g`), new Literal(g)),
+        new Triple(s, new IRI(`${EX}v`), new Literal(v, XSD_DECIMAL)),
+      ]);
+    }
+    const q = new AlgebraTranslator().translate(
+      new SPARQLParser().parse(
+        `PREFIX ex: <${EX}> SELECT ?g (SUM(DISTINCT ?v) AS ?s) (AVG(DISTINCT ?v) AS ?a) WHERE { ?r ex:g ?g ; ex:v ?v } GROUP BY ?g HAVING (SUM(DISTINCT ?v) = 3)`,
+      ),
+    );
+    const out = (await executor.executeAll(q)).map((b) => [
+      (b.get("g") as { value: string }).value,
+      Number((b.get("s") as { value: string }).value),
+      Number((b.get("a") as { value: string }).value),
+    ]);
+    expect(out).toEqual([["a", 3, 1.5]]);
+  });
+
   it("D3 — plain SUM / AVG still count duplicates", async () => {
     expect(await run("SUM(?v)")).toBe(4);
     expect(await run("AVG(?v)")).toBeCloseTo(4 / 3, 12);
