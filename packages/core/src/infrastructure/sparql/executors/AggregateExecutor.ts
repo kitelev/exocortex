@@ -19,6 +19,7 @@ import { BUILT_IN_AGGREGATES } from "../aggregates/BuiltInAggregates";
 const XSD_INTEGER = new IRI("http://www.w3.org/2001/XMLSchema#integer");
 const XSD_DECIMAL = new IRI("http://www.w3.org/2001/XMLSchema#decimal");
 const XSD_DOUBLE = new IRI("http://www.w3.org/2001/XMLSchema#double");
+const XSD_INF: Record<string, number> = { INF: Infinity, "+INF": Infinity, "-INF": -Infinity };
 const XSD_STRING = new IRI("http://www.w3.org/2001/XMLSchema#string");
 
 /**
@@ -187,9 +188,10 @@ export class AggregateExecutor {
         // running mean, so ordinary groups keep byte-identical results.
         const sum = nums.reduce((acc, n) => acc + n, 0);
         if (Number.isFinite(sum)) return this.finiteDecimal(sum / nums.length);
-        let mean = 0;
-        for (let i = 0; i < nums.length; i++) mean += (nums[i] - mean) / (i + 1);
-        return this.finiteDecimal(mean);
+        // Σ(x/n): each term is bounded by |x|, so neither huge same-sign nor mixed-sign
+        // values overflow (a running mean x − mean does, review of PR #4785).
+        const n = nums.length;
+        return this.finiteDecimal(nums.reduce((acc, x) => acc + x / n, 0));
       }
 
       case "group_concat": {
@@ -351,7 +353,7 @@ export class AggregateExecutor {
       let value = this.evaluateExpression(expr.expression, solution);
       // A function or cast argument (SUM(xsd:decimal(?v)), AVG(xsd:double(?v))) evaluates to
       // an RDF term object, while a variable argument is already unwrapped to its lexical
-      // value above. Unwrap the term the same way: computeSum/computeAvg parse
+      // value above. Unwrap the term the same way: numericValues parses
       // String(value), and String(Literal) is `"1.5"^^<…#decimal>` — parseFloat gave NaN,
       // the value was dropped, and SUM answered 0 (ems__Bug 2da02a2a).
       if (value !== null && typeof value === "object" && "value" in value) {
@@ -483,7 +485,8 @@ export class AggregateExecutor {
       }
       const text = String(v).trim();
       if (text === "") continue;
-      take(Number(text));
+      // xsd:double spells infinity "INF" / "+INF" / "-INF"; Number() reads those as NaN.
+      take(XSD_INF[text] ?? Number(text));
     }
     return { nums, dropped };
   }

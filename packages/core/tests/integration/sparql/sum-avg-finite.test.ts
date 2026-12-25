@@ -17,8 +17,8 @@ const term = (t: unknown) => t as { value: string; datatype?: { value: string } 
  * answered "Infinity"^^xsd:decimal; 1e308 + 1e308 overflowed to the same. Infinite values are
  * skipped and counted; a non-finite result, and a group of only infinite values, are
  * NaN^^xsd:double; an empty group keeps 0.
- * Revert-verify: origin/main → S1–S4 red; isFinite filter alone → S1/S3; finiteDecimal → S2;
- * running mean → S2b; dropped count → S3.
+ * Revert-verify: origin/main → S1–S3 red, S4 green (control); finite filter → S1;
+ * finiteDecimal → S2; overflow fallback → S2b/S5; dropped count → S3; INF spelling → S3b.
  */
 describe("built-in SUM / AVG skip non-finite values (bug 5e003fec)", () => {
   let store: InMemoryTripleStore;
@@ -61,6 +61,23 @@ describe("built-in SUM / AVG skip non-finite values (bug 5e003fec)", () => {
     await seed(["Infinity", "-Infinity"]);
     expect(isNaNDouble(await run("SUM(?v)"))).toBe(true);
     expect(isNaNDouble(await run("AVG(?v)"))).toBe(true);
+  });
+
+  it("S3b — xsd:double INF / -INF count as infinite (review of PR #4785)", async () => {
+    const dbl = new IRI(XSD_DOUBLE);
+    for (const lex of ["INF", "+INF", "-INF"]) {
+      store = new InMemoryTripleStore();
+      executor = new QueryExecutor(store);
+      await store.addAll([new Triple(new IRI(`${EX}a`), new IRI(`${EX}v`), new Literal(lex, dbl))]);
+      expect([lex, isNaNDouble(await run("SUM(?v)")), isNaNDouble(await run("AVG(?v)"))]).toEqual([lex, true, true]);
+    }
+  });
+
+  it("S5 — AVG of huge values of mixed sign does not overflow", async () => {
+    await seed(["1.7e308", "1.7e308", "-1.7e308", "-1.7e308"]);
+    expect(Number((await run("AVG(?v)")).value)).toBe(0);
+    await seed(["1e308", "1e308", "-1e308"]);
+    expect(Number((await run("AVG(?v)")).value)).toBeCloseTo(1e308 / 3, -300);
   });
 
   it("S4 — a group without numeric values keeps 0^^xsd:decimal", async () => {
