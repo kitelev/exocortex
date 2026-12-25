@@ -719,6 +719,205 @@ export const spearmanPAggregate: CustomAggregate = {
   },
 };
 
+// ─── Two-group comparison (req f4b3a126, RFC ee363d41 Ф3) ──────────────────────
+
+/** Regularised upper incomplete gamma Q(a, x) — series below a + 1, continued fraction above. */
+function upperIncompleteGamma(a: number, x: number): number {
+  if (x <= 0) return 1;
+  const lnFront = -x + a * Math.log(x) - lnGamma(a);
+  if (x < a + 1) {
+    let sum = 1 / a;
+    let term = sum;
+    for (let n = 1; n <= 500; n++) {
+      term *= x / (a + n);
+      sum += term;
+      if (Math.abs(term) < Math.abs(sum) * 1e-16) break;
+    }
+    return 1 - sum * Math.exp(lnFront);
+  }
+  const TINY = 1e-300;
+  let b = x + 1 - a;
+  let c = 1 / TINY;
+  let d = 1 / b;
+  let h = d;
+  for (let i = 1; i <= 500; i++) {
+    const an = -i * (i - a);
+    b += 2;
+    d = an * d + b;
+    if (Math.abs(d) < TINY) d = TINY;
+    c = b + an / c;
+    if (Math.abs(c) < TINY) c = TINY;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) < 1e-16) break;
+  }
+  return Math.exp(lnFront) * h;
+}
+
+/** Standard normal upper tail P(Z > z) = erfc(z/√2)/2, with erfc(u) = Q(1/2, u²). */
+function normalSf(z: number): number {
+  if (z < 0) return 1 - normalSf(-z);
+  return 0.5 * upperIncompleteGamma(0.5, (z * z) / 2);
+}
+
+interface GroupsState extends AggregateState {
+  groups: Map<string, number[]>;
+}
+
+function groupsInit(): GroupsState {
+  return { groups: new Map() };
+}
+
+/** First argument is the group key (its string value), second the measured value. */
+function groupsStep(state: AggregateState, value: Term, value2?: Term): void {
+  const st = state as GroupsState;
+  if (value === null || value === undefined) return;
+  const key = String(value instanceof Literal || value instanceof IRI ? value.value : value);
+  const v = getNumericValue(value2 as Term);
+  if (!Number.isFinite(v)) return;
+  const list = st.groups.get(key);
+  if (list) list.push(v);
+  else st.groups.set(key, [v]);
+}
+
+/**
+ * The two groups ordered by key in code-point order, or null when there are not exactly
+ * two. For "no"/"yes" the second is "yes", so meanDiff reads yes − no.
+ */
+function twoGroups(st: GroupsState): [number[], number[]] | null {
+  if (st.groups.size !== 2) return null;
+  const [k1, k2] = [...st.groups.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return [st.groups.get(k1) as number[], st.groups.get(k2) as number[]];
+}
+
+function mean(xs: number[]): number {
+  let m = 0;
+  for (let i = 0; i < xs.length; i++) m += (xs[i] - m) / (i + 1);
+  return m;
+}
+
+/** Sample variance (n − 1), two-pass. */
+function sampleVariance(xs: number[], m: number): number {
+  let s = 0;
+  for (const x of xs) s += (x - m) * (x - m);
+  return s / (xs.length - 1);
+}
+
+/** Mean of the second group minus the mean of the first (groups ordered by key). */
+export const meanDiffAggregate: CustomAggregate = {
+  arity: 2,
+  init: groupsInit,
+  step: groupsStep,
+  finalize(state: AggregateState): Literal {
+    const g = twoGroups(state as GroupsState);
+    if (!g) return new Literal("NaN", XSD_DOUBLE);
+    return finiteDecimal(mean(g[1]) - mean(g[0]));
+  },
+};
+
+/** P(U ≥ u) for the exact null distribution of U with group sizes n1, n2 (no ties). */
+function exactUpperTail(u: number, n1: number, n2: number): number {
+  // counts[k] = number of arrangements with U = k, built by the standard recurrence
+  // f(n1, n2, k) = f(n1 − 1, n2, k − n2) + f(n1, n2 − 1, k), one row of n2 at a time.
+  const maxU = n1 * n2;
+  let prev: number[][] = [];
+  for (let j = 0; j <= n2; j++) prev.push([1]);
+  for (let i = 1; i <= n1; i++) {
+    const cur: number[][] = [new Array(1).fill(1)];
+    for (let j = 1; j <= n2; j++) {
+      const size = i * j + 1;
+      const row = new Array<number>(size).fill(0);
+      const a = prev[j]; // f(i − 1, j, ·), shifted by j
+      const b = cur[j - 1]; // f(i, j − 1, ·)
+      for (let k = 0; k < size; k++) {
+        const fromA = k - j >= 0 && k - j < a.length ? a[k - j] : 0;
+        const fromB = k < b.length ? b[k] : 0;
+        row[k] = fromA + fromB;
+      }
+      cur.push(row);
+    }
+    prev = cur;
+  }
+  const counts = prev[n2];
+  let total = 0;
+  let tail = 0;
+  for (let k = 0; k <= maxU; k++) {
+    total += counts[k];
+    if (k >= u) tail += counts[k];
+  }
+  return tail / total;
+}
+
+/**
+ * Two-sided Mann–Whitney p-value as scipy.stats.mannwhitneyu(method='auto'): exact when a
+ * group has at most 8 values and there are no ties, otherwise the normal approximation
+ * with tie and continuity corrections. NaN unless exactly two non-empty groups.
+ */
+export const mannWhitneyPAggregate: CustomAggregate = {
+  arity: 2,
+  init: groupsInit,
+  step: groupsStep,
+  finalize(state: AggregateState): Literal {
+    const g = twoGroups(state as GroupsState);
+    if (!g) return new Literal("NaN", XSD_DOUBLE);
+    const [a, b] = g;
+    const n1 = a.length;
+    const n2 = b.length;
+    const all = [...a, ...b];
+    const ranks = averageRanks(all);
+    let r1 = 0;
+    for (let i = 0; i < n1; i++) r1 += ranks[i];
+    const u1 = r1 - (n1 * (n1 + 1)) / 2;
+    const u = Math.max(u1, n1 * n2 - u1);
+    const counts = new Map<number, number>();
+    for (const v of all) counts.set(v, (counts.get(v) ?? 0) + 1);
+    const ties = [...counts.values()].some((c) => c > 1);
+    let p: number;
+    if ((n1 <= 8 || n2 <= 8) && !ties) {
+      p = 2 * exactUpperTail(Math.round(u), n1, n2);
+    } else {
+      const n = n1 + n2;
+      let tieTerm = 0;
+      for (const t of counts.values()) tieTerm += t * t * t - t;
+      const s = Math.sqrt(((n1 * n2) / 12) * (n + 1 - tieTerm / (n * (n - 1))));
+      if (!(s > 0)) return new Literal("NaN", XSD_DOUBLE);
+      p = 2 * normalSf((u - (n1 * n2) / 2 - 0.5) / s);
+    }
+    return finiteDecimal(Math.max(0, Math.min(1, p)));
+  },
+};
+
+/**
+ * Two-sided p-value of Welch's t-test (unequal variances, Welch–Satterthwaite df), as
+ * scipy.stats.ttest_ind(equal_var=False). NaN unless exactly two groups of ≥ 2 values,
+ * and when both groups are constant (the standard error is 0).
+ *
+ * ⛤ The two early guards are defensive: without them a 1-value group gives a NaN variance
+ * and a zero standard error gives t = ∞, df = NaN — both reach `finiteDecimal`, which is
+ * what axis G6 pins (it fails only when the guards AND `finiteDecimal` are removed).
+ */
+export const welchPAggregate: CustomAggregate = {
+  arity: 2,
+  init: groupsInit,
+  step: groupsStep,
+  finalize(state: AggregateState): Literal {
+    const g = twoGroups(state as GroupsState);
+    if (!g || g[0].length < 2 || g[1].length < 2) return new Literal("NaN", XSD_DOUBLE);
+    const [a, b] = g;
+    const ma = mean(a);
+    const mb = mean(b);
+    const qa = sampleVariance(a, ma) / a.length;
+    const qb = sampleVariance(b, mb) / b.length;
+    const se2 = qa + qb;
+    if (!(se2 > 0) || !Number.isFinite(se2)) return new Literal("NaN", XSD_DOUBLE);
+    const t = (mb - ma) / Math.sqrt(se2);
+    const df = (se2 * se2) / ((qa * qa) / (a.length - 1) + (qb * qb) / (b.length - 1));
+    const p = regularizedIncompleteBeta(df / 2, 0.5, df / (df + t * t));
+    return finiteDecimal(Math.max(0, Math.min(1, p)));
+  },
+};
+
 /**
  * Map of built-in aggregate IRIs to their implementations.
  */
@@ -739,4 +938,7 @@ export const BUILT_IN_AGGREGATES: Record<string, CustomAggregate> = {
   [`${EXO_AGGREGATE_NS}corrP`]: corrPAggregate,
   [`${EXO_AGGREGATE_NS}spearman`]: spearmanAggregate,
   [`${EXO_AGGREGATE_NS}spearmanP`]: spearmanPAggregate,
+  [`${EXO_AGGREGATE_NS}meanDiff`]: meanDiffAggregate,
+  [`${EXO_AGGREGATE_NS}mannWhitneyP`]: mannWhitneyPAggregate,
+  [`${EXO_AGGREGATE_NS}welchP`]: welchPAggregate,
 };

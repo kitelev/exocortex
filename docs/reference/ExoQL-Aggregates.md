@@ -53,8 +53,12 @@ The error lists what IS registered, so a typo (`agg:medain`) is self-correcting.
 | `agg:corrP(?x, ?y)`     | two-sided p-value of Pearson's r (H0 ρ = 0; t with df = n − 2) |
 | `agg:spearman(?x, ?y)`  | Spearman's ρ — Pearson over ranks, ties get the average rank |
 | `agg:spearmanP(?x, ?y)` | two-sided p-value of Spearman's ρ (same t-approximation as `scipy.stats.spearmanr`) |
+| `agg:meanDiff(?grp, ?v)` | mean of the second group minus the first, groups ordered by key (`"no"`/`"yes"` ⇒ yes − no) |
+| `agg:mannWhitneyP(?grp, ?v)` | two-sided Mann–Whitney p-value (exact for a group ≤ 8 without ties, else normal with tie and continuity corrections — as `scipy.stats.mannwhitneyu`) |
+| `agg:welchP(?grp, ?v)` | two-sided Welch t-test p-value (as `scipy.stats.ttest_ind(equal_var=False)`) |
 
-p-values need n ≥ 3 (n = 2 ⇒ `NaN`). At n = 3 a p below ≈ 6e-7 is reported as 0, and with
+Group comparison takes the group key first (`BIND(IF(BOUND(?event), "yes", "no") AS ?grp)`);
+not exactly two groups ⇒ `NaN`. p-values need n ≥ 3 (n = 2 ⇒ `NaN`). At n = 3 a p below ≈ 6e-7 is reported as 0, and with
 values near epoch seconds p is accurate to ~1e-5; from n = 5 both effects are below 1e-12.
 
 Accumulation is single-pass and O(1) in group size — running means and centred
