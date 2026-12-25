@@ -1,7 +1,7 @@
 {
   "_doc": "Revert-verify mutant for ticket 035da1eb (RFC 9821a379 AC3 in the product): the repository publishes ASSEMBLED Layouts. Without the call the snapshot carries block-less Layouts and nothing renders.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
-  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/repositories/ExoLayoutRepository.ts",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/application/services/ExoLayoutRepository.ts",
   "symlink_node_modules": [
     "node_modules",
     "packages/cli/node_modules",

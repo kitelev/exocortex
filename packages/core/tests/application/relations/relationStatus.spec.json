@@ -1,0 +1,50 @@
+{
+  "_doc": "Revert-verify mutants for req 48009c63-78fa-402b-80f2-c7782b4994ee (RFC 40ac205a phase 1): relations of an asset by its Layout computed in the core and drawn by the plugin. Axes R1-R16 (core, layoutRelations.test.ts), P1-P3 (plugin parity, relationsByLayout.parity.test.ts) and P4-P10 (the Relations table below a coexisting Layout, UniversalLayoutRenderer.relationsRemainder.test.ts).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/application/relations/relationStatus.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/application/relations/layoutRelations.test.ts --verbose 2>&1; cd packages/obsidian-plugin && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/presentation/renderers/layout/relationsByLayout.parity.test.ts tests/unit/presentation/renderers/UniversalLayoutRenderer.relationsRemainder.test.ts --verbose 2>&1",
+  "mutants": {
+    "SM1_compare_without_resolveSymbolic": {
+      "from": "  return WikiLinkHelpers.resolveSymbolic(value, resolveUid);\n",
+      "to": "  return WikiLinkHelpers.normalize(value);\n",
+      "expect": [
+        "P1",
+        "P8",
+        "R1",
+        "R12",
+        "R14a",
+        "R14b",
+        "R14c",
+        "R2",
+        "R2b",
+        "R3",
+        "R3b",
+        "R4",
+        "R5",
+        "R8a",
+        "R8b"
+      ],
+      "_note": "Without resolveSymbolic a block's referencingProperty written [[uid]] (the uid after normalizeRef) never equals the frontmatter key ems__Effort_parent of a relation, so every block of the fixtures whose referencingProperty is the property uid is empty: R2, R2b, R3, R3b, R4, R8a/b, R12, R14a-c (core) and P8 (plugin includeSubclasses block, referencingProperty = PARENT_PROP uid) lose their rows along with R1, R5 (status label) and P1."
+    },
+    "SM3_no_uid_key": {
+      "from": "  if (target) keys.add(target);\n",
+      "to": "",
+      "expect": ["R15"]
+    },
+    "SM2_cancelled_not_hidden_by_default": {
+      "from": "  `[[${RELATION_STATUS_CANCELLED.uid}|${RELATION_STATUS_CANCELLED.label}]]`,\n",
+      "to": "",
+      "expect": ["R3", "R7", "P2"]
+    }
+  }
+}

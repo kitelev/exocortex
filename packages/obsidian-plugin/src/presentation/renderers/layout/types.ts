@@ -13,6 +13,13 @@ export interface AssetRelation {
   propertyName?: string;
   isBodyLink: boolean;
   isArchived?: boolean;
+  /**
+   * RFC 40ac205a phase 1 (req 48009c63) — hidden in the default view: archived,
+   * or its status is Trashed or Cancelled (core `isHiddenInDefaultView`). Set
+   * only when true; the relations table's «show» toggle reveals these rows.
+   * Absent ⇒ the table falls back to {@link isArchived}.
+   */
+  isHidden?: boolean;
   isBlocked?: boolean;
   created: number;
   modified: number;

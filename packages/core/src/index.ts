@@ -719,6 +719,85 @@ export {
   type LayoutSelectorSource,
 } from "./application/services/LayoutSelector";
 
+// RFC 40ac205a phase 1 (req 48009c63) — an asset's relations by its Layout,
+// computed in the core; the plugin draws them, the CLI returns them.
+export {
+  ExoLayoutRepository,
+  type ExoLayoutEventHandler,
+  type ExoLayoutLogger,
+  type ExoLayoutRepositoryOptions,
+  type ExoLayoutSnapshot,
+  type ExoLayoutVaultAdapter,
+} from "./application/services/ExoLayoutRepository";
+export {
+  getReifiedRelations,
+  labelToSymbolicIRI,
+  symbolicIriToPropertyKey,
+  predicateKeyFromLabelObjects,
+  reifiedPredicateFrontmatterKey,
+  type ReifiedRelation,
+  type ReifiedRelationsAsset,
+  type GetReifiedRelationsParams,
+} from "./application/relations/reifiedRelations";
+export {
+  collectAssetRelations,
+  getReifiedRelationsGated,
+  isNonRelationPredicate,
+  mergeReifiedRelations,
+  predicateIriToKey,
+  REIFICATION_PLUMBING_KEYS,
+  type AssetRelationsPort,
+  type CollectAssetRelationsTarget,
+  type CollectedRelation,
+  type ReifiedRelationsSource,
+  type RelationsPortFile,
+} from "./application/relations/collectAssetRelations";
+export {
+  RELATION_STATUS_CANCELLED,
+  RELATION_STATUS_DONE,
+  RELATION_STATUS_TRASHED,
+  DEFAULT_CLOSED_RELATION_STATUSES,
+  DEFAULT_HIDDEN_RELATION_STATUSES,
+  DEFAULT_RELATION_STATUS_POLICY,
+  canonicalRelationRef,
+  classifyRelationStatus,
+  isHiddenInDefaultView,
+  referencesAny,
+  type RelationStatusPolicy,
+  type RelationStatusRef,
+  type RelationStatusVerdict,
+  type RelationUidResolver,
+} from "./application/relations/relationStatus";
+export {
+  MAX_SUPERCLASS_DEPTH,
+  backlinksBlockStatusPolicy,
+  buildAssetRelationsView,
+  computeRelationsRemainder,
+  firstValueVaultPath,
+  layoutRemainderExclusions,
+  matchesRowClass,
+  queryPropertiesBoundToCurrentAsset,
+  relationRowKey,
+  resolveLayoutBlocks,
+  rowClasses,
+  selectBacklinksBlockRows,
+  selectQueryBlockRows,
+  type AssetRelationsView,
+  type AssetRelationsViewInput,
+  type BacklinksBlockSelection,
+  type QueryBlockSelection,
+  type QueryRowAssetView,
+  type QuerySelectedRow,
+  type RelationRowAsset,
+  type RelationRowContext,
+  type RelationRowLike,
+  type RelationsViewBlock,
+  type RelationsViewGroup,
+  type RelationsViewRow,
+  type RemainderExclusions,
+  type SelectedRelationRow,
+} from "./application/relations/layoutRelations";
+
 // Error exports
 export * from "./domain/errors";
 
