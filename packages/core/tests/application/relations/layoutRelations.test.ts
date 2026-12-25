@@ -7,17 +7,22 @@
  *   R2  subclasses match only with includeSubclasses
  *   R3  the status rule (defaults and a block's own lists)
  *   R4  one row per asset (backlinks and query blocks)
- *   R5  the row contract of a query-table block
+ *   R5  the row contract of a query-table block (a row without an asset is
+ *       kept by the row rule with asset null)
  *   R6a/R6b  a task reached by either path of a query (engine-backed)
  *   R7  the default view hides archived, Trashed and Cancelled under one toggle
- *   R8  the remainder leaves out what the blocks show, hidden rows included
- *   R9  the remainder leaves out the groups a query binds to $currentAsset
- *   R10 a property under MINUS / FILTER NOT EXISTS, or bound to ?currentAsset,
- *       is not a binding of the asset (its group stays in the remainder)
- *   R11 a query row without an asset counts in the block total, as in the plugin
+ *   R8a/R8b  the remainder leaves out the assets a backlinks block shows /
+ *       hides (R8b: a row hidden BY the block does not come back below it)
+ *   R9a/R9b  the properties a query binds to $currentAsset / the remainder
+ *       leaves their groups out
+ *   R10a–R10d  MINUS, FILTER NOT EXISTS / FILTER(!EXISTS), ?currentAsset are not
+ *       bindings; `$currentAsset ^p ?x` is
+ *   R11 a query row without an asset is not a core row but counts in the
+ *       block total, as in the plugin footer
  *   R12 rows with equal sort keys keep one order whatever order they arrive in
- *   R13 the status lists of a backlinks block: absent/empty-valued → defaults,
- *       a list (also []) → the block's own, any other value → defaults
+ *   R13a/R13b  the status lists of a backlinks block (absent/empty-valued →
+ *       defaults, a list — also [] — its own, any other value → defaults) /
+ *       includeSubclasses
  *
  * Fixtures are synthetic. Revert-verify: mutant-driver spec
  * `layoutRelations.spec.json` next to this file.
@@ -104,7 +109,9 @@ function relation(
   };
 }
 
-function backlinksBlock(overrides: Partial<BacklinksTableBlock> = {}): BacklinksTableBlock {
+function backlinksBlock(
+  overrides: Partial<BacklinksTableBlock> = {},
+): BacklinksTableBlock {
   return {
     kind: "backlinks-table",
     uid: overrides.uid ?? "block-tasks",
@@ -124,8 +131,9 @@ function backlinksBlock(overrides: Partial<BacklinksTableBlock> = {}): Backlinks
   };
 }
 
-const uidsOf = (rows: readonly { readonly uid: string | null }[]): (string | null)[] =>
-  rows.map((r) => r.uid);
+const uidsOf = (
+  rows: readonly { readonly uid: string | null }[],
+): (string | null)[] => rows.map((r) => r.uid);
 
 const T1 = "c3d4e5f6-0001-4c00-8c00-00000000aa51";
 const T2 = "c3d4e5f6-0002-4c00-8c00-00000000aa52";
@@ -137,7 +145,9 @@ describe("relations by Layout in the core (req 48009c63)", () => {
   test("R1 @req:48009c63-78fa-402b-80f2-c7782b4994ee rowClass and referencingProperty match in [[uid]] and [[uid|label]] forms", () => {
     const relations = [
       relation(T1, "First", { exo__Instance_class: `[[${TASK_CLASS}]]` }),
-      relation(T2, "Second", { exo__Instance_class: [`[[${TASK_CLASS}|ems__Task]]`] }),
+      relation(T2, "Second", {
+        exo__Instance_class: [`[[${TASK_CLASS}|ems__Task]]`],
+      }),
     ];
     // normalizeRef of `[[uid]]` gives the uid, of `[[uid|label]]` the label.
     const forms: Array<[string, string]> = [
@@ -152,7 +162,11 @@ describe("relations by Layout in the core (req 48009c63)", () => {
         backlinksBlock({ rowClass, referencingProperty }),
         context,
       );
-      expect({ rowClass, referencingProperty, rows: uidsOf(selection.rows) }).toEqual({
+      expect({
+        rowClass,
+        referencingProperty,
+        rows: uidsOf(selection.rows),
+      }).toEqual({
         rowClass,
         referencingProperty,
         rows: [T1, T2],
@@ -166,7 +180,11 @@ describe("relations by Layout in the core (req 48009c63)", () => {
       relation(T2, "Errand", { exo__Instance_class: `[[${ERRAND_CLASS}]]` }),
       relation(T3, "Loop", { exo__Instance_class: `[[${LOOP_A_CLASS}]]` }),
     ];
-    const without = selectBacklinksBlockRows(relations, backlinksBlock(), context);
+    const without = selectBacklinksBlockRows(
+      relations,
+      backlinksBlock(),
+      context,
+    );
     expect(uidsOf(without.rows)).toEqual([T1]);
     const withSub = selectBacklinksBlockRows(
       relations,
@@ -194,7 +212,11 @@ describe("relations by Layout in the core (req 48009c63)", () => {
         ems__Effort_status: "[[ems__EffortStatusCancelled]]",
       }),
     ];
-    const byDefault = selectBacklinksBlockRows(relations, backlinksBlock(), context);
+    const byDefault = selectBacklinksBlockRows(
+      relations,
+      backlinksBlock(),
+      context,
+    );
     expect(byDefault.rows.map((r) => [r.uid, r.closed])).toEqual([
       [T1, false],
       [T2, true],
@@ -205,7 +227,9 @@ describe("relations by Layout in the core (req 48009c63)", () => {
       relations,
       backlinksBlock({
         hiddenStatuses: [],
-        closedStatuses: [`[[${RELATION_STATUS_TRASHED.uid}|${RELATION_STATUS_TRASHED.label}]]`],
+        closedStatuses: [
+          `[[${RELATION_STATUS_TRASHED.uid}|${RELATION_STATUS_TRASHED.label}]]`,
+        ],
       }),
       context,
     );
@@ -220,9 +244,15 @@ describe("relations by Layout in the core (req 48009c63)", () => {
   test("R4 @req:48009c63-78fa-402b-80f2-c7782b4994ee one row per asset in a backlinks block and in a query block", () => {
     const relations = [
       relation(T1, "Twice", { exo__Instance_class: `[[${TASK_CLASS}]]` }),
-      relation(T1, "Twice", { exo__Instance_class: [`[[${TASK_CLASS}]]`, "[[demo__Other]]"] }),
+      relation(T1, "Twice", {
+        exo__Instance_class: [`[[${TASK_CLASS}]]`, "[[demo__Other]]"],
+      }),
     ];
-    const backlinks = selectBacklinksBlockRows(relations, backlinksBlock(), context);
+    const backlinks = selectBacklinksBlockRows(
+      relations,
+      backlinksBlock(),
+      context,
+    );
     expect(uidsOf(backlinks.rows)).toEqual([T1]);
 
     const describe = (path: string): RelationRowAsset | null =>
@@ -238,7 +268,7 @@ describe("relations by Layout in the core (req 48009c63)", () => {
     expect(query.rows.map((r) => r.asset?.uid)).toEqual([T1]);
   });
 
-  test("R5 @req:48009c63-78fa-402b-80f2-c7782b4994ee a query row is the asset of its first value: uid, name, classes, status, closed; non-asset rows stay", () => {
+  test("R5 @req:48009c63-78fa-402b-80f2-c7782b4994ee a query row is the asset of its first value: uid, name, classes, status, closed; a row without an asset is kept with asset null", () => {
     const assets: Record<string, RelationRowAsset> = {
       [`tasks/${T1}.md`]: {
         metadata: {
@@ -263,7 +293,12 @@ describe("relations by Layout in the core (req 48009c63)", () => {
         basename: T3,
       },
     };
-    const rows = [`tasks/${T2}.md`, "https://example.org/x", `tasks/${T3}.md`, `tasks/${T1}.md`];
+    const rows = [
+      `tasks/${T2}.md`,
+      "https://example.org/x",
+      `tasks/${T3}.md`,
+      `tasks/${T1}.md`,
+    ];
     const selection = selectQueryBlockRows(
       rows,
       (row) => (row.startsWith("https:") ? null : row),
@@ -327,22 +362,35 @@ async function objectiveStore(): Promise<InMemoryTripleStore> {
   const store = new InMemoryTripleStore();
   const iri = (path: string): IRI => new IRI(vaultPathToIRI(path));
   await store.add(
-    new Triple(iri(CONTRIBUTION), new IRI(`${OKR}Contribution_objective`), iri(GOAL)),
+    new Triple(
+      iri(CONTRIBUTION),
+      new IRI(`${OKR}Contribution_objective`),
+      iri(GOAL),
+    ),
   );
   await store.add(
-    new Triple(iri(CONTRIBUTION), new IRI(`${OKR}Contribution_effort`), iri(BY_CONTRIBUTION)),
+    new Triple(
+      iri(CONTRIBUTION),
+      new IRI(`${OKR}Contribution_effort`),
+      iri(BY_CONTRIBUTION),
+    ),
   );
-  await store.add(new Triple(iri(BY_PARENT), new IRI(`${EMS}Effort_parent`), iri(GOAL)));
+  await store.add(
+    new Triple(iri(BY_PARENT), new IRI(`${EMS}Effort_parent`), iri(GOAL)),
+  );
   return store;
 }
 
 async function tasksOfObjective(): Promise<string[]> {
-  const resolver = { resolveSparql: async () => TASKS_OF_OBJECTIVE } as unknown as IQueryBodyResolver;
+  const resolver = {
+    resolveSparql: async () => TASKS_OF_OBJECTIVE,
+  } as unknown as IQueryBodyResolver;
   const runner = new NamedQueryRunner(resolver, await objectiveStore());
   const result = await runner.run("d4e5f6a7-0001-4d00-8d00-00000000a0e1", {
     currentAsset: vaultPathToIRI(GOAL),
   });
-  if (result === null || result.kind !== "select") throw new Error("no SELECT result");
+  if (result === null || result.kind !== "select")
+    throw new Error("no SELECT result");
   const selection = selectQueryBlockRows(
     result.rows,
     (row) => firstValueVaultPath(row, result.variables),
@@ -366,7 +414,10 @@ describe("the Tasks block of an objective (req 48009c63)", () => {
 // The default view and the remainder below a coexisting Layout.
 // ---------------------------------------------------------------------------
 
-function layoutOf(blocks: LayoutBlock[], coexistsWithDefault = true): {
+function layoutOf(
+  blocks: LayoutBlock[],
+  coexistsWithDefault = true,
+): {
   layout: Layout;
   resolveBlock: (ref: string) => LayoutBlock | null;
 } {
@@ -381,7 +432,8 @@ function layoutOf(blocks: LayoutBlock[], coexistsWithDefault = true): {
       coexistsWithDefault,
       sourcePath: "layout-objective.md",
     },
-    resolveBlock: (ref) => byUid.get(ref.replace(/^\[\[/, "").replace(/\]\]$/, "")) ?? null,
+    resolveBlock: (ref) =>
+      byUid.get(ref.replace(/^\[\[/, "").replace(/\]\]$/, "")) ?? null,
   };
 }
 
@@ -399,7 +451,9 @@ const queryBlock: QueryTableBlock = {
 };
 
 describe("default view and remainder (req 48009c63)", () => {
-  const open = relation(T1, "Open", { exo__Instance_class: `[[${TASK_CLASS}]]` });
+  const open = relation(T1, "Open", {
+    exo__Instance_class: `[[${TASK_CLASS}]]`,
+  });
   const trashed = relation(T2, "Trashed", {
     exo__Instance_class: `[[${TASK_CLASS}]]`,
     ems__Effort_status: `[[${RELATION_STATUS_TRASHED.uid}]]`,
@@ -452,19 +506,43 @@ describe("default view and remainder (req 48009c63)", () => {
     expect(shown(toggled)).toEqual([T1, T2, T3, T4, T5].sort());
   });
 
-  test("R8 @req:48009c63-78fa-402b-80f2-c7782b4994ee the remainder leaves out every asset a backlinks block matched, the ones it hides included", async () => {
+  test("R8a @req:48009c63-78fa-402b-80f2-c7782b4994ee the remainder leaves out the assets a backlinks block shows", async () => {
     const { layout, resolveBlock } = layoutOf([backlinksBlock()]);
-    const exclusions = await layoutRemainderExclusions(layout, resolveBlock, all, context);
+    const exclusions = await layoutRemainderExclusions(
+      layout,
+      resolveBlock,
+      all,
+      context,
+    );
     const remainder = computeRelationsRemainder(all, exclusions, context);
-    // The open task is shown by the block; the trashed one is hidden BY the
-    // block and must not come back through the remainder.
-    expect(remainder.map((r) => r.metadata.exo__Asset_uid)).toEqual([T3, T4, T5]);
+    expect(remainder.map((r) => r.metadata.exo__Asset_uid)).not.toContain(T1);
+    expect(remainder.map((r) => r.metadata.exo__Asset_uid)).toContain(T5);
   });
 
-  test("R9 @req:48009c63-78fa-402b-80f2-c7782b4994ee the remainder leaves out the groups a query block binds to $currentAsset", async () => {
-    expect(queryPropertiesBoundToCurrentAsset(TASKS_OF_OBJECTIVE).sort()).toEqual(
-      ["ems__Effort_parent", "okr__Contribution_objective"],
+  test("R8b @req:48009c63-78fa-402b-80f2-c7782b4994ee a row the block hides (Trashed) does not come back through the remainder", async () => {
+    const { layout, resolveBlock } = layoutOf([backlinksBlock()]);
+    const exclusions = await layoutRemainderExclusions(
+      layout,
+      resolveBlock,
+      all,
+      context,
     );
+    const remainder = computeRelationsRemainder(all, exclusions, context);
+    expect(remainder.map((r) => r.metadata.exo__Asset_uid)).not.toContain(T2);
+    expect(remainder.map((r) => r.metadata.exo__Asset_uid)).toEqual([
+      T3,
+      T4,
+      T5,
+    ]);
+  });
+
+  test("R9a @req:48009c63-78fa-402b-80f2-c7782b4994ee the properties a query binds to $currentAsset", () => {
+    expect(
+      queryPropertiesBoundToCurrentAsset(TASKS_OF_OBJECTIVE).sort(),
+    ).toEqual(["ems__Effort_parent", "okr__Contribution_objective"]);
+  });
+
+  test("R9b @req:48009c63-78fa-402b-80f2-c7782b4994ee the remainder leaves out the groups a query block binds to $currentAsset", async () => {
     const note = relation(
       "c3d4e5f6-0006-4c00-8c00-00000000aa56",
       "Note",
@@ -482,27 +560,54 @@ describe("default view and remainder (req 48009c63)", () => {
       queryBody: async () => TASKS_OF_OBJECTIVE,
     });
     expect(view.groups.map((g) => g.property)).toEqual(["exo__Asset_relates"]);
-    expect(view.groups.some((g) => g.property === "okr__Contribution_objective")).toBe(false);
+    expect(
+      view.groups.some((g) => g.property === "okr__Contribution_objective"),
+    ).toBe(false);
   });
 });
 
 describe("query bindings, totals, order and status lists (req 48009c63)", () => {
-  test("R10 @req:48009c63-78fa-402b-80f2-c7782b4994ee MINUS, FILTER NOT EXISTS and ?currentAsset do not bind a property to the asset", () => {
-    const query = `PREFIX demo: <https://exocortex.my/ontology/demo#>
-SELECT ?x WHERE {
-  ?x demo:kept $currentAsset .
-  FILTER NOT EXISTS { ?x demo:negated $currentAsset . }
-  MINUS { ?x demo:subtracted $currentAsset . }
-  ?y demo:plainVariable ?currentAsset .
-}`;
-    expect(queryPropertiesBoundToCurrentAsset(query)).toEqual(["demo__kept"]);
+  const bound = (where: string): string[] =>
+    queryPropertiesBoundToCurrentAsset(
+      `PREFIX demo: <https://exocortex.my/ontology/demo#>\nSELECT ?x WHERE {\n  ?x demo:kept $currentAsset .\n${where}\n}`,
+    ).sort();
+
+  test("R10a @req:48009c63-78fa-402b-80f2-c7782b4994ee a property under MINUS is not a binding", () => {
+    expect(bound("  MINUS { ?x demo:subtracted $currentAsset . }")).toEqual([
+      "demo__kept",
+    ]);
   });
 
-  test("R11 @req:48009c63-78fa-402b-80f2-c7782b4994ee a query row whose first value is not an asset is a row and counts in the total", async () => {
+  test("R10b @req:48009c63-78fa-402b-80f2-c7782b4994ee a property under FILTER NOT EXISTS or FILTER(!EXISTS) is not a binding", () => {
+    expect(
+      bound("  FILTER NOT EXISTS { ?x demo:negated $currentAsset . }"),
+    ).toEqual(["demo__kept"]);
+    expect(
+      bound("  FILTER(!EXISTS { ?x demo:negatedToo $currentAsset . })"),
+    ).toEqual(["demo__kept"]);
+  });
+
+  test("R10c @req:48009c63-78fa-402b-80f2-c7782b4994ee ?currentAsset is a plain variable, not the asset", () => {
+    expect(bound("  ?y demo:plainVariable ?currentAsset .")).toEqual([
+      "demo__kept",
+    ]);
+  });
+
+  test("R10d @req:48009c63-78fa-402b-80f2-c7782b4994ee `$currentAsset ^p ?x` binds p like `?x p $currentAsset`", () => {
+    expect(bound("  $currentAsset ^demo:inverse ?z .")).toEqual([
+      "demo__inverse",
+      "demo__kept",
+    ]);
+  });
+
+  test("R11 @req:48009c63-78fa-402b-80f2-c7782b4994ee a query row whose first value is not an asset is not a core row but counts in the total", async () => {
     const { layout, resolveBlock } = layoutOf([queryBlock]);
     const assetIri = new IRI(vaultPathToIRI(`tasks/${T1}.md`));
     const rows = [
-      { get: (name: string) => (name === "task" ? new Literal("plain text") : undefined) },
+      {
+        get: (name: string) =>
+          name === "task" ? new Literal("plain text") : undefined,
+      },
       { get: (name: string) => (name === "task" ? assetIri : undefined) },
     ];
     const view = await buildAssetRelationsView({
@@ -511,21 +616,26 @@ SELECT ?x WHERE {
       resolveBlock,
       context,
       describeAsset: (path) =>
-        path === `tasks/${T1}.md` ? { metadata: { exo__Asset_uid: T1 }, basename: T1 } : null,
+        path === `tasks/${T1}.md`
+          ? { metadata: { exo__Asset_uid: T1 }, basename: T1 }
+          : null,
       runQuery: async () =>
         ({ kind: "select", rows, variables: ["task"] }) as never,
     });
     expect(view.blocks).toHaveLength(1);
     expect(view.blocks[0].total).toBe(2);
     expect(view.blocks[0].rows.map((r) => [r.path, r.name])).toEqual([
-      [null, "plain text"],
       [`tasks/${T1}.md`, T1],
     ]);
   });
 
   test("R12 @req:48009c63-78fa-402b-80f2-c7782b4994ee equal sort keys: the order, and the row a limit keeps, do not depend on the input order", () => {
-    const a = relation(T1, "Same", { exo__Instance_class: `[[${TASK_CLASS}]]` });
-    const b = relation(T2, "Same", { exo__Instance_class: `[[${TASK_CLASS}]]` });
+    const a = relation(T1, "Same", {
+      exo__Instance_class: `[[${TASK_CLASS}]]`,
+    });
+    const b = relation(T2, "Same", {
+      exo__Instance_class: `[[${TASK_CLASS}]]`,
+    });
     const block = backlinksBlock({ limit: 1 });
     const forward = selectBacklinksBlockRows([a, b], block, context);
     const backward = selectBacklinksBlockRows([b, a], block, context);
@@ -533,31 +643,46 @@ SELECT ?x WHERE {
     expect(uidsOf(backward.rows)).toEqual([T1]);
   });
 
-  test("R13 @req:48009c63-78fa-402b-80f2-c7782b4994ee status lists: absent or empty-valued → defaults (null), a list → its own, another value → defaults", () => {
-    const parse = (extra: Record<string, unknown>): BacklinksTableBlock => {
-      const block = createLayoutBlockFromFrontmatter(
-        {
-          exo__Asset_uid: "block-parse",
-          exo__Asset_label: "Parse",
-          exo__Instance_class: [`[[${BACKLINKS_TABLE_BLOCK_CLASS_UID}]]`],
-          exo__BacklinksTableBlock_rowClass: `[[${TASK_CLASS}]]`,
-          exo__BacklinksTableBlock_referencingProperty: `[[${PARENT_PROP}]]`,
-          ...extra,
-        },
-        { sourcePath: "block-parse.md" },
-      );
-      if (block === null || block.kind !== "backlinks-table") throw new Error("not a backlinks block");
-      return block;
-    };
+  const parse = (extra: Record<string, unknown>): BacklinksTableBlock => {
+    const block = createLayoutBlockFromFrontmatter(
+      {
+        exo__Asset_uid: "block-parse",
+        exo__Asset_label: "Parse",
+        exo__Instance_class: [`[[${BACKLINKS_TABLE_BLOCK_CLASS_UID}]]`],
+        exo__BacklinksTableBlock_rowClass: `[[${TASK_CLASS}]]`,
+        exo__BacklinksTableBlock_referencingProperty: `[[${PARENT_PROP}]]`,
+        ...extra,
+      },
+      { sourcePath: "block-parse.md" },
+    );
+    if (block === null || block.kind !== "backlinks-table")
+      throw new Error("not a backlinks block");
+    return block;
+  };
+
+  test("R13a @req:48009c63-78fa-402b-80f2-c7782b4994ee status lists: absent or empty-valued → defaults (null), a list → its own, another value → defaults", () => {
     expect(parse({}).hiddenStatuses).toBeNull();
-    expect(parse({ exo__BacklinksTableBlock_hiddenStatuses: null }).hiddenStatuses).toBeNull();
-    expect(parse({ exo__BacklinksTableBlock_hiddenStatuses: true }).hiddenStatuses).toBeNull();
-    expect(parse({ exo__BacklinksTableBlock_hiddenStatuses: [] }).hiddenStatuses).toEqual([]);
     expect(
-      parse({ exo__BacklinksTableBlock_closedStatuses: `[[${RELATION_STATUS_TRASHED.uid}]]` })
-        .closedStatuses,
+      parse({ exo__BacklinksTableBlock_hiddenStatuses: null }).hiddenStatuses,
+    ).toBeNull();
+    expect(
+      parse({ exo__BacklinksTableBlock_hiddenStatuses: true }).hiddenStatuses,
+    ).toBeNull();
+    expect(
+      parse({ exo__BacklinksTableBlock_hiddenStatuses: [] }).hiddenStatuses,
+    ).toEqual([]);
+    expect(
+      parse({
+        exo__BacklinksTableBlock_closedStatuses: `[[${RELATION_STATUS_TRASHED.uid}]]`,
+      }).closedStatuses,
     ).toEqual([`[[${RELATION_STATUS_TRASHED.uid}]]`]);
+  });
+
+  test("R13b @req:48009c63-78fa-402b-80f2-c7782b4994ee includeSubclasses is read from the block, false when absent", () => {
     expect(parse({}).includeSubclasses).toBe(false);
-    expect(parse({ exo__BacklinksTableBlock_includeSubclasses: true }).includeSubclasses).toBe(true);
+    expect(
+      parse({ exo__BacklinksTableBlock_includeSubclasses: true })
+        .includeSubclasses,
+    ).toBe(true);
   });
 });

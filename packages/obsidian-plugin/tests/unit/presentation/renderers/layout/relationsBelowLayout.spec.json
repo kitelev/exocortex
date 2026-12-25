@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 48009c63-78fa-402b-80f2-c7782b4994ee (RFC 40ac205a phase 1): relations of an asset by its Layout computed in the core and drawn by the plugin. Axes R1-R13 (core, layoutRelations.test.ts), P1-P3 (plugin parity, relationsByLayout.parity.test.ts) and P4-P6 (the Relations table below a coexisting Layout, UniversalLayoutRenderer.relationsRemainder.test.ts).",
+  "_doc": "Revert-verify mutants for req 48009c63-78fa-402b-80f2-c7782b4994ee (RFC 40ac205a phase 1): relations of an asset by its Layout computed in the core and drawn by the plugin. Axes R1-R13b (core, layoutRelations.test.ts), P1-P3 (plugin parity, relationsByLayout.parity.test.ts) and P4-P7 (the Relations table below a coexisting Layout, UniversalLayoutRenderer.relationsRemainder.test.ts).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/presentation/renderers/layout/relationsBelowLayout.ts",
   "symlink_node_modules": [
@@ -17,12 +17,12 @@
     "RB1_empty_remainder_drawn": {
       "from": "  if (remainder.length === 0 && relations.length > 0) return null;\n",
       "to": "",
-      "expect": ["P6"]
+      "expect": ["P6a", "P6b"]
     },
     "RB2_no_remainder": {
       "from": "  const remainder = computeRelationsRemainder(relations, exclusions, context);\n",
       "to": "  const remainder = [...relations];\n",
-      "expect": ["P4", "P5", "P6"]
+      "expect": ["P4", "P5", "P6a", "P6b", "P7"]
     }
   }
 }

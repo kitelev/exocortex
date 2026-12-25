@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 48009c63-78fa-402b-80f2-c7782b4994ee (RFC 40ac205a phase 1): relations of an asset by its Layout computed in the core and drawn by the plugin. Axes R1-R13 (core, layoutRelations.test.ts), P1-P3 (plugin parity, relationsByLayout.parity.test.ts) and P4-P6 (the Relations table below a coexisting Layout, UniversalLayoutRenderer.relationsRemainder.test.ts).",
+  "_doc": "Revert-verify mutants for req 48009c63-78fa-402b-80f2-c7782b4994ee (RFC 40ac205a phase 1): relations of an asset by its Layout computed in the core and drawn by the plugin. Axes R1-R13b (core, layoutRelations.test.ts), P1-P3 (plugin parity, relationsByLayout.parity.test.ts) and P4-P7 (the Relations table below a coexisting Layout, UniversalLayoutRenderer.relationsRemainder.test.ts).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/application/relations/layoutRelations.ts",
   "symlink_node_modules": [
@@ -27,7 +27,7 @@
     "LM3_hidden_not_claimed": {
       "from": "    matchedKeys.add(key);\n    if (!block.showArchived && r.isArchived) continue;\n    const verdict = classifyRelationStatus(r.metadata, policy, resolveUid);\n    if (verdict.hidden) continue;\n",
       "to": "    if (!block.showArchived && r.isArchived) continue;\n    const verdict = classifyRelationStatus(r.metadata, policy, resolveUid);\n    if (verdict.hidden) continue;\n    matchedKeys.add(key);\n",
-      "expect": ["R8"]
+      "expect": ["R8b"]
     },
     "LM4_block_status_ignored": {
       "from": "    const verdict = classifyRelationStatus(r.metadata, policy, resolveUid);\n    if (verdict.hidden) continue;\n",
@@ -57,17 +57,17 @@
     "LM9_query_bindings_not_read": {
       "from": "        for (const p of lastHops(triple.predicate)) out.add(p);\n",
       "to": "",
-      "expect": ["R9"]
+      "expect": ["R9a", "R9b", "R10a", "R10b", "R10c", "R10d"]
     },
     "LM10_remainder_keeps_claimed": {
       "from": "    if (exclusions.claimedKeys.has(relationRowKey(r))) return false;\n",
       "to": "",
-      "expect": ["R8"]
+      "expect": ["R8a", "R8b", "P4", "P5", "P6a", "P6b", "P7"]
     },
     "LM11_remainder_keeps_query_groups": {
       "from": "      exclusions.excludedProperties.has(\n",
       "to": "      false && exclusions.excludedProperties.has(\n",
-      "expect": ["R9"]
+      "expect": ["R9b"]
     },
     "LM12_default_view_shows_hidden": {
       "from": "      : rows.filter((r) => !isHiddenInDefaultView(r, context.resolveUid));\n",
@@ -77,21 +77,31 @@
     "LM13_minus_counted_as_binding": {
       "from": "  if (node.type === \"minus\") return;\n",
       "to": "",
-      "expect": ["R10"]
+      "expect": ["R10a"]
     },
     "LM14_not_exists_counted_as_binding": {
       "from": "  if (node.type === \"operation\" && node.operator === \"notexists\") return;\n",
       "to": "",
-      "expect": ["R10"]
+      "expect": ["R10b"]
+    },
+    "LM18_negated_exists_counted_as_binding": {
+      "from": "  if (node.type === \"operation\" && node.operator === \"!\") return;\n",
+      "to": "",
+      "expect": ["R10b"]
+    },
+    "LM19_inverse_path_not_a_binding": {
+      "from": "        isCurrentAsset(triple.subject) &&\n",
+      "to": "        false &&\n",
+      "expect": ["R10d"]
     },
     "LM15_variable_named_like_asset": {
       "from": "    isObject(term) && term.termType === \"NamedNode\" && term.value === CURRENT_ASSET_MARK\n",
       "to": "    isObject(term) && term.termType === \"Variable\" && term.value === \"currentAsset\"\n",
-      "expect": ["R9", "R10"]
+      "expect": ["R9a", "R9b", "R10a", "R10b", "R10c", "R10d"]
     },
     "LM16_total_without_text_rows": {
-      "from": "  return { ...base, rows: rows.slice(0, block.limit), total: rows.length };\n",
-      "to": "  return { ...base, rows: rows.slice(0, block.limit), total: rows.filter((r) => r.path !== null).length };\n",
+      "from": "  return { ...base, rows, total: selection.rows.length };\n",
+      "to": "  return { ...base, rows, total: rows.length };\n",
       "expect": ["R11"]
     },
     "LM17_no_tie_breaker": {

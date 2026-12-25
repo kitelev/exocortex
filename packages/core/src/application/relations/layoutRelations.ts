@@ -309,20 +309,6 @@ export function firstValueVaultPath(
   return iriToVaultPath(term.value);
 }
 
-/** The text of a SELECT row's first projected value (IRI or literal), `""` when unbound. */
-function firstValueText(
-  row: { get(name: string): unknown },
-  variables: readonly string[],
-): string {
-  const [first] = variables;
-  if (first === undefined) return "";
-  const term = row.get(first);
-  if (term === undefined || term === null) return "";
-  if (term instanceof IRI) return term.value;
-  const value = (term as { value?: unknown }).value;
-  return typeof value === "string" ? value : String(term);
-}
-
 type SparqlNode = Record<string, unknown>;
 
 function isObject(value: unknown): value is SparqlNode {
@@ -375,6 +361,8 @@ function collectBoundPredicates(node: unknown, out: Set<string>): void {
   // the block does not show that relation, so the remainder keeps its group.
   if (node.type === "minus") return;
   if (node.type === "operation" && node.operator === "notexists") return;
+  // `FILTER(!EXISTS { … })` and any other negated expression.
+  if (node.type === "operation" && node.operator === "!") return;
   if (node.type === "bgp" && Array.isArray(node.triples)) {
     for (const triple of node.triples as unknown[]) {
       if (!isObject(triple)) continue;
@@ -404,8 +392,11 @@ function collectBoundPredicates(node: unknown, out: Set<string>): void {
 /**
  * The frontmatter keys of the properties a query binds to `$currentAsset` —
  * `?x <p> $currentAsset` in any group, UNION branch, OPTIONAL, FILTER EXISTS or
- * subquery, not under MINUS or FILTER NOT EXISTS (for a property path: its last
- * hop; `$currentAsset ^p ?x` counts as `?x p $currentAsset`). Only the token
+ * subquery, not under MINUS, FILTER NOT EXISTS or `FILTER(!…)` (for a property
+ * path: its last hop; `$currentAsset ^p ?x` counts as `?x p $currentAsset`).
+ * An absence written `OPTIONAL { ?x p $currentAsset } FILTER(!BOUND(?x))` still
+ * counts — telling it apart needs the filter's variables, which this walk does
+ * not track. Only the token
  * `$currentAsset` the runner substitutes names the asset — not `?currentAsset`,
  * nor a `FILTER(?o = $currentAsset)` / `VALUES` / `BIND` binding (such a group
  * stays in the remainder). These are the groups of the
@@ -514,11 +505,7 @@ export function computeRelationsRemainder<R extends RelationRowLike>(
 /** One row of {@link AssetRelationsView}. */
 export interface RelationsViewRow {
   readonly uid: string | null;
-  /**
-   * Vault path of the row asset; `null` for a query row whose first value is
-   * not a vault asset (a literal, a foreign IRI) — `name` then is that value.
-   */
-  readonly path: string | null;
+  readonly path: string;
   readonly name: string;
   readonly classes: readonly string[];
   readonly status: string | null;
@@ -612,23 +599,18 @@ async function queryViewBlock(
     input.describeAsset,
     input.context,
   );
-  // Every kept row counts, the ones without an asset too — the plugin draws
-  // them (as text), so its footer and this total agree.
-  const rows: RelationsViewRow[] = selection.rows.map((row) => {
-    if (row.asset === null) {
-      return {
-        uid: null,
-        path: null,
-        name: firstValueText(row.item, variables),
-        classes: [],
-        status: null,
-        closed: false,
-      };
-    }
+  // The rows are assets only — a row whose first value is not a vault asset is
+  // left out (req 48009c63). The plugin still draws such a row (as text) and
+  // counts it in its footer, so the total counts every kept row, the limit
+  // applies in the plugin's order, and both agree.
+  const kept = selection.rows.slice(0, block.limit);
+  const rows: RelationsViewRow[] = [];
+  for (const row of kept) {
+    if (row.asset === null) continue;
     const { path, uid, name, classes, status, closed } = row.asset;
-    return { uid, path, name, classes, status, closed };
-  });
-  return { ...base, rows: rows.slice(0, block.limit), total: rows.length };
+    rows.push({ uid, path, name, classes, status, closed });
+  }
+  return { ...base, rows, total: selection.rows.length };
 }
 
 function groupRows(

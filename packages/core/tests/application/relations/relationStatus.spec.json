@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify mutants for req 48009c63-78fa-402b-80f2-c7782b4994ee (RFC 40ac205a phase 1): relations of an asset by its Layout computed in the core and drawn by the plugin. Axes R1-R13 (core, layoutRelations.test.ts), P1-P3 (plugin parity, relationsByLayout.parity.test.ts) and P4-P6 (the Relations table below a coexisting Layout, UniversalLayoutRenderer.relationsRemainder.test.ts).",
+  "_doc": "Revert-verify mutants for req 48009c63-78fa-402b-80f2-c7782b4994ee (RFC 40ac205a phase 1): relations of an asset by its Layout computed in the core and drawn by the plugin. Axes R1-R13b (core, layoutRelations.test.ts), P1-P3 (plugin parity, relationsByLayout.parity.test.ts) and P4-P7 (the Relations table below a coexisting Layout, UniversalLayoutRenderer.relationsRemainder.test.ts).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/application/relations/relationStatus.ts",
   "symlink_node_modules": [
@@ -17,7 +17,7 @@
     "SM1_compare_without_resolveSymbolic": {
       "from": "  return WikiLinkHelpers.resolveSymbolic(value, resolveUid);\n",
       "to": "  return WikiLinkHelpers.normalize(value);\n",
-      "expect": ["P1", "R1", "R2", "R3", "R4", "R5", "R8"],
+      "expect": ["P1", "R1", "R12", "R2", "R3", "R4", "R5", "R8a", "R8b"],
       "_note": "Without resolveSymbolic a block's referencingProperty written [[uid]] (the uid after normalizeRef) never equals the frontmatter key ems__Effort_parent of a relation, so every block of the default fixture (referencingProperty = the property uid) is empty: R2, R3, R4 and R8 lose their rows along with R1, R5 (status label) and P1."
     },
     "SM2_cancelled_not_hidden_by_default": {

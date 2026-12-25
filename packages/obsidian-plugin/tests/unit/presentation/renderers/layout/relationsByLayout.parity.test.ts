@@ -15,7 +15,11 @@
  *
  * The vault is synthetic; the plugin side runs the real RelationsRenderer,
  * ExoLayoutRenderer and AssetRelationsTable over a fake metadataCache.
- * Revert-verify: mutant-driver spec `relationsByLayout.parity.spec.json`.
+ * Revert-verify: the mutant-driver specs `relationsByLayout.*.spec.json` next to
+ * this file, `layoutRelations*.spec.json` / `relationStatus.spec.json` /
+ * `layoutBlockStatusLists.spec.json` in packages/core/tests/application/relations,
+ * `UniversalLayoutRenderer.relationsRemainder.spec.json` and
+ * `IncrementalUpdateHandler.remainder.spec.json` — every harness runs this file.
  */
 
 import React from "react";

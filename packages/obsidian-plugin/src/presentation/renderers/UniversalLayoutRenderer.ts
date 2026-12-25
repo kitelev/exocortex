@@ -135,6 +135,13 @@ export class UniversalLayoutRenderer {
    * that desync unrepresentable.
    */
   private currentClaimedDailyPartitions: ReadonlySet<string> = new Set();
+  /**
+   * RFC 40ac205a phase 1 — the Layout the last full render drew (`null`: none).
+   * The incremental re-render of the Relations section computes its remainder
+   * against THESE blocks — the ones on the page — not against a Layout
+   * re-resolved from a frontmatter that may already have changed.
+   */
+  private currentRelationsLayout: Layout | null = null;
 
   constructor(
     app: ObsidianApp,
@@ -317,8 +324,8 @@ export class UniversalLayoutRenderer {
       relationsRenderer: this.relationsRenderer,
       // RFC 40ac205a phase 1 — the incremental re-render of the Relations
       // section draws the same remainder as the full render.
-      defaultViewRelations: (file, relations) =>
-        this.defaultViewRelations(this.resolveActiveLayout(file), relations),
+      defaultViewRelations: (_file, relations) =>
+        this.defaultViewRelations(this.currentRelationsLayout, relations),
       reactRenderer: this.reactRenderer,
       backlinksCacheManager: this.backlinksCacheManager,
       sectionStateManager: this.sectionStateManager,
@@ -467,6 +474,7 @@ export class UniversalLayoutRenderer {
       const layout = this.resolveLayoutForFile(currentFile);
       const layoutActive =
         layout !== null && this.settings.enableExoLayoutRenderer;
+      this.currentRelationsLayout = layoutActive ? layout : null;
       const claimedDailyPartitions =
         layoutActive && layout !== null
           ? this.layoutClaimedDailyPartitions(layout, currentFile)
@@ -608,12 +616,6 @@ export class UniversalLayoutRenderer {
       this.relationContext,
       this.queryBody,
     );
-  }
-
-  /** The Layout drawn for `file`, or `null` (none, or the renderer is off). */
-  private resolveActiveLayout(file: TFile): Layout | null {
-    if (!this.settings.enableExoLayoutRenderer) return null;
-    return this.resolveLayoutForFile(file);
   }
 
   private resolveLayoutForFile(

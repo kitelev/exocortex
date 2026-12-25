@@ -7,9 +7,13 @@
  *   P5  the incremental re-render of the Relations section draws the SAME
  *       remainder (a property edit of the open asset must not bring the
  *       block's rows back below the blocks);
- *   P6  when the blocks took every relation no Relations table is drawn (its
- *       «No related assets yet» would contradict the rows above), in both
- *       renders; an asset with no relations keeps the empty state.
+ *   P6a/P6b  when the blocks took every relation no Relations table is drawn
+ *       (its «No related assets yet» would contradict the rows above) — in the
+ *       full render (an asset with no relations keeps the empty state) and in
+ *       the incremental one;
+ *   P7  the incremental re-render uses the Layout of the last full render (the
+ *       blocks on the page), not one re-resolved from a frontmatter that has
+ *       changed since.
  *
  * revert-verify: `UniversalLayoutRenderer.relationsRemainder.spec.json`.
  */
@@ -202,20 +206,42 @@ describe("UniversalLayoutRenderer — the Relations table below a coexisting Lay
 
   it(`P5 ${REQ} the incremental re-render of the Relations section draws the same remainder`, async () => {
     const b = build([TASK, NOTE]);
+    await b.renderer.render("", enhance(document.createElement("div")), {} as never);
+    b.relationsRenderer.render.mockClear();
     await incremental(b);
     expect(b.relationsRenderer.render).toHaveBeenCalledTimes(1);
     expect(pathsOf(b.relationsRenderer.render.mock.calls[0])).toEqual([NOTE.path]);
   });
 
-  it(`P6 ${REQ} blocks took every relation: no Relations table in either render; no relations at all keeps the empty state`, async () => {
+  it(`P6a ${REQ} blocks took every relation: the full render draws no Relations table; no relations at all keeps the empty state`, async () => {
     const claimed = build([TASK]);
     await claimed.renderer.render("", enhance(document.createElement("div")), {} as never);
-    await incremental(claimed);
     expect(claimed.relationsRenderer.render).not.toHaveBeenCalled();
 
     const none = build([]);
     await none.renderer.render("", enhance(document.createElement("div")), {} as never);
     expect(none.relationsRenderer.render).toHaveBeenCalledTimes(1);
     expect(pathsOf(none.relationsRenderer.render.mock.calls[0])).toEqual([]);
+  });
+
+  it(`P6b ${REQ} blocks took every relation: the incremental re-render draws no Relations table`, async () => {
+    const claimed = build([TASK]);
+    await claimed.renderer.render("", enhance(document.createElement("div")), {} as never);
+    await incremental(claimed);
+    expect(claimed.relationsRenderer.render).not.toHaveBeenCalled();
+  });
+
+  it(`P7 ${REQ} the incremental re-render keeps the Layout of the last full render`, async () => {
+    const b = build([TASK, NOTE]);
+    await b.renderer.render("", enhance(document.createElement("div")), {} as never);
+    b.relationsRenderer.render.mockClear();
+    // The class changed since the page was drawn: no Layout targets it, but the
+    // blocks on the page are still the goal Layout's.
+    mockApp.metadataCache.getFileCache.mockReturnValue({
+      frontmatter: { exo__Instance_class: ["[[demo__Other]]"] },
+    });
+    await incremental(b);
+    expect(b.relationsRenderer.render).toHaveBeenCalledTimes(1);
+    expect(pathsOf(b.relationsRenderer.render.mock.calls[0])).toEqual([NOTE.path]);
   });
 });
