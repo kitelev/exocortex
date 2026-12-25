@@ -64,10 +64,11 @@ export class AggregateExecutor {
     // SPARQL 1.1 §18.2.4.1: GROUP BY over an empty input has no group, so no row;
     // only the implicit group of an aggregate without GROUP BY exists over an
     // empty input (COUNT(*) = 0). With a GROUP BY variable `groupSolutions` finds
-    // no group by itself; this guard covers GROUP BY whose every key is an
-    // expression, which leaves `variables` empty (38328fcc) and would otherwise
-    // fall into the implicit single group. An empty group built for any GROUP BY
-    // used to answer a phantom row with an unbound key (ems__Bug 2653916f).
+    // no group by itself. Since ems__Bug 38328fc every GROUP BY key — an expression
+    // too — yields a group variable, so this guard is defensive: kept for a group
+    // built without variables (it would fall into the implicit single group).
+    // An empty group built for any GROUP BY used to answer a phantom row with an
+    // unbound key (ems__Bug 2653916f).
     if (operation.explicit === true && inputSolutions.length === 0) {
       return [];
     }

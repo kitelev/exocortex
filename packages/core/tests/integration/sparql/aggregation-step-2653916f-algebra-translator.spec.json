@@ -14,16 +14,18 @@
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/algebra/AlgebraTranslator.ts",
   "mutants": {
     "M3_select_no_explicit_flag": {
-      "_note": "SELECT does not mark GROUP BY on the node: GROUP BY by an expression over an empty input answers the phantom row again (A2); ASK still right ⇒ the differential reddens.",
+      "_note": "SELECT does not mark GROUP BY on the node: GROUP BY by an expression over an empty input answers the phantom row again (A2); ASK still right ⇒ the differential reddens. Since ems__Bug 38328fc (GROUP BY an expression binds its own key variable) every GROUP BY key yields a group variable, so this mutation changes no answer: the guard is defensive — declared zero.",
       "from": "        ...(explicitGroup ? { explicit: true } : {}),\n        variables: groupVars,\n        aggregates,\n        having: havingExpressions.length > 0 ? havingExpressions : undefined,\n        input: operation,",
       "to": "        ...(explicitGroup ? { explicit: false } : {}),\n        variables: groupVars,\n        aggregates,\n        having: havingExpressions.length > 0 ? havingExpressions : undefined,\n        input: operation,",
-      "expect": ["A2", "A21", "A2c"]
+      "expect": [],
+      "_canary": "M5_select_having_builds_group"
     },
     "M4_ask_no_explicit_flag": {
-      "_note": "The same for ASK (A2b) — the two group blocks are separate code, each needs its axis.",
+      "_note": "The same for ASK (A2b) — the two group blocks are separate code, each needs its axis. Since ems__Bug 38328fc (GROUP BY an expression binds its own key variable) every GROUP BY key yields a group variable, so this mutation changes no answer: the guard is defensive — declared zero.",
       "from": "        ...(explicitGroup ? { explicit: true } : {}),\n        variables: groupVars,\n        aggregates,\n        having: havingExpressions.length > 0 ? havingExpressions : undefined,\n        input: where,",
       "to": "        ...(explicitGroup ? { explicit: false } : {}),\n        variables: groupVars,\n        aggregates,\n        having: havingExpressions.length > 0 ? havingExpressions : undefined,\n        input: where,",
-      "expect": ["A21", "A2b", "A2c"]
+      "expect": [],
+      "_canary": "M6_ask_having_builds_group"
     },
     "M5_select_having_builds_group": {
       "_note": "The pre-fix condition in SELECT: HAVING alone builds a group, so HAVING without an aggregate collapses the solutions into one empty row (form 2). Spec stage: also A25 — a group built for HAVING answers one empty row where the FILTER twin keeps the solutions.",

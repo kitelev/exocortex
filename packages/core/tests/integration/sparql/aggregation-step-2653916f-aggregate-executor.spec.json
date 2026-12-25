@@ -14,10 +14,11 @@
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/executors/AggregateExecutor.ts",
   "mutants": {
     "M1_explicit_empty_guard_off": {
-      "_note": "The guard for GROUP BY over an empty input is gone. With a GROUP BY variable groupSolutions still finds no group, so only GROUP BY by an expression (variables empty, 38328fcc) falls into the implicit single group: one phantom row again.",
+      "_note": "The guard for GROUP BY over an empty input is gone. With a GROUP BY variable groupSolutions still finds no group, so only GROUP BY by an expression (variables empty, 38328fcc) falls into the implicit single group: one phantom row again. Since ems__Bug 38328fc every GROUP BY key yields a group variable, so groupSolutions finds no group over an empty input by itself and this guard is defensive — declared zero; EG1 now carries A2/A2b/A2c.",
       "from": "    if (operation.explicit === true && inputSolutions.length === 0) {",
       "to": "    if (operation.explicit === true && inputSolutions.length < 0) {",
-      "expect": ["A2", "A2b", "A2c"]
+      "expect": [],
+      "_canary": "M2_empty_input_never_groups"
     },
     "M2_empty_input_never_groups": {
       "_note": "Plausible over-fix: an empty input never yields a row — the implicit group of an aggregate without GROUP BY (COUNT(*) = 0, w3c agg-empty-group-count-2) is lost too.",
@@ -26,16 +27,37 @@
       "expect": ["A11", "A19a", "A19b", "A19c", "A19d", "A3", "A9", "A9b", "C2"]
     },
     "M17_explicit_guard_requires_aggregate": {
-      "_note": "Review X3: the guard rewritten from the old createEmptyAggregateResult also asks for an aggregate — GROUP BY by an expression with HAVING and no aggregate over an empty input builds the phantom group again (A2c).",
+      "_note": "Review X3: the guard rewritten from the old createEmptyAggregateResult also asks for an aggregate — GROUP BY by an expression with HAVING and no aggregate over an empty input builds the phantom group again (A2c). Since ems__Bug 38328fc every GROUP BY key yields a group variable, so groupSolutions finds no group over an empty input by itself and this guard is defensive — declared zero; EG1 now carries A2/A2b/A2c.",
       "from": "    if (operation.explicit === true && inputSolutions.length === 0) {",
       "to": "    if (operation.explicit === true && inputSolutions.length === 0 && operation.aggregates.length > 0) {",
-      "expect": ["A2c"]
+      "expect": [],
+      "_canary": "M2_empty_input_never_groups"
     },
     "M22_both_empty_guards_off": {
       "_note": "Spec stage (axis coverage, §A159): A1 is guarded TWICE — the explicit-GROUP-BY early return AND the deleted fallback group — so neither M1 (guard off) nor restoring the fallback alone turns it red (defensive pair, ITRV §A43). This mutant breaks BOTH in one anchor: no early return, and an empty row whenever no group formed (the 17.18.1 phantom). Expect set measured by the driver.",
       "from": "    if (operation.explicit === true && inputSolutions.length === 0) {\n      return [];\n    }\n\n    const groups = this.groupSolutions(inputSolutions, operation.variables);\n    const results: SolutionMapping[] = [];\n\n    for (const [_groupKey, groupSolutions] of groups.entries()) {\n      const resultBindings: Map<string, unknown> = new Map();\n\n      for (const varName of operation.variables) {\n        if (groupSolutions.length > 0) {\n          const term = groupSolutions[0].get(varName);\n          if (term) {\n            resultBindings.set(varName, term);\n          }\n        }\n      }\n\n      for (const aggregate of operation.aggregates) {\n        const value = this.computeAggregate(\n          aggregate.expression,\n          groupSolutions\n        );\n        resultBindings.set(aggregate.variable, value);\n      }\n\n      // Create a fresh result with ONLY GROUP BY variables and aggregate results\n      // Per SPARQL 1.1 spec: aggregated results should contain only:\n      // 1. Variables from GROUP BY clause\n      // 2. Variables bound to aggregate expressions\n      // This fixes Issue #534 Blocker 1: aggregate functions returning extra variables\n      const result = new SolutionMapping();\n      for (const [key, value] of resultBindings.entries()) {\n        // `resultBindings` is `Map<string, unknown>`; the lazy `require`\n        // previously typed the class as `any`, silently accepting these values.\n        // Runtime behaviour is unchanged — cast to the set() param type.\n        // An unbound aggregate (MIN / MAX of no values) is absent from the row, not\n        // an `undefined` entry — otherwise it reads as bound (ems__Bug 37c80e59).\n        if (value === undefined) continue;\n        result.set(key, value as Parameters<typeof result.set>[1]);\n      }\n      results.push(result);\n    }\n\n    return results;\n  }\n\n  private groupSolutions(",
       "to": "\n    const groups = this.groupSolutions(inputSolutions, operation.variables);\n    const results: SolutionMapping[] = [];\n\n    for (const [_groupKey, groupSolutions] of groups.entries()) {\n      const resultBindings: Map<string, unknown> = new Map();\n\n      for (const varName of operation.variables) {\n        if (groupSolutions.length > 0) {\n          const term = groupSolutions[0].get(varName);\n          if (term) {\n            resultBindings.set(varName, term);\n          }\n        }\n      }\n\n      for (const aggregate of operation.aggregates) {\n        const value = this.computeAggregate(\n          aggregate.expression,\n          groupSolutions\n        );\n        resultBindings.set(aggregate.variable, value);\n      }\n\n      // Create a fresh result with ONLY GROUP BY variables and aggregate results\n      // Per SPARQL 1.1 spec: aggregated results should contain only:\n      // 1. Variables from GROUP BY clause\n      // 2. Variables bound to aggregate expressions\n      // This fixes Issue #534 Blocker 1: aggregate functions returning extra variables\n      const result = new SolutionMapping();\n      for (const [key, value] of resultBindings.entries()) {\n        // `resultBindings` is `Map<string, unknown>`; the lazy `require`\n        // previously typed the class as `any`, silently accepting these values.\n        // Runtime behaviour is unchanged — cast to the set() param type.\n        // An unbound aggregate (MIN / MAX of no values) is absent from the row, not\n        // an `undefined` entry — otherwise it reads as bound (ems__Bug 37c80e59).\n        if (value === undefined) continue;\n        result.set(key, value as Parameters<typeof result.set>[1]);\n      }\n      results.push(result);\n    }\n\n    if (results.length === 0 && operation.aggregates.length > 0) {\n      results.push(new SolutionMapping());\n    }\n\n    return results;\n  }\n\n  private groupSolutions(",
-      "expect": ["A1", "A2", "A2b", "A2c", "A3", "A20a", "A20b", "A20c"]
+      "expect": ["A1", "A2", "A20a", "A20b", "A20c", "A3"]
+    },
+    "EG1_empty_input_one_group": {
+      "_note": "Both layers that keep GROUP BY from answering a phantom row over an empty input are removed in one anchor: the (now defensive) explicit-flag guard and groupSolutions' no-group-without-solutions result (integration-test-revert-verify §A43). Added with ems__Bug 38328fc, when every GROUP BY key started to yield a variable; carries A2, A2b, A2c. The other reds are every axis that groups an empty input (A1, A3, A19*, A20*, C3): the forced group answers a phantom row in each.",
+      "from": "    if (operation.explicit === true && inputSolutions.length === 0) {\n      return [];\n    }\n\n    const groups = this.groupSolutions(inputSolutions, operation.variables);",
+      "to": "    const groups = inputSolutions.length === 0 ? new Map([[\"\", inputSolutions]]) : this.groupSolutions(inputSolutions, operation.variables);",
+      "expect": [
+        "A1",
+        "A19a",
+        "A19b",
+        "A19c",
+        "A19d",
+        "A2",
+        "A20a",
+        "A20b",
+        "A20c",
+        "A2b",
+        "A2c",
+        "A3",
+        "C3"
+      ]
     }
   }
 }
