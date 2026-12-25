@@ -552,17 +552,22 @@ describe("ExocortexPlugin", () => {
   // wired on BOTH platforms (Desktop↔Mobile parity): its ports read
   // `vault.adapter` and `requestUrl`, nothing platform-only.
   describe("RFC daa1988f Ч2 — the removal check is wired into the profile switch", () => {
-    const wired = (): { ports: unknown; syncStarted: unknown } => {
+    const wired = (): { ports: unknown; syncStarted: unknown; editors: unknown } => {
       const mgr = plugin.profileApplyManager as unknown as {
         removalCheckPorts?: unknown;
         hasSyncStarted?: unknown;
+        closeEditorsUnder?: unknown;
       } | null;
-      return { ports: typeof mgr?.removalCheckPorts, syncStarted: typeof mgr?.hasSyncStarted };
+      return {
+        ports: typeof mgr?.removalCheckPorts,
+        syncStarted: typeof mgr?.hasSyncStarted,
+        editors: typeof mgr?.closeEditorsUnder,
+      };
     };
 
     it("W1 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 wires the removal check on desktop", async () => {
       await plugin.onload();
-      expect(wired()).toEqual({ ports: "function", syncStarted: "function" });
+      expect(wired()).toEqual({ ports: "function", syncStarted: "function", editors: "function" });
     });
 
     it("W3 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 sweeps .exocortex/removing/ on load", async () => {
@@ -588,7 +593,7 @@ describe("ExocortexPlugin", () => {
       platform.isDesktop = false;
       try {
         await plugin.onload();
-        expect(wired()).toEqual({ ports: "function", syncStarted: "function" });
+        expect(wired()).toEqual({ ports: "function", syncStarted: "function", editors: "function" });
       } finally {
         platform.isMobile = originalIsMobile;
         platform.isDesktop = originalIsDesktop;

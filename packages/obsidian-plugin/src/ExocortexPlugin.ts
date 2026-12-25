@@ -224,6 +224,7 @@ import {
   type ApplyDeps,
 } from "./infrastructure/adapters/ApplyDepsFactory";
 import { buildRemovalCheckPorts } from "./infrastructure/adapters/RemovalCheckPortsFactory";
+import { closeEditorsUnder } from "./infrastructure/adapters/closeEditorsUnder";
 import { StoreSnapshotCacheLayer } from "./infrastructure/adapters/StoreSnapshotCacheLayer";
 import {
   checkGitHubMountHost,
@@ -3573,6 +3574,7 @@ export default class ExocortexPlugin extends Plugin {
       // everything it reads goes through `vault.adapter` / `requestUrl`.
       removalCheckPorts: () => buildRemovalCheckPorts({ app: this.app }),
       hasSyncStarted: () => syncCommands.hasStarted(),
+      closeEditorsUnder: (folders) => closeEditorsUnder(this.app, folders),
       confirmGate,
       // RFC daa1988f Ф1 (req 76106713): recovery copies are snapshots in the
       // device store; the archive cache of an earlier version (the wired
@@ -4842,7 +4844,8 @@ export default class ExocortexPlugin extends Plugin {
       // The removal goes through `.exocortex/removing/` (RFC daa1988f Ч2); this
       // command does not check for edits not on the remote (outside req 9000c1d8).
       unmount: async (submodulePath) => {
-        await restMount.unmount(submodulePath);
+        // Review r1 LOW-5 of PR-2 — under the switch lock, like a switch.
+        await switchMgr.withSwitchLock("unmount-assetspace", () => restMount.unmount(submodulePath));
       },
       // #3540 follow-up — toast auto-records into the activity log via notifier.
       notify: (message) => this.notifier.info(message),

@@ -50,6 +50,7 @@ import {
   RemovalChangedError,
   RemovalMoveError,
   RemovalPathReappearedError,
+  RemovalMarkError,
   removerAlive,
 } from "./RestAssetSpaceMount";
 import type { UncommittedChangesGuard } from "./UncommittedChangesGuard";
@@ -376,6 +377,12 @@ export interface ProfileApplyManagerOptions {
    */
   hasSyncStarted?: () => boolean;
   /**
+   * RFC daa1988f Ч2 (review r1 MEDIUM-3 of PR-2) — save and close the open
+   * editors of files under the given folders; returns the files whose save
+   * failed. Called after the confirm card, before the first folder is moved.
+   */
+  closeEditorsUnder?: (folders: string[]) => Promise<string[]>;
+  /**
    * Overall deadline (ms) for the post-confirm apply critical section — lock
    * acquire → Phase 1 pull → Phase 2 destroy/materialize → git commit → RDF
    * refresh (and the REST/reindex equivalents).
@@ -509,6 +516,19 @@ export class RemovalRefusedError extends Error {
   constructor(readonly refusals: string[]) {
     super(`Apply refused — no asset space changed: ${refusals.join("; ")}`);
     this.name = "RemovalRefusedError";
+  }
+}
+
+/**
+ * RFC daa1988f Ч2 (review r1 MEDIUM-3 of PR-2) — open notes under a folder
+ * the switch would move could not be saved: no folder was moved.
+ */
+export class EditorsNotSavedError extends Error {
+  constructor(readonly files: string[]) {
+    super(
+      `these open notes could not be saved before their folders were moved: ${files.map((f) => `"${f}"`).join(", ")}; no folder was removed or parked — save or close them, then repeat the switch`,
+    );
+    this.name = "EditorsNotSavedError";
   }
 }
 
@@ -684,6 +704,7 @@ export class ProfileApplyManager {
   private readonly isSyncBusy?: () => boolean;
   private readonly removalCheckPorts?: () => Promise<RemovalCheckPorts>;
   private readonly hasSyncStarted?: () => boolean;
+  private readonly closeEditorsUnder?: (folders: string[]) => Promise<string[]>;
   private readonly applyTimeoutMs: number;
   /**
    * Monotonic apply-attempt token (Issue #3532 watchdog, code-review LOW). Each
@@ -720,6 +741,7 @@ export class ProfileApplyManager {
     this.isSyncBusy = options.isSyncBusy;
     this.removalCheckPorts = options.removalCheckPorts;
     this.hasSyncStarted = options.hasSyncStarted;
+    this.closeEditorsUnder = options.closeEditorsUnder;
     // Negative is meaningless — clamp to 0 (disabled). `0` keeps the unbounded
     // behaviour (tests that assert pre-watchdog semantics).
     this.applyTimeoutMs = Math.max(
@@ -2365,6 +2387,15 @@ export class ProfileApplyManager {
       // re-running Apply reconciles. Mark the boundary so the catch can surface
       // the right actionable message.
       mountsComplete = true;
+      // RFC daa1988f Ч2 (review r1 MEDIUM-3 of PR-2) — before the first
+      // folder moves: the open editors of its files are saved and closed; a
+      // save that fails stops the cleanup with nothing moved.
+      const leaving = [...toDestroy, ...toPark].map((t) => t.submodulePath);
+      const closeEditors = this.closeEditorsUnder;
+      if (closeEditors !== undefined && leaving.length > 0) {
+        const unsaved = await guarded(() => closeEditors(leaving));
+        if (unsaved.length > 0) throw new EditorsNotSavedError(unsaved);
+      }
       // Unmount removed AssetSpaces (rm folder + strip .gitmodules stanza).
       for (let i = 0; i < toDestroy.length; i++) {
         const target = toDestroy[i];
@@ -2564,14 +2595,39 @@ export class ProfileApplyManager {
     infoBySubmodulePath: ReadonlyMap<string, AssetSpaceInfo>,
   ): Promise<RestApplyMutationContext["removal"]> {
     if (this.removalCheckPorts === undefined) return null;
-    const ports = await this.removalCheckPorts();
+    const base = await this.removalCheckPorts();
     const pending = (await (this.restMountFactory !== undefined ? await this.restMountFactory() : this.restMount)?.listRemovalCopies()) ?? [];
     const checks = new Map<string, RemovalCheck>();
     const refusals: string[] = [];
     for (let i = 0; i < toDestroy.length; i++) {
       const target = toDestroy[i];
-      // Visible progress: on a large folder the read takes seconds (iPhone).
-      this.emitProgress({ op: "check", as: target.asUid, label: target.label, index: i + 1, total: toDestroy.length });
+      // Visible progress: on a large folder the read takes seconds (iPhone);
+      // review r1 LOW-3 — a count of the files read every 250.
+      const progress = { op: "check" as const, as: target.asUid, label: target.label, index: i + 1, total: toDestroy.length };
+      this.emitProgress(progress);
+      let read = 0;
+      const ports: RemovalCheckPorts = {
+        ...base,
+        folder: {
+          list: (dir) => base.folder.list(dir),
+          readBytes: async (file) => {
+            const bytes = await base.folder.readBytes(file);
+            read++;
+            if (read % 250 === 0) this.emitProgress({ ...progress, fileProcessed: read });
+            return bytes;
+          },
+        },
+      };
+      // Review r1 LOW-4 of PR-2 — a git checkout (`.git` file or folder: an
+      // old submodule mount) is never removed by a switch; moving its files
+      // away would break the checkout.
+      if (await this.app.vault.adapter.exists(`${target.submodulePath}/.git`).catch(() => false)) {
+        const { owner, repo } = removalOwnerRepoOf(target.submodulePath);
+        refusals.push(
+          `remove-refused: ${owner}/${repo} — ${target.submodulePath} is a git checkout (it has .git); a profile switch does not remove git checkouts — remove it with git on the desktop (a submodule: git submodule deinit -f, then git rm), then repeat the switch`,
+        );
+        continue;
+      }
       const git = infoBySubmodulePath.get(target.submodulePath)?.git ?? "";
       const host = sourceHostOf(git.replace(/\.git$/i, ""));
       if (host === null) {
@@ -2592,15 +2648,38 @@ export class ProfileApplyManager {
         );
         continue;
       }
-      const { refusal, check } = await checkRemoval(ports, {
-        folderName: target.submodulePath,
-        host: host.toLowerCase(),
-      });
+      // Review r1 MEDIUM-2 of PR-2 — the plugin has no store: a folder with no
+      // watermark takes its base from the tree of its mount base's commit
+      // (public repositories are read without a token).
+      const { refusal, check } = await checkRemoval(
+        ports,
+        { folderName: target.submodulePath, host: host.toLowerCase() },
+        { mountBaseTreeAsBase: true },
+      );
       if (refusal !== null) refusals.push(formatRemovalRefusal(refusal, PLUGIN_REMOVAL_WORDING));
       else if (check !== null) checks.set(target.submodulePath, check);
     }
     if (refusals.length > 0) throw new RemovalRefusedError(refusals);
-    return { ports, checks };
+    return { ports: base, checks };
+  }
+
+  /**
+   * RFC daa1988f Ч2 (review r1 LOW-5 of PR-2) — run `fn` under the switch lock
+   * (the «Unmount AssetSpace» command): its copy under `.exocortex/removing/`
+   * is then never taken by a sweep for an interrupted removal's leftover.
+   *
+   * @throws when a switch holds the lock.
+   */
+  async withSwitchLock<T>(purpose: string, fn: () => Promise<T>): Promise<T> {
+    await this.ensureExocortexDir();
+    if (!(await this.lockMgr.acquireLock(purpose))) {
+      throw new Error("a profile switch is running; try again after it finishes");
+    }
+    try {
+      return await fn();
+    } finally {
+      await this.lockMgr.releaseLock().catch(() => undefined);
+    }
   }
 
   /**
@@ -2773,7 +2852,13 @@ export class ProfileApplyManager {
       head =
         `Apply stopped during cleanup of "${targetProfileLabel}" — ${e.message}; ` +
         `push the edits first ("Exocortex: Sync"), then repeat the switch. The new AssetSpaces are mounted; nothing after this folder was removed.`;
-    } else if (mountsComplete && (e instanceof RemovalMoveError || e instanceof RemovalPathReappearedError)) {
+    } else if (
+      mountsComplete &&
+      (e instanceof RemovalMoveError ||
+        e instanceof RemovalPathReappearedError ||
+        e instanceof RemovalMarkError ||
+        e instanceof EditorsNotSavedError)
+    ) {
       head = `Apply stopped during cleanup of "${targetProfileLabel}" — ${e.message}. The new AssetSpaces are mounted; nothing after this folder was removed.`;
     } else if (mountsComplete) {
       head =
@@ -3127,7 +3212,15 @@ export class ProfileApplyManager {
         // still can — that matches the base, so it is not held either. The
         // same stale-entry case can fake a TS-floor / hard-dependency refusal
         // the probe cannot see (it only sees null) — named in the PR body.
-        if (!(e instanceof NonGitHubProfileError) && this.metadataCacheStillParsing()) throw e;
+        // Review r1 MEDIUM-1 of PR-2 — nor for the removal refusal: it reads
+        // the folders on disk, not the metadata cache, and holding it would
+        // keep the flag that refuses the very sync it advises (probe Q5).
+        if (
+          !(e instanceof NonGitHubProfileError || e instanceof RemovalRefusedError) &&
+          this.metadataCacheStillParsing()
+        ) {
+          throw e;
+        }
         // req de7e45bc п. 9 (bug 1cdcf0a8) and bug 195a42b2 — the resume was
         // refused BEFORE the lock and any mutation (a non-GitHub member, the
         // TS-floor, a hard dependency left out, uncommitted edits, a guard that

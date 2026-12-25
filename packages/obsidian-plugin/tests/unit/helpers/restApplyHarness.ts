@@ -207,7 +207,13 @@ export function setup(opts: {
   removal?: {
     watermarks?: Record<string, WatermarkRecord>;
     trees?: Record<string, Array<{ path: string; blobSha: string }> | Error>;
+    /** Mount bases per repository name (`exoas-a`). */
+    mountBases?: Record<string, string>;
   };
+  /** A note the metadata cache has not parsed yet (a cold cache at load). */
+  coldCache?: boolean;
+  /** Save-and-close of open editors (RFC daa1988f Ч2, review r1 MEDIUM-3). */
+  closeEditorsUnder?: (folders: string[]) => Promise<string[]>;
   /** Whether a sync has started in this session (sweep of `.exocortex/removing/`). */
   syncStarted?: () => boolean;
 }): Harness {
@@ -247,10 +253,13 @@ export function setup(opts: {
     vault: {
       adapter: fs.adapter,
       configDir: ".obsidian",
-      getMarkdownFiles: () => md.map((f) => ({ path: f.path, basename: f.basename })),
+      getMarkdownFiles: () => [
+        ...md.map((f) => ({ path: f.path, basename: f.basename })),
+        ...(opts.coldCache === true ? [{ path: "notes/new.md", basename: "new" }] : []),
+      ],
     },
     metadataCache: {
-      getFileCache: (f: { path: string }) => ({ frontmatter: fm.get(f.path) }),
+      getFileCache: (f: { path: string }) => (fm.has(f.path) ? { frontmatter: fm.get(f.path) } : null),
     },
   } as unknown as App;
   const fetches: string[] = [];
@@ -305,7 +314,9 @@ export function setup(opts: {
               return removal.watermarks?.[repo] ?? null;
             },
           },
-          mountBases: { get: async () => null },
+          mountBases: {
+            get: async (key: string) => removal.mountBases?.[key.replace(/^[^/]+\//, "").replace(/#.*$/, "")] ?? null,
+          },
           storedManifests: async () => [],
           folder: vaultRemovalFolderPort(fs.adapter as never),
           sha1: async (b: Uint8Array) => createHash("sha1").update(b).digest("hex"),
@@ -342,6 +353,7 @@ export function setup(opts: {
     onProgress: (e: ApplyProgressEvent) => progress.push(e),
     ...(removalCheckPorts !== undefined ? { removalCheckPorts } : {}),
     ...(opts.syncStarted !== undefined ? { hasSyncStarted: opts.syncStarted } : {}),
+    ...(opts.closeEditorsUnder !== undefined ? { closeEditorsUnder: opts.closeEditorsUnder } : {}),
     confirmGate: {
       confirmApply: async () => {
         confirms += 1;

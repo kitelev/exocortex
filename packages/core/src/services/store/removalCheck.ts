@@ -283,6 +283,17 @@ export async function removalFolderLosses(
 export async function checkRemoval(
   ports: RemovalCheckPorts,
   target: { folderName: string; host: string },
+  opts: {
+    /**
+     * RFC daa1988f Ч2 (review r1 MEDIUM-2 of the plugin PR-2) — with no
+     * watermark and no stored revision of the mount base, take the base from
+     * the remote: the tree of the mount base's commit (GitHub, `remoteTrees`
+     * wired). The plugin has no store, so without it a folder mounted and
+     * never synced could not be removed while a sync is refused. A tree that
+     * cannot be read is a refusal naming the read. The CLI does not pass it.
+     */
+    mountBaseTreeAsBase?: boolean;
+  } = {},
 ): Promise<{ refusal: RemovalRefusal | null; check: RemovalCheck | null }> {
   const { folderName, host } = target;
   const { owner, repo } = removalOwnerRepoOf(folderName);
@@ -318,6 +329,31 @@ export async function checkRemoval(
       baseRev = { sha: hits[0].sha, ...(hits[0].treeId ? { treeId: hits[0].treeId } : {}) };
     }
   }
+  let baseTree: Array<{ path: string; blobSha: string }> | null = null;
+  if (
+    (base === null || baseRev === null) &&
+    opts.mountBaseTreeAsBase === true &&
+    mountBase !== null &&
+    ports.remoteTrees !== null &&
+    host === GITHUB_HOST
+  ) {
+    try {
+      baseTree = await ports.remoteTrees(owner, repo).treeOf(mountBase);
+    } catch (err) {
+      return {
+        refusal: {
+          name,
+          host,
+          noBase: true,
+          losses: [],
+          remoteFailure: `the tree of its mount base ${mountBase.slice(0, 12)} could not be read (${redactTokens(err instanceof Error ? err.message : String(err)).slice(0, 200)})`,
+        },
+        check: null,
+      };
+    }
+    base = baseTree;
+    baseRev = { sha: mountBase };
+  }
   if (base === null || baseRev === null) {
     return {
       refusal: { name, host, noBase: true, losses: [], remoteFailure: null },
@@ -327,7 +363,7 @@ export async function checkRemoval(
   const check: RemovalCheck = {
     base,
     fileMode,
-    proven: stored.filter((m) => m.complete).flatMap((m) => m.files),
+    proven: [...stored.filter((m) => m.complete).flatMap((m) => m.files), ...(baseTree ?? [])],
   };
   const hashed = await hashRemovalFolder(ports.folder, ports.sha1, folderName);
   let losses = removalLossesOf(hashed, check);
@@ -338,7 +374,8 @@ export async function checkRemoval(
   if (unproven() && ports.remoteTrees !== null && host === GITHUB_HOST) {
     const reader = ports.remoteTrees(owner, repo);
     const revisions: Array<{ sha: string; treeId?: string }> = [];
-    if (baseRev.sha.length >= 7 || (baseRev.treeId ?? "").length > 0) revisions.push(baseRev);
+    // A base tree already read (the mount base's) is not read again.
+    if (baseTree === null && (baseRev.sha.length >= 7 || (baseRev.treeId ?? "").length > 0)) revisions.push(baseRev);
     if (mountBase !== null && !baseRev.sha.toLowerCase().startsWith(mountBase)) {
       revisions.push({ sha: mountBase });
     }
@@ -361,6 +398,9 @@ export async function checkRemoval(
 export function formatRemovalRefusal(refusal: RemovalRefusal, wording: RemovalWording): string {
   const { name, losses } = refusal;
   if (refusal.noBase) {
+    if (refusal.remoteFailure !== null) {
+      return `remove-refused: ${name} — no watermark, and ${refusal.remoteFailure}, so nothing shows it holds no unsent edits; ${wording.syncFirst}, or set a GitHub token if the repository is private and repeat the switch`;
+    }
     return `remove-refused: ${name} — no watermark and no stored revision of its mount base, so nothing shows it holds no unsent edits; ${wording.syncFirst}`;
   }
   const kinds = new Set(losses.map((l) => l.kind));

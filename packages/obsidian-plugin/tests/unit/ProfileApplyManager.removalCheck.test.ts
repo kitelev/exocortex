@@ -414,4 +414,151 @@ describe("RFC daa1988f Ч2 — the REST switch of the plugin removes only folder
     expect(filesUnder(h.fs, NEW.folder)).toEqual({ "mine.md": "USER EDIT" });
     expect(h.journal().some((e) => e.phase === "phase2-destroyed")).toBe(false);
   });
+
+  it("RC18 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a folder with no watermark takes its base from the tree of its mount base (review r1 MEDIUM-2, Q12)", async () => {
+    const tree = [{ path: "x.md", blobSha: await blobOf("remote\n") }];
+    const h = setup({ includes: [], removal: { watermarks: {}, mountBases: { "exoas-a": "abc1234" }, trees: { abc1234: tree } } });
+    await seed(h as never, A.folder, { "x.md": "remote\n" });
+
+    expect(await h.run()).toBeNull();
+
+    expect(h.treeRequests).toEqual(["kitelev/exoas-a@abc1234"]);
+    expect(gone(h.fs, A.folder)).toBe(true);
+  });
+
+  it("RC18b @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 an edit against the mount base's tree refuses; an unreadable tree refuses naming the sync and the token", async () => {
+    const tree = [{ path: "x.md", blobSha: await blobOf("remote\n") }];
+    const h = setup({ includes: [], removal: { watermarks: {}, mountBases: { "exoas-a": "abc1234" }, trees: { abc1234: tree } } });
+    await seed(h as never, A.folder, { "x.md": "edited\n" });
+    expect(await h.run()).toContain("remove-refused: kitelev/exoas-a holds 1 file(s) not on the remote: x.md (edited)");
+
+    const h2 = setup({ includes: [], removal: { watermarks: {}, mountBases: { "exoas-a": "abc1234" }, trees: {} } });
+    await seed(h2 as never, A.folder, { "x.md": "remote\n" });
+    const err = await h2.run();
+    expect(err).toContain("remove-refused: kitelev/exoas-a — no watermark, and the tree of its mount base abc1234 could not be read");
+    expect(err).toContain('run "Exocortex: Sync" first, then repeat the switch, or set a GitHub token if the repository is private and repeat the switch');
+    expect(filesUnder(h2.fs, A.folder)).toEqual({ "x.md": "remote\n" });
+  });
+
+  it("RC19 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a resume refused by the removal check closes the window even on a cold metadata cache (review r1 MEDIUM-1, Q5)", async () => {
+    const { wm } = await mountedA();
+    const h = setup({ includes: [], coldCache: true, removal: { watermarks: { "exoas-a": wm } } });
+    await seed(h as never, A.folder, { "x.md": "edited by the user\n" });
+    await write(h.fs, ".exocortex/switch-journal.jsonl", JSON.stringify({ phase: "apply-starting", targetUid: "target", ts: "t" }) + "\n");
+    await (h.mgr as unknown as { localDataStore: { save(s: unknown): Promise<void> } }).localDataStore.save({
+      activeProfileUid: "source",
+      _switchInProgress: true,
+    });
+
+    const r = await h.mgr.recoverIncompleteSwitch();
+
+    expect(r.resumed).toBe(false);
+    expect(h.state().inProgress).toBe(false);
+    expect(h.notes).toHaveLength(1);
+    expect(h.notes[0]).toContain("The interrupted profile switch was not resumed: Apply refused — no asset space changed: remove-refused: kitelev/exoas-a");
+    expect(filesUnder(h.fs, A.folder)).toEqual({ "x.md": "edited by the user\n" });
+  });
+
+  it("RC20 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a git checkout is never removed: its own refusal, no advice to move files (review r1 LOW-4, Q13)", async () => {
+    const { wm, files } = await mountedA();
+    const h = setup({ includes: [], removal: { watermarks: { "exoas-a": wm } } });
+    await seed(h as never, A.folder, { ...files, ".git": "gitdir: ../../.git/modules/a\n" });
+
+    const err = await h.run();
+
+    expect(err).toContain("remove-refused: kitelev/exoas-a — assetspaces/kitelev/exoas-a is a git checkout (it has .git)");
+    expect(err).not.toContain("move away");
+    expect(filesUnder(h.fs, A.folder)).toEqual({ ...files, ".git": "gitdir: ../../.git/modules/a\n" });
+  });
+
+  it("RC21 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 the check of a large folder shows a count of the files read (review r1 LOW-3)", async () => {
+    const many: Record<string, string> = {};
+    for (let i = 0; i < 260; i++) many[`n${i}.md`] = `note ${i}\n`;
+    const wm = await watermarkOf(SHA, many);
+    const h = setup({ includes: [], removal: { watermarks: { "exoas-a": wm } } });
+    await seed(h as never, A.folder, many);
+
+    expect(await h.run()).toBeNull();
+
+    expect(h.progress.some((e) => e.op === "check" && e.fileProcessed === 250)).toBe(true);
+  });
+
+  it("RC22 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 open editors under a leaving folder are saved and closed before it moves; a failed save leaves every folder (review r1 MEDIUM-3)", async () => {
+    const { wm, files } = await mountedA();
+    const asked: Array<{ folders: string[]; aStillThere: boolean }> = [];
+    const ok = setup({
+      includes: [],
+      removal: { watermarks: { "exoas-a": wm } },
+      closeEditorsUnder: async (folders) => {
+        asked.push({ folders, aStillThere: filesUnder(ok.fs, A.folder)["x.md"] !== undefined });
+        return [];
+      },
+    });
+    await seed(ok as never, A.folder, files);
+    expect(await ok.run()).toBeNull();
+    expect(asked).toEqual([{ folders: [A.folder], aStillThere: true }]);
+    expect(gone(ok.fs, A.folder)).toBe(true);
+
+    const failing = setup({
+      includes: [],
+      removal: { watermarks: { "exoas-a": wm } },
+      closeEditorsUnder: async () => [`${A.folder}/x.md`],
+    });
+    await seed(failing as never, A.folder, files);
+    const err = await failing.run();
+    expect(err).toContain(`these open notes could not be saved before their folders were moved: "${A.folder}/x.md"`);
+    expect(filesUnder(failing.fs, A.folder)).toEqual(files);
+  });
+
+  it("RC23 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a rename that moved the folder and still threw counts as the move (review r1 MEDIUM-8, Q4)", async () => {
+    const { wm, files } = await mountedA();
+    const h = setup({ includes: [], removal: { watermarks: { "exoas-a": wm } } });
+    await seed(h as never, A.folder, files);
+    let first = true;
+    wrap(h.fs, "rename", async (real, ...args) => {
+      await (real as unknown as (...a: unknown[]) => Promise<void>)(...args);
+      if (first) {
+        first = false;
+        throw new Error("EIO after move (injected)");
+      }
+    });
+
+    expect(await h.run()).toBeNull();
+
+    expect(gone(h.fs, A.folder)).toBe(true);
+    expect(removingEmpty(h)).toBe(true);
+  });
+
+  it("RC24 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a failed mark-checked names the pending copy and strips no stanza (review r1 MEDIUM-6/7, Q3)", async () => {
+    const { wm, files } = await mountedA();
+    const h = setup({ includes: [], removal: { watermarks: { "exoas-a": wm } } });
+    await seed(h as never, A.folder, files);
+    const stanza = `[submodule "a"]\n\tpath = ${A.folder}\n\turl = https://github.com/kitelev/exoas-a\n`;
+    await write(h.fs, ".gitmodules", stanza);
+    wrap(h.fs, "rename", async (real, ...args) => {
+      const [, to] = args as unknown as [string, string];
+      if (/\.checked-\d+-\d+$/.test(to)) throw new Error("EBUSY (injected)");
+      await (real as unknown as (...a: unknown[]) => Promise<void>)(...args);
+    });
+
+    const err = await h.run();
+
+    expect(err).toMatch(/"assetspaces\/kitelev\/exoas-a" was moved to "\.exocortex\/removing\/kitelev\/exoas-a\.pending-\d+-\d+" but could not be marked checked/);
+    expect(h.fs.files.get(".gitmodules")).toBe(stanza);
+  });
+
+  it("RC25 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a pending copy that could not be moved back refuses the removal of its repository (review r1 MEDIUM-4, Q8)", async () => {
+    const { wm } = await mountedA();
+    const h = setup({ includes: [], removal: { watermarks: { "exoas-a": wm } } });
+    await write(h.fs, `${REMOVING}/kitelev/exoas-a.pending-2147483647-2/x.md`, "remote\n");
+    await seed(h as never, A.folder, { "new.md": "a new folder\n" });
+
+    const err = await h.run();
+
+    expect(err).toContain(
+      `remove-refused: kitelev/exoas-a — an interrupted removal left ${REMOVING}/kitelev/exoas-a.pending-2147483647-2; move it back or delete it by hand first`,
+    );
+    expect(err).not.toContain("push the edits");
+    expect(filesUnder(h.fs, A.folder)).toEqual({ "new.md": "a new folder\n" });
+  });
 });

@@ -194,6 +194,16 @@ describe("SyncCommands — notices masked by the built engine (req de7e45bc п. 
 });
 
 describe("SyncCommands", () => {
+  // RFC daa1988f Ч2 — a pending copy under `.exocortex/removing/` is moved
+  // back by the sweep only before the first sync of the session.
+  it("HS1 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 hasStarted turns true once a sync starts, and stays", async () => {
+    const { commands } = makeHarness();
+    expect(commands.hasStarted()).toBe(false);
+    await commands.invokeSync();
+    expect(commands.hasStarted()).toBe(true);
+    expect(commands.isBusy()).toBe(false);
+  });
+
   it("refuses a second invocation while one is running (D11 handler flag)", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {

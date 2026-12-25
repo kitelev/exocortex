@@ -153,6 +153,15 @@ export function progressToActivity(
       message: `${verb} ${labelPart}: ${event.fileProcessed} of ${event.fileTotal} files (${pct}%)`,
     };
   }
+  // RFC daa1988f Ч2 (review r1 LOW-3 of PR-2) — the removal check reads a
+  // folder of unknown size: a count of the files read so far.
+  if (event.fileProcessed !== undefined) {
+    return {
+      category: "progress",
+      level: "info",
+      message: `${verb} ${labelPart}: ${event.fileProcessed} files read (${event.index} of ${event.total})`,
+    };
+  }
   return {
     category: "progress",
     level: "info",
