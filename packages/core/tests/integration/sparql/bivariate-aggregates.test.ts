@@ -111,4 +111,37 @@ describe("bivariate aggregates: corr / slope / intercept (#3994)", () => {
     await expect(run(q("agg:corr(?x)"))).rejects.toThrow(/takes exactly 2 arguments, got 1/);
     await expect(run(q("agg:median(?x, ?y)"))).rejects.toThrow(/takes exactly 1 argument, got 2/);
   });
+
+  // Bug fa99d5b4: a constant column of a value NOT exactly representable in binary
+  // (24.2166… h = 24:13) leaves a rounding residue in n·Σx² − (Σx)², so the old
+  // `vx <= 0` test passed and corr came out ≈ −2.5e-9 at n = 24 instead of NaN.
+  const XSD_DECIMAL = new IRI("http://www.w3.org/2001/XMLSchema#decimal");
+  const dpair = (i: number, x: number, y: number): Triple[] => [
+    new Triple(new IRI(`${EX}s${i}`), new IRI(`${EX}x`), new Literal(String(x), XSD_DECIMAL)),
+    new Triple(new IRI(`${EX}s${i}`), new IRI(`${EX}y`), new Literal(String(y), XSD_DECIMAL)),
+  ];
+  const ys = (i: number) => (i % 7) - 3;
+
+  it("axis 8 — a constant FRACTIONAL ?x column yields NaN for corr, slope and intercept (fa99d5b4)", async () => {
+    for (let i = 0; i < 24; i++) await store.addAll(dpair(i, 24.216666666666665, ys(i)));
+    expect(val((await run(q("agg:corr(?x, ?y)")))[0].get("r"))).toBe("NaN");
+    expect(val((await run(q("agg:slope(?x, ?y)")))[0].get("r"))).toBe("NaN");
+    expect(val((await run(q("agg:intercept(?x, ?y)")))[0].get("r"))).toBe("NaN");
+  });
+
+  it("axis 9 — a constant FRACTIONAL ?y column yields NaN for corr (fa99d5b4)", async () => {
+    for (let i = 0; i < 24; i++) await store.addAll(dpair(i, ys(i), 24.216666666666665));
+    expect(val((await run(q("agg:corr(?x, ?y)")))[0].get("r"))).toBe("NaN");
+  });
+
+  it("axis 10 — a NEARLY constant column still yields a number (the guard is equality, not a tolerance)", async () => {
+    // x alternates 24.2166… and 24.2166…+1e-6; y follows x exactly ⇒ r = 1.
+    for (let i = 0; i < 24; i++) {
+      const x = 24.216666666666665 + (i % 2) * 1e-6;
+      await store.addAll(dpair(i, x, i % 2));
+    }
+    const r = num((await run(q("agg:corr(?x, ?y)")))[0].get("r"));
+    expect(Number.isNaN(r)).toBe(false);
+    expect(r).toBeCloseTo(1, 4);
+  });
 });
