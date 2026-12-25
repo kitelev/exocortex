@@ -11,9 +11,10 @@ const EX = "http://example.org/";
 
 /**
  * Bug 539defe: SELECT * with an aggregate in HAVING (or ORDER BY) leaked the engine's own
- * __agg<N> variables into the answer. A grouped SELECT * now projects only the visible group
- * keys. Revert-verify: the projection removed → H1, H2, H3 red; H4 (SELECT * without
- * grouping keeps every variable) is the control.
+ * __agg<N> variables into the answer. SELECT * with GROUP BY is rejected by the parser, so such
+ * a level is the implicit group with no keys: it now projects no variable at all.
+ * Revert-verify: the projection removed → H1, H2, H3, H5 red; H4 (SELECT * without grouping
+ * keeps every variable) is the control.
  */
 describe("SELECT * over a grouped level hides engine variables (bug 539defe)", () => {
   let executor: QueryExecutor;
@@ -64,7 +65,7 @@ describe("SELECT * over a grouped level hides engine variables (bug 539defe)", (
     const r = await names(
       "SELECT * WHERE { ?s ex:l ?l } ORDER BY DESC(COUNT(*))",
     );
-    expect(r.vars.filter((v) => v.startsWith("__"))).toEqual([]);
+    expect(r).toEqual({ count: 1, vars: [] });
   });
 
   it("H5 — through the optimiser (CLI query / plugin path): still one row, no engine column", async () => {
