@@ -37,9 +37,9 @@
       "expect": ["R1", "R1k", "R1u", "R2", "R2c", "R2p", "R3", "R5"]
     },
     "M5_inferred_layer_as_source": {
-      "_note": "«backlinks from the inferred layer too»: a prototype instance's inherited body link becomes a source of the goal (only a cache built by index carries that layer).",
-      "from": "explicitTriples: loaded.triples.slice(0, loaded.explicitCount),",
-      "to": "explicitTriples: loaded.triples,",
+      "_note": "«backlinks from the inferred layer too»: the explicit slice becomes the whole loaded graph — a prototype instance's inherited body link becomes a source and the query block sees the inherited effort (only a cache built by index carries that layer).",
+      "from": "const explicitTriples = loaded.triples.slice(0, loaded.explicitCount);",
+      "to": "const explicitTriples = loaded.triples;",
       "expect": ["R2p"]
     },
     "M6_sources_unsorted": {
@@ -95,6 +95,12 @@
       "from": "    const file = vaultAdapter.getFirstLinkpathDest(uuid, \"\", { allowAliasFallback: false });",
       "to": "    const file = vaultAdapter.getFirstLinkpathDest(uuid, \"\");",
       "expect": []
+    },
+    "M15_query_over_inferred_layer": {
+      "_note": "Query blocks and reified relations over the whole store: with a cache built by index the Contributed block gains the task an instance inherits from its prototype.",
+      "from": "    if (loaded.explicitCount < loaded.triples.length) {",
+      "to": "    if (false) {",
+      "expect": ["R2p"]
     }
   }
 }

@@ -494,12 +494,21 @@ export async function buildCard(
     });
 
     // ── relations (req 66b5d674) — over the graph loaded above, in this process ──
+    // They read the EXPLICIT graph: a cache built by `index` also carries an inferred layer
+    // (prototype inheritance), and query blocks or reified relations over it would make the
+    // output depend on --use-cache (item 8). A full parse has no such layer: same store.
+    const explicitTriples = loaded.triples.slice(0, loaded.explicitCount);
+    let relationStore = tripleStore;
+    if (loaded.explicitCount < loaded.triples.length) {
+      relationStore = new InMemoryTripleStore();
+      await relationStore.addAll(explicitTriples);
+    }
     const relations = await buildCardRelations({
       resolvedVault,
       vaultAdapter,
       vaultRelative,
-      tripleStore,
-      explicitTriples: loaded.triples.slice(0, loaded.explicitCount),
+      tripleStore: relationStore,
+      explicitTriples,
     });
 
     const self = displayNameOf(vaultRelative);

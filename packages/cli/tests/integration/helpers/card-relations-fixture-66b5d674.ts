@@ -66,6 +66,8 @@ export const TASK_ALIAS = R(49);
 export const PROTO = R(60);
 export const PROTO_INSTANCE = R(61);
 export const NOTE_KIND = R(62);
+export const PROTO_CONTRIB = R(64);
+export const PROTO_CONTRIB_INSTANCE = R(65);
 export const TOPIC = R(63);
 export const PROTO_PATH = `66b50000/${PROTO}.md`;
 export const TOPIC_PATH = "tst__Topic.md";
@@ -211,6 +213,17 @@ export function buildRelationsVault(root: string): void {
     [`${PROTO_INSTANCE}.md`]: asset(PROTO_INSTANCE, "Prototype instance", [
       `exo__Instance_class: "[[${CLASS_NOTE}]]"`,
       `exo__Asset_prototype: "[[${PROTO}]]"`,
+    ]),
+    // The instance names the goal; its effort comes ONLY from the prototype — an inferred triple:
+    // the query block must not see it (relations read the explicit graph, with or without cache).
+    [`${PROTO_CONTRIB}.md`]: asset(PROTO_CONTRIB, "Contribution prototype", [
+      `exo__Instance_class: "[[exo__Prototype]]"`,
+      `tst__Contribution_effort: "[[${TASK_OPEN}]]"`,
+    ]),
+    [`${PROTO_CONTRIB_INSTANCE}.md`]: asset(PROTO_CONTRIB_INSTANCE, "Inherited contribution", [
+      `exo__Instance_class: "[[${CLASS_CONTRIB}]]"`,
+      `exo__Asset_prototype: "[[${PROTO_CONTRIB}]]"`,
+      `tst__Contribution_objective: "[[${GOAL}]]"`,
     ]),
     [`${NOTE_KIND}.md`]: asset(NOTE_KIND, "Kind note", [
       `exo__Instance_class: "[[${CLASS_MEMO}]]"`,
