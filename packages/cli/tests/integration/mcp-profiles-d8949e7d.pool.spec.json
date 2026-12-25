@@ -1,0 +1,137 @@
+{
+  "_doc": "Revert-verify mutants for req d8949e7d (profile processes of `mcp --http`, RFC a9bfd970 phase 3), subject profilePool.ts: each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145). S* axes run on macOS only (sandbox-exec); on another platform they are skipped and a mutant expecting them shows them missing.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› ([PS]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/profiles/profilePool.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-profiles-d8949e7d.integration.test.ts --verbose --forceExit 2>&1",
+  "mutants": {
+    "PM1_no_single_flight": {
+      "from": "    if (state.building !== null) return state.building;\n",
+      "to": "",
+      "expect": ["P6"],
+      "_note": "two waiting calls start two builds."
+    },
+    "PM2_builds_in_parallel": {
+      "from": "    const run = this.chain.then(() => this.build(state));",
+      "to": "    const run = Promise.resolve().then(() => this.build(state));",
+      "expect": ["P7"],
+      "_note": "builds of two profiles interleave."
+    },
+    "PM3_served_at_age_m": {
+      "from": "    if (age >= maxAgeMs) return null;",
+      "to": "    if (age > maxAgeMs) return null;",
+      "expect": ["P10"],
+      "_note": "a call at exactly age M is answered by the old copy."
+    },
+    "PM4_no_background_rebuild": {
+      "from": "    if (age >= maxAgeMs / 2 && state.building === null && !this.retryForbidden(state)) {",
+      "to": "    if (false) {",
+      "expect": ["P28", "P9"],
+      "_note": "from M/2 no new generation is built (P28 also needs the background rebuild: it waits for that rebuild to fail)."
+    },
+    "PM5_no_retry_floor": {
+      "from": "    if (state.building === null && this.retryForbidden(state)) {",
+      "to": "    if (false) {",
+      "expect": ["P4"],
+      "_note": "a failed build is retried at once by the next waiting call."
+    },
+    "PM5b_background_ignores_floor": {
+      "from": "state.building === null && !this.retryForbidden(state)) {",
+      "to": "state.building === null) {",
+      "expect": ["P28"],
+      "_note": "a failed background rebuild is retried by every call from M/2."
+    },
+    "PM6_idle_removes_in_flight": {
+      "from": "      if (state.current === current && current.inflight === 0) {",
+      "to": "      if (state.current === current) {",
+      "expect": ["P11"],
+      "_note": "the idle timer drops the generation while a call runs (current becomes null mid-call)."
+    },
+    "PM7_retire_kills_in_flight": {
+      "from": "    generation.retired = true;\n    if (generation.inflight === 0) this.dispose(generation);",
+      "to": "    generation.retired = true;\n    this.dispose(generation);",
+      "expect": ["P9"],
+      "_note": "a superseded generation is stopped while its call runs."
+    },
+    "PM8_no_trash_rename": {
+      "from": "      renameSync(dir, target);",
+      "to": "      target = dir;",
+      "expect": ["P11b"],
+      "_note": "the generation is deleted in place, never seen in the trash."
+    },
+    "PM9_no_start_sweep": {
+      "from": "      renameSync(join(this.options.copies, entry),",
+      "to": "      if (entry === TRASH) renameSync(join(this.options.copies, entry),",
+      "expect": ["P12", "P25"],
+      "_note": "leftovers of an earlier run stay."
+    },
+    "PM10_authorization_forwarded": {
+      "from": "const FORWARDED_REQUEST_HEADERS = [\"content-type\", \"accept\", \"mcp-protocol-version\"];",
+      "to": "const FORWARDED_REQUEST_HEADERS = [\"content-type\", \"accept\", \"mcp-protocol-version\", \"authorization\"];",
+      "expect": ["P17b"],
+      "_note": "the bearer token reaches the profile process."
+    },
+    "PM11_wait_holds_slot": {
+      "from": "    let generation: Generation;\n    const ready = this.usable(state);",
+      "to": "    let generation: Generation;\n    await this.chain;\n    const ready = this.usable(state);",
+      "expect": ["P30", "P8"],
+      "_note": "every call waits for any running build (P30 also asserts that a warm profile answers while builds wait)."
+    },
+    "PM13_effective_set_not_logged": {
+      "from": "      this.options.log(`exocortex mcp: profile ${name}: effective set (",
+      "to": "      void (`exocortex mcp: profile ${name}: effective set (",
+      "expect": ["P2", "P7"],
+      "_note": "the effective set is never written to the log (P7 reads the same lines)."
+    },
+    "PM14_waiting_unbounded": {
+      "from": "      if (this.waiting >= this.maxWaitingCalls) {",
+      "to": "      if (false) {",
+      "expect": ["P30"],
+      "_note": "any number of calls wait for builds."
+    },
+    "PM15_warm_up_unbounded": {
+      "from": "      upstream.setTimeout(this.warmUpTimeoutMs, () => upstream.destroy(new ProfileBuildError(`the warm-up call did not answer within ${this.warmUpTimeoutMs} ms`)));\n",
+      "to": "",
+      "expect": ["P29"],
+      "_note": "a process that never answers its warm-up holds the build chain (the test times out)."
+    },
+    "PM16_spawn_error_ignored_by_ready": {
+      "from": "      child.once(\"error\", onError);\n",
+      "to": "",
+      "expect": ["P27"],
+      "_note": "a process that cannot start is waited for until the ready timeout (the test times out)."
+    },
+    "PM18_get_builds": {
+      "from": "    if (req.method !== \"POST\") {",
+      "to": "    if (false) {",
+      "expect": ["P35"],
+      "_note": "a GET starts a cold build."
+    },
+    "PM19_process_401_passed": {
+      "from": "        if (answer.statusCode === 401) {",
+      "to": "        if (false) {",
+      "expect": ["P36"],
+      "_note": "the client sees the process's 401 as a bad token."
+    },
+    "PM20_launch_after_close": {
+      "from": "      if (this.closed) throw new ProfileBuildError(\"the server is stopping\");\n      child = this.options.launcher.launch(spec);",
+      "to": "      child = this.options.launcher.launch(spec);",
+      "expect": ["P38"],
+      "_note": "a build finishing after close() starts a process."
+    },
+    "PM21_journal_profile_from_child": {
+      "from": "        this.options.log(JSON.stringify({ ...(entry as Record<string, unknown>), profile: generation.profile, generation: generation.id }));",
+      "to": "        this.options.log(clipped);",
+      "expect": ["P34"],
+      "_note": "a process names its own profile in the server log."
+    }
+  }
+}

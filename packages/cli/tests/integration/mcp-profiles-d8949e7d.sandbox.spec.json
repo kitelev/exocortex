@@ -1,0 +1,59 @@
+{
+  "_doc": "Revert-verify mutants for req d8949e7d (profile processes of `mcp --http`, RFC a9bfd970 phase 3), subject profileSandbox.ts: each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145). S* axes run on macOS only (sandbox-exec); on another platform they are skipped and a mutant expecting them shows them missing.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› ([PS]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/profiles/profileSandbox.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-profiles-d8949e7d.integration.test.ts --verbose --forceExit 2>&1",
+  "mutants": {
+    "XM1_no_global_deny": {
+      "from": "    \"(deny file-read* file-write*)\",\n",
+      "to": "",
+      "expect": ["P24", "S1", "S3"],
+      "_note": "the home is readable and writes outside the generation pass."
+    },
+    "XM2_network_allowed": {
+      "from": "    \"(deny network-outbound)\",\n",
+      "to": "",
+      "expect": ["P24", "S4"],
+      "_note": "a profile process connects to another generation's socket and over TCP."
+    },
+    "XM3_generation_not_allowed": {
+      "from": "    `(allow file-read* file-write* (subpath ${literal(paths.generation)}))`,\n",
+      "to": "",
+      "expect": ["P24", "S1", "S2", "S3", "S4", "S5"],
+      "_note": "the process cannot read its own generation: it never gets ready (S* run on macOS only; S6 reads only the installation and another copy, never the generation, so it stays green)."
+    },
+    "XM4_no_re_deny": {
+      "from": "  if (paths.denied.length > 0) lines.push(",
+      "to": "  if (false) lines.push(",
+      "expect": ["P24", "S6"],
+      "_note": "an installation holding the copies reopens them."
+    },
+    "XM5_env_leaks": {
+      "from": "  return { HOME: spec.home, TMPDIR: spec.tmp, PATH: \"/usr/bin:/bin\" };",
+      "to": "  return { ...process.env, HOME: spec.home, TMPDIR: spec.tmp, PATH: \"/usr/bin:/bin\" };",
+      "expect": ["P17c"],
+      "_note": "the server's environment reaches the profile process."
+    },
+    "XM6_exec_allowed": {
+      "from": "    \"(deny process-exec*)\",\n",
+      "to": "",
+      "expect": ["P24", "S5"],
+      "_note": "a profile process executes /bin/sh."
+    },
+    "XM7_installation_holds_home": {
+      "from": "    if (within(home, ro)) throw",
+      "to": "    if (false) throw",
+      "expect": ["P33"],
+      "_note": "an installation holding the home directory is accepted."
+    }
+  }
+}

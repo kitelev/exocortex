@@ -1,0 +1,77 @@
+{
+  "_doc": "Revert-verify mutants for req d8949e7d (profile processes of `mcp --http`, RFC a9bfd970 phase 3), subject profileConfig.ts: each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145). S* axes run on macOS only (sandbox-exec); on another platform they are skipped and a mutant expecting them shows them missing.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› ([PS]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/profiles/profileConfig.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-profiles-d8949e7d.integration.test.ts --verbose --forceExit 2>&1",
+  "mutants": {
+    "FM1_unknown_key": {
+      "from": "    if (!allowed.includes(key)) throw",
+      "to": "    if (false) throw",
+      "expect": ["P13"],
+      "_note": "an unknown key is accepted."
+    },
+    "FM2_missing_key": {
+      "from": "    if (!Object.prototype.hasOwnProperty.call(value, key)) throw",
+      "to": "    if (false) throw",
+      "expect": ["P13b"],
+      "_note": "a missing key is reported by a later check under another message."
+    },
+    "FM3_minutes_unbounded": {
+      "from": "value < range[0] || value > range[1]",
+      "to": "value < 0",
+      "expect": ["P13c"],
+      "_note": "0 and out-of-range minutes are accepted."
+    },
+    "FM4_group_writable_file": {
+      "from": "    if ((stat.mode & 0o022) !== 0) throw",
+      "to": "    if (false) throw",
+      "expect": ["P14"],
+      "_note": "a profiles file writable by others is read."
+    },
+    "FM5_follows_symlink": {
+      "from": "fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK",
+      "to": "fsConstants.O_RDONLY | fsConstants.O_NONBLOCK",
+      "expect": ["P14b"],
+      "_note": "the profiles file is read through a symbolic link."
+    },
+    "FM6_open_copies": {
+      "from": "  if ((stats.mode & 0o077) !== 0) throw",
+      "to": "  if (false) throw",
+      "expect": ["P15c"],
+      "_note": "a copies directory open to others is used."
+    },
+    "FM7_copies_inside_source": {
+      "from": "    if (within(copies, source)) throw",
+      "to": "    if (false) throw",
+      "expect": ["P15b"],
+      "_note": "copies inside a source are accepted."
+    },
+    "FM8_socket_too_long": {
+      "from": "    if (Buffer.byteLength(longest) > 103) throw",
+      "to": "    if (false) throw",
+      "expect": ["P15d"],
+      "_note": "a copies path too long for a socket is accepted."
+    },
+    "FM9_quote_allowed": {
+      "from": "  if (/[\"\\\\\\u0000-\\u001f\\u007f]/.test(path))",
+      "to": "  if (/\\\\u0000/.test(path))",
+      "expect": ["P13d", "P24"],
+      "_note": "a quote reaches the sandbox profile string."
+    },
+    "FM10_copies_through_parent_link": {
+      "from": "  if (copies !== config.copies) throw",
+      "to": "  if (false) throw",
+      "expect": ["P15e"],
+      "_note": "a copies directory reached through a link on its parent's path is accepted."
+    }
+  }
+}

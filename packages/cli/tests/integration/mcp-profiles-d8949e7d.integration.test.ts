@@ -27,7 +27,7 @@ import { pathLeavesVault } from "../../src/mcp/readTools.js";
 import { STATE_FILES, AuthStore, ensureStateDir } from "../../src/mcp/oauth/authState.js";
 import { startHttpMode, startProfileProcess } from "../../src/commands/mcp.js";
 import { parseProfilesConfig, prepareCopies, readProfilesConfig, ProfilesConfigError, type ProfilesConfig } from "../../src/mcp/profiles/profileConfig.js";
-import { cloneFolders, planCopy } from "../../src/mcp/profiles/profileCopy.js";
+import { cloneFolders, planCopy, sourceAudiences } from "../../src/mcp/profiles/profileCopy.js";
 import { ProfilePool, TRASH, BUILD_RETRY_FLOOR_MS } from "../../src/mcp/profiles/profilePool.js";
 import { checkReadOnly, sandboxLauncher, sandboxProfile, unsandboxedLauncherForTests, type ProfileLauncher } from "../../src/mcp/profiles/profileSandbox.js";
 import { registryVaultPath, resolveStoreRoot, storeContext } from "../../src/services/store/cliStore.js";
@@ -331,18 +331,32 @@ const generationsOf = (copies: string, profile: string): string[] =>
 // ------------------------------------------------------------------ the copy
 
 describe("mcp --http profile processes — the copy", () => {
-  it(`P1 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a copy holds exactly the mount folders of the effective set, owner-only, without dot entries`, async () => {
+  it(`P1 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a copy holds exactly the mount folders of the effective set, without dot entries, in an owner-only copies directory`, async () => {
     await withPool(async (s) => {
       const answer = seen(await poolCall(s, "personal"));
       expect(answer.files).toEqual(["assetspaces/acme/exoas-a/a/a1.md", "assetspaces/acme/exoas-a/a/a2.md"]);
       const gen = generationsOf(s.copies, "personal");
       expect(gen).toHaveLength(1);
       const vault = join(s.copies, "personal", gen[0], "vault");
-      expect(statSync(join(vault, "assetspaces")).mode & 0o777).toBe(0o700);
-      expect(statSync(join(vault, "assetspaces/acme/exoas-a/a/a1.md")).mode & 0o777).toBe(0o600);
       expect(existsSync(join(vault, ".exocortex"))).toBe(false);
       expect(existsSync(join(vault, "assetspaces/acme/registry"))).toBe(false);
       expect(statSync(s.copies).mode & 0o777).toBe(0o700);
+    });
+  });
+
+  it(`P1b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the directories of a copy are owner-only`, async () => {
+    await withPool(async (s) => {
+      seen(await poolCall(s, "personal"));
+      const vault = join(s.copies, "personal", generationsOf(s.copies, "personal")[0], "vault");
+      expect(statSync(join(vault, "assetspaces")).mode & 0o777).toBe(0o700);
+    });
+  });
+
+  it(`P1c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the files of a copy are owner-only`, async () => {
+    await withPool(async (s) => {
+      seen(await poolCall(s, "personal"));
+      const vault = join(s.copies, "personal", generationsOf(s.copies, "personal")[0], "vault");
+      expect(statSync(join(vault, "assetspaces/acme/exoas-a/a/a1.md")).mode & 0o777).toBe(0o600);
     });
   });
 
@@ -366,7 +380,7 @@ describe("mcp --http profile processes — the copy", () => {
     );
   });
 
-  it(`P3 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 an AssetSpace of the set without a mount folder or without a descriptor refuses the build with 503 profile_unavailable`, async () => {
+  it(`P3 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 an AssetSpace of the set without a mount folder in the source refuses the build with 503 profile_unavailable`, async () => {
     const spec: SourceSpec = { profiles: { ...STANDARD.profiles, [EXO.work]: [AS.b, AS.c], [EXO.dev]: [AS.a, "aaaaaaaa-0000-4000-8000-0000000000ff"] }, folders: STANDARD.folders };
     await withPool(
       async (s) => {
@@ -374,8 +388,19 @@ describe("mcp --http profile processes — the copy", () => {
         expect(answer.status).toBe(503);
         expect(JSON.parse(answer.body).error).toBe("profile_unavailable");
         expect(s.logs.join("\n")).toMatch(new RegExp(`AssetSpace ${AS.c} of the effective set has no mount folder in the source`));
+        expect(s.launcher.launches).toHaveLength(0);
+      },
+      { spec },
+    );
+  });
+
+  it(`P3b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 an AssetSpace of the set without a descriptor refuses the build with 503 profile_unavailable`, async () => {
+    const spec: SourceSpec = { profiles: { ...STANDARD.profiles, [EXO.work]: [AS.b, AS.c], [EXO.dev]: [AS.a, "aaaaaaaa-0000-4000-8000-0000000000ff"] }, folders: STANDARD.folders };
+    await withPool(
+      async (s) => {
         const dev = await poolCall(s, "dev");
         expect(dev.status).toBe(503);
+        expect(JSON.parse(dev.body).error).toBe("profile_unavailable");
         expect(s.logs.join("\n")).toMatch(/aaaaaaaa-0000-4000-8000-0000000000ff of the effective set have no descriptor/);
         expect(s.launcher.launches).toHaveLength(0);
       },
@@ -540,7 +565,7 @@ describe("mcp --http profile processes — builds and generations", () => {
 // ------------------------------------------------------------------ removal
 
 describe("mcp --http profile processes — removal", () => {
-  it(`P11 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a call in flight keeps its generation past the idle time; it is removed after the call, through the trash`, async () => {
+  it(`P11 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a call in flight keeps its generation past the idle time; the generation goes after the call`, async () => {
     await withPool(
       async (s) => {
         const first = seen(await poolCall(s, "personal"));
@@ -551,7 +576,19 @@ describe("mcp --http profile processes — removal", () => {
         expect(existsSync(first.cwd)).toBe(true);
         expect(s.pool.snapshot("personal").current?.id).toBe(genId);
         expect(seen(await long).cwd).toBe(first.cwd);
-        // After the call ends and N passes, the generation leaves its folder for the trash first.
+        await until(() => s.removed.includes(`personal/${genId}`));
+        expect(s.pool.snapshot("personal").current).toBeNull();
+      },
+      { idleMs: 150 },
+    );
+  });
+
+  it(`P11b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 an idle generation is removed through the trash`, async () => {
+    await withPool(
+      async (s) => {
+        const first = seen(await poolCall(s, "personal"));
+        const genId = first.cwd.split("/").pop() as string;
+        // After N passes, the generation leaves its folder for the trash first, and only then is deleted.
         await until(() => !existsSync(first.cwd));
         const inTrash = readdirSync(join(s.copies, TRASH)).some((name) => name.startsWith(`personal-${genId}-`));
         const done = s.removed.includes(`personal/${genId}`);
@@ -758,20 +795,16 @@ describe("mcp --http profile processes — the profiles file", () => {
     profiles: { dev: { exoProfile: EXO.dev, source } },
   });
 
-  it(`P13 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a malformed profiles file is refused: unknown or missing key, bad uid, relative path, minutes out of range, repeated key`, () => {
+  it(`P13 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a malformed profiles file is refused: unknown key, bad uid, relative path, bad profile name, empty profiles, repeated key`, () => {
     const ok = good("/x/copies", "/x/source");
     expect(parseProfilesConfig(JSON.stringify(ok)).idleMs).toBe(15 * 60_000);
     const bad: Array<[unknown, RegExp]> = [
       [{ ...ok, extra: 1 }, /unknown key "extra"/],
-      [{ ...ok, idleMinutes: undefined }, /has no "idleMinutes"/],
-      [{ ...ok, idleMinutes: 0 }, /idleMinutes/],
-      [{ ...ok, maxAgeMinutes: 1 }, /maxAgeMinutes/],
       [{ ...ok, copies: "copies" }, /absolute path/],
       [{ ...ok, profiles: { dev: { exoProfile: "DEV", source: "/x" } } }, /lower-case uid/],
       [{ ...ok, profiles: { dev: { exoProfile: EXO.dev, source: "rel" } } }, /absolute path/],
       [{ ...ok, profiles: { Dev: { exoProfile: EXO.dev, source: "/x" } } }, /profile name/],
       [{ ...ok, profiles: {} }, /profiles is empty/],
-      [{ ...ok, profiles: { dev: { exoProfile: EXO.dev, source: '/x"y' } } }, /quote/],
     ];
     for (const [value, message] of bad) {
       expect(() => parseProfilesConfig(JSON.stringify(value))).toThrow(message);
@@ -780,38 +813,87 @@ describe("mcp --http profile processes — the profiles file", () => {
     expect(() => parseProfilesConfig("{ broken")).toThrow(ProfilesConfigError);
   });
 
-  it(`P14 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the profiles file is refused through a symbolic link or when writable by group or others`, () => {
+  it(`P13b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a profiles file missing a key is refused naming the key`, () => {
+    const ok = good("/x/copies", "/x/source");
+    expect(() => parseProfilesConfig(JSON.stringify({ ...ok, idleMinutes: undefined }))).toThrow(/has no "idleMinutes"/);
+  });
+
+  it(`P13c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 minutes out of range are refused`, () => {
+    const ok = good("/x/copies", "/x/source");
+    expect(() => parseProfilesConfig(JSON.stringify({ ...ok, idleMinutes: 0 }))).toThrow(/idleMinutes/);
+    expect(() => parseProfilesConfig(JSON.stringify({ ...ok, maxAgeMinutes: 1 }))).toThrow(/maxAgeMinutes/);
+    expect(() => parseProfilesConfig(JSON.stringify({ ...ok, idleMinutes: 1441 }))).toThrow(/idleMinutes/);
+  });
+
+  it(`P13d @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a path holding a quote is refused before it can reach the sandbox profile`, () => {
+    const ok = good("/x/copies", "/x/source");
+    expect(() => parseProfilesConfig(JSON.stringify({ ...ok, profiles: { dev: { exoProfile: EXO.dev, source: '/x"y' } } }))).toThrow(/quote/);
+  });
+
+  it(`P14 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the profiles file is refused when writable by group or others`, () => {
     const base = mkdtempSync(join(root, "f-"));
     const file = join(base, "profiles.json");
     writeFileSync(file, JSON.stringify(good("/x/copies", "/x/source")), { mode: 0o600 });
     expect(readProfilesConfig(file).profiles.size).toBe(1);
     chmodSync(file, 0o620);
     expect(() => readProfilesConfig(file)).toThrow(/writable by group or others/);
-    chmodSync(file, 0o600);
+  });
+
+  it(`P14b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the profiles file is refused through a symbolic link`, () => {
+    const base = mkdtempSync(join(root, "f-"));
+    const file = join(base, "profiles.json");
+    writeFileSync(file, JSON.stringify(good("/x/copies", "/x/source")), { mode: 0o600 });
     symlinkSync(file, join(base, "link.json"));
     expect(() => readProfilesConfig(join(base, "link.json"))).toThrow(/symbolic link/);
   });
 
-  it(`P15 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the copies directory is made owner-only and refused inside a source, around a source, open to others, too long for a socket, or reached through a link on its path`, () => {
+  it(`P15 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the copies directory is made owner-only and refused around a source, through a symbolic link, or with a missing source`, () => {
     const base = mkdtempSync(join(root, "d-"));
     const source = join(base, "source");
     mkdirSync(source);
     const parse = (copies: string, src = source): ProfilesConfig => parseProfilesConfig(JSON.stringify(good(copies, src)));
     prepareCopies(parse(join(base, "copies")));
     expect(statSync(join(base, "copies")).mode & 0o777).toBe(0o700);
-    expect(() => prepareCopies(parse(join(source, "copies")))).toThrow(/inside the source/);
     expect(() => prepareCopies(parse(base))).toThrow(/lies inside copies|open to group/);
+    symlinkSync(join(base, "copies"), join(base, "copies-link"));
+    expect(() => prepareCopies(parse(join(base, "copies-link")))).toThrow(/symbolic link/);
+    expect(() => prepareCopies(parse(join(base, "copies2"), join(base, "nope")))).toThrow(/does not exist/);
+  });
+
+  it(`P15b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the copies directory is refused inside a source`, () => {
+    const base = mkdtempSync(join(root, "d-"));
+    const source = join(base, "source");
+    mkdirSync(source);
+    const parse = (copies: string, src = source): ProfilesConfig => parseProfilesConfig(JSON.stringify(good(copies, src)));
+    expect(() => prepareCopies(parse(join(source, "copies")))).toThrow(/inside the source/);
+  });
+
+  it(`P15c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 an existing copies directory open to group or others is refused`, () => {
+    const base = mkdtempSync(join(root, "d-"));
+    const source = join(base, "source");
+    mkdirSync(source);
+    const parse = (copies: string, src = source): ProfilesConfig => parseProfilesConfig(JSON.stringify(good(copies, src)));
     mkdirSync(join(base, "open"), { mode: 0o755 });
     chmodSync(join(base, "open"), 0o755);
     expect(() => prepareCopies(parse(join(base, "open")))).toThrow(/open to group or others/);
+  });
+
+  it(`P15d @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a copies path too long for a socket is refused`, () => {
+    const base = mkdtempSync(join(root, "d-"));
+    const source = join(base, "source");
+    mkdirSync(source);
+    const parse = (copies: string, src = source): ProfilesConfig => parseProfilesConfig(JSON.stringify(good(copies, src)));
     expect(() => prepareCopies(parse(join(base, "c".repeat(90))))).toThrow(/too long for the socket/);
-    symlinkSync(join(base, "copies"), join(base, "copies-link"));
-    expect(() => prepareCopies(parse(join(base, "copies-link")))).toThrow(/symbolic link/);
-    // A link on the PARENT's path is refused too: the copies directory must be its own real path.
+  });
+
+  it(`P15e @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a copies directory reached through a link on its parent's path is refused: it must be its own real path`, () => {
+    const base = mkdtempSync(join(root, "d-"));
+    const source = join(base, "source");
+    mkdirSync(source);
+    const parse = (copies: string, src = source): ProfilesConfig => parseProfilesConfig(JSON.stringify(good(copies, src)));
     mkdirSync(join(base, "real-parent"));
     symlinkSync(join(base, "real-parent"), join(base, "parent-link"));
     expect(() => prepareCopies(parse(join(base, "parent-link", "copies")))).toThrow(/not its own real path/);
-    expect(() => prepareCopies(parse(join(base, "copies2"), join(base, "nope")))).toThrow(/does not exist/);
   });
 });
 
@@ -941,17 +1023,13 @@ describe("mcp --http profile processes — the HTTP mode", () => {
     );
   });
 
-  it(`P17 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a token of a profile is served by the process of that profile on every read tool, without the Authorization header`, async () => {
+  it(`P17 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a token of a profile is served by the process of that profile on every read tool`, async () => {
     await withHttp(async (s) => {
       const personal = tokenFor(s, "personal");
       const work = tokenFor(s, "work");
       for (const tool of ["sparql_query", "search", "asset_card", "get_body", "resolve", "describe_class", "run_named_query"]) {
         const p = seen(await mcp(s, "personal", personal, toolCall(tool)));
         expect({ tool, profile: p.profile, files: p.files }).toEqual({ tool, profile: "personal", files: ["assetspaces/acme/exoas-a/a/a1.md", "assetspaces/acme/exoas-a/a/a2.md"] });
-        expect(p.authorization).toBeNull();
-        expect(p.secret).toMatch(/^[0-9a-f]{64}$/);
-        // Nothing of the server's environment reaches the process (macOS adds __CF_USER_TEXT_ENCODING itself).
-        expect(p.env.filter((key) => !key.startsWith("__CF_"))).toEqual(["HOME", "PATH", "TMPDIR"]);
         expect(p.cwd.startsWith(join(s.copies, "personal") + "/")).toBe(true);
         const w = seen(await mcp(s, "work", work, toolCall(tool)));
         expect({ tool, profile: w.profile, files: w.files }).toEqual({ tool, profile: "work", files: ["assetspaces/acme/exoas-b/b/b1.md"] });
@@ -962,6 +1040,27 @@ describe("mcp --http profile processes — the HTTP mode", () => {
       expect((await mcp(s, "legacy", tokenFor(s, "legacy"), toolCall("search", { text: "x" }))).status).toBe(200);
       expect(s.calls).toHaveLength(1);
       expect(s.launcher.launches).toHaveLength(2);
+    });
+  });
+
+  it(`P17b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the request a profile process receives carries the generation's secret and no Authorization header`, async () => {
+    await withHttp(async (s) => {
+      const p = seen(await mcp(s, "personal", tokenFor(s, "personal"), toolCall("search")));
+      expect(p.authorization).toBeNull();
+      expect(p.secret).toMatch(/^[0-9a-f]{64}$/);
+    });
+  });
+
+  it(`P17c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 nothing of the server's environment reaches a profile process`, async () => {
+    await withHttp(async (s) => {
+      const p = seen(await mcp(s, "personal", tokenFor(s, "personal"), toolCall("search")));
+      // macOS adds __CF_USER_TEXT_ENCODING itself.
+      expect(p.env.filter((key) => !key.startsWith("__CF_"))).toEqual(["HOME", "PATH", "TMPDIR"]);
+    });
+  });
+
+  it(`P17d @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the start names the profiles served by processes and the entries the access policy does not serve`, async () => {
+    await withHttp(async (s) => {
       expect(s.proc.stderr.text).toMatch(/profiles served by their own processes: personal, work/);
       expect(s.proc.stderr.text).toMatch(/names legacy, ghost, which the access policy does not serve/);
     });
@@ -978,6 +1077,12 @@ describe("mcp --http profile processes — the HTTP mode", () => {
 
   it(`P19 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a source not registered in the store of the server's HOME stops the start and names the source`, async () => {
     await expect(withHttp(async () => undefined, { register: false })).rejects.toThrow(/stage\) is not a vault of this server's store/);
+  });
+
+  it(`P19b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the store check itself refuses a source that is not bound in the store`, async () => {
+    const home = mkdtempSync(join(root, "h-"));
+    const source = mkdtempSync(join(root, "s-"));
+    await expect(sourceAudiences(new Map([["personal", source]]), { HOME: home })).rejects.toThrow(/is not a vault of this server's store/);
   });
 
   it(`P32 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a copies directory inside the legacy vault stops the start`, async () => {
@@ -1055,7 +1160,7 @@ describe("mcp --http profile processes — the profile process", () => {
     if (listening.listening) listening.close();
   });
 
-  it(`P22 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the profile process reads its secret, prints ready, answers only requests with the secret, journals each call with its profile, and exits when its stdin closes`, async () => {
+  const startFake = async (): Promise<{ proc: ReturnType<typeof fakeProc>; stdin: PassThrough; socket: string; secret: string; close: () => void }> => {
     const base = mkdtempSync(join(root, "q-"));
     mkdirSync(join(base, "vault"));
     const proc = fakeProc();
@@ -1069,28 +1174,61 @@ describe("mcp --http profile processes — the profile process", () => {
       proc,
       stdin,
     });
+    return { proc, stdin, socket: settings.socket, secret, close: () => (listening.listening ? void listening.close() : undefined) };
+  };
+
+  it(`P22 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the profile process reads its secret, prints ready on an owner-only socket, and exits when its stdin closes`, async () => {
+    const p = await startFake();
     try {
-      expect(proc.stdout.text).toBe("ready\n");
-      expect(proc.masks).toEqual([0o077]);
-      expect(statSync(settings.socket).mode & 0o077).toBe(0);
-      // Without the generation's secret the process answers 401 and runs nothing.
-      const refused = await send(settings.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json" });
+      expect(p.proc.stdout.text).toBe("ready\n");
+      expect(statSync(p.socket).mode & 0o077).toBe(0);
+      p.stdin.end();
+      await until(() => p.proc.exits.length > 0);
+      expect(p.proc.exits).toEqual([0]);
+    } finally {
+      p.close();
+    }
+  });
+
+  it(`P22b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the profile process makes every file it writes owner-only (umask 077)`, async () => {
+    const p = await startFake();
+    try {
+      expect(p.proc.masks).toEqual([0o077]);
+    } finally {
+      p.stdin.end();
+      p.close();
+    }
+  });
+
+  it(`P22c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 without the generation's secret the profile process answers 401 and runs nothing`, async () => {
+    const p = await startFake();
+    try {
+      const refused = await send(p.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json" });
       expect(refused.status).toBe(401);
-      const wrong = await send(settings.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json", "x-exocortex-generation-secret": "c".repeat(64) });
+      const wrong = await send(p.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json", "x-exocortex-generation-secret": "c".repeat(64) });
       expect(wrong.status).toBe(401);
       // 64 characters but more bytes: refused, and the process lives on.
-      const wide = await send(settings.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json", "x-exocortex-generation-secret": "\u00e9".repeat(64) });
+      const wide = await send(p.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json", "x-exocortex-generation-secret": "\u00e9".repeat(64) });
       expect(wide.status).toBe(401);
-      expect(proc.stderr.text).toBe("");
-      const answer = await send(settings.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json", "x-exocortex-generation-secret": secret });
+      expect(p.proc.stderr.text).toBe("");
+      const answer = await send(p.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json", "x-exocortex-generation-secret": p.secret });
       expect(answer.status).toBe(200);
-      const entry = JSON.parse(proc.stderr.text.trim().split("\n").pop() as string) as Record<string, unknown>;
-      expect(entry).toMatchObject({ profile: "dev", tool: "search", outcome: "ok" });
-      stdin.end();
-      await until(() => proc.exits.length > 0);
-      expect(proc.exits).toEqual([0]);
     } finally {
-      if (listening.listening) listening.close();
+      p.stdin.end();
+      p.close();
+    }
+  });
+
+  it(`P22d @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the profile process journals each call naming its profile`, async () => {
+    const p = await startFake();
+    try {
+      const answer = await send(p.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json", "x-exocortex-generation-secret": p.secret });
+      expect(answer.status).toBe(200);
+      const entry = JSON.parse(p.proc.stderr.text.trim().split("\n").pop() as string) as Record<string, unknown>;
+      expect(entry).toMatchObject({ profile: "dev", tool: "search", outcome: "ok" });
+    } finally {
+      p.stdin.end();
+      p.close();
     }
   });
 });

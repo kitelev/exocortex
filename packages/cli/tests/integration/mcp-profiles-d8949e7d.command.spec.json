@@ -1,0 +1,89 @@
+{
+  "_doc": "Revert-verify mutants for req d8949e7d (profile processes of `mcp --http`, RFC a9bfd970 phase 3), subject mcp.ts: each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145). S* axes run on macOS only (sandbox-exec); on another platform they are skipped and a mutant expecting them shows them missing.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› ([PS]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/mcp.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-profiles-d8949e7d.integration.test.ts --verbose --forceExit 2>&1",
+  "mutants": {
+    "MM1_profiles_unwired": {
+      "from": "(served.has(name) ? pool?.handler(name) : undefined)",
+      "to": "(served.has(name) ? undefined : undefined)",
+      "expect": ["P17", "P17b", "P17c", "P20"],
+      "_note": "a served profile answers 503 profile_not_served: every axis that needs a profile process fails (P20 stops one)."
+    },
+    "MM2_unlisted_not_reported": {
+      "from": "    const served = pool.profiles().filter((name) => names.includes(name) && name !== legacy);",
+      "to": "    const served = pool.profiles();",
+      "expect": ["P17d"],
+      "_note": "entries the policy does not serve by a process are not named as ignored."
+    },
+    "MM3_store_unchecked": {
+      "from": "    await sourceAudiences(prepared.sources, env);\n",
+      "to": "",
+      "expect": ["P19"],
+      "_note": "a source outside the server's store starts."
+    },
+    "MM4_no_sweep_at_start": {
+      "from": "      await profiles.pool.sweep();\n",
+      "to": "",
+      "expect": ["P25"],
+      "_note": "copies of an earlier run stay."
+    },
+    "MM5_pool_not_closed": {
+      "from": "    void pool?.close();\n",
+      "to": "",
+      "expect": ["P20"],
+      "_note": "the server's stop leaves the profile processes running."
+    },
+    "MM6_copy_symlinks_served": {
+      "from": "  if (copyLinks.length !== 0) {",
+      "to": "  if (false) {",
+      "expect": ["P21"],
+      "_note": "a profile process serves a copy with symbolic links."
+    },
+    "MM7_pipe_close_ignored": {
+      "from": "  deps.stdin.on(\"end\", onPipeClosed);\n  deps.stdin.on(\"close\", onPipeClosed);\n",
+      "to": "",
+      "expect": ["P22", "P37"],
+      "_note": "the profile process outlives the server's pipe."
+    },
+    "MM8_journal_without_profile": {
+      "from": "profile: settings.profileName, ...entry",
+      "to": "...entry",
+      "expect": ["P22d"],
+      "_note": "journal lines of the process do not name the profile."
+    },
+    "MM9_no_ready_line": {
+      "from": "  deps.proc.stdout.write(\"ready\\n\");\n",
+      "to": "",
+      "expect": ["P22"],
+      "_note": "the router never learns the process listens."
+    },
+    "MM10_umask_kept": {
+      "from": "  deps.proc.umask(0o077); // the graph cache",
+      "to": "  // the graph cache",
+      "expect": ["P22b"],
+      "_note": "the copy's graph cache is written with the inherited umask."
+    },
+    "MM11_secret_unchecked": {
+      "from": "    if (given === null || given.length !== expected.length || !timingSafeEqual(given, expected)) {",
+      "to": "    if (given === null) {",
+      "expect": ["P22c"],
+      "_note": "a request with a wrong secret is served."
+    },
+    "MM12_copies_in_legacy_vault": {
+      "from": "      if (within(prepared.copies, path) || within(path, prepared.copies)) {",
+      "to": "      if (false) {",
+      "expect": ["P32"],
+      "_note": "copies inside the legacy vault are accepted."
+    }
+  }
+}
