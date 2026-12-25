@@ -224,24 +224,6 @@ export class ExoQLAlgebraTranslator {
   }
 
   /**
-   * ASK = "does the solution sequence have at least one member", and SPARQL 1.1
-   * (§16.3, §18.2.4) gives ASK the same solution modifiers as SELECT minus the
-   * projection. GROUP BY / HAVING and LIMIT / OFFSET decide which solutions
-   * survive, so they wrap WHERE here in the same order as `translateSelect`:
-   * the grouping step (Group with HAVING, or HAVING as a Filter when nothing
-   * groups) first, Slice last — ASK answers "the SELECT with the same modifiers
-   * has a row". The grouping step is deliberately the SAME one `translateSelect`
-   * uses, gaps included — among them 38328fcc (GROUP BY by expression) and
-   * 2f27f300 (IN and an aggregate inside a function call in HAVING); fixing them
-   * in the shared step fixes both forms (ems__Bug 2653916f fixed four there).
-   * ORDER BY is not translated into a sort: it only reorders, so it never changes
-   * whether a solution survives (no sort cost). Its aggregates are still
-   * collected — an aggregate in ORDER BY groups the query level here as in
-   * SELECT (ems__Bug 2653916f).
-   * `@types/sparqljs` types AskQuery without the modifiers, but the parser
-   * fills them for ASK as for SELECT (vault-exodev ems__Bug 14fb9cb2).
-   */
-  /**
    * GROUP BY keys, in order. A key that is an expression — `GROUP BY (expr AS ?k)` or a bare
    * `GROUP BY STR(?x)` — is evaluated on every solution BEFORE grouping, as an Extend on the
    * group's input, and the group is keyed by its variable (SPARQL 1.1 §11.4 / §18.2.4.1). Before,
@@ -269,6 +251,24 @@ export class ExoQLAlgebraTranslator {
     return { input: operation, variables };
   }
 
+  /**
+   * ASK = "does the solution sequence have at least one member", and SPARQL 1.1
+   * (§16.3, §18.2.4) gives ASK the same solution modifiers as SELECT minus the
+   * projection. GROUP BY / HAVING and LIMIT / OFFSET decide which solutions
+   * survive, so they wrap WHERE here in the same order as `translateSelect`:
+   * the grouping step (Group with HAVING, or HAVING as a Filter when nothing
+   * groups) first, Slice last — ASK answers "the SELECT with the same modifiers
+   * has a row". The grouping step is deliberately the SAME one `translateSelect`
+   * uses, gaps included — among them 2f27f300 (IN and an aggregate inside a function
+   * call in HAVING); GROUP BY by expression (38328fc) is fixed there for both; fixing them
+   * in the shared step fixes both forms (ems__Bug 2653916f fixed four there).
+   * ORDER BY is not translated into a sort: it only reorders, so it never changes
+   * whether a solution survives (no sort cost). Its aggregates are still
+   * collected — an aggregate in ORDER BY groups the query level here as in
+   * SELECT (ems__Bug 2653916f).
+   * `@types/sparqljs` types AskQuery without the modifiers, but the parser
+   * fills them for ASK as for SELECT (vault-exodev ems__Bug 14fb9cb2).
+   */
   private translateAsk(query: AskQuery): AskOperation {
     let where: AlgebraOperation = query.where && query.where.length > 0
       ? this.patternTranslator.translateWhere(query.where)
