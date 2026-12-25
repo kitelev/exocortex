@@ -12,13 +12,7 @@ import { FolderRepairService } from "@kitelev/exocortex-core";
 import { CommandResolver, PreconditionEvaluator, GroundingExecutor } from "@kitelev/exocortex-core";
 import type { LayoutSelector, ITripleStore, LazyAssetGraphLoader } from "@kitelev/exocortex-core";
 import { IRI, vaultPathToIRI, WikiLinkHelpers } from "@kitelev/exocortex-core";
-import {
-  computeRelationsRemainder,
-  layoutRemainderExclusions,
-  type Layout,
-  type LayoutBlock,
-  type RelationRowContext,
-} from "@kitelev/exocortex-core";
+import type { Layout, LayoutBlock, RelationRowContext } from "@kitelev/exocortex-core";
 import { ObsidianQueryBodyResolver } from "@plugin/infrastructure/ObsidianQueryBodyResolver";
 import type { ExoLayoutRepository } from "@plugin/infrastructure/repositories";
 import { ExoLayoutRenderer, type ExoLayoutRendererDeps } from "./ExoLayoutRenderer";
@@ -33,6 +27,8 @@ import { DailyTasksRenderer } from "./DailyTasksRenderer";
 import { AreaTreeRenderer } from "./layout/AreaTreeRenderer";
 import { RelationsRenderer, UniversalLayoutConfig } from "./layout/RelationsRenderer";
 import { createRelationRowContext } from "./layout/relationRowContext";
+import { relationsBelowLayout } from "./layout/relationsBelowLayout";
+import type { AssetRelation } from "./layout/types";
 import { AssetMetadataService } from "./layout/helpers/AssetMetadataService";
 import { LayoutSection, PropertyDependencyResolver } from '@plugin/application/services/PropertyDependencyResolver';
 import { FrontmatterDeltaDetector } from '@plugin/application/services/FrontmatterDeltaDetector';
@@ -319,6 +315,10 @@ export class UniversalLayoutRenderer {
       getClaimedDailyPartitions: () => this.currentClaimedDailyPartitions,
       areaTreeRenderer: this.areaTreeRenderer,
       relationsRenderer: this.relationsRenderer,
+      // RFC 40ac205a phase 1 — the incremental re-render of the Relations
+      // section draws the same remainder as the full render.
+      defaultViewRelations: (file, relations) =>
+        this.defaultViewRelations(this.resolveActiveLayout(file), relations),
       reactRenderer: this.reactRenderer,
       backlinksCacheManager: this.backlinksCacheManager,
       sectionStateManager: this.sectionStateManager,
@@ -554,13 +554,15 @@ export class UniversalLayoutRenderer {
       // Relations table shows the remainder: without the assets its
       // backlinks blocks matched and the groups its query blocks show. The
       // AreaTree keeps every relation (it is a tree of the area, not a table).
-      const defaultRelations =
-        layoutActive && layout !== null
-          ? await this.relationsRemainder(layout, relations)
-          : relations;
+      const defaultRelations = await this.defaultViewRelations(
+        layoutActive ? layout : null,
+        relations,
+      );
 
       await this.areaTreeRenderer.render(el, currentFile, relations, renderHeader, this.sectionStateManager.isCollapsed("area-tree"));
-      await this.relationsRenderer.render(el, defaultRelations, config, renderHeader, this.sectionStateManager.isCollapsed("relations"), currentFile);
+      if (defaultRelations !== null) {
+        await this.relationsRenderer.render(el, defaultRelations, config, renderHeader, this.sectionStateManager.isCollapsed("relations"), currentFile);
+      }
 
       this.currentFilePath = currentFile.path;
       this.currentClaimedDailyPartitions = claimedDailyPartitions;
@@ -576,15 +578,18 @@ export class UniversalLayoutRenderer {
   }
 
   /**
-   * The relations the default Relations table shows below `layout`: all of
-   * them minus what the Layout's blocks show (core `layoutRemainderExclusions`
-   * + `computeRelationsRemainder`). A failure to read a query leaves its
-   * groups in — the table never loses rows because of it.
+   * The relations the default Relations table shows (RFC 40ac205a phase 1):
+   * all of them without an active Layout; below a `coexistsWithDefault` Layout
+   * the remainder ({@link relationsBelowLayout}); `null` — no table — below a
+   * Layout that replaces the default view or whose blocks took every relation.
+   * Shared by the full render and the incremental re-render.
    */
-  private async relationsRemainder<R extends { path: string; metadata: Record<string, unknown>; propertyName?: string }>(
-    layout: Layout,
-    relations: R[],
-  ): Promise<R[]> {
+  private async defaultViewRelations(
+    layout: Layout | null,
+    relations: AssetRelation[],
+  ): Promise<AssetRelation[] | null> {
+    if (layout === null) return relations;
+    if (!layout.coexistsWithDefault) return null;
     const snapshot = this.exoLayoutRepository?.getSnapshot();
     if (snapshot === undefined) return relations;
     const resolveBlock = (rawRef: string): LayoutBlock | null => {
@@ -596,14 +601,19 @@ export class UniversalLayoutRenderer {
         null
       );
     };
-    const exclusions = await layoutRemainderExclusions(
+    return relationsBelowLayout(
       layout,
-      resolveBlock,
       relations,
+      resolveBlock,
       this.relationContext,
       this.queryBody,
     );
-    return computeRelationsRemainder(relations, exclusions, this.relationContext);
+  }
+
+  /** The Layout drawn for `file`, or `null` (none, or the renderer is off). */
+  private resolveActiveLayout(file: TFile): Layout | null {
+    if (!this.settings.enableExoLayoutRenderer) return null;
+    return this.resolveLayoutForFile(file);
   }
 
   private resolveLayoutForFile(

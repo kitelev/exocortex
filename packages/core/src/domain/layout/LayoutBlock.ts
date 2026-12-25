@@ -73,8 +73,9 @@ export interface BacklinksTableBlock extends LayoutBlockBase {
   readonly showArchived: boolean;
   /**
    * `exo__BacklinksTableBlock_hiddenStatuses` — raw link values of the effort
-   * statuses whose rows the block hides; `null` when absent (the core then
-   * hides Trashed and Cancelled — RFC 40ac205a, req 48009c63). Optional in the
+   * statuses whose rows the block hides; `null` when absent or empty-valued
+   * (the core then hides Trashed and Cancelled — RFC 40ac205a, req 48009c63);
+   * `[]` hides none. Optional in the
    * type only so hand-built blocks stay valid; the parser always sets it.
    */
   readonly hiddenStatuses?: readonly string[] | null;
@@ -225,13 +226,20 @@ function coerceVisible(value: unknown): boolean | undefined {
 }
 
 /**
- * A list of status links, or `null` when the property is absent — absent and
- * empty differ: an empty list hides (or closes) nothing, absent takes the
- * defaults of the status rule.
+ * A list of status links, or `null` for «take the defaults of the status
+ * rule». A list — `[]` included — is the block's own and replaces the defaults
+ * (`[]` hides, or closes, nothing). `null` comes from an absent key, an
+ * empty-valued key (`hiddenStatuses:`, YAML null) and a value that is neither a
+ * string nor a list (a stray `true` does not silently hide nothing).
  */
 function statusList(value: unknown): readonly string[] | null {
-  if (value == null) return null;
-  return toStringArray(value)
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? [trimmed] : [];
+  }
+  if (!Array.isArray(value)) return null;
+  return value
+    .filter((entry): entry is string => typeof entry === "string")
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
 }

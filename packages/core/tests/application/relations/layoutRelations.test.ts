@@ -12,6 +12,12 @@
  *   R7  the default view hides archived, Trashed and Cancelled under one toggle
  *   R8  the remainder leaves out what the blocks show, hidden rows included
  *   R9  the remainder leaves out the groups a query binds to $currentAsset
+ *   R10 a property under MINUS / FILTER NOT EXISTS, or bound to ?currentAsset,
+ *       is not a binding of the asset (its group stays in the remainder)
+ *   R11 a query row without an asset counts in the block total, as in the plugin
+ *   R12 rows with equal sort keys keep one order whatever order they arrive in
+ *   R13 the status lists of a backlinks block: absent/empty-valued → defaults,
+ *       a list (also []) → the block's own, any other value → defaults
  *
  * Fixtures are synthetic. Revert-verify: mutant-driver spec
  * `layoutRelations.spec.json` next to this file.
@@ -36,11 +42,14 @@ import {
   RELATION_STATUS_TRASHED,
 } from "../../../src/application/relations/relationStatus";
 import type { Layout } from "../../../src/domain/layout/Layout";
-import type {
-  BacklinksTableBlock,
-  LayoutBlock,
-  QueryTableBlock,
+import {
+  BACKLINKS_TABLE_BLOCK_CLASS_UID,
+  createLayoutBlockFromFrontmatter,
+  type BacklinksTableBlock,
+  type LayoutBlock,
+  type QueryTableBlock,
 } from "../../../src/domain/layout/LayoutBlock";
+import { Literal } from "../../../src/domain/models/rdf/Literal";
 import { InMemoryTripleStore } from "../../../src/infrastructure/rdf/InMemoryTripleStore";
 import { NamedQueryRunner } from "../../../src/services/NamedQueryRunner";
 import { IRI } from "../../../src/domain/models/rdf/IRI";
@@ -474,5 +483,81 @@ describe("default view and remainder (req 48009c63)", () => {
     });
     expect(view.groups.map((g) => g.property)).toEqual(["exo__Asset_relates"]);
     expect(view.groups.some((g) => g.property === "okr__Contribution_objective")).toBe(false);
+  });
+});
+
+describe("query bindings, totals, order and status lists (req 48009c63)", () => {
+  test("R10 @req:48009c63-78fa-402b-80f2-c7782b4994ee MINUS, FILTER NOT EXISTS and ?currentAsset do not bind a property to the asset", () => {
+    const query = `PREFIX demo: <https://exocortex.my/ontology/demo#>
+SELECT ?x WHERE {
+  ?x demo:kept $currentAsset .
+  FILTER NOT EXISTS { ?x demo:negated $currentAsset . }
+  MINUS { ?x demo:subtracted $currentAsset . }
+  ?y demo:plainVariable ?currentAsset .
+}`;
+    expect(queryPropertiesBoundToCurrentAsset(query)).toEqual(["demo__kept"]);
+  });
+
+  test("R11 @req:48009c63-78fa-402b-80f2-c7782b4994ee a query row whose first value is not an asset is a row and counts in the total", async () => {
+    const { layout, resolveBlock } = layoutOf([queryBlock]);
+    const assetIri = new IRI(vaultPathToIRI(`tasks/${T1}.md`));
+    const rows = [
+      { get: (name: string) => (name === "task" ? new Literal("plain text") : undefined) },
+      { get: (name: string) => (name === "task" ? assetIri : undefined) },
+    ];
+    const view = await buildAssetRelationsView({
+      relations: [],
+      layout,
+      resolveBlock,
+      context,
+      describeAsset: (path) =>
+        path === `tasks/${T1}.md` ? { metadata: { exo__Asset_uid: T1 }, basename: T1 } : null,
+      runQuery: async () =>
+        ({ kind: "select", rows, variables: ["task"] }) as never,
+    });
+    expect(view.blocks).toHaveLength(1);
+    expect(view.blocks[0].total).toBe(2);
+    expect(view.blocks[0].rows.map((r) => [r.path, r.name])).toEqual([
+      [null, "plain text"],
+      [`tasks/${T1}.md`, T1],
+    ]);
+  });
+
+  test("R12 @req:48009c63-78fa-402b-80f2-c7782b4994ee equal sort keys: the order, and the row a limit keeps, do not depend on the input order", () => {
+    const a = relation(T1, "Same", { exo__Instance_class: `[[${TASK_CLASS}]]` });
+    const b = relation(T2, "Same", { exo__Instance_class: `[[${TASK_CLASS}]]` });
+    const block = backlinksBlock({ limit: 1 });
+    const forward = selectBacklinksBlockRows([a, b], block, context);
+    const backward = selectBacklinksBlockRows([b, a], block, context);
+    expect(uidsOf(forward.rows)).toEqual([T1]);
+    expect(uidsOf(backward.rows)).toEqual([T1]);
+  });
+
+  test("R13 @req:48009c63-78fa-402b-80f2-c7782b4994ee status lists: absent or empty-valued → defaults (null), a list → its own, another value → defaults", () => {
+    const parse = (extra: Record<string, unknown>): BacklinksTableBlock => {
+      const block = createLayoutBlockFromFrontmatter(
+        {
+          exo__Asset_uid: "block-parse",
+          exo__Asset_label: "Parse",
+          exo__Instance_class: [`[[${BACKLINKS_TABLE_BLOCK_CLASS_UID}]]`],
+          exo__BacklinksTableBlock_rowClass: `[[${TASK_CLASS}]]`,
+          exo__BacklinksTableBlock_referencingProperty: `[[${PARENT_PROP}]]`,
+          ...extra,
+        },
+        { sourcePath: "block-parse.md" },
+      );
+      if (block === null || block.kind !== "backlinks-table") throw new Error("not a backlinks block");
+      return block;
+    };
+    expect(parse({}).hiddenStatuses).toBeNull();
+    expect(parse({ exo__BacklinksTableBlock_hiddenStatuses: null }).hiddenStatuses).toBeNull();
+    expect(parse({ exo__BacklinksTableBlock_hiddenStatuses: true }).hiddenStatuses).toBeNull();
+    expect(parse({ exo__BacklinksTableBlock_hiddenStatuses: [] }).hiddenStatuses).toEqual([]);
+    expect(
+      parse({ exo__BacklinksTableBlock_closedStatuses: `[[${RELATION_STATUS_TRASHED.uid}]]` })
+        .closedStatuses,
+    ).toEqual([`[[${RELATION_STATUS_TRASHED.uid}]]`]);
+    expect(parse({}).includeSubclasses).toBe(false);
+    expect(parse({ exo__BacklinksTableBlock_includeSubclasses: true }).includeSubclasses).toBe(true);
   });
 });

@@ -8,6 +8,7 @@ import { ButtonGroupsBuilder } from '@plugin/presentation/builders/ButtonGroupsB
 import { DailyTasksRenderer } from '@plugin/presentation/renderers/DailyTasksRenderer';
 import { AreaTreeRenderer } from '@plugin/presentation/renderers/layout/AreaTreeRenderer';
 import { RelationsRenderer, UniversalLayoutConfig } from '@plugin/presentation/renderers/layout/RelationsRenderer';
+import type { AssetRelation } from '@plugin/presentation/renderers/layout/types';
 import { LayoutSection } from '@plugin/application/services/PropertyDependencyResolver';
 import { SectionStateManager } from "./SectionStateManager";
 
@@ -24,6 +25,16 @@ interface RendererDependencies {
   getClaimedDailyPartitions?: () => ReadonlySet<string>;
   areaTreeRenderer: AreaTreeRenderer;
   relationsRenderer: RelationsRenderer;
+  /**
+   * RFC 40ac205a phase 1 (req 48009c63) — the relations the Relations section
+   * shows: below a coexisting Layout the remainder, `null` for no section. The
+   * SAME rule as the full render (`UniversalLayoutRenderer`). Absent ⇒ all of
+   * them.
+   */
+  defaultViewRelations?: (
+    file: TFile,
+    relations: AssetRelation[],
+  ) => Promise<AssetRelation[] | null>;
   reactRenderer: ReactRenderer;
   backlinksCacheManager: BacklinksCacheManager;
   sectionStateManager: SectionStateManager;
@@ -157,9 +168,10 @@ export class IncrementalUpdateHandler {
   ): Promise<void> {
     const selector = IncrementalUpdateHandler.SECTION_SELECTORS[section];
     if (!selector) return;
-    const containerElement = rootContainer.querySelector(selector);
-    if (!(containerElement instanceof HTMLElement)) return;
-    const container = containerElement;
+    // `querySelector<HTMLElement>`, not `instanceof HTMLElement`: a popout
+    // window has its own HTMLElement constructor (obsidianmd/prefer-instanceof).
+    const container = rootContainer.querySelector<HTMLElement>(selector);
+    if (!container) return;
 
     switch (section) {
       case LayoutSection.BUTTONS:
@@ -226,10 +238,15 @@ export class IncrementalUpdateHandler {
         await this.deps.areaTreeRenderer.render(
           parent, file, relations, renderHeader, ssm.isCollapsed("area-tree"));
         break;
-      case LayoutSection.RELATIONS:
+      case LayoutSection.RELATIONS: {
+        const shown = this.deps.defaultViewRelations
+          ? await this.deps.defaultViewRelations(file, relations)
+          : relations;
+        if (shown === null) break;
         await this.deps.relationsRenderer.render(
-          parent, relations, config, renderHeader, ssm.isCollapsed("relations"), file);
+          parent, shown, config, renderHeader, ssm.isCollapsed("relations"), file);
         break;
+      }
     }
   }
 }

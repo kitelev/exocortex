@@ -211,7 +211,9 @@ export function selectBacklinksBlockRows<R extends RelationRowLike>(
     const bVal = sortValue(b.item, sortBy);
     if (aVal < bVal) return -1 * dir;
     if (aVal > bVal) return 1 * dir;
-    return 0;
+    // Equal keys: by path, so the order — and the rows a limit keeps — do not
+    // depend on the order the relations arrived in.
+    return a.item.path < b.item.path ? -1 : a.item.path > b.item.path ? 1 : 0;
   });
   const ordered = openFirst(sorted);
   const rows =
@@ -307,15 +309,36 @@ export function firstValueVaultPath(
   return iriToVaultPath(term.value);
 }
 
+/** The text of a SELECT row's first projected value (IRI or literal), `""` when unbound. */
+function firstValueText(
+  row: { get(name: string): unknown },
+  variables: readonly string[],
+): string {
+  const [first] = variables;
+  if (first === undefined) return "";
+  const term = row.get(first);
+  if (term === undefined || term === null) return "";
+  if (term instanceof IRI) return term.value;
+  const value = (term as { value?: unknown }).value;
+  return typeof value === "string" ? value : String(term);
+}
+
 type SparqlNode = Record<string, unknown>;
 
 function isObject(value: unknown): value is SparqlNode {
   return typeof value === "object" && value !== null;
 }
 
+/**
+ * What `$currentAsset` is replaced with before the query is parsed — the same
+ * textual substitution `NamedQueryRunner` makes, so `?currentAsset` (a plain
+ * variable the runner leaves alone) does not count as the asset.
+ */
+const CURRENT_ASSET_MARK = "urn:exocortex:relations:current-asset";
+
 function isCurrentAsset(term: unknown): boolean {
   return (
-    isObject(term) && term.termType === "Variable" && term.value === "currentAsset"
+    isObject(term) && term.termType === "NamedNode" && term.value === CURRENT_ASSET_MARK
   );
 }
 
@@ -348,6 +371,10 @@ function collectBoundPredicates(node: unknown, out: Set<string>): void {
     return;
   }
   if (!isObject(node)) return;
+  // A pattern under MINUS or FILTER NOT EXISTS names what the rows are NOT:
+  // the block does not show that relation, so the remainder keeps its group.
+  if (node.type === "minus") return;
+  if (node.type === "operation" && node.operator === "notexists") return;
   if (node.type === "bgp" && Array.isArray(node.triples)) {
     for (const triple of node.triples as unknown[]) {
       if (!isObject(triple)) continue;
@@ -377,7 +404,11 @@ function collectBoundPredicates(node: unknown, out: Set<string>): void {
 /**
  * The frontmatter keys of the properties a query binds to `$currentAsset` —
  * `?x <p> $currentAsset` in any group, UNION branch, OPTIONAL, FILTER EXISTS or
- * subquery (for a property path: its last hop). These are the groups of the
+ * subquery, not under MINUS or FILTER NOT EXISTS (for a property path: its last
+ * hop; `$currentAsset ^p ?x` counts as `?x p $currentAsset`). Only the token
+ * `$currentAsset` the runner substitutes names the asset — not `?currentAsset`,
+ * nor a `FILTER(?o = $currentAsset)` / `VALUES` / `BIND` binding (such a group
+ * stays in the remainder). These are the groups of the
  * default view a `query-table` block shows in its own way (a contribution shown
  * through its task), so the remainder leaves them out. `[]` when the query does
  * not parse.
@@ -385,7 +416,9 @@ function collectBoundPredicates(node: unknown, out: Set<string>): void {
 export function queryPropertiesBoundToCurrentAsset(sparql: string): string[] {
   let parsed: unknown;
   try {
-    parsed = new SPARQLParser().parse(sparql);
+    parsed = new SPARQLParser().parse(
+      sparql.replace(/\$currentAsset\b/g, () => `<${CURRENT_ASSET_MARK}>`),
+    );
   } catch {
     return [];
   }
@@ -481,7 +514,11 @@ export function computeRelationsRemainder<R extends RelationRowLike>(
 /** One row of {@link AssetRelationsView}. */
 export interface RelationsViewRow {
   readonly uid: string | null;
-  readonly path: string;
+  /**
+   * Vault path of the row asset; `null` for a query row whose first value is
+   * not a vault asset (a literal, a foreign IRI) — `name` then is that value.
+   */
+  readonly path: string | null;
   readonly name: string;
   readonly classes: readonly string[];
   readonly status: string | null;
@@ -575,12 +612,22 @@ async function queryViewBlock(
     input.describeAsset,
     input.context,
   );
-  const rows: RelationsViewRow[] = [];
-  for (const row of selection.rows) {
-    if (row.asset === null) continue;
+  // Every kept row counts, the ones without an asset too — the plugin draws
+  // them (as text), so its footer and this total agree.
+  const rows: RelationsViewRow[] = selection.rows.map((row) => {
+    if (row.asset === null) {
+      return {
+        uid: null,
+        path: null,
+        name: firstValueText(row.item, variables),
+        classes: [],
+        status: null,
+        closed: false,
+      };
+    }
     const { path, uid, name, classes, status, closed } = row.asset;
-    rows.push({ uid, path, name, classes, status, closed });
-  }
+    return { uid, path, name, classes, status, closed };
+  });
   return { ...base, rows: rows.slice(0, block.limit), total: rows.length };
 }
 
