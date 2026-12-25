@@ -53,11 +53,15 @@ export async function planCopy(source: string, exoProfile: string): Promise<Copy
   for (const uid of outcome.result.effective) {
     const mounted: string[] = [];
     for (const folder of foldersOf.get(uid) ?? []) {
+      let stats;
       try {
-        const stats = await fsp.lstat(join(source, folder));
-        if (stats.isDirectory()) mounted.push(folder);
+        stats = await fsp.lstat(join(source, folder));
       } catch {
-        // not mounted in the source
+        continue; // not mounted in the source
+      }
+      if (stats.isDirectory()) {
+        await assertNoLinkOnTheWay(source, folder);
+        mounted.push(folder);
       }
     }
     if (mounted.length === 0) {
@@ -69,6 +73,22 @@ export async function planCopy(source: string, exoProfile: string): Promise<Copy
   if (folders.size === 0) throw new ProfileBuildError(`the effective set of ${exoProfile} has no mount folder in the source`);
   const sorted = [...folders].sort();
   return { effective: sorted.map((folder) => folder.slice("assetspaces/".length)), folders: sorted };
+}
+
+/**
+ * Refuse a mount folder reached through a symbolic link anywhere on its path
+ * (`assetspaces`, `assetspaces/<owner>` or the folder itself): `lstat` sees only
+ * the last component. `source` is a real path.
+ */
+async function assertNoLinkOnTheWay(source: string, folder: string): Promise<void> {
+  const root = join(source, folder);
+  let real: string;
+  try {
+    real = await fsp.realpath(root);
+  } catch {
+    throw new ProfileBuildError(`the mount folder ${folder} cannot be resolved`);
+  }
+  if (real !== root) throw new ProfileBuildError(`the source holds a symbolic link on the path of ${folder}`);
 }
 
 /** Files copied at once. */
@@ -97,6 +117,7 @@ export async function cloneFolders(source: string, folders: string[], dest: stri
     const root = join(source, folder);
     const stats = await fsp.lstat(root);
     if (stats.isSymbolicLink()) throw new ProfileBuildError(`the source holds a symbolic link: ${folder}`);
+    await assertNoLinkOnTheWay(source, folder);
     await walk(root, join(dest, folder));
   }
   let next = 0;
@@ -104,6 +125,8 @@ export async function cloneFolders(source: string, folders: string[], dest: stri
     while (next < files.length) {
       const [src, to] = files[next++];
       await fsp.copyFile(src, to, fsConstants.COPYFILE_FICLONE);
+      // A file swapped for a link after the walk is cloned as the link itself: refuse it before chmod would follow it.
+      if (!(await fsp.lstat(to)).isFile()) throw new ProfileBuildError(`the source changed while it was copied: ${src.slice(source.length + 1)}`);
       await fsp.chmod(to, 0o600);
     }
   };

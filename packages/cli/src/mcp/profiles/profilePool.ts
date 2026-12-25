@@ -32,6 +32,14 @@ export const BUILD_RETRY_FLOOR_MS = 60_000;
 export const READY_TIMEOUT_MS = 30_000;
 /** Time a stopped profile process gets before it is killed. */
 export const STOP_GRACE_MS = 5_000;
+/** Default time the warm-up call of a new copy may take (it builds the copy's graph cache). */
+export const WARM_UP_TIMEOUT_MS = 15 * 60_000;
+/** Default bound of calls waiting for builds across all profiles: the rest of the server's connections stay free. */
+export const MAX_WAITING_CALLS = 8;
+/** Header carrying the generation's secret from the router to its process. */
+export const GENERATION_SECRET_HEADER = "x-exocortex-generation-secret";
+/** Longest journal line of a profile process the server relays, and the most it buffers without a newline. */
+const MAX_RELAYED_LINE = 8 * 1024;
 /** Largest request body delivered to a profile process (the transport's own limit). */
 export const MAX_FORWARDED_BODY_BYTES = 256 * 1024;
 /** Name of the trash directory inside the copies directory. */
@@ -47,6 +55,8 @@ interface Generation {
   profile: string;
   dir: string;
   socket: string;
+  /** Random secret the process gets on stdin; the router sends it with every request. */
+  secret: string;
   /** Start of the build: the age of the copy counts from here. */
   builtAt: number;
   inflight: number;
@@ -79,6 +89,10 @@ export interface ProfilePoolOptions {
   plan?: (source: string, exoProfile: string) => Promise<CopyPlan>;
   /** Run one warm-up call in a new generation before it serves (default true). */
   warmUp?: boolean;
+  /** Bound of the warm-up call ({@link WARM_UP_TIMEOUT_MS} by default). */
+  warmUpTimeoutMs?: number;
+  /** Bound of calls waiting for builds ({@link MAX_WAITING_CALLS} by default). */
+  maxWaitingCalls?: number;
   /** Called when a generation's directory has been deleted (test seam). */
   onRemoved?: (profile: string, generation: string) => void;
 }
@@ -90,9 +104,9 @@ export interface ProfileSnapshot {
   generations: number;
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
+function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   const text = JSON.stringify(body);
-  res.writeHead(status, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(text)) });
+  res.writeHead(status, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(text)), ...headers });
   res.end(text);
 }
 
@@ -133,6 +147,10 @@ export class ProfilePool {
   private readonly now: () => number;
   private readonly plan: (source: string, exoProfile: string) => Promise<CopyPlan>;
   private readonly warmUp: boolean;
+  private readonly warmUpTimeoutMs: number;
+  private readonly maxWaitingCalls: number;
+  /** Calls waiting for a build, across all profiles. */
+  private waiting = 0;
   /** The build chain: at most one build runs on the server at once. */
   private chain: Promise<unknown> = Promise.resolve();
   private closed = false;
@@ -144,6 +162,8 @@ export class ProfilePool {
     this.now = options.now ?? Date.now;
     this.plan = options.plan ?? planCopy;
     this.warmUp = options.warmUp ?? true;
+    this.warmUpTimeoutMs = options.warmUpTimeoutMs ?? WARM_UP_TIMEOUT_MS;
+    this.maxWaitingCalls = options.maxWaitingCalls ?? MAX_WAITING_CALLS;
     for (const [name, served] of options.config.profiles) {
       const source = options.sources.get(name);
       if (source === undefined) throw new Error(`no source for profile "${name}"`);
@@ -228,14 +248,26 @@ export class ProfilePool {
       if (!res.writableFinished) gone = true;
     });
     let generation: Generation;
-    try {
-      generation = await this.generationFor(state);
-    } catch (error) {
-      if (!gone && !res.headersSent) {
-        sendJson(res, 503, { error: "profile_unavailable", error_description: "the copy of this profile could not be built" });
+    const ready = this.usable(state);
+    if (ready !== null) {
+      generation = ready;
+    } else {
+      if (this.waiting >= this.maxWaitingCalls) {
+        // Waiting calls hold connections of the server; past the bound the rest stay free for the legacy profile and warm profiles.
+        sendJson(res, 503, { error: "profile_busy", error_description: "too many calls wait for profile copies; retry later" }, { "Retry-After": "30" });
+        return;
       }
-      void error;
-      return;
+      this.waiting++;
+      try {
+        generation = await this.generationFor(state);
+      } catch {
+        if (!gone && !res.headersSent) {
+          sendJson(res, 503, { error: "profile_unavailable", error_description: "the copy of this profile could not be built" });
+        }
+        return;
+      } finally {
+        this.waiting--;
+      }
     }
     // A caller that went away while the build ran gets nothing; the build stays.
     if (gone || res.destroyed) return;
@@ -249,20 +281,32 @@ export class ProfilePool {
     }
   }
 
-  /** The generation that answers a call now: the current one if younger than M, else a new one. */
-  private generationFor(state: ProfileState): Promise<Generation> {
+  /** Whether a failed build forbids a new attempt now (the 60-second floor, for every kind of attempt). */
+  private retryForbidden(state: ProfileState): boolean {
+    return state.failedAt !== null && this.now() - state.failedAt < BUILD_RETRY_FLOOR_MS;
+  }
+
+  /**
+   * The generation that answers a call at once — the current one if younger than M
+   * (from M/2 it also starts a rebuild in the background) — or `null` when the call must wait.
+   */
+  private usable(state: ProfileState): Generation | null {
     const current = state.current;
     const { maxAgeMs } = this.options.config;
-    if (current !== null && !current.dead) {
-      const age = this.now() - current.builtAt;
-      if (age < maxAgeMs) {
-        if (age >= maxAgeMs / 2 && state.building === null) {
-          this.startBuild(state).catch(() => undefined);
-        }
-        return Promise.resolve(current);
-      }
+    if (current === null || current.dead) return null;
+    const age = this.now() - current.builtAt;
+    if (age >= maxAgeMs) return null;
+    if (age >= maxAgeMs / 2 && state.building === null && !this.retryForbidden(state)) {
+      this.startBuild(state).catch(() => undefined);
     }
-    if (state.building === null && state.failedAt !== null && this.now() - state.failedAt < BUILD_RETRY_FLOOR_MS) {
+    return current;
+  }
+
+  /** The generation a waiting call gets: the one being built, or a new build (none within 60 s of a failure). */
+  private generationFor(state: ProfileState): Promise<Generation> {
+    const ready = this.usable(state);
+    if (ready !== null) return Promise.resolve(ready);
+    if (state.building === null && this.retryForbidden(state)) {
       return Promise.reject(new ProfileBuildError(state.failure ?? "the last build failed"));
     }
     return this.startBuild(state);
@@ -305,14 +349,21 @@ export class ProfilePool {
         socket: join(dir, "s.sock"),
         home: join(dir, "home"),
         tmp: join(dir, "tmp"),
-        copies: this.options.copies,
       };
+      const secret = randomBytes(32).toString("hex");
       child = this.options.launcher.launch(spec);
+      // A failed spawn (EAGAIN, ENOENT…) and a broken pipe are events, not throws: with no listener they would end the server.
+      child.on("error", (error) => this.options.log(`exocortex mcp: profile ${name}: the process of generation ${id} failed: ${error.message}`));
+      child.stdin?.on("error", () => undefined);
+      child.stdout?.on("error", () => undefined);
+      child.stderr?.on("error", () => undefined);
+      child.stdin?.write(secret + "\n");
       const generation: Generation = {
         id,
         profile: name,
         dir,
         socket: spec.socket,
+        secret,
         builtAt,
         inflight: 0,
         retired: false,
@@ -351,17 +402,38 @@ export class ProfilePool {
     }
   }
 
-  /** Forward the child's journal lines, and drop the generation when its process dies. */
+  /**
+   * Relay the child's journal lines — the profile and generation set by the server, not by the
+   * child, lines and the unterminated rest bounded — and drop the generation when its process dies.
+   */
   private watch(state: ProfileState, generation: Generation): void {
     const child = generation.child;
     let pending = "";
+    const relay = (line: string): void => {
+      const clipped = line.length > MAX_RELAYED_LINE ? line.slice(0, MAX_RELAYED_LINE) : line;
+      let entry: unknown;
+      try {
+        entry = JSON.parse(clipped);
+      } catch {
+        entry = undefined;
+      }
+      if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
+        this.options.log(JSON.stringify({ ...(entry as Record<string, unknown>), profile: generation.profile, generation: generation.id }));
+      } else {
+        this.options.log(`exocortex mcp: profile ${generation.profile} ${generation.id} says: ${clipped}`);
+      }
+    };
     child.stderr?.on("data", (chunk: Buffer) => {
       pending += chunk.toString("utf8");
       let at: number;
       while ((at = pending.indexOf("\n")) !== -1) {
         const line = pending.slice(0, at);
         pending = pending.slice(at + 1);
-        if (line.length > 0) this.options.log(line);
+        if (line.length > 0) relay(line);
+      }
+      if (pending.length > MAX_RELAYED_LINE) {
+        relay(pending);
+        pending = "";
       }
     });
     child.once("exit", (code, signal) => {
@@ -398,13 +470,19 @@ export class ProfilePool {
         cleanup();
         reject(new ProfileBuildError(`the profile process exited before it was ready (${signal ?? code})`));
       };
+      const onError = (error: Error): void => {
+        cleanup();
+        reject(new ProfileBuildError(`the profile process could not start: ${error.message}`));
+      };
       const cleanup = (): void => {
         clearTimeout(timer);
         child.stdout?.off("data", onData);
         child.off("exit", onExit);
+        child.off("error", onError);
       };
       child.stdout?.on("data", onData);
       child.once("exit", onExit);
+      child.once("error", onError);
     });
   }
 
@@ -413,13 +491,21 @@ export class ProfilePool {
     const body = JSON.stringify({ jsonrpc: "2.0", id: "warm-up", method: "tools/call", params: { name: "sparql_query", arguments: { query: "ASK { ?s ?p ?o }" } } });
     const answer = await new Promise<{ status: number; text: string }>((resolvePromise, reject) => {
       const upstream = request(
-        { socketPath: generation.socket, method: "POST", path: "/mcp", headers: { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(body)) } },
+        {
+          socketPath: generation.socket,
+          method: "POST",
+          path: "/mcp",
+          headers: { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(body)), [GENERATION_SECRET_HEADER]: generation.secret },
+        },
         (res) => {
           const chunks: Buffer[] = [];
           res.on("data", (chunk: Buffer) => chunks.push(chunk));
           res.on("end", () => resolvePromise({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
+          res.on("error", reject);
         },
       );
+      // A process that takes the call and never answers must not hold the build chain of every profile.
+      upstream.setTimeout(this.warmUpTimeoutMs, () => upstream.destroy(new ProfileBuildError(`the warm-up call did not answer within ${this.warmUpTimeoutMs} ms`)));
       upstream.on("error", reject);
       upstream.end(body);
     });
@@ -436,7 +522,7 @@ export class ProfilePool {
 
   private forward(generation: Generation, req: IncomingMessage, res: ServerResponse, body: Buffer): Promise<void> {
     return new Promise((resolvePromise) => {
-      const headers: Record<string, string> = { "Content-Length": String(body.length) };
+      const headers: Record<string, string> = { "Content-Length": String(body.length), [GENERATION_SECRET_HEADER]: generation.secret };
       for (const name of FORWARDED_REQUEST_HEADERS) {
         const value = req.headers[name];
         if (typeof value === "string") headers[name] = value;
@@ -521,7 +607,8 @@ export class ProfilePool {
     this.generations.delete(generation);
     const child = generation.child;
     const exited = new Promise<void>((resolvePromise) => {
-      if (child.exitCode !== null || child.signalCode !== null) {
+      // A process that never started (spawn failed) has no pid and sends no exit.
+      if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) {
         resolvePromise();
         return;
       }

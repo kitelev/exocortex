@@ -11,11 +11,14 @@ import { createGroupKillingCliRunner, createSelfCliRunner, killRunningGroups, ty
 import { createMcpHttpHandler, listenOnSocket } from "../mcp/httpTransport.js";
 import { createOAuthRouter, OAuthServer, parsePublicUrl } from "../mcp/oauth/authServer.js";
 import { acquireServerLock, AuthStore, ensureStateDir } from "../mcp/oauth/authState.js";
-import { readProfilesConfig, prepareCopies, ProfilesConfigError } from "../mcp/profiles/profileConfig.js";
+import { readProfilesConfig, prepareCopies, ProfilesConfigError, within } from "../mcp/profiles/profileConfig.js";
 import { sourceAudiences } from "../mcp/profiles/profileCopy.js";
-import { ProfilePool } from "../mcp/profiles/profilePool.js";
-import { sandboxLauncher, type ProfileLauncher } from "../mcp/profiles/profileSandbox.js";
-import { existsSync, readdirSync, statSync } from "fs";
+import { GENERATION_SECRET_HEADER, ProfilePool } from "../mcp/profiles/profilePool.js";
+import { sandboxLauncher, type ProfileLauncher, type SandboxGuard } from "../mcp/profiles/profileSandbox.js";
+import { resolveStoreRoot } from "../services/store/cliStore.js";
+import { timingSafeEqual } from "crypto";
+import { existsSync, readdirSync, realpathSync, statSync } from "fs";
+import { homedir } from "os";
 import { join, resolve } from "path";
 import type { Server } from "http";
 
@@ -198,13 +201,44 @@ export interface HttpModeProcess {
   stderr: { write(text: string): unknown };
 }
 
+/** The first line of a stream, or `null` when it ends first. */
+function firstLine(stream: NodeJS.ReadableStream): Promise<string | null> {
+  return new Promise((resolvePromise) => {
+    let buffer = "";
+    const onData = (chunk: Buffer | string): void => {
+      buffer += chunk.toString();
+      const at = buffer.indexOf("\n");
+      if (at !== -1) {
+        cleanup();
+        resolvePromise(buffer.slice(0, at));
+      }
+    };
+    const onEnd = (): void => {
+      cleanup();
+      resolvePromise(null);
+    };
+    const cleanup = (): void => {
+      stream.removeListener("data", onData);
+      stream.removeListener("end", onEnd);
+      stream.removeListener("close", onEnd);
+      stream.removeListener("error", onEnd);
+    };
+    stream.on("data", onData);
+    stream.on("end", onEnd);
+    stream.on("close", onEnd);
+    stream.on("error", onEnd);
+  });
+}
+
 /**
  * The process of one profile generation (req d8949e7d), started by the HTTP
- * server under `sandbox-exec`: refuse a copy with symbolic links, serve the
- * read tools of req 91151e0c over HTTP on an owner-only unix socket with no
- * OAuth (the router checked the token), write a journal line per call naming
- * the profile, print `ready` on stdout once listening, and exit when stdin —
- * the server's pipe — closes, or on SIGTERM/SIGINT/SIGHUP.
+ * server under `sandbox-exec`: read the generation's secret from the first
+ * line of stdin, refuse a copy with symbolic links, serve the read tools of
+ * req 91151e0c over HTTP on an owner-only unix socket with no OAuth (the router
+ * checked the token) to requests that carry the secret — any other answers 401 —,
+ * write a journal line per call naming the profile, print `ready` on stdout once
+ * listening, and exit when stdin — the server's pipe — closes, or on
+ * SIGTERM/SIGINT/SIGHUP.
  */
 export async function startProfileProcess(
   settings: ProfileProcessSettings,
@@ -215,6 +249,10 @@ export async function startProfileProcess(
     stdin: NodeJS.ReadableStream;
   },
 ): Promise<Server> {
+  const secret = await firstLine(deps.stdin);
+  if (secret === null || !/^[0-9a-f]{64}$/.test(secret)) {
+    throw new Error("a profile process reads its generation secret from the first line of stdin, and got none");
+  }
   const copyLinks = findSymlinks(settings.vault);
   if (copyLinks.length !== 0) {
     throw new Error(`the copy holds symbolic links (${copyLinks.join(", ")}); a profile process serves only a copy without them`);
@@ -229,7 +267,20 @@ export async function startProfileProcess(
       log: (entry) => deps.proc.stderr.write(JSON.stringify({ ts: new Date().toISOString(), profile: settings.profileName, ...entry }) + "\n"),
     },
   });
-  const listening = await listenOnSocket(createMcpHttpHandler(server), settings.socket);
+  const tools = createMcpHttpHandler(server);
+  const expected = Buffer.from(secret);
+  // The socket is owner-only, and the sandbox keeps other profile processes from connecting; the secret is the second layer.
+  const listening = await listenOnSocket(async (req, res) => {
+    const got = req.headers[GENERATION_SECRET_HEADER];
+    if (typeof got !== "string" || got.length !== secret.length || !timingSafeEqual(Buffer.from(got), expected)) {
+      req.resume();
+      const text = JSON.stringify({ error: "invalid_secret" });
+      res.writeHead(401, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(text)) });
+      res.end(text);
+      return;
+    }
+    await tools(req, res);
+  }, settings.socket);
   let stopped = false;
   const shutdown = (): void => {
     if (stopped) return;
@@ -268,8 +319,8 @@ export async function startHttpMode(
     makeRunner: (running: Set<number>) => CliRunner;
     proc: HttpModeProcess;
     now?: () => number;
-    /** Starts the profile processes; required with `settings.profiles` (the sandbox launcher in production). */
-    profileLauncher?: ProfileLauncher;
+    /** Makes the launcher of the profile processes from the paths they must not reach; required with `settings.profiles` (the sandbox launcher in production). */
+    makeProfileLauncher?: (guard: SandboxGuard) => ProfileLauncher;
     /** Environment the server's store is resolved from (`process.env` by default). */
     env?: NodeJS.ProcessEnv;
   },
@@ -285,12 +336,25 @@ export async function startHttpMode(
   // A broken profiles file, a source outside the server's store or an unusable copies directory stops the start too (req d8949e7d).
   let profiles: { pool: ProfilePool; served: string[]; ignored: string[] } | null = null;
   if (settings.profiles !== undefined) {
-    if (deps.profileLauncher === undefined) throw new ProfilesConfigError("no profile launcher");
+    if (deps.makeProfileLauncher === undefined) throw new ProfilesConfigError("no profile launcher");
+    const env = deps.env ?? process.env;
     const config = readProfilesConfig(settings.profiles);
     const prepared = prepareCopies(config);
-    await sourceAudiences(prepared.sources, deps.env ?? process.env);
+    await sourceAudiences(prepared.sources, env);
+    const vaultReal = realpathSync(settings.vault);
+    const authReal = realpathSync(store.dir);
+    for (const [what, path] of [["--vault", vaultReal], ["--auth-state", authReal]] as const) {
+      // A copies directory inside the legacy vault would be served to legacy tokens; inside the auth state it would mix with its files.
+      if (within(prepared.copies, path) || within(path, prepared.copies)) {
+        throw new ProfilesConfigError(`copies ${prepared.copies} and ${what} ${path} overlap`);
+      }
+    }
+    const storeRoot = resolveStoreRoot(undefined, env);
+    const denied = [prepared.copies, ...prepared.sources.values(), authReal, vaultReal, realpathSync(settings.profiles)];
+    if (existsSync(storeRoot)) denied.push(realpathSync(storeRoot));
+    const launcher = deps.makeProfileLauncher({ denied: [...new Set(denied)], home: realpathSync(env.HOME !== undefined && env.HOME !== "" ? env.HOME : homedir()) });
     const log = (line: string): void => void deps.proc.stderr.write(line + "\n");
-    const pool = new ProfilePool({ config, copies: prepared.copies, sources: prepared.sources, launcher: deps.profileLauncher, log, now: deps.now });
+    const pool = new ProfilePool({ config, copies: prepared.copies, sources: prepared.sources, launcher, log, now: deps.now });
     const names = Object.keys(policy.profiles);
     const legacy = policy.legacy?.profile ?? null;
     const served = pool.profiles().filter((name) => names.includes(name) && name !== legacy);
@@ -418,7 +482,7 @@ export function mcpCommand(version?: string): Command {
             version: version ?? "unknown",
             makeRunner: (running) => createGroupKillingCliRunner(entryPath, { timeoutMs: settings.timeoutMs, running }),
             proc: process,
-            ...(settings.profiles === undefined ? {} : { profileLauncher: sandboxLauncher(entryPath, settings.timeoutMs / 1000) }),
+            makeProfileLauncher: (guard) => sandboxLauncher(entryPath, settings.timeoutMs / 1000, guard),
           });
         } catch (error) {
           process.stderr.write(`exocortex mcp: ${error instanceof Error ? error.message : String(error)}\n`);

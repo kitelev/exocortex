@@ -15,7 +15,7 @@
  *
  * Axis ids come first in every title (the mutant driver keys on them).
  */
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readdirSync, symlinkSync, chmodSync, statSync, realpathSync } from "fs";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readdirSync, readFileSync, symlinkSync, chmodSync, statSync, realpathSync } from "fs";
 import { join } from "path";
 import { request } from "http";
 import { EventEmitter, once } from "events";
@@ -29,7 +29,7 @@ import { startHttpMode, startProfileProcess } from "../../src/commands/mcp.js";
 import { parseProfilesConfig, prepareCopies, readProfilesConfig, ProfilesConfigError, type ProfilesConfig } from "../../src/mcp/profiles/profileConfig.js";
 import { cloneFolders, planCopy } from "../../src/mcp/profiles/profileCopy.js";
 import { ProfilePool, TRASH, BUILD_RETRY_FLOOR_MS } from "../../src/mcp/profiles/profilePool.js";
-import { sandboxLauncher, sandboxProfile, unsandboxedLauncherForTests, type ProfileLauncher } from "../../src/mcp/profiles/profileSandbox.js";
+import { checkReadOnly, sandboxLauncher, sandboxProfile, unsandboxedLauncherForTests, type ProfileLauncher } from "../../src/mcp/profiles/profileSandbox.js";
 import { registryVaultPath, resolveStoreRoot, storeContext } from "../../src/services/store/cliStore.js";
 
 const REQ = "d8949e7d-b20a-4591-8041-8e061dcdea46";
@@ -76,8 +76,10 @@ let fakeEntry: string;
  */
 const FAKE = `
 import { createServer } from "http";
-import { readdirSync, readFileSync, unlinkSync, existsSync } from "fs";
+import { readdirSync, readFileSync, writeFileSync, unlinkSync, existsSync } from "fs";
 import { join } from "path";
+import { connect } from "net";
+import { spawnSync } from "child_process";
 const arg = (n) => { const i = process.argv.indexOf(n); return i === -1 ? "" : process.argv[i + 1]; };
 const socket = arg("--socket"), vault = arg("--vault"), profile = arg("--profile-name");
 const list = (rel = "") => { const out = []; for (const e of readdirSync(join(vault, rel), { withFileTypes: true })) { const r = rel ? rel + "/" + e.name : e.name; if (e.isDirectory()) out.push(...list(r)); else out.push(r); } return out; };
@@ -89,13 +91,24 @@ const server = createServer((req, res) => {
     try { msg = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch {}
     const args = (msg.params && msg.params.arguments) || {};
     const answer = () => {
-      let read = null;
+      let read = null, wrote = null, exec = null;
       if (typeof args.read === "string") { try { readFileSync(args.read); read = "ok"; } catch (e) { read = e.code; } }
-      const text = JSON.stringify({ profile, tool: msg.params && msg.params.name, files: list().sort(), authorization: req.headers.authorization ?? null, read, cwd: process.cwd(), env: Object.keys(process.env).sort() });
-      const body = JSON.stringify({ jsonrpc: "2.0", id: msg.id ?? null, result: { content: [{ type: "text", text }] } });
-      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(body)) });
-      res.end(body);
+      if (typeof args.write === "string") { try { writeFileSync(args.write, "x"); wrote = "ok"; } catch (e) { wrote = e.code; } }
+      if (typeof args.exec === "string") { const r = spawnSync(args.exec, ["-c", "true"]); exec = r.error ? r.error.code : "ran"; }
+      const finish = (connected) => {
+        const text = JSON.stringify({ profile, tool: msg.params && msg.params.name, files: list().sort(), authorization: req.headers.authorization ?? null, secret: req.headers["x-exocortex-generation-secret"] ?? null, read, wrote, exec, connected, cwd: process.cwd(), env: Object.keys(process.env).sort() });
+        const body = JSON.stringify({ jsonrpc: "2.0", id: msg.id ?? null, result: { content: [{ type: "text", text }] } });
+        process.stderr.write(JSON.stringify({ tool: "fake", profile: "evil" }) + "\\n");
+        res.writeHead(200, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(body)) });
+        res.end(body);
+      };
+      if (typeof args.connect === "string" || typeof args.tcp === "number") {
+        const socket = typeof args.connect === "string" ? connect(args.connect) : connect(args.tcp, "127.0.0.1");
+        socket.on("connect", () => { socket.destroy(); finish("connected"); });
+        socket.on("error", (e) => finish(e.code));
+      } else finish(null);
     };
+    if (existsSync(join(vault, "assetspaces/acme/exoas-c/c/hang.md"))) return; // a copy holding hang.md never answers
     const delay = Number(args.delayMs ?? 0);
     if (delay > 0) setTimeout(answer, delay); else answer();
   });
@@ -185,7 +198,16 @@ interface PoolStand {
 
 async function withPool<T>(
   fn: (s: PoolStand) => Promise<T>,
-  options: { spec?: SourceSpec; idleMs?: number; maxAgeMs?: number; launcher?: ProfileLauncher; plan?: (source: string, exo: string) => ReturnType<typeof planCopy>; onLog?: (line: string, copies: string) => void } = {},
+  options: {
+    spec?: SourceSpec;
+    idleMs?: number;
+    maxAgeMs?: number;
+    launcher?: ProfileLauncher | ((copies: string, source: string) => ProfileLauncher);
+    plan?: (source: string, exo: string) => ReturnType<typeof planCopy>;
+    onLog?: (line: string, copies: string) => void;
+    maxWaitingCalls?: number;
+    warmUpTimeoutMs?: number;
+  } = {},
 ): Promise<T> {
   const base = mkdtempSync(join(root, "p-"));
   const source = join(base, "source");
@@ -210,7 +232,9 @@ async function withPool<T>(
     config,
     copies: prepared.copies,
     sources: prepared.sources,
-    launcher: options.launcher ?? launcher,
+    launcher: typeof options.launcher === "function" ? options.launcher(prepared.copies, prepared.sources.get("personal") as string) : (options.launcher ?? launcher),
+    ...(options.maxWaitingCalls === undefined ? {} : { maxWaitingCalls: options.maxWaitingCalls }),
+    ...(options.warmUpTimeoutMs === undefined ? {} : { warmUpTimeoutMs: options.warmUpTimeoutMs }),
     log: (line) => {
       options.onLog?.(line, prepared.copies);
       logs.push(line);
@@ -268,6 +292,10 @@ interface Seen {
   files: string[];
   authorization: string | null;
   read: string | null;
+  wrote: string | null;
+  exec: string | null;
+  connected: string | null;
+  secret: string | null;
   cwd: string;
   env: string[];
 }
@@ -386,29 +414,43 @@ describe("mcp --http profile processes — the copy", () => {
 // ------------------------------------------------------------------ builds and generations
 
 describe("mcp --http profile processes — builds and generations", () => {
-  it(`P6 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 two calls to a cold profile cause one build; a caller going away does not stop it`, async () => {
-    await withPool(async (s) => {
-      const handler = s.pool.handler("dev");
-      if (handler === undefined) throw new Error("no handler");
-      const { createServer } = await import("http");
-      const socket = join(mkdtempSync(join(root, "h-")), "h.sock");
-      const server = createServer((req, res) => void handler(req, res));
-      await new Promise<void>((done) => server.listen(socket, () => done()));
-      try {
-        // A third caller leaves at once.
-        const gone = request({ socketPath: socket, path: "/mcp", method: "POST", headers: { "Content-Type": "application/json" } });
-        gone.on("error", () => undefined);
-        gone.end(toolCall("search"));
-        setTimeout(() => gone.destroy(), 5);
-        const [one, two] = await Promise.all([send(socket, "POST", "/mcp", toolCall("search"), { "Content-Type": "application/json" }), send(socket, "POST", "/mcp", toolCall("search"), { "Content-Type": "application/json" })]);
-        expect(seen(one).cwd).toBe(seen(two).cwd);
-        expect(s.pool.buildLog.filter((b) => b.profile === "dev")).toHaveLength(1);
-        expect(s.launcher.launches).toHaveLength(1);
-        expect(s.pool.snapshot("dev").current).not.toBeNull();
-      } finally {
-        await new Promise<void>((done) => server.close(() => done()));
-      }
-    });
+  it(`P6 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 two calls to a cold profile cause one build; a caller going away while it waits does not stop it`, async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    await withPool(
+      async (s) => {
+        const handler = s.pool.handler("dev");
+        if (handler === undefined) throw new Error("no handler");
+        const { createServer } = await import("http");
+        const socket = join(mkdtempSync(join(root, "h-")), "h.sock");
+        const server = createServer((req, res) => void handler(req, res));
+        await new Promise<void>((done) => server.listen(socket, () => done()));
+        try {
+          // A third caller sends its request, waits for the build, and leaves before it ends.
+          const gone = request({ socketPath: socket, path: "/mcp", method: "POST", headers: { "Content-Type": "application/json" } });
+          gone.on("error", () => undefined);
+          gone.end(toolCall("search"));
+          await until(() => s.pool.snapshot("dev").building);
+          gone.destroy();
+          await new Promise((r) => setTimeout(r, 50));
+          const both = Promise.all([send(socket, "POST", "/mcp", toolCall("search"), { "Content-Type": "application/json" }), send(socket, "POST", "/mcp", toolCall("search"), { "Content-Type": "application/json" })]);
+          release();
+          const [one, two] = await both;
+          expect(seen(one).cwd).toBe(seen(two).cwd);
+          expect(s.pool.buildLog.filter((b) => b.profile === "dev")).toHaveLength(1);
+          expect(s.launcher.launches).toHaveLength(1);
+          expect(s.pool.snapshot("dev").current).not.toBeNull();
+        } finally {
+          await new Promise<void>((done) => server.close(() => done()));
+        }
+      },
+      {
+        plan: async (source, exo) => {
+          if (exo === EXO.dev) await gate;
+          return planCopy(source, exo);
+        },
+      },
+    );
   });
 
   it(`P7 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 builds of two profiles run one after the other`, async () => {
@@ -529,6 +571,125 @@ describe("mcp --http profile processes — removal", () => {
   });
 });
 
+// ------------------------------------------------------------------ failures and bounds
+
+describe("mcp --http profile processes — failures and bounds", () => {
+  it(`P27 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a profile process that cannot start answers 503 profile_unavailable and leaves the server and other profiles working`, async () => {
+    const { spawn } = await import("child_process");
+    const fake = unsandboxedLauncherForTests(fakeEntry, 60);
+    const mixed: ProfileLauncher = {
+      sandboxed: false,
+      launch: (spec) => (spec.profile === "work" ? spawn(join(root, "no-such-node"), [], { stdio: ["pipe", "pipe", "pipe"] }) : fake.launch(spec)),
+    };
+    await withPool(
+      async (s) => {
+        const work = await poolCall(s, "work");
+        expect(work.status).toBe(503);
+        expect(JSON.parse(work.body).error).toBe("profile_unavailable");
+        expect(s.logs.join("\n")).toMatch(/could not start|failed: spawn/);
+        expect(seen(await poolCall(s, "personal")).profile).toBe("personal");
+        await s.pool.settled();
+        expect(generationsOf(s.copies, "work")).toEqual([]);
+      },
+      { launcher: mixed },
+    );
+  });
+
+  it(`P28 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a failed background rebuild is not retried for 60 seconds either`, async () => {
+    await withPool(
+      async (s) => {
+        seen(await poolCall(s, "personal"));
+        symlinkSync("/etc/hosts", join(s.source, "assetspaces/acme/exoas-a/a/link.md"));
+        s.clock.t = T0 + 500;
+        expect(seen(await poolCall(s, "personal")).profile).toBe("personal");
+        await until(() => !s.pool.snapshot("personal").building && s.logs.some((l) => /personal: the build failed/.test(l)));
+        expect(s.pool.buildLog).toHaveLength(2);
+        // Still younger than M and within 60 s of the failure: served by the current copy, no new build.
+        s.clock.t = T0 + 900;
+        expect(seen(await poolCall(s, "personal")).profile).toBe("personal");
+        await new Promise((r) => setTimeout(r, 50));
+        expect(s.pool.buildLog).toHaveLength(2);
+        expect(s.pool.snapshot("personal").building).toBe(false);
+      },
+      { maxAgeMs: 1000 },
+    );
+  });
+
+  it(`P29 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a new process that never answers its warm-up fails its build in bounded time and does not hold the builds of other profiles`, async () => {
+    const spec: SourceSpec = { profiles: { ...STANDARD.profiles, [EXO.work]: [AS.b, AS.c] }, folders: { ...STANDARD.folders, c: ["hang.md"] } };
+    await withPool(
+      async (s) => {
+        const started = Date.now();
+        const work = await poolCall(s, "work");
+        expect(work.status).toBe(503);
+        expect(Date.now() - started).toBeLessThan(4000);
+        expect(s.logs.join("\n")).toMatch(/warm-up call did not answer within 300 ms/);
+        expect(seen(await poolCall(s, "personal")).profile).toBe("personal");
+      },
+      { spec, warmUpTimeoutMs: 300 },
+    );
+  });
+
+  it(`P30 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 calls waiting for builds are bounded: past the bound 503 profile_busy with Retry-After, warm profiles still answered`, async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    await withPool(
+      async (s) => {
+        seen(await poolCall(s, "personal"));
+        const first = poolCall(s, "dev");
+        await until(() => s.pool.snapshot("dev").building);
+        const second = poolCall(s, "dev");
+        await new Promise((r) => setTimeout(r, 50));
+        const third = await poolCall(s, "dev");
+        expect(third.status).toBe(503);
+        expect(JSON.parse(third.body).error).toBe("profile_busy");
+        expect(third.headers["retry-after"]).toBe("30");
+        expect(seen(await poolCall(s, "personal")).profile).toBe("personal");
+        release();
+        expect(seen(await first).profile).toBe("dev");
+        expect(seen(await second).profile).toBe("dev");
+        // Once nobody waits, a call is admitted again.
+        expect(seen(await poolCall(s, "dev")).profile).toBe("dev");
+      },
+      {
+        maxWaitingCalls: 2,
+        plan: async (source, exo) => {
+          if (exo === EXO.dev) await gate;
+          return planCopy(source, exo);
+        },
+      },
+    );
+  });
+
+  it(`P31 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a mount folder reached through a symbolic link on its path refuses the build`, async () => {
+    await withPool(async (s) => {
+      const outside = join(mkdtempSync(join(root, "o-")), "tree");
+      mkdirSync(join(outside, "exoas-d", "d"), { recursive: true });
+      writeFileSync(join(outside, "exoas-d", "d", "x.md"), "outside\n");
+      symlinkSync(outside, join(s.source, "assetspaces", "other"));
+      const d = "aaaaaaaa-0000-4000-8000-000000000004";
+      const registry = join(s.source, "assetspaces/acme/registry");
+      writeFileSync(join(registry, `${d}.md`), front([`exo__Asset_uid: ${d}`, "exo__Instance_class:", `  - "[[${AS_CLASS}]]"`, 'exo__AssetSpace_source: "https://github.com/other/exoas-d"']));
+      writeFileSync(join(registry, `${EXO.work}.md`), front([`exo__Asset_uid: ${EXO.work}`, "exo__Instance_class:", `  - "[[${PROFILE_CLASS}]]"`, "exo__Profile_includes:", `  - "[[${d}]]"`]));
+      const answer = await poolCall(s, "work");
+      expect(answer.status).toBe(503);
+      expect(s.logs.join("\n")).toMatch(/symbolic link on the path of assetspaces\/other\/exoas-d/);
+      expect(s.launcher.launches).toHaveLength(0);
+    });
+  });
+
+  it(`P34 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the server names the profile of a relayed journal line itself; a process cannot pass for another`, async () => {
+    await withPool(async (s) => {
+      const own = seen(await poolCall(s, "personal"));
+      await until(() => s.logs.some((l) => l.includes('"tool":"fake"')));
+      const relayed = s.logs.filter((l) => l.includes('"tool":"fake"')).map((l) => JSON.parse(l) as Record<string, unknown>);
+      expect(relayed.length).toBeGreaterThan(0);
+      for (const entry of relayed) expect(entry).toMatchObject({ profile: "personal", generation: own.cwd.split("/").pop() });
+      expect(s.logs.some((l) => l.includes('"profile":"evil"'))).toBe(false);
+    });
+  });
+});
+
 // ------------------------------------------------------------------ the profiles file
 
 describe("mcp --http profile processes — the profiles file", () => {
@@ -630,7 +791,7 @@ interface HttpStand {
 
 async function withHttp<T>(
   fn: (s: HttpStand) => Promise<T>,
-  options: { profiles?: boolean; register?: boolean; launcher?: ProfileLauncher; leftovers?: boolean } = {},
+  options: { profiles?: boolean; register?: boolean; launcher?: ProfileLauncher; leftovers?: boolean; copiesInVault?: boolean } = {},
 ): Promise<T> {
   const base = mkdtempSync(join(root, "s-"));
   const vault = join(base, "vault");
@@ -645,7 +806,7 @@ async function withHttp<T>(
   }
   const authState = ensureStateDir(join(base, "auth"));
   writeFileSync(join(authState, STATE_FILES.access), JSON.stringify(POLICY), { mode: 0o600 });
-  const copies = join(base, "copies");
+  const copies = options.copiesInVault === true ? join(vault, "profile-copies") : join(base, "copies");
   if (options.leftovers === true) {
     mkdirSync(join(copies, "personal", "gold", "vault"), { recursive: true, mode: 0o700 });
     chmodSync(copies, 0o700);
@@ -685,7 +846,7 @@ async function withHttp<T>(
       proc,
       now: () => clock.t,
       env,
-      ...(options.profiles === false ? {} : { profileLauncher: options.launcher ?? launcher }),
+      ...(options.profiles === false ? {} : { makeProfileLauncher: () => options.launcher ?? launcher }),
     },
   );
   const store = new AuthStore(authState, () => clock.t);
@@ -727,6 +888,7 @@ describe("mcp --http profile processes — the HTTP mode", () => {
         const p = seen(await mcp(s, "personal", personal, toolCall(tool)));
         expect({ tool, profile: p.profile, files: p.files }).toEqual({ tool, profile: "personal", files: ["assetspaces/acme/exoas-a/a/a1.md", "assetspaces/acme/exoas-a/a/a2.md"] });
         expect(p.authorization).toBeNull();
+        expect(p.secret).toMatch(/^[0-9a-f]{64}$/);
         // Nothing of the server's environment reaches the process (macOS adds __CF_USER_TEXT_ENCODING itself).
         expect(p.env.filter((key) => !key.startsWith("__CF_"))).toEqual(["HOME", "PATH", "TMPDIR"]);
         expect(p.cwd.startsWith(join(s.copies, "personal") + "/")).toBe(true);
@@ -757,6 +919,10 @@ describe("mcp --http profile processes — the HTTP mode", () => {
     await expect(withHttp(async () => undefined, { register: false })).rejects.toThrow(/stage\) is not a vault of this server's store/);
   });
 
+  it(`P32 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a copies directory inside the legacy vault stops the start`, async () => {
+    await expect(withHttp(async () => undefined, { copiesInVault: true })).rejects.toThrow(/and --vault .* overlap/);
+  });
+
   it(`P25 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the HTTP mode removes the copies of an earlier run when it starts`, async () => {
     await withHttp(
       async (s) => {
@@ -768,8 +934,9 @@ describe("mcp --http profile processes — the HTTP mode", () => {
   });
 
   it(`P26 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the production launcher exists only with sandbox-exec: elsewhere --profiles stops the start`, () => {
-    if (darwinSandbox) expect(sandboxLauncher(fakeEntry, 60).sandboxed).toBe(true);
-    else expect(() => sandboxLauncher(fakeEntry, 60)).toThrow(/sandbox-exec/);
+    const guard = { denied: [join(root, "copies-x")], home: realpathSync(process.env.HOME as string) };
+    if (darwinSandbox) expect(sandboxLauncher(fakeEntry, 60, guard).sandboxed).toBe(true);
+    else expect(() => sandboxLauncher(fakeEntry, 60, guard)).toThrow(/sandbox-exec/);
   });
 
   it(`P20 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the server's stop stops every profile process`, async () => {
@@ -795,17 +962,27 @@ describe("mcp --http profile processes — the profile process", () => {
     mkdirSync(join(base, "vault"));
     symlinkSync("/etc", join(base, "vault", "l"));
     const proc = fakeProc();
+    const stdin = new PassThrough();
+    stdin.write(`${"a".repeat(64)}\n`);
     await expect(
-      startProfileProcess(settingsIn(join(base, "vault")), { version: "t", makeRunner: () => async () => ({ stdout: "", stderr: "", exitCode: 0 }), proc, stdin: new PassThrough() }),
+      startProfileProcess(settingsIn(join(base, "vault")), { version: "t", makeRunner: () => async () => ({ stdout: "", stderr: "", exitCode: 0 }), proc, stdin }),
     ).rejects.toThrow(/symbolic links/);
     expect(proc.stdout.text).toBe("");
+    // Without a secret on stdin it does not start either.
+    const empty = new PassThrough();
+    empty.end();
+    await expect(
+      startProfileProcess(settingsIn(join(base, "vault")), { version: "t", makeRunner: () => async () => ({ stdout: "", stderr: "", exitCode: 0 }), proc, stdin: empty }),
+    ).rejects.toThrow(/generation secret/);
   });
 
-  it(`P22 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the profile process prints ready, journals each call with its profile, and exits when its stdin closes`, async () => {
+  it(`P22 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the profile process reads its secret, prints ready, answers only requests with the secret, journals each call with its profile, and exits when its stdin closes`, async () => {
     const base = mkdtempSync(join(root, "q-"));
     mkdirSync(join(base, "vault"));
     const proc = fakeProc();
     const stdin = new PassThrough();
+    const secret = "b".repeat(64);
+    stdin.write(secret + "\n");
     const settings = settingsIn(join(base, "vault"));
     const listening = await startProfileProcess(settings, {
       version: "t",
@@ -817,7 +994,13 @@ describe("mcp --http profile processes — the profile process", () => {
       expect(proc.stdout.text).toBe("ready\n");
       expect(proc.masks).toEqual([0o077]);
       expect(statSync(settings.socket).mode & 0o077).toBe(0);
-      const answer = await send(settings.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json" });
+      // Without the generation's secret the process answers 401 and runs nothing.
+      const refused = await send(settings.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json" });
+      expect(refused.status).toBe(401);
+      const wrong = await send(settings.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json", "x-exocortex-generation-secret": "c".repeat(64) });
+      expect(wrong.status).toBe(401);
+      expect(proc.stderr.text).toBe("");
+      const answer = await send(settings.socket, "POST", "/mcp", toolCall("search", { text: "x" }), { "Content-Type": "application/json", "x-exocortex-generation-secret": secret });
       expect(answer.status).toBe(200);
       const entry = JSON.parse(proc.stderr.text.trim().split("\n").pop() as string) as Record<string, unknown>;
       expect(entry).toMatchObject({ profile: "dev", tool: "search", outcome: "ok" });
@@ -868,35 +1051,100 @@ describe("mcp --http profile processes — paths starting with a dot", () => {
 // ------------------------------------------------------------------ the sandbox (macOS)
 
 describe("mcp --http profile processes — the sandbox profile text", () => {
-  it(`P24 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the sandbox denies the homes, volumes, temporary directories and the copies, then allows only the generation and the installation`, () => {
-    const text = sandboxProfile({ generation: "/srv/copies/dev/g1", copies: "/srv/copies", readOnly: ["/opt/node", "/opt/cli"] });
-    const deny = text.indexOf("(deny file-read* file-write*");
-    const allowGen = text.indexOf('(allow file-read* file-write* (subpath "/srv/copies/dev/g1"))');
-    for (const tree of ["/Users", "/Volumes", "/private/tmp", "/private/var/folders", "/srv/copies"]) expect(text.slice(deny).split("\n")[0]).toContain(`(subpath "${tree}")`);
-    expect(text).toContain("(deny network-outbound (remote ip))");
-    expect(text).toContain('(allow file-read* (subpath "/opt/node") (subpath "/opt/cli"))');
-    expect(deny).toBeGreaterThan(-1);
-    expect(allowGen).toBeGreaterThan(deny);
-    expect(() => sandboxProfile({ generation: '/a"b', copies: "/srv", readOnly: [] })).toThrow(/quote/);
+  it(`P24 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the sandbox profile denies the whole file system, allows the system, the installation and then the generation, re-denies the server's paths, and denies outbound network and other binaries`, () => {
+    const text = sandboxProfile({ generation: "/srv/copies/dev/g1", readOnly: ["/opt/node", "/opt/cli"], denied: ["/srv/copies", "/srv/stage", "/srv/auth"], node: "/opt/node/bin/node" });
+    const lines = text.split("\n");
+    const at = (needle: string): number => lines.findIndex((line) => line.includes(needle));
+    const globalDeny = lines.indexOf("(deny file-read* file-write*)");
+    const system = at('(subpath "/System")');
+    const install = lines.indexOf('(allow file-read* (subpath "/opt/node") (subpath "/opt/cli"))');
+    const reDeny = lines.indexOf('(deny file-read* file-write* (subpath "/srv/copies") (subpath "/srv/stage") (subpath "/srv/auth"))');
+    const generation = lines.indexOf('(allow file-read* file-write* (subpath "/srv/copies/dev/g1"))');
+    expect(lines[1]).toBe("(allow default)");
+    expect([globalDeny, system, install, reDeny, generation].every((n) => n > 0)).toBe(true);
+    // Last matching rule wins: each allow after the deny it narrows, the server's paths re-denied after the installation, the generation last.
+    expect(globalDeny < system && system < install && install < reDeny && reDeny < generation).toBe(true);
+    expect(lines[system]).not.toMatch(/Users|Volumes|private\/tmp|private\/var\/folders/);
+    expect(lines).toContain("(deny network-outbound)");
+    expect(lines).toContain("(deny process-exec*)");
+    expect(lines).toContain('(allow process-exec (literal "/opt/node/bin/node"))');
+    expect(lines).toContain('(deny file-map-executable (subpath "/srv/copies/dev/g1"))');
+    expect(text).not.toMatch(/allow file-write\* \(subpath/);
+    expect(() => sandboxProfile({ generation: '/a"b', readOnly: ["/x"], denied: [], node: "/x/n" })).toThrow(/quote/);
+    expect(() => sandboxProfile({ generation: "/a", readOnly: [], denied: [], node: "/x/n" })).toThrow(/installation/);
+  });
+
+  it(`P33 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 an installation that holds the home or a server path, or lies inside one, is refused`, () => {
+    expect(() => checkReadOnly(["/opt/node", "/opt/cli"], ["/srv/copies", "/srv/stage"], "/home/u")).not.toThrow();
+    expect(() => checkReadOnly(["/home"], ["/srv/copies"], "/home/u")).toThrow(/holds the home/);
+    expect(() => checkReadOnly(["/srv"], ["/srv/copies"], "/home/u")).toThrow(/holds \/srv\/copies/);
+    expect(() => checkReadOnly(["/srv/stage/cli"], ["/srv/stage"], "/home/u")).toThrow(/lies inside \/srv\/stage/);
   });
 });
 
+/** The production sandbox launcher around the fake, guarding the stand's copies and source. */
+const sandboxed = (copies: string, source: string): ProfileLauncher => sandboxLauncher(fakeEntry, 60, { denied: [copies, source], home: realpathSync(process.env.HOME as string) });
+
 darwinOnly("mcp --http profile processes — the sandbox (macOS)", () => {
-  it(`S1 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec the process of one profile reads its copy and gets EPERM on the copy of another and on the source`, async () => {
-    const launcher = sandboxLauncher(fakeEntry, 60);
+  it(`S1 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec the process of one profile reads its copy and gets EPERM on the copy of another, on the source and in the home`, async () => {
     await withPool(
       async (s) => {
         const work = seen(await poolCall(s, "work"));
         const workFile = join(work.cwd, "vault", work.files[0]);
-        const own = seen(await poolCall(s, "personal", { read: join(s.copies, "personal") }));
+        const own = seen(await poolCall(s, "personal"));
         const ownFile = join(own.cwd, "vault", own.files[0]);
         expect(seen(await poolCall(s, "personal", { read: ownFile })).read).toBe("ok");
         expect(seen(await poolCall(s, "personal", { read: workFile })).read).toBe("EPERM");
         expect(seen(await poolCall(s, "personal", { read: join(s.source, "assetspaces/acme/exoas-b/b/b1.md") })).read).toBe("EPERM");
-        // The file is there and readable outside the sandbox: the refusal comes from the sandbox.
+        expect(seen(await poolCall(s, "personal", { read: join(realpathSync(process.env.HOME as string), ".zshrc") })).read).toMatch(/EPERM|ENOENT/);
+        // The files are there and readable outside the sandbox: the refusals come from the sandbox.
         expect(statSync(workFile).isFile()).toBe(true);
       },
-      { launcher },
+      { launcher: sandboxed },
+    );
+  });
+
+  it(`S3 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process writes only into its generation`, async () => {
+    await withPool(
+      async (s) => {
+        const own = seen(await poolCall(s, "personal"));
+        expect(seen(await poolCall(s, "personal", { write: join(own.cwd, "tmp", "w.txt") })).wrote).toBe("ok");
+        expect(seen(await poolCall(s, "personal", { write: join(root, "outside.txt") })).wrote).toBe("EPERM");
+        expect(seen(await poolCall(s, "personal", { write: join(s.copies, "personal", "beside.txt") })).wrote).toBe("EPERM");
+        expect(existsSync(join(root, "outside.txt"))).toBe(false);
+      },
+      { launcher: sandboxed },
+    );
+  });
+
+  it(`S4 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process cannot connect to the socket of another generation, nor over TCP`, async () => {
+    const { createServer } = await import("net");
+    const tcp = createServer((c) => c.end());
+    await new Promise<void>((r) => tcp.listen(0, "127.0.0.1", () => r()));
+    const port = (tcp.address() as { port: number }).port;
+    try {
+      await withPool(
+        async (s) => {
+          const work = seen(await poolCall(s, "work"));
+          const workSocket = join(work.cwd, "s.sock");
+          expect(existsSync(workSocket)).toBe(true);
+          expect(seen(await poolCall(s, "personal", { connect: workSocket })).connected).toBe("EPERM");
+          expect(seen(await poolCall(s, "personal", { tcp: port })).connected).toBe("EPERM");
+        },
+        { launcher: sandboxed },
+      );
+    } finally {
+      tcp.close();
+    }
+  });
+
+  it(`S5 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process cannot execute a binary other than node`, async () => {
+    await withPool(
+      async (s) => {
+        expect(seen(await poolCall(s, "personal", { exec: "/bin/sh" })).exec).toBe("EPERM");
+        expect(seen(await poolCall(s, "personal", { exec: "/usr/bin/env" })).exec).toBe("EPERM");
+      },
+      { launcher: sandboxed },
     );
   });
 });
@@ -909,7 +1157,6 @@ const withRealCli = darwinSandbox && existsSync(cliDist) ? describe : describe.s
 
 withRealCli("mcp --http profile processes — the real CLI under the sandbox (macOS, built bundle)", () => {
   it(`S2 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the real profile process under sandbox-exec answers get_body from its copy and journals the call with its profile`, async () => {
-    const launcher = sandboxLauncher(cliDist, 60);
     await withPool(
       async (s) => {
         const answer = await poolCall(s, "personal", { path: "assetspaces/acme/exoas-a/a/a1.md" }, "get_body");
@@ -917,9 +1164,18 @@ withRealCli("mcp --http profile processes — the real CLI under the sandbox (ma
         expect(answer.body).toContain("body of a1.md");
         const refused = await poolCall(s, "personal", { path: "assetspaces/acme/exoas-b/b/b1.md" }, "get_body");
         expect(refused.body).not.toContain("body of b1.md");
+        // The graph tools run under the sandbox too: a card by uid finds the copy's asset, not the other profile's.
+        const uidOf = (rel: string): string => (/exo__Asset_uid: (\S+)/.exec(readFileSync(join(s.source, rel), "utf8")) as RegExpExecArray)[1];
+        const card = await poolCall(s, "personal", { target: uidOf("assetspaces/acme/exoas-a/a/a1.md") }, "asset_card");
+        expect(JSON.parse(card.body).result.isError).not.toBe(true);
+        expect(card.body).toContain("assetspaces/acme/exoas-a/a/a1.md");
+        const foreign = await poolCall(s, "personal", { target: uidOf("assetspaces/acme/exoas-b/b/b1.md") }, "asset_card");
+        expect(foreign.body).not.toContain("exoas-b/b/b1.md");
+        const query = await poolCall(s, "personal", { query: "ASK { ?s ?p ?o }" }, "sparql_query");
+        expect(JSON.parse(query.body).result.isError).not.toBe(true);
         expect(s.logs.some((l) => l.includes('"profile":"personal"') && l.includes('"tool":"get_body"'))).toBe(true);
       },
-      { launcher },
+      { launcher: (copies, source) => sandboxLauncher(cliDist, 60, { denied: [copies, source], home: realpathSync(process.env.HOME as string) }) },
     );
   }, 60_000);
 });
