@@ -712,6 +712,11 @@ describe("CLI git calls are isolated from the enclosing repository's env (req 91
         "getStagedMdFiles: `git diff --cached` from the vault's own pre-commit must read the index being committed (a partial commit's temporary GIT_INDEX_FILE)",
     },
     "mcp/cliRunner.ts": { kind: "no-git", spawns: "the exocortex CLI itself" },
+    "mcp/profiles/profilePool.ts": { kind: "no-git", spawns: "nothing: it imports the ChildProcess type only (req d8949e7d)" },
+    "mcp/profiles/profileSandbox.ts": {
+      kind: "no-git",
+      spawns: "sandbox-exec with node running the exocortex CLI as a profile process (req d8949e7d)",
+    },
     "services/RestPushService.ts": { kind: "no-git", spawns: "gh auth token" },
     "services/SpawnService.ts": { kind: "no-git", spawns: "tmux" },
     "services/store/cliStore.ts": {
