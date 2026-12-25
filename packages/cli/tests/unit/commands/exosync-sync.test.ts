@@ -324,6 +324,29 @@ describe("nodeMaterializationCheck", () => {
     const r = await nodeMaterializationCheck(vault).check(spec(MOUNT, "file"));
     expect(r.fullyMaterialized).toBe(true);
   });
+
+  // RFC daa1988f Ч2 (review r1 of the plugin PR-2, decision A) — an unchecked
+  // copy of the repository under `.exocortex/removing/` refuses its sync: the
+  // folder on the mount path may be a new one.
+  it("PV1 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 refuses a repository with a pending copy under .exocortex/removing/", async () => {
+    mkdirSync(path.join(vault, MOUNT), { recursive: true });
+    writeFileSync(path.join(vault, MOUNT, "new.md"), "x");
+    mkdirSync(path.join(vault, ".exocortex/removing", OWNER, `${REPO}.pending-2147483647-5`), { recursive: true });
+    const r = await nodeMaterializationCheck(vault).check(spec(MOUNT));
+    expect(r.fullyMaterialized).toBe(false);
+    expect(r.reason).toBe(
+      `an interrupted removal left .exocortex/removing/${OWNER}/${REPO}.pending-2147483647-5 unchecked — move it back or delete it by hand first`,
+    );
+  });
+
+  it("PV2 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a checked copy or another repository's pending copy does not refuse it", async () => {
+    mkdirSync(path.join(vault, MOUNT), { recursive: true });
+    writeFileSync(path.join(vault, MOUNT, "a.md"), "x");
+    mkdirSync(path.join(vault, ".exocortex/removing", OWNER, `${REPO}.checked-2147483647-5`), { recursive: true });
+    mkdirSync(path.join(vault, ".exocortex/removing", OWNER, `${REPO}x.pending-2147483647-5`), { recursive: true });
+    const r = await nodeMaterializationCheck(vault).check(spec(MOUNT));
+    expect(r.fullyMaterialized).toBe(true);
+  });
 });
 
 /** Build a temp vault with one materialized AssetSpace declaration + mount. */

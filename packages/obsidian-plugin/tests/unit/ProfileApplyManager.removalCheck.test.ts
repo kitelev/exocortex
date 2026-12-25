@@ -27,6 +27,7 @@ import {
   OCCUPANT,
   REMOTE_A,
   R_X,
+  type MemFs,
   blobOf,
   filesUnder,
   gone,
@@ -43,6 +44,23 @@ const REMOVING = ".exocortex/removing";
 /** Nothing under `.exocortex/removing/` — no copy, no empty folder. */
 const removingEmpty = (h: { fs: { files: Map<string, string>; dirs: Set<string> } }): boolean =>
   ![...h.fs.files.keys(), ...h.fs.dirs].some((p) => p === REMOVING || p.startsWith(`${REMOVING}/`));
+
+/** A pending copy of `repo` with the record of the watermark at its move. */
+async function pendingWithRecord(
+  h: { fs: MemFs },
+  repo: string,
+  time: number,
+  lastSyncedSha: string | null,
+  files: Record<string, string>,
+): Promise<void> {
+  const copy = `${REMOVING}/kitelev/${repo}.pending-2147483647-${time}`;
+  await seed(h as never, copy, files);
+  await write(
+    h.fs,
+    `${copy}.json`,
+    JSON.stringify({ version: 1, repoKey: `kitelev/${repo}#main`, lastSyncedSha, movedAt: "2026-12-25T00:00:00.000Z" }),
+  );
+}
 
 /** A is mounted with `x.md` as the remote has it; its watermark says so. */
 async function mountedA(extra: Record<string, string> = {}) {
@@ -230,16 +248,49 @@ describe("RFC daa1988f Ч2 — the REST switch of the plugin removes only folder
     expect(h.notes.join("\n")).toContain(`could not be deleted from .exocortex/removing/ and are deleted by the next switch: "${left[0]}"`);
   });
 
-  it("RC9 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 the sweep deletes a checked copy and moves a pending copy back while no sync has started", async () => {
-    const h = setup({ includes: [] });
+  it("RC9 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 the sweep deletes a checked copy and moves a pending copy back while its watermark is unchanged", async () => {
+    const h = setup({ includes: [], removal: { watermarks: {} } });
     await write(h.fs, `${REMOVING}/kitelev/exoas-a.checked-2147483647-1/x.md`, "remote\n");
-    await write(h.fs, `${REMOVING}/kitelev/exoas-new.pending-2147483647-2/mine.md`, "unchecked\n");
+    await pendingWithRecord(h, "exoas-new", 2, null, { "mine.md": "unchecked\n" });
 
     const notes = await h.mgr.sweepRemovalLeftovers();
 
     expect(notes.join("\n")).toContain(`removed the rest of an interrupted removal: ${REMOVING}/kitelev/exoas-a.checked-2147483647-1`);
     expect(filesUnder(h.fs, NEW.folder)).toEqual({ "mine.md": "unchecked\n" });
     expect(removingEmpty(h)).toBe(true);
+  });
+
+  it("RC9c @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a pending copy older than the watermark is not moved back (review r1 HIGH-2, E2)", async () => {
+    const h = setup({ includes: [], removal: { watermarks: { "exoas-new": await watermarkOf("b".repeat(40), {}) } } });
+    await pendingWithRecord(h, "exoas-new", 2, SHA, { "x.md": "old\n" });
+
+    const notes = await h.mgr.sweepRemovalLeftovers();
+
+    expect(notes.join("\n")).toContain(
+      `was not moved back: the repository was synced since the move (watermark ${SHA.slice(0, 12)} then, ${"b".repeat(12)} now)`,
+    );
+    expect(gone(h.fs, NEW.folder)).toBe(true);
+  });
+
+  it("RC9d @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 two pending copies of one repository: neither is moved back (review r1 HIGH-2, Q7)", async () => {
+    const h = setup({ includes: [], removal: { watermarks: {} } });
+    await pendingWithRecord(h, "exoas-new", 5, null, { "x.md": "copy of time 5\n" });
+    await pendingWithRecord(h, "exoas-new", 9, null, { "x.md": "copy of time 9\n" });
+
+    const notes = await h.mgr.sweepRemovalLeftovers();
+
+    expect(notes.join("\n")).toContain("there are several unchecked copies of kitelev/exoas-new");
+    expect(gone(h.fs, NEW.folder)).toBe(true);
+  });
+
+  it("RC9e @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a pending copy with no record of the watermark is not moved back", async () => {
+    const h = setup({ includes: [], removal: { watermarks: {} } });
+    await write(h.fs, `${REMOVING}/kitelev/exoas-new.pending-2147483647-2/mine.md`, "unchecked\n");
+
+    const notes = await h.mgr.sweepRemovalLeftovers();
+
+    expect(notes.join("\n")).toContain("no record of the repository's watermark at the move was found next to it");
+    expect(gone(h.fs, NEW.folder)).toBe(true);
   });
 
   it("RC9b @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a checked copy left by this very process is deleted by its next sweep", async () => {
@@ -291,7 +342,7 @@ describe("RFC daa1988f Ч2 — the REST switch of the plugin removes only folder
   it("RC13 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 the switch sweeps before it plans: a pending copy is back before the plan reads the mount state", async () => {
     const { wm } = await mountedA();
     const h = setup({ includes: [A.uid], remote: { "exoas-a": REMOTE_A }, removal: { watermarks: { "exoas-a": wm } } });
-    await write(h.fs, `${REMOVING}/kitelev/exoas-a.pending-2147483647-2/x.md`, "remote\n");
+    await pendingWithRecord(h, "exoas-a", 2, SHA, { "x.md": "remote\n" });
 
     expect(await h.run()).toBeNull();
 
@@ -318,9 +369,14 @@ describe("RFC daa1988f Ч2 — the REST switch of the plugin removes only folder
 
     expect(await h.run()).toMatch(/network mount failed/);
 
-    expect(filesUnder(h.fs, A.folder)).toEqual({ "a.md": "remote a\n", "mine.md": "an edit made while NEW downloaded\n" });
+    // Review r1 HIGH-1 of PR-2 — the edited download leaves the mount path
+    // whole, to `.exocortex/kept/`, named.
+    expect(gone(h.fs, A.folder)).toBe(true);
+    const kept = [...h.fs.dirs].filter((d) => /^\.exocortex\/kept\/kitelev\/exoas-a-\d+$/.test(d));
+    expect(kept).toHaveLength(1);
+    expect(filesUnder(h.fs, kept[0])).toEqual({ "a.md": "remote a\n", "mine.md": "an edit made while NEW downloaded\n" });
     expect(h.notes.join("\n")).toContain(
-      `These folders were downloaded by this switch and kept, because a file in them changed after the download: "${A.folder}" (mine.md (added))`,
+      `"${A.folder}" (mine.md (added)) — kept at "${kept[0]}"`,
     );
     expect(removingEmpty(h)).toBe(true);
   });

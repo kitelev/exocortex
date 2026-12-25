@@ -73,6 +73,12 @@ export interface FileSystemPort {
     targetPath: string,
     files: MountFile[],
     onFileWritten?: (processed: number) => void,
+    /**
+     * RFC daa1988f Ч2 — the commit the files are of, for a platform that
+     * records it before the first write (the plugin's mount marker). Optional:
+     * a platform that does not need it ignores it.
+     */
+    revision?: { sha: string },
   ): Promise<number>;
   /** Recursively remove a mount tree. The platform owns any safety guards. */
   removeDir(path: string): Promise<void>;
@@ -342,6 +348,7 @@ export async function mountAssetSpaceFiles(params: MountAssetSpaceParams): Promi
           }
         }
       : undefined,
+    { sha },
   );
   return { sha, fileCount };
 }

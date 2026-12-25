@@ -13,6 +13,12 @@ import {
   REMOVING_ROOT,
   removalCopyPath,
   removalOwnerRepoOf,
+  mountMarkerPath,
+  mountStagingPath,
+  GITHUB_HOST,
+  parseMountMarker,
+  MOUNT_STAGING_ROOT,
+  type MountMarker,
   describeRemovalLosses,
   type RemovalLoss,
   deriveUrl,
@@ -168,6 +174,16 @@ export class RestAssetSpaceMount {
        * the folder (the base a rollback compares the folder with).
        */
       onFileWritten?: (relPath: string, content: Uint8Array) => void;
+      /**
+       * RFC daa1988f Ч2 (review r1, decisions A/B) — download into
+       * `.exocortex/staging/<owner>/<repo>` under the mount marker
+       * `<repo>.json` (the CLI's layout and marker), then one rename onto the
+       * mount path: the mount path never holds a partial download, and a sync
+       * of the repository is refused while the marker exists. A failed
+       * download removes its staging and marker; an abandoned one leaves them
+       * for {@link recoverInterruptedMounts}.
+       */
+      throughStaging?: boolean;
     },
   ): Promise<RestMountResult> {
     const safePath = validateVaultPathArg(submodulePath);
@@ -197,6 +213,18 @@ export class RestAssetSpaceMount {
         await this.mountBaseStore.set(`${owner}/${repo}#${SYNC_BRANCH}`, result.sha);
       } catch {
         /* non-fatal — first-sync falls back to full-conflict, never a loss */
+      }
+    }
+
+    // RFC daa1988f Ч2 — the base is recorded: the download is settled, the
+    // marker goes (a failure keeps it: the next sweep records the base again
+    // and removes it; until then a sync of the repository is refused).
+    if (opts?.throughStaging === true) {
+      try {
+        await this.adapter.remove(mountMarkerPath(owner, repo));
+        await pruneEmpty(this.adapter, MOUNT_STAGING_ROOT, async () => false);
+      } catch {
+        /* settled by the next sweep */
       }
     }
 
@@ -267,57 +295,55 @@ export class RestAssetSpaceMount {
   }
 
   /**
-   * Unmount an AssetSpace: strip its `.gitmodules` entry, then remove its
-   * vault folder recursively. Idempotent — a missing folder or absent
-   * `.gitmodules` stanza is a no-op.
-   *
-   * Ordering rationale (stanza-first): if a step fails mid-unmount, a leftover
-   * empty folder (manifest already says "not mounted") is more benign than a
-   * dangling `[submodule …]` stanza pointing at a folder that no longer exists.
-   * A subsequent {@link mount} of the same path self-heals either way (the
-   * `.gitmodules` append is idempotent on the path key).
+   * RFC daa1988f Ч2 (req 9000c1d8) — remove a mounted AssetSpace through
+   * `.exocortex/removing/<owner>/<repo>`: check → move (`.pending-…`, with a
+   * record of the watermark the repository had) → check the moved copy →
+   * mark it checked (`.checked-…`) → strip the legacy `.gitmodules` stanza →
+   * delete. A stop at any step leaves either the folder whole on its mount
+   * path or a copy no sync and no vault loader sees — never a partial folder a
+   * sync would read as deletions. `shouldContinue` is asked before every
+   * change; a run told to stop right after its move puts the folder back.
+   * Idempotent when nothing is mounted (only the stanza is stripped).
    */
   public async unmount(submodulePath: string, opts: RemovalOptions = {}): Promise<RemovalOutcome> {
     const safePath = validateVaultPathArg(submodulePath);
-    // RFC daa1988f Ч2 (req 9000c1d8) — the removal goes through
-    // `.exocortex/removing/`: check → move (`.pending-…`) → check the moved
-    // copy → strip the stanza → mark it checked (`.checked-…`) → delete. A
-    // stop at any step leaves either the folder on its mount path or a copy no
-    // sync and no vault loader sees — never a partial folder a sync would read
-    // as deletions. `shouldContinue` is asked before every change.
+    const stopped = (): boolean => opts.shouldContinue !== undefined && !opts.shouldContinue();
     const goOn = (): void => {
-      if (opts.shouldContinue !== undefined && !opts.shouldContinue()) {
-        throw new MountAbortedError(safePath, 0);
-      }
+      if (stopped()) throw new MountAbortedError(safePath, 0);
     };
     if (opts.lossesOf !== undefined) {
       const losses = await opts.lossesOf(safePath);
       if (losses.length > 0) throw new RemovalChangedError(safePath, losses, "kept");
     }
     goOn();
-    let staged: string | null;
-    try {
-      staged = await this.stageRemoval(safePath, opts.pid ?? removerPid(), opts.time ?? Date.now());
-    } catch (err) {
-      throw new RemovalMoveError(safePath, err);
-    }
+    const staged = await this.stageRemoval(
+      safePath,
+      opts.pid ?? removerPid(),
+      opts.time ?? Date.now(),
+      opts.lastSyncedSha,
+    );
     if (staged === null) {
       // Gone before its removal: nothing to lose, only the stanza remains.
       goOn();
       await this.removeGitmodulesEntry(safePath);
       return { leftCopy: null };
     }
+    if (stopped()) {
+      // Review r1 MEDIUM-9 of PR-2 — a run abandoned while its move was in
+      // flight puts the folder back (the newer switch planned with it there);
+      // an occupied path keeps the copy, which the sweep names.
+      await this.restoreRemoval(safePath, staged).catch(() => undefined);
+      throw new MountAbortedError(safePath, 0);
+    }
     if (opts.lossesOf !== undefined) {
       const moved = await opts.lossesOf(staged);
       if (moved.length > 0) {
-        goOn();
         await this.restoreRemoval(safePath, staged);
         throw new RemovalChangedError(safePath, moved, "moved-back");
       }
     }
     goOn();
     const checked = await this.markRemovalChecked(safePath, staged);
-    goOn();
     try {
       await this.deleteRemovalCopy(checked);
     } catch {
@@ -405,20 +431,50 @@ export class RestAssetSpaceMount {
   /**
    * RFC daa1988f Ч2 — the first step of a removal: MOVE the mount folder to
    * `.exocortex/removing/<owner>/<repo>.pending-<pid>-<time>` with one rename.
-   * Neither a sync nor the vault loader looks there (both skip `.`-folders), so
-   * an interrupted removal never leaves a partial folder on the mount path,
-   * which a sync would read as deletions to send to the remote. The rename is
-   * the first change: if it fails, the folder is where it was.
+   * Neither a sync nor the vault loader looks there (both skip `.`-folders),
+   * and a sync of the repository is refused while such a copy exists.
+   *
+   * `lastSyncedSha` (the repository's watermark at the move; `null` — none)
+   * is recorded next to the copy BEFORE the move: the sweep moves a copy back
+   * only while the watermark is still the same (review r1 HIGH-2). Absent —
+   * unknown — no record, and the copy is never moved back by itself.
+   *
+   * A rename that moved the folder and still reported an error (review r1
+   * MEDIUM-8) counts as a move; one that moved nothing leaves the folder where
+   * it was ({@link RemovalMoveError}).
    *
    * @returns the moved copy's path, or `null` when nothing is mounted.
    */
-  public async stageRemoval(submodulePath: string, pid: number, time: number): Promise<string | null> {
+  public async stageRemoval(
+    submodulePath: string,
+    pid: number,
+    time: number,
+    lastSyncedSha?: string | null,
+  ): Promise<string | null> {
     const safePath = validateVaultPathArg(submodulePath);
     if (!(await this.adapter.exists(safePath))) return null;
     const { owner, repo } = removalOwnerRepoOf(safePath);
     const staged = validateVaultPathArg(removalCopyPath(owner, repo, "pending", pid, time));
     await this.ensureParentDir(staged);
-    await this.adapter.rename(safePath, staged);
+    if (lastSyncedSha !== undefined) {
+      const record: RemovalRecord = {
+        version: 1,
+        repoKey: `${owner}/${repo}#${SYNC_BRANCH}`,
+        lastSyncedSha,
+        movedAt: new Date(time).toISOString(),
+      };
+      await this.adapter.write(removalRecordPath(staged), JSON.stringify(record));
+    }
+    try {
+      await this.adapter.rename(safePath, staged);
+    } catch (err) {
+      const movedAnyway =
+        (await this.adapter.exists(staged).catch(() => false)) &&
+        !(await this.adapter.exists(safePath).catch(() => true));
+      if (movedAnyway) return staged;
+      await this.dropRecord(staged);
+      throw new RemovalMoveError(safePath, err);
+    }
     return staged;
   }
 
@@ -433,14 +489,18 @@ export class RestAssetSpaceMount {
     if (await this.adapter.exists(safePath)) throw new RemovalPathReappearedError(safePath, copy);
     await this.ensureParentDir(safePath);
     await this.adapter.rename(copy, safePath);
+    await this.dropRecord(copy);
     await this.pruneRemovingRoot().catch(() => undefined);
   }
 
   /**
-   * RFC daa1988f Ч2 — the copy passed its check: strip the `.gitmodules`
-   * stanza of the mount path (legacy hygiene) and mark the copy checked (a
-   * rename). A folder that appeared at the mount path meanwhile stops it before
-   * any change: the copy stays pending ({@link RemovalPathReappearedError}).
+   * RFC daa1988f Ч2 — the copy passed its check: mark it checked (a rename),
+   * then strip the `.gitmodules` stanza of the mount path (legacy hygiene;
+   * after the rename, so a stop in between never strips the stanza of a folder
+   * still pending — review r1 MEDIUM-7). A folder that appeared at the mount
+   * path meanwhile stops it before any change: the copy stays pending
+   * ({@link RemovalPathReappearedError}); a failed rename names the pending
+   * copy ({@link RemovalMarkError}).
    *
    * @returns the checked copy's path.
    */
@@ -452,9 +512,14 @@ export class RestAssetSpaceMount {
       throw new Error(`markRemovalChecked: ${copy} is not a copy moved for a removal`);
     }
     if (await this.adapter.exists(safePath)) throw new RemovalPathReappearedError(safePath, copy);
-    await this.removeGitmodulesEntry(safePath);
     const checked = `${copy.slice(0, tail.index)}.checked-${tail[2]}-${tail[3]}`;
-    await this.adapter.rename(copy, checked);
+    try {
+      await this.adapter.rename(copy, checked);
+    } catch (err) {
+      throw new RemovalMarkError(safePath, copy, err);
+    }
+    await this.dropRecord(copy);
+    await this.removeGitmodulesEntry(safePath).catch(() => undefined);
     return checked;
   }
 
@@ -469,55 +534,141 @@ export class RestAssetSpaceMount {
       throw new Error(`deleteRemovalCopy: ${copy} is not a copy moved for a removal`);
     }
     if (await this.adapter.exists(copy)) await this.adapter.rmdir(copy, true);
+    await this.dropRecord(copy);
     // Cosmetic: an empty owner folder left behind costs nothing and never
     // turns a done delete into "a copy was left".
     await this.pruneRemovingRoot().catch(() => undefined);
   }
 
-  /** Remove empty owner folders under `.exocortex/removing/`, then the root if empty. */
+  /**
+   * Remove records whose copy is gone, empty owner folders under
+   * `.exocortex/removing/`, then the root if empty.
+   */
   public async pruneRemovingRoot(): Promise<void> {
-    if (!(await this.adapter.exists(REMOVING_ROOT))) return;
-    const owners = await this.adapter.list(REMOVING_ROOT);
-    for (const owner of owners.folders) {
-      const inside = await this.adapter.list(owner);
-      if (inside.files.length === 0 && inside.folders.length === 0) await this.adapter.rmdir(owner, false);
-    }
-    const left = await this.adapter.list(REMOVING_ROOT);
-    if (left.files.length === 0 && left.folders.length === 0) await this.adapter.rmdir(REMOVING_ROOT, false);
+    await pruneEmpty(this.adapter, REMOVING_ROOT, async (file) => {
+      if (!file.endsWith(REMOVAL_RECORD_SUFFIX)) return false;
+      const copy = file.slice(0, -REMOVAL_RECORD_SUFFIX.length);
+      return !(await this.adapter.exists(copy));
+    });
   }
 
   /**
    * RFC daa1988f Ч2 — the copies an interrupted removal left under
    * `.exocortex/removing/<owner>/`: each named with its state, the remover's
-   * pid and time (only the TAIL of the name is read). Anything else is not a
-   * removal's and is not listed.
+   * pid and time (only the TAIL of the name is read), and the record written
+   * next to it (`null` — none or unreadable). Anything else is not listed.
    */
-  public async listRemovalCopies(): Promise<
-    Array<{ path: string; owner: string; repo: string; state: "pending" | "checked"; pid: number }>
-  > {
+  public async listRemovalCopies(): Promise<RemovalCopy[]> {
     if (!(await this.adapter.exists(REMOVING_ROOT))) return [];
-    const out: Array<{ path: string; owner: string; repo: string; state: "pending" | "checked"; pid: number }> = [];
+    const out: RemovalCopy[] = [];
     for (const ownerDir of (await this.adapter.list(REMOVING_ROOT)).folders) {
       const owner = ownerDir.slice(ownerDir.lastIndexOf("/") + 1);
       for (const copy of (await this.adapter.list(ownerDir)).folders) {
         const name = copy.slice(copy.lastIndexOf("/") + 1);
         const tail = REMOVAL_TAIL.exec(name);
         if (tail === null) continue;
+        const path = `${REMOVING_ROOT}/${owner}/${name}`;
         out.push({
-          path: `${REMOVING_ROOT}/${owner}/${name}`,
+          path,
           owner,
           repo: name.slice(0, tail.index),
           state: tail[1] as "pending" | "checked",
           pid: Number(tail[2]),
+          record: await this.readRecord(path),
         });
       }
     }
     return out;
   }
 
-  /** Strip the legacy `.gitmodules` stanza of a mount path (a folder already gone). */
-  public async stripStanza(submodulePath: string): Promise<void> {
-    await this.removeGitmodulesEntry(validateVaultPathArg(submodulePath));
+  /**
+   * RFC daa1988f Ч2 (review r1 HIGH-1 of PR-2) — move a folder this switch
+   * downloaded, and that now holds an edit, out of the mount path to
+   * `.exocortex/kept/<owner>/<repo>-<time>`: no sync and no sweep looks there,
+   * nothing deletes or returns it, and the path is named to the user.
+   *
+   * @returns the kept copy's path.
+   */
+  public async keepAside(submodulePath: string, time: number = Date.now()): Promise<string> {
+    const safePath = validateVaultPathArg(submodulePath);
+    const { owner, repo } = removalOwnerRepoOf(safePath);
+    const kept = validateVaultPathArg(`${KEPT_ROOT}/${owner}/${repo}-${time}`);
+    await this.ensureParentDir(kept);
+    await this.adapter.rename(safePath, kept);
+    return kept;
+  }
+
+  /**
+   * RFC daa1988f Ч2 (review r1, decision A) — settle the downloads of this
+   * vault that stopped before they finished: `.exocortex/staging/<owner>/<repo>`
+   * with its marker `<repo>.json` (the layout and marker the CLI writes too, so
+   * either side settles the other's). The download whose process still runs
+   * is left alone. Staging still there ⇒ the download never reached its mount
+   * path: staging and marker go. No staging and a non-empty mount folder ⇒ the
+   * final rename happened: its base is recorded and the marker goes. Neither ⇒
+   * the marker goes. An unreadable marker stays — a sync of the repository
+   * stays refused — and is named.
+   *
+   * @returns one line per marker settled or named.
+   */
+  public async recoverInterruptedMounts(): Promise<string[]> {
+    const notes: string[] = [];
+    if (!(await this.adapter.exists(MOUNT_STAGING_ROOT))) return notes;
+    for (const ownerDir of (await this.adapter.list(MOUNT_STAGING_ROOT)).folders) {
+      const owner = ownerDir.slice(ownerDir.lastIndexOf("/") + 1);
+      for (const file of (await this.adapter.list(ownerDir)).files) {
+        if (!file.endsWith(".json")) continue;
+        const repo = file.slice(file.lastIndexOf("/") + 1, -".json".length);
+        const markerPath = mountMarkerPath(owner, repo);
+        const marker = parseMountMarker(await this.adapter.read(markerPath).catch(() => null));
+        if (marker === null) {
+          notes.push(
+            `the mount marker ${markerPath} cannot be read; ${owner}/${repo} is not synced while it exists — delete it by hand once assetspaces/${owner}/${repo} is checked`,
+          );
+          continue;
+        }
+        if (removerAlive(marker.pid)) continue;
+        const staging = mountStagingPath(owner, repo);
+        if (await this.adapter.exists(staging)) {
+          await this.adapter.rmdir(staging, true);
+          await this.adapter.remove(markerPath);
+          notes.push(`an interrupted download of ${owner}/${repo} was discarded (it never reached ${marker.target})`);
+        } else if (
+          (await this.adapter.exists(marker.target)) &&
+          (await this.adapter.list(marker.target).then((l) => l.files.length + l.folders.length > 0))
+        ) {
+          if (this.mountBaseStore !== undefined && marker.sha.length >= 7) {
+            await this.mountBaseStore.set(marker.repoKey, marker.sha).catch(() => undefined);
+          }
+          await this.adapter.remove(markerPath);
+          notes.push(`an interrupted download of ${owner}/${repo} had reached ${marker.target}; its base was recorded`);
+        } else {
+          await this.adapter.remove(markerPath);
+        }
+      }
+    }
+    await pruneEmpty(this.adapter, MOUNT_STAGING_ROOT, async () => false).catch(() => undefined);
+    return notes;
+  }
+
+  /** Remove the record next to a moved copy, if there is one (best-effort). */
+  private async dropRecord(copy: string): Promise<void> {
+    const record = removalRecordPath(copy);
+    try {
+      if (await this.adapter.exists(record)) await this.adapter.remove(record);
+    } catch {
+      /* a stale record is pruned with its folder */
+    }
+  }
+
+  /** The record next to a moved copy; `null` — none or unreadable. */
+  private async readRecord(copy: string): Promise<RemovalRecord | null> {
+    const record = removalRecordPath(copy);
+    try {
+      return (await this.adapter.exists(record)) ? parseRemovalRecord(await this.adapter.read(record)) : null;
+    } catch {
+      return null;
+    }
   }
 
   /** Create the parent chain of a vault-relative path (rename needs it present). */
@@ -618,8 +769,10 @@ export class RestAssetSpaceMount {
       shouldContinue?: () => boolean;
       onWriteStart?: () => void;
       onFileWritten?: (relPath: string, content: Uint8Array) => void;
+      throughStaging?: boolean;
     } = {},
   ): FileSystemPort {
+    const ensureParent = (p: string): Promise<void> => this.ensureParentDir(p);
     const adapter = this.adapter;
     return {
       exists: (p) => adapter.exists(p),
@@ -630,6 +783,7 @@ export class RestAssetSpaceMount {
         targetPath: string,
         files: MountFile[],
         onFileWritten?: (processed: number) => void,
+        revision?: { sha: string },
       ): Promise<number> {
         const ensureDir = async (dir: string): Promise<void> => {
           if (dir.length === 0) return;
@@ -654,29 +808,92 @@ export class RestAssetSpaceMount {
         if (guard.shouldContinue !== undefined && !guard.shouldContinue()) {
           throw new MountAbortedError(targetPath, 0);
         }
-        guard.onWriteStart?.();
-        await ensureDir(targetPath);
+        // RFC daa1988f Ч2 — through staging: the files go to
+        // `.exocortex/staging/<owner>/<repo>` under the marker, then one rename.
+        let root = targetPath;
+        let marker: { path: string; staging: string } | null = null;
+        if (guard.throughStaging === true) {
+          const { owner, repo } = removalOwnerRepoOf(targetPath);
+          const staging = mountStagingPath(owner, repo);
+          const markerPath = mountMarkerPath(owner, repo);
+          if ((await adapter.exists(staging)) || (await adapter.exists(markerPath))) {
+            throw new MountInterruptedEarlierError(`${owner}/${repo}`, markerPath);
+          }
+          guard.onWriteStart?.();
+          const record: MountMarker = {
+            version: 1,
+            host: GITHUB_HOST,
+            owner,
+            repo,
+            sha: revision?.sha ?? "",
+            treeId: "",
+            target: targetPath,
+            repoKey: `${owner}/${repo}#${SYNC_BRANCH}`,
+            startedAt: new Date().toISOString(),
+            pid: removerPid(),
+          };
+          await ensureDirChain(parentDir(markerPath));
+          await adapter.write(markerPath, JSON.stringify(record, null, 2));
+          root = staging;
+          marker = { path: markerPath, staging };
+        } else {
+          guard.onWriteStart?.();
+        }
         let count = 0;
-        for (const file of files) {
-          if (guard.shouldContinue !== undefined && !guard.shouldContinue()) {
-            throw new MountAbortedError(targetPath, count);
+        try {
+          if (parentDir(root).length > 0) await ensureDirChain(parentDir(root));
+          await ensureDir(root);
+          created.add(root);
+          for (const file of files) {
+            if (guard.shouldContinue !== undefined && !guard.shouldContinue()) {
+              throw new MountAbortedError(targetPath, count);
+            }
+            const target = `${root}/${file.relPath}`;
+            // Defense-in-depth — the core already rejected `..` / non-wrapper
+            // entries; confirm the joined target stays under the mount folder.
+            if (target !== root && !target.startsWith(root + "/")) {
+              throw new Error(
+                `RestAssetSpaceMount.materialize: entry "${file.relPath}" escapes mount folder "${targetPath}"`,
+              );
+            }
+            const parent = parentDir(target);
+            if (parent.length > 0) await ensureDirChain(parent);
+            await adapter.writeBinary(target, toArrayBuffer(file.content));
+            guard.onFileWritten?.(file.relPath, file.content);
+            count++;
+            // Per-file install progress tick (al-mount-observability) — the core
+            // throttles this to every N files for a large AssetSpace.
+            onFileWritten?.(count);
           }
-          const target = `${targetPath}/${file.relPath}`;
-          // Defense-in-depth — the core already rejected `..` / non-wrapper
-          // entries; confirm the joined target stays under the mount folder.
-          if (target !== targetPath && !target.startsWith(targetPath + "/")) {
-            throw new Error(
-              `RestAssetSpaceMount.materialize: entry "${file.relPath}" escapes mount folder "${targetPath}"`,
-            );
+          if (marker !== null) {
+            if (guard.shouldContinue !== undefined && !guard.shouldContinue()) {
+              throw new MountAbortedError(targetPath, count);
+            }
+            // The mount path is checked again right before the rename: what
+            // appeared there during the download is not ours to replace.
+            if (await adapter.exists(targetPath)) throw new MountPathOccupiedError(targetPath);
+            await ensureParent(targetPath);
+            await adapter.rename(marker.staging, targetPath);
           }
-          const parent = parentDir(target);
-          if (parent.length > 0) await ensureDirChain(parent);
-          await adapter.writeBinary(target, toArrayBuffer(file.content));
-          guard.onFileWritten?.(file.relPath, file.content);
-          count++;
-          // Per-file install progress tick (al-mount-observability) — the core
-          // throttles this to every N files for a large AssetSpace.
-          onFileWritten?.(count);
+        } catch (err) {
+          // A failed download removes its own staging and marker; an abandoned
+          // one touches nothing (a newer switch may be using the same staging
+          // path) — the next sweep settles it.
+          if (marker !== null && !(err instanceof MountAbortedError)) {
+            try {
+              if (await adapter.exists(marker.staging)) await adapter.rmdir(marker.staging, true);
+              await adapter.remove(marker.path);
+              await pruneEmpty(adapter, MOUNT_STAGING_ROOT, async () => false);
+            } catch {
+              // The marker stays: a sync of the repository stays refused until
+              // the next sweep discards the staging folder. Named by the caller
+              // (the message of the error is kept as it is).
+              if (typeof err === "object" && err !== null) {
+                Object.assign(err, { stagingLeft: marker.staging });
+              }
+            }
+          }
+          throw err;
         }
         return count;
       },
@@ -699,6 +916,80 @@ export class RestAssetSpaceMount {
     if (rewritten === original) return;
     await this.adapter.write(GITMODULES, rewritten);
   }
+}
+
+/** RFC daa1988f Ч2 — where an edited download of a failed switch is kept (named, never swept). */
+export const KEPT_ROOT = ".exocortex/kept";
+
+/** RFC daa1988f Ч2 (review r1 HIGH-2) — the record next to a moved copy: `<copy>.json`. */
+export const REMOVAL_RECORD_SUFFIX = ".json";
+
+/** What a removal recorded next to its moved copy, before the move. */
+export interface RemovalRecord {
+  version: 1;
+  /** Watermark key of the repository (`owner/repo#branch`). */
+  repoKey: string;
+  /** The repository's `lastSyncedSha` at the move; `null` — it had no watermark. */
+  lastSyncedSha: string | null;
+  movedAt: string;
+}
+
+/** One copy under `.exocortex/removing/`. */
+export interface RemovalCopy {
+  path: string;
+  owner: string;
+  repo: string;
+  state: "pending" | "checked";
+  pid: number;
+  /** The record written next to it before the move; `null` — none or unreadable. */
+  record: RemovalRecord | null;
+}
+
+export const removalRecordPath = (copy: string): string => `${copy}${REMOVAL_RECORD_SUFFIX}`;
+
+export function parseRemovalRecord(text: string | null): RemovalRecord | null {
+  if (text === null) return null;
+  try {
+    const r = JSON.parse(text) as Partial<RemovalRecord> | null;
+    if (
+      r === null ||
+      typeof r !== "object" ||
+      r.version !== 1 ||
+      typeof r.repoKey !== "string" ||
+      (r.lastSyncedSha !== null && typeof r.lastSyncedSha !== "string")
+    ) {
+      return null;
+    }
+    return r as RemovalRecord;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Remove, bottom-up under `root`, the files `drop` accepts and the folders
+ * left empty, `root` included when it ends empty.
+ */
+async function pruneEmpty(
+  adapter: DataAdapter,
+  root: string,
+  drop: (file: string) => Promise<boolean>,
+): Promise<void> {
+  if (!(await adapter.exists(root))) return;
+  const visit = async (dir: string): Promise<boolean> => {
+    const listed = await adapter.list(dir);
+    let left = 0;
+    for (const f of listed.files) {
+      if (await drop(f)) await adapter.remove(f);
+      else left++;
+    }
+    for (const d of listed.folders) {
+      if (await visit(d)) await adapter.rmdir(d, false);
+      else left++;
+    }
+    return left === 0;
+  };
+  if (await visit(root)) await adapter.rmdir(root, false);
 }
 
 /** iPhone: no process id — a value no live process has (the CLI reads it as gone). */
@@ -741,6 +1032,12 @@ export interface RemovalOptions {
   lossesOf?: (dir: string) => Promise<RemovalLoss[]>;
   /** Asked before every change; `false` stops with {@link MountAbortedError}. */
   shouldContinue?: () => boolean;
+  /**
+   * The repository's `lastSyncedSha` now (`null` — no watermark), recorded
+   * next to the moved copy; absent — unknown: the copy is never moved back
+   * by the sweep.
+   */
+  lastSyncedSha?: string | null;
   /** Test seams — the pid and time written into the moved copy's name. */
   pid?: number;
   time?: number;
@@ -767,6 +1064,41 @@ export class RemovalChangedError extends Error {
       `"${mountPath}" was ${stage === "kept" ? "not removed" : "moved back"}: ${losses.length} file(s) not on the remote ${stage === "kept" ? "appeared after the check" : "appeared while it was being removed"} — ${describeRemovalLosses(losses)}`,
     );
     this.name = "RemovalChangedError";
+  }
+}
+
+/**
+ * RFC daa1988f Ч2 — a download of this repository stopped earlier and was not
+ * settled yet (its staging folder or marker is still there): nothing is
+ * written; the next switch's sweep settles it.
+ */
+export class MountInterruptedEarlierError extends Error {
+  constructor(
+    readonly name_: string,
+    readonly markerPath: string,
+  ) {
+    super(
+      `an earlier download of ${name_} stopped before it finished and is not settled yet (${markerPath}); repeat the switch — it settles that download first`,
+    );
+    this.name = "MountInterruptedEarlierError";
+  }
+}
+
+/**
+ * RFC daa1988f Ч2 (review r1 MEDIUM-6) — the moved copy was checked but could
+ * not be marked checked: the folder is NOT on its mount path; the copy stays
+ * pending under `.exocortex/removing/` and is named.
+ */
+export class RemovalMarkError extends Error {
+  constructor(
+    readonly mountPath: string,
+    readonly copyPath: string,
+    readonly reason: unknown,
+  ) {
+    super(
+      `"${mountPath}" was moved to "${copyPath}" but could not be marked checked (${reason instanceof Error ? reason.message : String(reason)}); the copy is kept there and a sync of the repository is refused until it is moved back or deleted by hand`,
+    );
+    this.name = "RemovalMarkError";
   }
 }
 

@@ -1,4 +1,6 @@
 /**
+ * @jest-environment node
+ *
  * RFC daa1988f Ч2 (req 9000c1d8) — an interrupted removal never makes a sync
  * delete on the remote.
  *
@@ -39,6 +41,7 @@ import { buildSyncEngine, collectSyncRepoSpecs } from "../../../src/infrastructu
 import { PluginLocalDataStore } from "../../../src/infrastructure/adapters/PluginLocalDataStore";
 import { RestAssetSpaceMount } from "../../../src/infrastructure/adapters/RestAssetSpaceMount";
 import { InMemoryAdapter, assetSpaceFm, fakeRequestUrlRouter, makeApp } from "./syncTestHelpers";
+import { tarball } from "../helpers/restApplyHarness";
 
 const requestUrlMock = requestUrl as unknown as jest.Mock;
 
@@ -54,7 +57,7 @@ const FILES = { "a.md": asset("u1", "one"), "b.md": asset("u2", "two") };
 
 /** The in-memory vault plus folder moves and folder deletes (what a removal does). */
 class FolderAdapter extends InMemoryAdapter {
-  async rename(from: string, to: string): Promise<void> {
+  override async rename(from: string, to: string): Promise<void> {
     if (!this.dirs.has(from)) return super.rename(from, to);
     if (await this.exists(to)) throw new Error(`EEXIST: ${to}`);
     for (const [k, v] of [...this.files]) {
@@ -103,8 +106,21 @@ async function makeHarness() {
     });
     return engine.syncAll(collection.specs);
   };
-  const mount = new RestAssetSpaceMount({ app, client: {} as never });
-  return { repo, adapter, sync, mount };
+  let served: Record<string, string> = FILES;
+  const client = {
+    ensureRateLimit: async () => undefined,
+    fetchTarballBuffer: async () => tarball(REPO, served),
+  };
+  const bases = new Map<string, string>();
+  const mount = new RestAssetSpaceMount({
+    app,
+    client: client as never,
+    mountBaseStore: { get: async (k: string) => bases.get(k) ?? null, set: async (k: string, v: string) => void bases.set(k, v) },
+  } as never);
+  const serve = (files: Record<string, string>): void => {
+    served = files;
+  };
+  return { repo, adapter, sync, mount, serve, bases };
 }
 
 describe("RFC daa1988f Ч2 — an interrupted removal never makes a sync delete on the remote", () => {
@@ -160,5 +176,103 @@ describe("RFC daa1988f Ч2 — an interrupted removal never makes a sync delete 
     expect(after[0].pushedCount ?? 0).toBe(0);
     expect([...h.repo.headFiles().keys()].sort()).toEqual(["a.md", "b.md"]);
     expect(await h.mount.listRemovalCopies()).toEqual([]);
+  });
+
+  it("S3 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a folder that reappears while a pending copy exists is not synced (review r1 MEDIUM-4, E3)", async () => {
+    const h = await makeHarness();
+    expect((await h.sync())[0].status).toBe("synced"); // watermark
+    const realRename = h.adapter.rename.bind(h.adapter);
+    h.adapter.rename = async (from: string, to: string) => {
+      if (/\.checked-\d+-\d+$/.test(to)) throw new Error("EIO: interrupted (injected)");
+      return realRename(from, to);
+    };
+    await expect(h.mount.unmount(MOUNT)).rejects.toThrow(/interrupted/);
+    h.adapter.rename = realRename;
+    // A new folder appears on the mount path (another device, a hand copy).
+    h.adapter.mkdirAll(MOUNT);
+    h.adapter.seedFile(`${MOUNT}/new.md`, asset("u9", "new"));
+
+    const results = await h.sync();
+
+    expect(results[0].status).not.toBe("synced");
+    expect([...h.repo.headFiles().keys()].sort()).toEqual(["a.md", "b.md"]);
+  });
+
+  it("S4 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a download that fails half way after a sync leaves nothing on its mount path: the next sync deletes nothing (review r1 HIGH-1, E1)", async () => {
+    const h = await makeHarness();
+    expect((await h.sync())[0].status).toBe("synced"); // watermark
+    expect((await h.mount.unmount(MOUNT)).leftCopy).toBeNull();
+    // The switch downloads it again; the second write fails.
+    let writes = 0;
+    const realWrite = h.adapter.writeBinary.bind(h.adapter);
+    h.adapter.writeBinary = async (p: string, d: ArrayBuffer) => {
+      if (++writes === 2) throw new Error("ENOSPC (injected)");
+      return realWrite(p, d);
+    };
+    await expect(
+      h.mount.mount(SOURCE, MOUNT, "main", undefined, { intoFreePathOnly: true, throughStaging: true }),
+    ).rejects.toThrow(/ENOSPC/);
+    h.adapter.writeBinary = realWrite;
+
+    expect(await h.adapter.exists(MOUNT)).toBe(false);
+    expect(await h.adapter.exists(".exocortex/staging")).toBe(false);
+    await h.sync();
+    expect([...h.repo.headFiles().keys()].sort()).toEqual(["a.md", "b.md"]);
+  });
+
+  it("S5 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a mount marker refuses the sync until the sweep settles it; a reached mount path gets its base", async () => {
+    const h = await makeHarness();
+    expect((await h.sync())[0].status).toBe("synced"); // watermark
+    // The final rename happened, the process died before removing its marker;
+    // the folder was edited meanwhile.
+    h.adapter.mkdirAll(".exocortex/staging/test-owner");
+    h.adapter.seedFile(
+      ".exocortex/staging/test-owner/test-repo.json",
+      JSON.stringify({
+        version: 1,
+        host: "github.com",
+        owner: OWNER,
+        repo: REPO,
+        sha: "c".repeat(40),
+        treeId: "",
+        target: MOUNT,
+        repoKey: `${OWNER}/${REPO}#main`,
+        startedAt: "2026-12-25T00:00:00.000Z",
+        pid: 2147483647,
+      }),
+    );
+    h.adapter.seedFile(`${MOUNT}/a.md`, asset("u1", "one-edited"));
+
+    const vetoed = await h.sync();
+    expect(vetoed[0].status).not.toBe("synced");
+    expect(h.repo.headFiles().get("a.md")).not.toContain("one-edited");
+
+    const notes = await h.mount.recoverInterruptedMounts();
+    expect(notes.join("\n")).toContain(`an interrupted download of ${OWNER}/${REPO} had reached ${MOUNT}; its base was recorded`);
+    expect(h.bases.get(`${OWNER}/${REPO}#main`)).toBe("c".repeat(40));
+    expect(await h.adapter.exists(".exocortex/staging")).toBe(false);
+
+    const after = await h.sync();
+    expect(after[0].status).toBe("synced");
+    expect(h.repo.headFiles().get("a.md")).toContain("one-edited");
+  });
+
+  it("S6 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 the sweep discards a download that never reached its mount path", async () => {
+    const h = await makeHarness();
+    h.adapter.mkdirAll(".exocortex/staging/test-owner/test-repo");
+    h.adapter.seedFile(".exocortex/staging/test-owner/test-repo/a.md", "half");
+    h.adapter.seedFile(
+      ".exocortex/staging/test-owner/test-repo.json",
+      JSON.stringify({
+        version: 1, host: "github.com", owner: OWNER, repo: REPO, sha: "c".repeat(40), treeId: "",
+        target: MOUNT, repoKey: `${OWNER}/${REPO}#main`, startedAt: "2026-12-25T00:00:00.000Z", pid: 2147483647,
+      }),
+    );
+
+    const notes = await h.mount.recoverInterruptedMounts();
+
+    expect(notes.join("\n")).toContain(`an interrupted download of ${OWNER}/${REPO} was discarded (it never reached ${MOUNT})`);
+    expect(await h.adapter.exists(".exocortex/staging")).toBe(false);
+    expect(await h.adapter.read(`${MOUNT}/a.md`)).toBe(FILES["a.md"]);
   });
 });

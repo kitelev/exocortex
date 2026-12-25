@@ -21,6 +21,8 @@ import {
   applyPullOnlyListText,
   classifySpaceDeclaration,
   mountMarkerPath,
+  REMOVING_ROOT,
+  REMOVAL_TAIL,
   type LocalFilesPort,
   type MaterializationCheckPort,
   type QuarantinePort,
@@ -447,6 +449,29 @@ export function vaultMaterializationCheck(
         return {
           fullyMaterialized: false,
           reason: `mount marker of ${spec.owner}/${spec.repo} could not be checked`,
+        };
+      }
+      // RFC daa1988f Ч2 (review r1 of PR-2, decision A) — an unchecked copy of
+      // this repository is under `.exocortex/removing/`: a folder now on the
+      // mount path may be a new one, and a sync would delete on the remote
+      // every file it lacks. Refused until the copy is moved back or deleted.
+      try {
+        const ownerDir = `${REMOVING_ROOT}/${spec.owner}`;
+        if (await opts.adapter.exists(ownerDir)) {
+          const pendingPrefix = `${ownerDir}/${spec.repo}.pending-`;
+          const listed = await opts.adapter.list(ownerDir);
+          const copy = listed.folders.find((f) => f.startsWith(pendingPrefix) && REMOVAL_TAIL.test(f));
+          if (copy !== undefined) {
+            return {
+              fullyMaterialized: false,
+              reason: `an interrupted removal left ${copy} unchecked — move it back or delete it by hand first`,
+            };
+          }
+        }
+      } catch {
+        return {
+          fullyMaterialized: false,
+          reason: `${REMOVING_ROOT}/${spec.owner} could not be checked for an interrupted removal`,
         };
       }
       const asUid = opts.asUidByRepoKey.get(spec.repoKey);

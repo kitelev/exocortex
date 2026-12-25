@@ -27,16 +27,13 @@ import {
   A,
   DUP,
   FLOOR,
-  Fn,
   Harness,
-  MemFs,
   NEW,
   OCCUPANT,
   PARKED,
   PARKED_EDIT,
   REMOTE_A,
   R_X,
-  Remote,
   SOFT,
   TWO_FILES,
   failJournal,
@@ -45,10 +42,8 @@ import {
   gone,
   hold,
   journalOf,
-  memFs,
   parkedIntact,
   setup,
-  tarball,
   tick,
   wrap,
   write,
@@ -272,10 +267,12 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     expect(retry).toContain(`a parked copy also exists at "${PARKED}"`);
   });
 
-  it("RB15 a partial download the rollback cannot delete is named (P11)", async () => {
-    // RFC daa1988f Ч2 — the removal now goes through `.exocortex/removing/`:
-    // a delete that fails leaves the CHECKED copy there, the mount path free
-    // (a re-run no longer takes the partial folder for a mounted AssetSpace).
+  it("RB15 a partial download whose staging cannot be deleted never reaches its mount path, and is named (P11)", async () => {
+    // RFC daa1988f Ч2 (review r1 of PR-2) — the download goes to
+    // `.exocortex/staging/` and reaches its mount path by one rename only when
+    // complete: a failed write leaves nothing there. Its staging folder, if
+    // it cannot be deleted, stays under the mount marker (no sync reads the
+    // repository) and is named; the next switch discards it.
     const h = setup({ includes: [NEW.uid], remote: { "exoas-new": TWO_FILES } });
     failSecondWrite(h.fs);
     wrap(h.fs, "rmdir", async () => {
@@ -284,21 +281,23 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
 
     await h.run();
 
-    const notes = h.notes.join("\n");
-    expect(notes).toMatch(/could not be deleted from \.exocortex\/removing\/; the next switch deletes them: "\.exocortex\/removing\/kitelev\/exoas-new\.checked-\d+-\d+"/);
     expect(gone(h.fs, NEW.folder)).toBe(true);
+    expect(h.fs.files.has(".exocortex/staging/kitelev/exoas-new.json")).toBe(true);
+    expect(h.notes.join("\n")).toContain(
+      `This switch's partial download of "${NEW.folder}" stays in ".exocortex/staging/kitelev/exoas-new"`,
+    );
   });
 
-  it("RB15b a partial download the rollback cannot even move is named on its mount path (P11)", async () => {
+  it("RB15b a download whose final rename fails leaves nothing on its mount path and no staging (P11)", async () => {
     const h = setup({ includes: [NEW.uid], remote: { "exoas-new": TWO_FILES } });
-    failSecondWrite(h.fs);
     wrap(h.fs, "rename", async () => {
       throw new Error("EBUSY (injected)");
     });
 
-    await h.run();
+    expect(await h.run()).toMatch(/EBUSY/);
 
-    expect(h.notes.join("\n")).toContain(`could not be removed and hold part of a download: "${NEW.folder}"`);
+    expect(gone(h.fs, NEW.folder)).toBe(true);
+    expect([...h.fs.dirs, ...h.fs.files.keys()].some((p) => p.startsWith(".exocortex/staging"))).toBe(false);
   });
 
   it("RB16 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a park refused by an existing parked copy names both copies (P13)", async () => {
@@ -348,12 +347,12 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     expect(filesUnder(h.fs, NEW.folder)).toEqual({ "occupant.md": OCCUPANT });
   });
 
-  it("RB21 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an abandoned run whose unmount returns late writes no journal entry for its old profile (N1)", async () => {
+  it("RB21 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an abandoned run whose removal returns late writes no journal entry for its old profile (N1)", async () => {
     const h = setup({ includes: [], profiles: { one: [], two: [A.uid] }, timeoutMs: 40, remote: { "exoas-a": R_X } });
     await write(h.fs, `${A.folder}/x.md`, "remote\n");
-    // RFC daa1988f Ч2 — the first change of a removal is the move to
-    // `.exocortex/removing/`; it is the step that returns late here.
-    const release = hold(h.fs, "rename", (p) => p === A.folder);
+    // Review r1 LOW-1 of PR-2 (probe Q15) — the last step of the removal
+    // (the delete of the checked copy) returns late.
+    const release = hold(h.fs, "rmdir", (p) => /\.checked-\d+-\d+$/.test(p));
     expect(await h.run("one")).toMatch(/timed out/);
     expect(await h.run("two")).toBeNull();
 
@@ -361,15 +360,25 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     await tick(50);
 
     expect(h.journal().some((e) => e.phase === "phase2-destroyed" && e.targetUid === "one")).toBe(false);
-    // ("two" finds nothing to change, so the active profile is not rewritten.)
-    expect(h.state().active).not.toBe("one");
+    expect(h.state().active).toBe("two");
     expect(h.state().inProgress).toBe(false);
-    // The late move left a PENDING copy (no step after it ran); the next
-    // switch's sweep moves it back onto the free mount path.
-    expect(gone(h.fs, A.folder)).toBe(true);
-    expect(await h.run("two")).toBeNull();
     expect(filesUnder(h.fs, A.folder)).toEqual({ "x.md": "remote\n" });
-    expect(h.notes.join("\n")).toMatch(/an interrupted removal was undone: \.exocortex\/removing\/kitelev\/exoas-a\.pending-\d+-\d+ was moved back to assetspaces\/kitelev\/exoas-a/);
+  });
+
+  it("RB21b @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an abandoned run whose move returns late puts the folder back (review r1 MEDIUM-9, Q14)", async () => {
+    const h = setup({ includes: [], profiles: { one: [], two: [A.uid] }, timeoutMs: 40, remote: { "exoas-a": R_X } });
+    await write(h.fs, `${A.folder}/x.md`, "remote\n");
+    const release = hold(h.fs, "rename", (p) => p === A.folder);
+    expect(await h.run("one")).toMatch(/timed out/);
+    // ("two" finds A mounted: the move has not happened yet.)
+    expect(await h.run("two")).toBeNull();
+
+    release();
+    await tick(50);
+
+    expect(filesUnder(h.fs, A.folder)).toEqual({ "x.md": "remote\n" });
+    expect([...h.fs.dirs].some((d) => d.startsWith(".exocortex/removing/kitelev/"))).toBe(false);
+    expect(h.journal().some((e) => e.phase === "phase2-destroyed" && e.targetUid === "one")).toBe(false);
   });
 
   it("RB22 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an abandoned run whose first journal write returns late leaves the in-progress flag down (N2)", async () => {
@@ -428,18 +437,20 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     expect(gone(h.fs, PARKED)).toBe(true);
   });
 
-  it("RB25 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 the half download of an abandoned run is named, not deleted (N5)", async () => {
+  it("RB25 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 the half download of an abandoned run never reaches its mount path; the next switch discards it (N5)", async () => {
     const h = setup({ includes: [NEW.uid], timeoutMs: 40, remote: { "exoas-new": TWO_FILES } });
     const release = hold(h.fs, "writeBinary", (p) => p.endsWith("2.md"));
     expect(await h.run()).toMatch(/timed out/);
-    await h.run();
-    h.notes.length = 0;
+    expect(gone(h.fs, NEW.folder)).toBe(true);
+    // The next switch settles the interrupted download first, then mounts.
+    expect(await h.run()).toBeNull();
+    expect(h.notes.join("\n")).toContain("an interrupted download of kitelev/exoas-new was discarded");
 
     release(new Error("EIO (injected)"));
     await tick(50);
 
-    expect(h.notes.join("\n")).toContain(`"${NEW.folder}" may hold an incomplete download from an apply that timed out`);
-    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "1.md": "one\n" });
+    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "1.md": "one\n", "2.md": "two\n" });
+    expect([...h.fs.dirs, ...h.fs.files.keys()].some((p) => p.startsWith(".exocortex/staging"))).toBe(false);
   });
 
   it("RB26 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an abandoned run whose arrival journal returns late does not unpark what the newer profile leaves parked (N6)", async () => {
