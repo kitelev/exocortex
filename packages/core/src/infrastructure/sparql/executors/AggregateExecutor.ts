@@ -66,8 +66,9 @@ export class AggregateExecutor {
     // empty input (COUNT(*) = 0). With a GROUP BY variable `groupSolutions` finds
     // no group by itself. Since ems__Bug 38328fc every GROUP BY key — an expression
     // too — yields a group variable, so this guard is defensive: kept for a group
-    // built without variables (it would fall into the implicit single group). An empty group built for any GROUP BY
-    // used to answer a phantom row with an unbound key (ems__Bug 2653916f).
+    // built without variables (it would fall into the implicit single group).
+    // An empty group built for any GROUP BY used to answer a phantom row with an
+    // unbound key (ems__Bug 2653916f).
     if (operation.explicit === true && inputSolutions.length === 0) {
       return [];
     }
