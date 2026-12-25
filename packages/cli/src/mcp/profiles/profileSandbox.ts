@@ -113,9 +113,11 @@ export function sandboxProfile(paths: SandboxPaths): string {
  * reopen them), or lies inside a denied path (denying that path would lock the
  * process out of its own code).
  */
-export function checkReadOnly(readOnly: readonly string[], denied: readonly string[], home: string): void {
+export function checkReadOnly(readOnly: readonly string[], denied: readonly string[], homes: readonly string[]): void {
   for (const ro of readOnly) {
-    if (within(home, ro)) throw new Error(`the installation ${ro} holds the home directory ${home}; a profile process would read it`);
+    for (const home of homes) {
+      if (within(home, ro)) throw new Error(`the installation ${ro} holds the home directory ${home}; a profile process would read it`);
+    }
     for (const path of denied) {
       if (within(path, ro)) throw new Error(`the installation ${ro} holds ${path}; a profile process would read it`);
       if (within(ro, path)) throw new Error(`the installation ${ro} lies inside ${path}, which a profile process may not read`);
@@ -167,9 +169,8 @@ export function sandboxLauncher(entry: string, callTimeoutSeconds: number, guard
   }
   const node = realpathSync.native(execPath);
   const readOnly = [node, cliPackageDir(entry)];
-  checkReadOnly(readOnly, guard.denied, guard.home);
-  // The account's home too, when the server runs with another HOME (a service home inside or beside it).
-  checkReadOnly(readOnly, guard.denied, realpathSync.native(userInfo().homedir));
+  // The server's home and the account's (they differ when the service runs with a HOME of its own).
+  checkReadOnly(readOnly, guard.denied, [guard.home, realpathSync.native(userInfo().homedir)]);
   return {
     sandboxed: true,
     launch(spec) {

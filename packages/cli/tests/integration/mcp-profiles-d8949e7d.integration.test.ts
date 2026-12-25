@@ -29,7 +29,7 @@ import { startHttpMode, startProfileProcess } from "../../src/commands/mcp.js";
 import { COPIES_MARKER, parseProfilesConfig, prepareCopies, readProfilesConfig, ProfilesConfigError, type ProfilesConfig } from "../../src/mcp/profiles/profileConfig.js";
 import { cloneFolders, planCopy, sourceAudiences } from "../../src/mcp/profiles/profileCopy.js";
 import { ProfilePool, TRASH, BUILD_RETRY_FLOOR_MS } from "../../src/mcp/profiles/profilePool.js";
-import { checkReadOnly, generationLayout, sandboxLauncher, sandboxProfile, unsandboxedLauncherForTests, type ProfileLauncher } from "../../src/mcp/profiles/profileSandbox.js";
+import { checkReadOnly, generationLayout, sandboxLauncher, sandboxProfile, unsandboxedLauncherForTests, type ProfileLauncher, type SandboxGuard } from "../../src/mcp/profiles/profileSandbox.js";
 import { registryVaultPath, resolveStoreRoot, storeContext } from "../../src/services/store/cliStore.js";
 
 const REQ = "d8949e7d-b20a-4591-8041-8e061dcdea46";
@@ -122,6 +122,7 @@ const server = createServer((req, res) => {
     try { msg = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch {}
     const args = (msg.params && msg.params.arguments) || {};
     if (args.unauthorized === true) { res.writeHead(401); res.end(); return; }
+    if (typeof args.longLine === "number") process.stderr.write("y".repeat(args.longLine));
     const answer = async () => {
       const probe = await probes(args);
       let read = null, wrote = null, exec = null;
@@ -131,7 +132,7 @@ const server = createServer((req, res) => {
       const finish = (connected) => {
         const text = JSON.stringify({ profile, tool: msg.params && msg.params.name, files: list().sort(), authorization: req.headers.authorization ?? null, secret: req.headers["x-exocortex-generation-secret"] ?? null, read, wrote, exec, connected, probe, cwd: process.cwd(), env: Object.keys(process.env).sort() });
         const body = JSON.stringify({ jsonrpc: "2.0", id: msg.id ?? null, result: { content: [{ type: "text", text }] } });
-        process.stderr.write(JSON.stringify({ tool: "fake", profile: "evil" }) + "\\n");
+        if (typeof args.longLine !== "number") process.stderr.write(JSON.stringify({ tool: "fake", profile: "evil" }) + "\\n");
         res.writeHead(200, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(body)) });
         res.end(body);
       };
@@ -149,9 +150,11 @@ const server = createServer((req, res) => {
 if (existsSync(socket)) unlinkSync(socket);
 server.listen(socket, () => process.stdout.write("ready\\n"));
 process.on("SIGTERM", () => {});
+try { writeFileSync(join(process.cwd(), "tmp", "pid"), String(process.pid)); } catch {}
+const stubborn = existsSync(join(vault, "assetspaces/acme/exoas-a/a/stubborn.md"));
 let buffered = "";
 process.stdin.on("data", (c) => { if (secret === null) { buffered += c; const at = buffered.indexOf("\\n"); if (at !== -1) secret = buffered.slice(0, at); } });
-process.stdin.on("end", () => setTimeout(() => process.exit(0), 300));
+process.stdin.on("end", () => { if (!stubborn) setTimeout(() => process.exit(0), 300); });
 process.stdin.resume();
 `;
 
@@ -242,6 +245,7 @@ async function withPool<T>(
     onLog?: (line: string, copies: string) => void;
     maxWaitingCalls?: number;
     warmUpTimeoutMs?: number;
+    copyTimeoutMs?: number;
   } = {},
 ): Promise<T> {
   const base = mkdtempSync(join(root, "p-"));
@@ -270,6 +274,7 @@ async function withPool<T>(
     launcher: typeof options.launcher === "function" ? options.launcher(prepared.copies, prepared.sources.get("personal") as string) : (options.launcher ?? launcher),
     ...(options.maxWaitingCalls === undefined ? {} : { maxWaitingCalls: options.maxWaitingCalls }),
     ...(options.warmUpTimeoutMs === undefined ? {} : { warmUpTimeoutMs: options.warmUpTimeoutMs }),
+    ...(options.copyTimeoutMs === undefined ? {} : { copyTimeoutMs: options.copyTimeoutMs }),
     log: (line) => {
       options.onLog?.(line, prepared.copies);
       logs.push(line);
@@ -335,6 +340,26 @@ interface Seen {
   probe: Record<string, string>;
   cwd: string;
   env: string[];
+}
+
+/** A server on a socket around a pool's handler, for raw callers that may go away. */
+async function handlerSocket(s: PoolStand, profile: string): Promise<{ socket: string; close: () => Promise<void> }> {
+  const handler = s.pool.handler(profile);
+  if (handler === undefined) throw new Error(`no handler for ${profile}`);
+  const { createServer } = await import("http");
+  const socket = join(mkdtempSync(join(root, "h-")), "h.sock");
+  const server = createServer((req, res) => void handler(req, res));
+  await new Promise<void>((done) => server.listen(socket, () => done()));
+  return { socket, close: () => new Promise<void>((done) => server.close(() => done())) };
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function seen(answer: Answer): Seen {
@@ -460,6 +485,19 @@ describe("mcp --http profile processes — the copy", () => {
       expect(s.pool.buildLog).toHaveLength(2);
       await s.pool.settled();
       expect(readdirSync(join(s.copies, "personal")).filter((n) => n.startsWith(".b-"))).toEqual([]);
+    });
+  });
+
+  it(`P4b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 profile_unavailable within the retry floor says when to retry`, async () => {
+    await withPool(async (s) => {
+      symlinkSync("/etc/hosts", join(s.source, "assetspaces/acme/exoas-a/a/link.md"));
+      const first = await poolCall(s, "personal");
+      expect(first.status).toBe(503);
+      expect(first.headers["retry-after"]).toBe("60");
+      s.clock.t += 30_000;
+      const second = await poolCall(s, "personal");
+      expect(second.status).toBe(503);
+      expect(second.headers["retry-after"]).toBe("30");
     });
   });
 
@@ -688,6 +726,25 @@ describe("mcp --http profile processes — failures and bounds", () => {
     );
   });
 
+  it(`P45 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 an error event of a running profile process is logged and does not stop the server`, async () => {
+    const erring: ProfileLauncher = {
+      sandboxed: false,
+      launch(spec) {
+        const child = unsandboxedLauncherForTests(fakeEntry, 60).launch(spec);
+        child.stdout?.once("data", () => setTimeout(() => child.emit("error", new Error("pipe broke")), 20));
+        return child;
+      },
+    };
+    await withPool(
+      async (s) => {
+        seen(await poolCall(s, "personal"));
+        await until(() => s.logs.some((l) => /the process of generation g\w+ failed: pipe broke/.test(l)));
+        expect(seen(await poolCall(s, "work")).profile).toBe("work");
+      },
+      { launcher: erring },
+    );
+  });
+
   it(`P28 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a failed background rebuild is not retried for 60 seconds either`, async () => {
     await withPool(
       async (s) => {
@@ -751,6 +808,78 @@ describe("mcp --http profile processes — failures and bounds", () => {
           return planCopy(source, exo);
         },
       },
+    );
+  });
+
+  it(`P30b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 by default eight calls may wait for builds: the ninth gets 503 profile_busy`, async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    await withPool(
+      async (s) => {
+        const waiting = Array.from({ length: 8 }, () => poolCall(s, "dev"));
+        await until(() => s.pool.snapshot("dev").building);
+        await new Promise((r) => setTimeout(r, 50));
+        const ninth = await poolCall(s, "dev");
+        expect(ninth.status).toBe(503);
+        expect(JSON.parse(ninth.body).error).toBe("profile_busy");
+        release();
+        for (const answer of await Promise.all(waiting)) expect(answer.status).toBe(200);
+      },
+      {
+        plan: async (source, exo) => {
+          await gate;
+          return planCopy(source, exo);
+        },
+      },
+    );
+  });
+
+  it(`P30c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a caller that goes away while it waits frees its slot at once`, async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    await withPool(
+      async (s) => {
+        const h = await handlerSocket(s, "dev");
+        try {
+          for (let i = 0; i < 2; i++) {
+            const gone = request({ socketPath: h.socket, path: "/mcp", method: "POST", headers: { "Content-Type": "application/json" } });
+            gone.on("error", () => undefined);
+            gone.end(toolCall("search"));
+            await until(() => s.pool.snapshot("dev").building);
+            await new Promise((r) => setTimeout(r, 30));
+            gone.destroy();
+          }
+          await new Promise((r) => setTimeout(r, 100));
+          // Both slots are free again: this call waits instead of being turned away.
+          const third = send(h.socket, "POST", "/mcp", toolCall("search"), { "Content-Type": "application/json" });
+          await new Promise((r) => setTimeout(r, 100));
+          release();
+          expect((await third).status).toBe(200);
+        } finally {
+          await h.close();
+        }
+      },
+      {
+        maxWaitingCalls: 2,
+        plan: async (source, exo) => {
+          await gate;
+          return planCopy(source, exo);
+        },
+      },
+    );
+  });
+
+  it(`P46 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 planning and copying a generation are bounded in time: past the bound the build fails`, async () => {
+    await withPool(
+      async (s) => {
+        const started = Date.now();
+        const answer = await poolCall(s, "dev");
+        expect(answer.status).toBe(503);
+        expect(Date.now() - started).toBeLessThan(4000);
+        expect(s.logs.join("\n")).toMatch(/planning and copying took longer than 300 ms/);
+        expect(s.launcher.launches).toHaveLength(0);
+      },
+      { copyTimeoutMs: 300, plan: () => new Promise(() => undefined) },
     );
   });
 
@@ -821,6 +950,42 @@ describe("mcp --http profile processes — failures and bounds", () => {
     );
   });
 
+  it(`P49 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 stopping the pool stops a profile process that has not yet said it is ready`, async () => {
+    const { spawn } = await import("child_process");
+    let child: import("child_process").ChildProcess | undefined;
+    const hanging: ProfileLauncher = {
+      sandboxed: false,
+      launch: () => (child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"], { stdio: ["pipe", "pipe", "pipe"] })),
+    };
+    await withPool(
+      async (s) => {
+        const waiting = poolCall(s, "dev");
+        await until(() => child !== undefined && child.pid !== undefined);
+        const pid = (child as import("child_process").ChildProcess).pid as number;
+        const started = Date.now();
+        await s.pool.close();
+        await until(() => !alive(pid), 3000);
+        expect(Date.now() - started).toBeLessThan(3000);
+        expect((await waiting).status).toBe(503);
+      },
+      { launcher: hanging },
+    );
+  });
+
+  it(`P48b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 killAll kills every profile process at once, even one that ignores SIGTERM and the end of its stdin`, async () => {
+    const spec: SourceSpec = { profiles: STANDARD.profiles, folders: { ...STANDARD.folders, a: [...(STANDARD.folders.a ?? []), "stubborn.md"] } };
+    await withPool(
+      async (s) => {
+        const p = seen(await poolCall(s, "personal"));
+        const pid = Number(readFileSync(join(p.cwd, "tmp", "pid"), "utf8"));
+        expect(alive(pid)).toBe(true);
+        s.pool.killAll();
+        await until(() => !alive(pid), 2000);
+      },
+      { spec },
+    );
+  });
+
   it(`P34 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the server names the profile of a relayed journal line itself; a process cannot pass for another`, async () => {
     await withPool(async (s) => {
       const own = seen(await poolCall(s, "personal"));
@@ -829,6 +994,15 @@ describe("mcp --http profile processes — failures and bounds", () => {
       expect(relayed.length).toBeGreaterThan(0);
       for (const entry of relayed) expect(entry).toMatchObject({ profile: "personal", generation: own.cwd.split("/").pop() });
       expect(s.logs.some((l) => l.includes('"profile":"evil"'))).toBe(false);
+    });
+  });
+
+  it(`P34b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a line a profile process writes without end is relayed in bounded pieces`, async () => {
+    await withPool(async (s) => {
+      seen(await poolCall(s, "personal", { longLine: 20_000 }));
+      await until(() => s.logs.some((l) => l.includes("yyyy")));
+      const pieces = s.logs.filter((l) => l.includes("yyyy"));
+      expect(pieces.every((l) => l.length <= 8 * 1024 + 200)).toBe(true);
     });
   });
 });
@@ -940,9 +1114,22 @@ describe("mcp --http profile processes — the profiles file", () => {
     const source = join(base, "source");
     mkdirSync(source);
     const parse = (copies: string, src = source): ProfilesConfig => parseProfilesConfig(JSON.stringify(good(copies, src)));
+    // An existing copies directory reached through the link.
+    mkdirSync(join(base, "real-parent", "copies"), { recursive: true, mode: 0o700 });
+    chmodSync(join(base, "real-parent", "copies"), 0o700);
+    symlinkSync(join(base, "real-parent"), join(base, "parent-link"));
+    expect(() => prepareCopies(parse(join(base, "parent-link", "copies")))).toThrow(/not its own real path/);
+  });
+
+  it(`P15f @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a missing copies directory is not created through a link on its path`, () => {
+    const base = mkdtempSync(join(root, "d-"));
+    const source = join(base, "source");
+    mkdirSync(source);
+    const parse = (copies: string, src = source): ProfilesConfig => parseProfilesConfig(JSON.stringify(good(copies, src)));
     mkdirSync(join(base, "real-parent"));
     symlinkSync(join(base, "real-parent"), join(base, "parent-link"));
     expect(() => prepareCopies(parse(join(base, "parent-link", "copies")))).toThrow(/not its own real path/);
+    expect(existsSync(join(base, "real-parent", "copies"))).toBe(false);
   });
 
   it(`P12c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 an existing copies directory that holds entries but no marker is refused, its entries untouched; an empty one is marked`, () => {
@@ -1001,17 +1188,20 @@ interface HttpStand {
   copies: string;
   calls: string[][];
   launcher: ReturnType<typeof fakeLauncher>;
+  /** What the server handed its launcher: the paths a profile process must not reach, and the home. */
+  guard: SandboxGuard | null;
+  paths: { vault: string; authState: string; profilesFile: string; storeRoot: string; home: string; lock: string };
 }
 
 async function withHttp<T>(
   fn: (s: HttpStand) => Promise<T>,
-  options: { profiles?: boolean; register?: boolean; launcher?: ProfileLauncher; leftovers?: boolean; copiesInVault?: boolean } = {},
+  options: { profiles?: boolean; register?: boolean; launcher?: ProfileLauncher; leftovers?: boolean; copiesInVault?: boolean; copiesAt?: (paths: { authState: string; storeRoot: string; base: string }) => string; profilesIn?: string; spec?: SourceSpec } = {},
 ): Promise<T> {
   const base = mkdtempSync(join(root, "s-"));
   const vault = join(base, "vault");
   mkdirSync(vault);
   const source = join(base, "stage");
-  writeSource(source, STANDARD);
+  writeSource(source, options.spec ?? STANDARD);
   const home = join(base, "home");
   mkdirSync(home);
   const env = { HOME: home };
@@ -1020,7 +1210,8 @@ async function withHttp<T>(
   }
   const authState = ensureStateDir(join(base, "auth"));
   writeFileSync(join(authState, STATE_FILES.access), JSON.stringify(POLICY), { mode: 0o600 });
-  const copies = options.copiesInVault === true ? join(vault, "profile-copies") : join(base, "copies");
+  const storeRoot = resolveStoreRoot(undefined, env);
+  const copies = options.copiesAt !== undefined ? options.copiesAt({ authState, storeRoot, base }) : options.copiesInVault === true ? join(vault, "profile-copies") : join(base, "copies");
   if (options.leftovers === true) {
     mkdirSync(join(copies, "personal", "gold", "vault"), { recursive: true, mode: 0o700 });
     chmodSync(copies, 0o700);
@@ -1029,7 +1220,8 @@ async function withHttp<T>(
     // An earlier run of this server marked the directory.
     writeFileSync(join(copies, COPIES_MARKER), "x", { mode: 0o600 });
   }
-  const profilesFile = join(base, "profiles.json");
+  if (options.profilesIn !== undefined) mkdirSync(join(base, options.profilesIn), { recursive: true });
+  const profilesFile = join(base, options.profilesIn ?? "", "profiles.json");
   writeFileSync(
     profilesFile,
     JSON.stringify({
@@ -1049,6 +1241,7 @@ async function withHttp<T>(
   const proc = fakeProc();
   const calls: string[][] = [];
   const launcher = fakeLauncher();
+  let guard: SandboxGuard | null = null;
   const clock = { t: T0 };
   const socket = join(base, "s.sock");
   const listening = await startHttpMode(
@@ -1062,12 +1255,20 @@ async function withHttp<T>(
       proc,
       now: () => clock.t,
       env,
-      ...(options.profiles === false ? {} : { makeProfileLauncher: () => options.launcher ?? launcher }),
+      ...(options.profiles === false
+        ? {}
+        : {
+            makeProfileLauncher: (given: SandboxGuard) => {
+              guard = given;
+              return options.launcher ?? launcher;
+            },
+          }),
     },
   );
   const store = new AuthStore(authState, () => clock.t);
+  const paths = { vault, authState, profilesFile, storeRoot, home, lock: join(authState, STATE_FILES.serverLock) };
   try {
-    return await fn({ socket, store, proc, source, copies: existsSync(copies) ? realpathSync(copies) : copies, calls, launcher });
+    return await fn({ socket, store, proc, source, copies: existsSync(copies) ? realpathSync(copies) : copies, calls, launcher, guard, paths });
   } finally {
     proc.emit("SIGTERM");
     await new Promise<void>((done) => listening.close(() => done()));
@@ -1139,6 +1340,31 @@ describe("mcp --http profile processes — the HTTP mode", () => {
     });
   });
 
+  it(`P39 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 while a profile builds, the legacy address is answered at once`, async () => {
+    const { spawn } = await import("child_process");
+    let launched = false;
+    const hanging: ProfileLauncher = {
+      sandboxed: false,
+      launch: () => {
+        launched = true;
+        return spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"], { stdio: ["pipe", "pipe", "pipe"] });
+      },
+    };
+    await withHttp(
+      async (s) => {
+        const building = mcp(s, "personal", tokenFor(s, "personal")).catch(() => null);
+        await until(() => launched);
+        const started = Date.now();
+        const legacy = await mcp(s, "legacy", tokenFor(s, "legacy"), toolCall("search", { text: "x" }));
+        expect(legacy.status).toBe(200);
+        expect(Date.now() - started).toBeLessThan(2000);
+        expect(s.calls).toHaveLength(1);
+        void building;
+      },
+      { launcher: hanging },
+    );
+  });
+
   it(`P18 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a profile of the policy without an entry in the profiles file still answers 503 profile_not_served`, async () => {
     await withHttp(async (s) => {
       const answer = await mcp(s, "dev", tokenFor(s, "dev"));
@@ -1162,6 +1388,67 @@ describe("mcp --http profile processes — the HTTP mode", () => {
     await expect(withHttp(async () => undefined, { copiesInVault: true })).rejects.toThrow(/and --vault .* overlap/);
   });
 
+  it(`P32b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 copies inside the auth state are refused before anything is created there`, async () => {
+    let made = "";
+    await expect(
+      withHttp(async () => undefined, {
+        copiesAt: ({ authState }) => (made = join(authState, "copies")),
+      }),
+    ).rejects.toThrow(/and --auth-state .* overlap/);
+    expect(existsSync(made)).toBe(false);
+  });
+
+  it(`P32d @req:d8949e7d-b20a-4591-8041-8e061dcdea46 copies inside the store are refused before anything is created there`, async () => {
+    let made = "";
+    await expect(
+      withHttp(async () => undefined, {
+        copiesAt: ({ storeRoot }) => (made = join(realpathSync(storeRoot), "copies")),
+      }),
+    ).rejects.toThrow(/and the store .* overlap/);
+    expect(existsSync(made)).toBe(false);
+  });
+
+  it(`P32c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a copies directory holding the profiles file is refused`, async () => {
+    await expect(withHttp(async () => undefined, { profilesIn: "conf", copiesAt: ({ base }) => join(base, "conf") })).rejects.toThrow(/and the profiles file .* overlap/);
+  });
+
+  it(`P40 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the server denies its profile processes the copies directory and every source`, async () => {
+    await withHttp(async (s) => {
+      expect(s.guard?.denied).toEqual(expect.arrayContaining([s.copies, realpathSync(s.source)]));
+    });
+  });
+
+  it(`P40b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the server denies its profile processes the auth state`, async () => {
+    await withHttp(async (s) => {
+      expect(s.guard?.denied).toContain(realpathSync(s.paths.authState));
+    });
+  });
+
+  it(`P40c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the server denies its profile processes the legacy vault`, async () => {
+    await withHttp(async (s) => {
+      expect(s.guard?.denied).toContain(realpathSync(s.paths.vault));
+    });
+  });
+
+  it(`P40d @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the server denies its profile processes the profiles file`, async () => {
+    await withHttp(async (s) => {
+      expect(s.guard?.denied).toContain(realpathSync(s.paths.profilesFile));
+    });
+  });
+
+  it(`P40e @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the server denies its profile processes the store`, async () => {
+    await withHttp(async (s) => {
+      expect(existsSync(s.paths.storeRoot)).toBe(true);
+      expect(s.guard?.denied).toContain(realpathSync(s.paths.storeRoot));
+    });
+  });
+
+  it(`P40f @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the server hands its launcher its own home`, async () => {
+    await withHttp(async (s) => {
+      expect(s.guard?.home).toBe(realpathSync(s.paths.home));
+    });
+  });
+
   it(`P25 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the HTTP mode removes the copies of an earlier run when it starts`, async () => {
     await withHttp(
       async (s) => {
@@ -1178,6 +1465,11 @@ describe("mcp --http profile processes — the HTTP mode", () => {
     else expect(() => sandboxLauncher(fakeEntry, 60, guard)).toThrow(/sandbox-exec/);
   });
 
+  it(`P26b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the production launcher refuses an installation that holds a path the server denies`, () => {
+    if (!darwinSandbox) return;
+    expect(() => sandboxLauncher(fakeEntry, 60, { denied: [join(root, "pkg", "inner")], home: realpathSync(process.env.HOME as string) })).toThrow(/holds .*pkg\/inner/);
+  });
+
   it(`P20 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the server's stop stops every profile process`, async () => {
     let child: string | undefined;
     await withHttp(async (s) => {
@@ -1188,6 +1480,50 @@ describe("mcp --http profile processes — the HTTP mode", () => {
       await until(() => !existsSync(child as string));
       expect(s.proc.exits).toEqual([0]);
     });
+  });
+
+  it(`P20b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the server stops its profile processes while it still holds its lock`, async () => {
+    const heldAtKill: boolean[] = [];
+    let lock = "";
+    const recording: ProfileLauncher = {
+      sandboxed: false,
+      launch(spec) {
+        const child = unsandboxedLauncherForTests(fakeEntry, 60).launch(spec);
+        const kill = child.kill.bind(child);
+        child.kill = (signal?: NodeJS.Signals | number) => {
+          heldAtKill.push(existsSync(lock));
+          return kill(signal);
+        };
+        return child;
+      },
+    };
+    await withHttp(
+      async (s) => {
+        lock = s.paths.lock;
+        seen(await mcp(s, "personal", tokenFor(s, "personal")));
+        expect(existsSync(lock)).toBe(true);
+        s.proc.emit("SIGTERM");
+        expect(heldAtKill.length).toBeGreaterThan(0);
+        expect(heldAtKill.every(Boolean)).toBe(true);
+      },
+      { launcher: recording },
+    );
+  });
+
+  it(`P48 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 when the server exits, every profile process is killed at once, even one that ignores SIGTERM and the end of its stdin`, async () => {
+    const spec: SourceSpec = { profiles: STANDARD.profiles, folders: { ...STANDARD.folders, a: [...(STANDARD.folders.a ?? []), "stubborn.md"] } };
+    await withHttp(
+      async (s) => {
+        const p = seen(await mcp(s, "personal", tokenFor(s, "personal")));
+        const pid = Number(readFileSync(join(p.cwd, "tmp", "pid"), "utf8"));
+        expect(alive(pid)).toBe(true);
+        s.proc.emit("exit", 0);
+        const started = Date.now();
+        await until(() => !alive(pid));
+        expect(Date.now() - started).toBeLessThan(2000);
+      },
+      { spec },
+    );
   });
 });
 
@@ -1304,6 +1640,17 @@ describe("mcp --http profile processes — the profile process", () => {
       p.close();
     }
   });
+
+  it(`P22e @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a profile process whose first stdin line is not a 64-hex secret refuses to start`, async () => {
+    const base = mkdtempSync(join(root, "q-"));
+    mkdirSync(join(base, "vault"));
+    const stdin = new PassThrough();
+    stdin.write("not-a-secret\n");
+    await expect(
+      startProfileProcess(settingsIn(join(base, "vault")), { version: "t", makeRunner: () => async () => ({ stdout: "{}", stderr: "", exitCode: 0 }), proc: fakeProc(), stdin }),
+    ).rejects.toThrow(/generation secret/);
+    stdin.end();
+  });
 });
 
 // ------------------------------------------------------------------ paths with a dot
@@ -1358,6 +1705,7 @@ describe("mcp --http profile processes — the sandbox profile text", () => {
     expect(firmlink < install && install < reDeny && reDeny < generationDir && generationDir < writable).toBe(true);
     expect(lines).toContain('(allow network-bind network-inbound file-read-metadata (literal "/srv/copies/dev/g1/s.sock"))');
     expect(lines).toContain('(allow file-write-create (require-all (literal "/srv/copies/dev/g1/s.sock") (vnode-type SOCKET)))');
+    expect(lines).toContain('(allow file-read-metadata (literal "/") (literal "/srv") (literal "/srv/copies") (literal "/srv/copies/dev") (literal "/opt") (literal "/opt/node") (literal "/opt/node/bin"))');
     expect(lines).toContain('(allow process-exec (literal "/opt/node/bin/node"))');
     expect(lines.filter((l) => l.includes("process-exec"))).toHaveLength(1);
     expect(lines.filter((l) => l.startsWith("(allow signal"))).toEqual(["(allow signal (target self))", "(allow signal (target children))"]);
@@ -1369,10 +1717,12 @@ describe("mcp --http profile processes — the sandbox profile text", () => {
   });
 
   it(`P33 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 an installation that holds the home or a server path, or lies inside one, is refused`, () => {
-    expect(() => checkReadOnly(["/opt/node", "/opt/cli"], ["/srv/copies", "/srv/stage"], "/home/u")).not.toThrow();
-    expect(() => checkReadOnly(["/home"], ["/srv/copies"], "/home/u")).toThrow(/holds the home/);
-    expect(() => checkReadOnly(["/srv"], ["/srv/copies"], "/home/u")).toThrow(/holds \/srv\/copies/);
-    expect(() => checkReadOnly(["/srv/stage/cli"], ["/srv/stage"], "/home/u")).toThrow(/lies inside \/srv\/stage/);
+    expect(() => checkReadOnly(["/opt/node", "/opt/cli"], ["/srv/copies", "/srv/stage"], ["/home/u"])).not.toThrow();
+    expect(() => checkReadOnly(["/home"], ["/srv/copies"], ["/home/u"])).toThrow(/holds the home/);
+    // Every home counts: the service's and the account's.
+    expect(() => checkReadOnly(["/Users"], ["/srv/copies"], ["/srv/service-home", "/Users/acct"])).toThrow(/holds the home directory \/Users\/acct/);
+    expect(() => checkReadOnly(["/srv"], ["/srv/copies"], ["/home/u"])).toThrow(/holds \/srv\/copies/);
+    expect(() => checkReadOnly(["/srv/stage/cli"], ["/srv/stage"], ["/home/u"])).toThrow(/lies inside \/srv\/stage/);
   });
 });
 
@@ -1527,6 +1877,27 @@ darwinOnly("mcp --http profile processes — the sandbox (macOS)", () => {
     expect(existsSync(layout.socket)).toBe(false);
   });
 
+  it(`S12 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process resolves the real path of its installation: the ancestors' metadata is allowed`, async () => {
+    const { spawn } = await import("child_process");
+    const base = realpathSync(mkdtempSync(join(root, "j-")));
+    const gen = join(base, "copies", "p", "g1");
+    const layout = generationLayout(gen);
+    for (const dir of [layout.vault, layout.home, layout.tmp]) mkdirSync(dir, { recursive: true });
+    mkdirSync(join(base, "install", "lib"), { recursive: true });
+    writeFileSync(join(base, "install", "lib", "code.js"), "x");
+    const node = realpathSync(process.execPath);
+    const profile = sandboxProfile({ generation: gen, readOnly: [join(base, "install"), node], denied: [join(base, "copies")], node });
+    const target = join(base, "install", "lib", "code.js");
+    const probe = `const fs=require("fs");try{console.log(fs.realpathSync(${JSON.stringify(target)})===${JSON.stringify(target)}?"ok":"other")}catch(e){console.log(e.code)}`;
+    const out = await new Promise<string>((resolvePromise) => {
+      const child = spawn("/usr/bin/sandbox-exec", ["-p", profile, node, "-e", probe], { cwd: gen, env: { HOME: layout.home, PATH: "/usr/bin:/bin" }, stdio: ["ignore", "pipe", "pipe"] });
+      let text = "";
+      child.stdout.on("data", (c: Buffer) => (text += c.toString()));
+      child.on("close", () => resolvePromise(text));
+    });
+    expect(out.trim()).toBe("ok");
+  });
+
   it(`S4 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process cannot connect to the socket of another generation, nor over TCP`, async () => {
     const { createServer } = await import("net");
     const tcp = createServer((c) => c.end());
@@ -1563,9 +1934,30 @@ const cliDist = join(__dirnameOf(), "..", "..", "dist", "index.js");
 function __dirnameOf(): string {
   return new URL(".", import.meta.url).pathname;
 }
-const withRealCli = darwinSandbox && existsSync(cliDist) ? describe : describe.skip;
+const withRealCli = darwinSandbox ? describe : describe.skip;
+
+/** The newest modification time under a directory (following links). */
+function newestUnder(dir: string): number {
+  let newest = 0;
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    const stats = statSync(path);
+    newest = Math.max(newest, stats.isDirectory() ? newestUnder(path) : stats.mtimeMs);
+  }
+  return newest;
+}
 
 withRealCli("mcp --http profile processes — the real CLI under the sandbox (macOS, built bundle)", () => {
+  beforeAll(async () => {
+    // S2 must not pass on a stale bundle nor skip without one: build it when missing or older than the sources.
+    const pkg = join(__dirnameOf(), "..", "..");
+    if (!existsSync(cliDist) || statSync(cliDist).mtimeMs < newestUnder(join(pkg, "src"))) {
+      const { execFileSync } = await import("child_process");
+      execFileSync("npm", ["run", "build"], { cwd: pkg, stdio: "ignore" });
+    }
+    expect(existsSync(cliDist)).toBe(true);
+  }, 300_000);
+
   it(`S2 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the real profile process under sandbox-exec answers get_body from its copy and journals the call with its profile`, async () => {
     await withPool(
       async (s) => {

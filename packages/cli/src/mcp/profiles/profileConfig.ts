@@ -164,7 +164,7 @@ export function within(inner: string, outer: string): boolean {
  * not one this server made, and the start would remove what it holds. Returns
  * the real paths.
  */
-export function prepareCopies(config: ProfilesConfig): { copies: string; sources: Map<string, string> } {
+export function prepareCopies(config: ProfilesConfig, others: ReadonlyArray<readonly [string, string]> = []): { copies: string; sources: Map<string, string> } {
   const sources = new Map<string, string>();
   for (const profile of config.profiles.values()) {
     let real: string;
@@ -177,6 +177,16 @@ export function prepareCopies(config: ProfilesConfig): { copies: string; sources
     if (!statSync(real).isDirectory()) throw new ProfilesConfigError(`profile "${profile.name}": source ${profile.source} is not a directory`);
     checkSandboxPath(real, `profile "${profile.name}": source`);
     sources.set(profile.name, real);
+  }
+  // Overlaps are refused before anything is created: the configured path must be its own real path (checked below).
+  for (const [name, source] of sources) {
+    if (within(config.copies, source)) throw new ProfilesConfigError(`copies ${config.copies} lies inside the source of profile "${name}"`);
+    if (within(source, config.copies)) throw new ProfilesConfigError(`the source of profile "${name}" lies inside copies ${config.copies}`);
+  }
+  for (const [what, path] of others) {
+    // Inside the legacy vault the copies would be served to legacy tokens; inside the auth state or the store they
+    // would mix with their files.
+    if (within(config.copies, path) || within(path, config.copies)) throw new ProfilesConfigError(`copies ${config.copies} and ${what} ${path} overlap`);
   }
   let stats;
   try {
@@ -210,10 +220,6 @@ export function prepareCopies(config: ProfilesConfig): { copies: string; sources
     // A generation's socket: <copies>/<profile>/<generation id, at most 16 characters>/s.sock — a unix socket path holds at most 103 bytes.
     const longest = join(copies, name, "g".padEnd(16, "x"), "s.sock");
     if (Buffer.byteLength(longest) > 103) throw new ProfilesConfigError(`copies ${copies} is too long for the socket of profile "${name}" (${Buffer.byteLength(longest)} of 103 bytes)`);
-  }
-  for (const [name, source] of sources) {
-    if (within(copies, source)) throw new ProfilesConfigError(`copies ${copies} lies inside the source of profile "${name}"`);
-    if (within(source, copies)) throw new ProfilesConfigError(`the source of profile "${name}" lies inside copies ${copies}`);
   }
   const marker = join(copies, COPIES_MARKER);
   let marked = true;

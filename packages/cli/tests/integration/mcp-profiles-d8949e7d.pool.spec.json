@@ -40,8 +40,8 @@
     "PM5_no_retry_floor": {
       "from": "    if (state.building === null && this.retryForbidden(state)) {",
       "to": "    if (false) {",
-      "expect": ["P4"],
-      "_note": "a failed build is retried at once by the next waiting call."
+      "expect": ["P4", "P4b"],
+      "_note": "a failed build is retried at once by the next waiting call (P4b: the retry fails again and resets the floor, so Retry-After is the full 60 s again)."
     },
     "PM5b_background_ignores_floor": {
       "from": "state.building === null && !this.retryForbidden(state)) {",
@@ -68,10 +68,10 @@
       "_note": "the generation is deleted in place, never seen in the trash."
     },
     "PM9_no_start_sweep": {
-      "from": "      renameSync(join(this.options.copies, entry),",
-      "to": "      if (entry === TRASH) renameSync(join(this.options.copies, entry),",
+      "from": "        renameSync(join(dir, generation), join(trash, ",
+      "to": "        if (dir === \"\") renameSync(join(dir, generation), join(trash, ",
       "expect": ["P12", "P25"],
-      "_note": "leftovers of an earlier run stay."
+      "_note": "generations left by an earlier run stay."
     },
     "PM10_authorization_forwarded": {
       "from": "const FORWARDED_REQUEST_HEADERS = [\"content-type\", \"accept\", \"mcp-protocol-version\"];",
@@ -82,8 +82,8 @@
     "PM11_wait_holds_slot": {
       "from": "    let generation: Generation;\n    const ready = this.usable(state);",
       "to": "    let generation: Generation;\n    await this.chain;\n    const ready = this.usable(state);",
-      "expect": ["P30", "P8"],
-      "_note": "every call waits for any running build (P30 also asserts that a warm profile answers while builds wait)."
+      "expect": ["P30", "P30b", "P8"],
+      "_note": "every call waits for any running build (P30 and P30b also assert that a call past the bound is turned away at once — it now waits for the chain first)."
     },
     "PM13_effective_set_not_logged": {
       "from": "      this.options.log(`exocortex mcp: profile ${name}: effective set (",
@@ -94,8 +94,8 @@
     "PM14_waiting_unbounded": {
       "from": "      if (this.waiting >= this.maxWaitingCalls) {",
       "to": "      if (false) {",
-      "expect": ["P30"],
-      "_note": "any number of calls wait for builds."
+      "expect": ["P30", "P30b"],
+      "_note": "any number of calls wait for builds (the explicit and the default bound alike)."
     },
     "PM15_warm_up_unbounded": {
       "from": "      upstream.setTimeout(this.warmUpTimeoutMs, () => upstream.destroy(new ProfileBuildError(`the warm-up call did not answer within ${this.warmUpTimeoutMs} ms`)));\n",
@@ -132,6 +132,60 @@
       "to": "        this.options.log(clipped);",
       "expect": ["P34"],
       "_note": "a process names its own profile in the server log."
+    },
+    "PM22_sweep_everything": {
+      "from": "        if (!GENERATION_ENTRY.test(generation)) continue;\n",
+      "to": "",
+      "expect": ["P12b"],
+      "_note": "the sweep removes entries of a profile directory that are not generations."
+    },
+    "PM23_slot_held_by_gone_caller": {
+      "from": "      res.once(\"close\", release);\n",
+      "to": "",
+      "expect": ["P30c"],
+      "_note": "a caller that went away keeps its waiting slot until the build ends."
+    },
+    "PM24_no_retry_after": {
+      "from": "          if (state.failedAt !== null) {",
+      "to": "          if (false) {",
+      "expect": ["P4b"],
+      "_note": "profile_unavailable within the retry floor says nothing about when to retry."
+    },
+    "PM25_copy_unbounded": {
+      "from": "        const plan = await Promise.race([this.plan(state.source, state.served.exoProfile), timedOut]);",
+      "to": "        const plan = await this.plan(state.source, state.served.exoProfile);",
+      "expect": ["P46"],
+      "_note": "a plan that never ends holds the build forever (the test times out)."
+    },
+    "PM26_close_spares_generations": {
+      "from": "    for (const generation of this.generations) this.dispose(generation);\n",
+      "to": "",
+      "expect": ["P20", "P20b", "P39", "P49"],
+      "_note": "the pool's stop leaves every process running, one still starting included."
+    },
+    "PM27_kill_all_noop": {
+      "from": "        child.kill(\"SIGKILL\");\n      } catch {\n        // already gone",
+      "to": "        void child;\n      } catch {\n        // already gone",
+      "expect": ["P48", "P48b"],
+      "_note": "the server's exit leaves a stubborn profile process alive."
+    },
+    "PM28_default_waiting_unbounded": {
+      "from": "export const MAX_WAITING_CALLS = 8;",
+      "to": "export const MAX_WAITING_CALLS = 8000;",
+      "expect": ["P30b"],
+      "_note": "by default any number of calls wait for builds."
+    },
+    "PM29_relay_unbounded": {
+      "from": "      if (pending.length > MAX_RELAYED_LINE) {\n        relay(pending);\n        pending = \"\";",
+      "to": "      if (false) {\n        relay(pending);\n        pending = \"\";",
+      "expect": ["P34b"],
+      "_note": "a line without end is never relayed and grows without bound."
+    },
+    "PM30_child_error_unlogged": {
+      "from": "      child.on(\"error\", (error) => this.options.log(`exocortex mcp: profile ${name}: the process of generation ${id} failed: ${error.message}`));",
+      "to": "      child.on(\"error\", () => undefined);",
+      "expect": ["P45"],
+      "_note": "an error of a running process is swallowed without a log line."
     }
   }
 }

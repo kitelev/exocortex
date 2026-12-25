@@ -11,7 +11,7 @@ import { createGroupKillingCliRunner, createSelfCliRunner, killRunningGroups, ty
 import { createMcpHttpHandler, listenOnSocket } from "../mcp/httpTransport.js";
 import { createOAuthRouter, OAuthServer, parsePublicUrl } from "../mcp/oauth/authServer.js";
 import { acquireServerLock, AuthStore, ensureStateDir } from "../mcp/oauth/authState.js";
-import { readProfilesConfig, prepareCopies, ProfilesConfigError, within } from "../mcp/profiles/profileConfig.js";
+import { readProfilesConfig, prepareCopies, ProfilesConfigError } from "../mcp/profiles/profileConfig.js";
 import { sourceAudiences } from "../mcp/profiles/profileCopy.js";
 import { GENERATION_SECRET_HEADER, ProfilePool } from "../mcp/profiles/profilePool.js";
 import { sandboxLauncher, type ProfileLauncher, type SandboxGuard } from "../mcp/profiles/profileSandbox.js";
@@ -351,23 +351,20 @@ export async function startHttpMode(
     if (deps.makeProfileLauncher === undefined) throw new ProfilesConfigError("no profile launcher");
     const env = deps.env ?? process.env;
     const config = readProfilesConfig(settings.profiles);
-    const prepared = prepareCopies(config);
-    await sourceAudiences(prepared.sources, env);
     const vaultReal = realpathSync.native(settings.vault);
     const authReal = realpathSync.native(store.dir);
     const profilesReal = realpathSync.native(settings.profiles);
     const storeRoot = resolveStoreRoot(undefined, env);
-    const overlapping: Array<[string, string]> = [["--vault", vaultReal], ["--auth-state", authReal], ["the profiles file", profilesReal]];
-    if (existsSync(storeRoot)) overlapping.push(["the store", realpathSync.native(storeRoot)]);
-    for (const [what, path] of overlapping) {
-      // A copies directory inside the legacy vault would be served to legacy tokens; inside the auth state or the store
-      // it would mix with their files, and its start removes generations it finds.
-      if (within(prepared.copies, path) || within(path, prepared.copies)) {
-        throw new ProfilesConfigError(`copies ${prepared.copies} and ${what} ${path} overlap`);
-      }
-    }
+    const storeReal = existsSync(storeRoot) ? realpathSync.native(storeRoot) : resolve(storeRoot);
+    const prepared = prepareCopies(config, [
+      ["--vault", vaultReal],
+      ["--auth-state", authReal],
+      ["the profiles file", profilesReal],
+      ["the store", storeReal],
+    ]);
+    await sourceAudiences(prepared.sources, env);
     const denied = [prepared.copies, ...prepared.sources.values(), authReal, vaultReal, profilesReal];
-    if (existsSync(storeRoot)) denied.push(realpathSync.native(storeRoot));
+    if (existsSync(storeRoot)) denied.push(storeReal);
     const launcher = deps.makeProfileLauncher({ denied: [...new Set(denied)], home: realpathSync.native(env.HOME !== undefined && env.HOME !== "" ? env.HOME : homedir()) });
     const log = (line: string): void => void deps.proc.stderr.write(line + "\n");
     const pool = new ProfilePool({ config, copies: prepared.copies, sources: prepared.sources, launcher, log, now: deps.now });

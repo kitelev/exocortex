@@ -50,8 +50,8 @@
       "_note": "a copies directory open to others is used."
     },
     "FM7_copies_inside_source": {
-      "from": "    if (within(copies, source)) throw",
-      "to": "    if (false) throw",
+      "from": "    if (within(config.copies, source)) throw new ProfilesConfigError(",
+      "to": "    if (false) throw new ProfilesConfigError(",
       "expect": ["P15b"],
       "_note": "copies inside a source are accepted."
     },
@@ -72,6 +72,24 @@
       "to": "  if (false) throw",
       "expect": ["P15e"],
       "_note": "a copies directory reached through a link on its parent's path is accepted."
+    },
+    "FM11_marker_ignored": {
+      "from": "    if (readdirSync(copies).length > 0) {",
+      "to": "    if (false) {",
+      "expect": ["P12c"],
+      "_note": "a non-empty directory without the marker is taken as the copies directory (its start would sweep it)."
+    },
+    "FM12_overlaps_ignored": {
+      "from": "    if (within(config.copies, path) || within(path, config.copies)) throw new ProfilesConfigError(",
+      "to": "    if (false) throw new ProfilesConfigError(",
+      "expect": ["P32", "P32b", "P32c", "P32d"],
+      "_note": "copies overlapping the legacy vault, the auth state, the profiles file or the store are accepted."
+    },
+    "FM13_created_through_link": {
+      "from": "        if (realpathSync.native(ancestor) !== ancestor) throw",
+      "to": "        if (false) throw",
+      "expect": ["P15f"],
+      "_note": "a missing copies directory is created through a link on its path before the refusal."
     }
   }
 }

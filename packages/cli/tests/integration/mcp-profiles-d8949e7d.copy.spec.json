@@ -16,8 +16,8 @@
     "CM1_symlink_copied": {
       "from": "      if (entry.isSymbolicLink()) throw",
       "to": "      if (false) throw",
-      "expect": ["P28", "P4", "P5"],
-      "_note": "a symbolic link in a copied folder is not refused (P28 makes the background rebuild fail with such a link)."
+      "expect": ["P28", "P4", "P4b", "P5"],
+      "_note": "a symbolic link in a copied folder is not refused (P28 and P4b make a build fail with such a link)."
     },
     "CM2_dot_entries_copied": {
       "from": "      if (entry.name.startsWith(\".\")) continue;\n",

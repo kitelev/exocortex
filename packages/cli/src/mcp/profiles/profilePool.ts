@@ -233,6 +233,7 @@ export class ProfilePool {
       state.idleTimer = null;
       state.current = null;
     }
+    // A generation joins the set as soon as its process is launched, so this stops a process that is still starting too.
     for (const generation of this.generations) this.dispose(generation);
     await Promise.all([...this.removals]);
   }
