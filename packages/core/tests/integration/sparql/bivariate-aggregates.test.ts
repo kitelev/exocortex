@@ -155,6 +155,14 @@ describe("bivariate aggregates: corr / slope / intercept (#3994)", () => {
     expect(num((await run(q("agg:intercept(?x, ?y)")))[0].get("r"))).toBeCloseTo(1, 9);
   });
 
+  it("axis 13 — finite values whose squares overflow give NaN, never a wrong 0 (bug 38793ea7)", async () => {
+    for (let i = 1; i <= 3; i++) await store.addAll(dpair(i, i * 1e200, i));
+    for (const fn of ["agg:corr(?x, ?y)", "agg:slope(?x, ?y)", "agg:intercept(?x, ?y)", "agg:corrP(?x, ?y)"]) {
+      const r = (await run(q(fn)))[0].get("r") as { value: string; datatype?: { value: string } };
+      expect(r.value).toBe("NaN");
+    }
+  });
+
   it("axis 11 — the mirror: a NEARLY constant column falling with y stays at r >= -1", async () => {
     for (let i = 0; i < 24; i++) {
       const x = 24.216666666666665 + (i % 2) * 1e-6;

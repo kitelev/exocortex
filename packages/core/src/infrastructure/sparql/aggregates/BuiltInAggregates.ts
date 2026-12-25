@@ -407,6 +407,16 @@ function bivariateInit(): BivariateState {
  * variance from raw sums leaves a rounding residue for values not exactly representable
  * in binary (bug fa99d5b4). Defensive since the state became centred — see corr.
  */
+/**
+ * Every running moment is finite. Values beyond ~1e154 overflow the squared deviations to
+ * Infinity even though each input is finite: r then comes out 0 (Inf in the denominator)
+ * or NaN — both reported as a decimal, and 0 is the specific wrong finding req 6609ac35
+ * forbids (bug 38793ea7, review of PR #4781).
+ */
+function momentsFinite(st: BivariateState): boolean {
+  return [st.meanX, st.meanY, st.m2x, st.m2y, st.cxy].every((v) => Number.isFinite(v));
+}
+
 function isConstant(min: number, max: number): boolean {
   return min === max;
 }
@@ -415,8 +425,9 @@ function bivariateStep(state: AggregateState, value: Term, value2?: Term): void 
   const st = state as BivariateState;
   const x = getNumericValue(value);
   const y = getNumericValue(value2 as Term);
-  // ⛔ isFinite, not isNaN: parseFloat("Infinity") passes isNaN and turns the moments into
-  // NaN, which the m2 <= 0 guard lets through as "NaN"^^xsd:decimal (bug 38793ea7).
+  // ⛔ isFinite, not isNaN: parseFloat("Infinity") — and of "1e309", which overflows —
+  // passes isNaN and turns the moments into NaN, which the m2 <= 0 guard lets through as
+  // "NaN"^^xsd:decimal (bug 38793ea7).
   if (!Number.isFinite(x) || !Number.isFinite(y)) return;
   // ⛔ Centred updates, not raw sums: n·Σx² − (Σx)² cancels catastrophically when the
   // values sit far from zero (hours ≈ 24, epoch seconds ≈ 1.7e9) — a column varying by
@@ -468,6 +479,7 @@ export const corrAggregate: CustomAggregate = {
     const { n, m2x, m2y, cxy, minX, maxX, minY, maxY } = state as BivariateState;
     if (n < 2) return new Literal("NaN", XSD_DOUBLE);
     if (isConstant(minX, maxX) || isConstant(minY, maxY)) return new Literal("NaN", XSD_DOUBLE);
+    if (!momentsFinite(state as BivariateState)) return new Literal("NaN", XSD_DOUBLE);
     if (m2x <= 0 || m2y <= 0) return new Literal("NaN", XSD_DOUBLE);
     // Rounding can put |r| a hair above 1 (1.0000000003 on axis 10); a reader taking
     // acos(r) or √(1−r²) would get NaN, so clamp to the mathematical range.
@@ -490,6 +502,7 @@ export const slopeAggregate: CustomAggregate = {
     const { n, m2x, cxy, minX, maxX } = state as BivariateState;
     if (n < 2) return new Literal("NaN", XSD_DOUBLE);
     if (isConstant(minX, maxX)) return new Literal("NaN", XSD_DOUBLE);
+    if (!momentsFinite(state as BivariateState)) return new Literal("NaN", XSD_DOUBLE);
     if (m2x <= 0) return new Literal("NaN", XSD_DOUBLE);
     return new Literal(String(cxy / m2x), XSD_DECIMAL);
   },
@@ -507,6 +520,7 @@ export const interceptAggregate: CustomAggregate = {
     const { n, meanX, meanY, m2x, cxy, minX, maxX } = state as BivariateState;
     if (n < 2) return new Literal("NaN", XSD_DOUBLE);
     if (isConstant(minX, maxX)) return new Literal("NaN", XSD_DOUBLE);
+    if (!momentsFinite(state as BivariateState)) return new Literal("NaN", XSD_DOUBLE);
     if (m2x <= 0) return new Literal("NaN", XSD_DOUBLE);
     const b = cxy / m2x;
     return new Literal(String(meanY - b * meanX), XSD_DECIMAL);
@@ -600,6 +614,7 @@ function correlationPValue(r: number, n: number): Literal {
 function pearsonFromState(st: BivariateState): number {
   if (st.n < 2) return NaN;
   if (isConstant(st.minX, st.maxX) || isConstant(st.minY, st.maxY)) return NaN;
+  if (!momentsFinite(st)) return NaN;
   if (st.m2x <= 0 || st.m2y <= 0) return NaN;
   return Math.max(-1, Math.min(1, st.cxy / (Math.sqrt(st.m2x) * Math.sqrt(st.m2y))));
 }
@@ -631,8 +646,9 @@ function pairsStep(state: AggregateState, value: Term, value2?: Term): void {
   const st = state as PairsState;
   const x = getNumericValue(value);
   const y = getNumericValue(value2 as Term);
-  // ⛔ isFinite, not isNaN: parseFloat("Infinity") passes isNaN and turns the moments into
-  // NaN, which the m2 <= 0 guard lets through as "NaN"^^xsd:decimal (bug 38793ea7).
+  // ⛔ isFinite, not isNaN: parseFloat("Infinity") — and of "1e309", which overflows —
+  // passes isNaN and turns the moments into NaN, which the m2 <= 0 guard lets through as
+  // "NaN"^^xsd:decimal (bug 38793ea7).
   if (!Number.isFinite(x) || !Number.isFinite(y)) return;
   st.xs.push(x);
   st.ys.push(y);
