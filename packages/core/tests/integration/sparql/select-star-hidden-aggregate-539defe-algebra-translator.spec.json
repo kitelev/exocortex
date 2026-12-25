@@ -1,0 +1,23 @@
+{
+  "_doc": "Mutants on the SELECT * projection over a grouped level (ems__Bug 539defe): an aggregate only in HAVING or ORDER BY must not leak the engine's __agg<N> variables into the answer.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/select-star-hidden-aggregate-539defe.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/algebra/AlgebraTranslator.ts",
+  "mutants": {
+    "SS1_grouped_star_not_projected": {
+      "_note": "The branch never fires: SELECT * over a grouped level projects nothing and the __agg columns reach the answer (H1, H2, H3, H5); H4 is the ungrouped control.",
+      "from": "    } else if (aggregates.length > 0) {\n",
+      "to": "    } else if (aggregates.length < 0) {\n",
+      "expect": ["H1", "H2", "H3", "H5"]
+    }
+  }
+}
