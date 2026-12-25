@@ -21,7 +21,7 @@ import {
   statSync,
   writeFileSync,
 } from "fs";
-import { dirname, isAbsolute, join, sep } from "path";
+import { dirname, isAbsolute, join, normalize, sep } from "path";
 import { POLICY_NAME, isPlainObject, repeatedKey } from "../oauth/accessPolicy.js";
 
 /** The only version of the format. */
@@ -74,6 +74,9 @@ function onlyKeys(value: Record<string, unknown>, allowed: string[], where: stri
  */
 export function checkSandboxPath(path: string, what: string): void {
   if (!isAbsolute(path)) throw new ProfilesConfigError(`${what} must be an absolute path`);
+  // One spelling per path: no ".", "..", doubled or trailing "/", and not the data volume through the /System firmlink.
+  if (normalize(path) !== path || (path.length > 1 && path.endsWith("/"))) throw new ProfilesConfigError(`${what} ${path} is not in normal form`);
+  if (path === "/System/Volumes/Data" || path.startsWith("/System/Volumes/Data/")) throw new ProfilesConfigError(`${what} ${path} names the data volume through the /System firmlink; use the path without it`);
   // eslint-disable-next-line no-control-regex
   if (/["\\\u0000-\u001f\u007f]/.test(path)) throw new ProfilesConfigError(`${what} holds a quote, a backslash or a control character`);
 }

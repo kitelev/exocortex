@@ -28,8 +28,22 @@
     "XM3_generation_not_writable": {
       "from": "    `(allow file-read* file-write* ${subpaths([layout.vault, layout.home, layout.tmp])})`,\n",
       "to": "",
-      "expect": ["P24", "S1", "S2", "S3", "S4", "S5", "S7", "S8", "S9", "S10"],
-      "_note": "the process cannot read or write its copy, home and tmp: it never gets ready (S* run on macOS only; S6 and S11 never use the generation's parts)."
+      "expect": [
+        "P24",
+        "S1",
+        "S2",
+        "S3",
+        "S4",
+        "S5",
+        "S7",
+        "S8",
+        "S9",
+        "S10",
+        "S13",
+        "S14",
+        "S15"
+      ],
+      "_note": "the process cannot read or write its copy, home and tmp: it never gets ready, so every S axis that starts one fails (S* run on macOS only; S6 and S11 never use the generation's parts)."
     },
     "XM4_no_re_deny": {
       "from": "  if (paths.denied.length > 0) lines.push(",
@@ -81,6 +95,9 @@
         "S1",
         "S10",
         "S12",
+        "S13",
+        "S14",
+        "S15",
         "S2",
         "S3",
         "S4",
@@ -104,10 +121,40 @@
       "_note": "only the profile text pins this line: the kernel matches the canonical path, so reading the data volume through /System/Volumes/Data is refused without it too (measured 2026-12-25) — defense in depth."
     },
     "XM14_launcher_skips_check": {
-      "from": "  checkReadOnly(readOnly, guard.denied, [guard.home, realpathSync.native(userInfo().homedir)]);",
+      "from": "  checkReadOnly(readOnly, guard.denied, protectedHomes(guard.home));",
       "to": "  void checkReadOnly;",
       "expect": ["P26b"],
       "_note": "the production launcher accepts an installation holding a denied path."
+    },
+    "XM15_account_home_dropped": {
+      "from": "  return [serverHome, realpathSync.native(userInfo().homedir)];",
+      "to": "  return [serverHome];",
+      "expect": ["P33b"],
+      "_note": "an installation holding the account's home is accepted when the service runs with a HOME of its own."
+    },
+    "XM16_code_mapped": {
+      "from": "    `(deny file-map-executable ${subpaths([paths.generation, ...paths.readOnly])})`,\n",
+      "to": "",
+      "expect": ["P24", "S13"],
+      "_note": "a profile process loads native code it wrote into its generation."
+    },
+    "XM17_parts_movable": {
+      "from": "    `(deny file-write-unlink file-write-create file-write-mode file-write-owner ${literals([layout.vault, layout.home, layout.tmp])})`,\n",
+      "to": "",
+      "expect": ["P24", "S14"],
+      "_note": "a profile process moves its copy away, replaces it by a link or re-modes its parts."
+    },
+    "XM19_sandboxed_not_leader": {
+      "from": "profileProcessArgs(realpathSync.native(entry), spec, callTimeoutSeconds)], {\n        cwd: spec.generation,\n        env: environment(spec),\n        stdio: [\"pipe\", \"pipe\", \"pipe\"],\n        detached: true,\n",
+      "to": "profileProcessArgs(realpathSync.native(entry), spec, callTimeoutSeconds)], {\n        cwd: spec.generation,\n        env: environment(spec),\n        stdio: [\"pipe\", \"pipe\", \"pipe\"],\n",
+      "expect": ["S15"],
+      "_note": "the sandboxed profile process leads no group of its own: killAll reaches the process but not what it runs."
+    },
+    "XM20_test_launcher_not_leader": {
+      "from": "      return spawn(execPath, profileProcessArgs(entry, spec, callTimeoutSeconds), {\n        cwd: spec.generation,\n        env: environment(spec),\n        stdio: [\"pipe\", \"pipe\", \"pipe\"],\n        detached: true,\n",
+      "to": "      return spawn(execPath, profileProcessArgs(entry, spec, callTimeoutSeconds), {\n        cwd: spec.generation,\n        env: environment(spec),\n        stdio: [\"pipe\", \"pipe\", \"pipe\"],\n",
+      "expect": ["P48c", "P48d"],
+      "_note": "the test launcher's process leads no group: the group axes cannot see what it runs."
     }
   }
 }

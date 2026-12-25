@@ -61,6 +61,12 @@
       "expect": ["P31"],
       "_note": "a mount folder reached through a link on its path is copied (both call sites share this check)."
     },
+    "CM10_abort_ignored": {
+      "from": "    if (signal?.aborted === true) throw new ProfileBuildError(",
+      "to": "    if (false) throw new ProfileBuildError(",
+      "expect": ["P46e"],
+      "_note": "an aborted copy goes on copying."
+    },
     "CM9_floor_not_named": {
       "from": "        names.add(`${uid} (floor, no folder)`);\n",
       "to": "",

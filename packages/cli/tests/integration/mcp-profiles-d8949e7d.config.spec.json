@@ -85,6 +85,18 @@
       "expect": ["P32", "P32b", "P32c", "P32d"],
       "_note": "copies overlapping the legacy vault, the auth state, the profiles file or the store are accepted."
     },
+    "FM14_not_normal_form": {
+      "from": "  if (normalize(path) !== path || (path.length > 1 && path.endsWith(\"/\"))) throw",
+      "to": "  if (false) throw",
+      "expect": ["P15g"],
+      "_note": "a path with ., .., a doubled or trailing / is taken, and the overlap checks compare spellings."
+    },
+    "FM15_firmlink_allowed": {
+      "from": "  if (path === \"/System/Volumes/Data\" || path.startsWith(\"/System/Volumes/Data/\")) throw",
+      "to": "  if (false) throw",
+      "expect": ["P15h", "P15i"],
+      "_note": "a path through the /System firmlink is taken: the overlap checks miss its canonical twin."
+    },
     "FM13_created_through_link": {
       "from": "        if (realpathSync.native(ancestor) !== ancestor) throw",
       "to": "        if (false) throw",

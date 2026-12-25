@@ -47,8 +47,47 @@ const MAX_RELAYED_LINE = 8 * 1024;
 export const MAX_FORWARDED_BODY_BYTES = 256 * 1024;
 /** Name of the trash directory inside the copies directory. */
 export const TRASH = ".trash";
-/** A generation directory (`g…`) or one still being built (`.b-g…`): the only entries a sweep removes. */
-const GENERATION_ENTRY = /^(?:\.b-)?g[0-9a-z]+$/;
+/**
+ * A generation directory or one still being built: `g`, the build time in base 36 (8 to 11 characters) and 6 hex
+ * digits; `.b-` before it while building. The only entries a sweep removes.
+ */
+const GENERATION_ENTRY = /^(?:\.b-)?g[0-9a-z]{8,11}[0-9a-f]{6}$/;
+
+/**
+ * Kill a profile process with its whole process group (SIGKILL): the process and the calls it runs. A process the
+ * launcher did not make a group leader is killed alone.
+ */
+function killGroup(child: ChildProcess): void {
+  if (child.pid === undefined) return;
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // already gone
+    }
+  }
+}
+
+/**
+ * Remove a tree a profile process wrote. A directory it left without write or search permission for its owner
+ * would stop the removal (and the next start's sweep), so every directory of the tree first gets u+rwx where it
+ * lacks it — found by lstat, never through a link — and only then is the tree removed. (Removing first and
+ * repairing on the refusal races the removal's own deletions: they go on after it rejects.)
+ */
+export async function removeTree(path: string): Promise<void> {
+  const repair = async (dir: string): Promise<void> => {
+    const stats = await fsp.lstat(dir).catch(() => null);
+    if (stats === null || !stats.isDirectory()) return;
+    if ((stats.mode & 0o700) !== 0o700) await fsp.chmod(dir, 0o700);
+    for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) await repair(join(dir, entry.name));
+    }
+  };
+  await repair(path);
+  await fsp.rm(path, { recursive: true, force: true });
+}
 
 /** Headers of a client request a profile process receives; everything else (Authorization above all) stays behind. */
 const FORWARDED_REQUEST_HEADERS = ["content-type", "accept", "mcp-protocol-version"];
@@ -92,6 +131,8 @@ export interface ProfilePoolOptions {
   now?: () => number;
   /** Plan of a copy (test seam); `planCopy` by default. */
   plan?: (source: string, exoProfile: string) => Promise<CopyPlan>;
+  /** The copy itself (test seam); `cloneFolders` by default. */
+  clone?: (source: string, folders: string[], dest: string, signal: AbortSignal) => Promise<number>;
   /** Run one warm-up call in a new generation before it serves (default true). */
   warmUp?: boolean;
   /** Bound of the warm-up call ({@link WARM_UP_TIMEOUT_MS} by default). */
@@ -153,6 +194,7 @@ export class ProfilePool {
   private readonly generations = new Set<Generation>();
   private readonly now: () => number;
   private readonly plan: (source: string, exoProfile: string) => Promise<CopyPlan>;
+  private readonly clone: (source: string, folders: string[], dest: string, signal: AbortSignal) => Promise<number>;
   private readonly warmUp: boolean;
   private readonly warmUpTimeoutMs: number;
   private readonly maxWaitingCalls: number;
@@ -170,6 +212,7 @@ export class ProfilePool {
   constructor(private readonly options: ProfilePoolOptions) {
     this.now = options.now ?? Date.now;
     this.plan = options.plan ?? planCopy;
+    this.clone = options.clone ?? cloneFolders;
     this.warmUp = options.warmUp ?? true;
     this.warmUpTimeoutMs = options.warmUpTimeoutMs ?? WARM_UP_TIMEOUT_MS;
     this.maxWaitingCalls = options.maxWaitingCalls ?? MAX_WAITING_CALLS;
@@ -198,12 +241,12 @@ export class ProfilePool {
     for (const entry of readdirSync(this.options.copies, { withFileTypes: true })) {
       if (!entry.isDirectory() || !POLICY_NAME.test(entry.name)) continue;
       const dir = join(this.options.copies, entry.name);
-      for (const generation of readdirSync(dir)) {
-        if (!GENERATION_ENTRY.test(generation)) continue;
-        renameSync(join(dir, generation), join(trash, `${entry.name}-${generation}-${this.now()}-${randomBytes(3).toString("hex")}`));
+      for (const generation of readdirSync(dir, { withFileTypes: true })) {
+        if (!generation.isDirectory() || !GENERATION_ENTRY.test(generation.name)) continue;
+        renameSync(join(dir, generation.name), join(trash, `${entry.name}-${generation.name}-${this.now()}-${randomBytes(3).toString("hex")}`));
       }
     }
-    await Promise.all(readdirSync(trash).map((entry) => fsp.rm(join(trash, entry), { recursive: true, force: true })));
+    await Promise.all(readdirSync(trash).map((entry) => removeTree(join(trash, entry))));
   }
 
   /** The request handler of `profile`'s MCP endpoint, or `undefined` when it is not served. */
@@ -244,13 +287,7 @@ export class ProfilePool {
    * the end of its stdin must not outlive the server.
    */
   killAll(): void {
-    for (const child of this.children) {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // already gone
-      }
-    }
+    for (const child of this.children) killGroup(child);
   }
 
   /** Resolves when every removal started so far has finished (tests). */
@@ -382,6 +419,7 @@ export class ProfilePool {
     const building = join(profileDir, `.b-${id}`);
     const dir = join(profileDir, id);
     let child: ChildProcess | undefined;
+    let copying: Promise<unknown> | null = null;
     try {
       const copyTimeoutMs = this.options.copyTimeoutMs ?? COPY_TIMEOUT_MS;
       const stop = new AbortController();
@@ -397,7 +435,9 @@ export class ProfilePool {
         this.options.log(`exocortex mcp: profile ${name}: effective set (${plan.effective.length}): ${plan.effective.join(", ")}`);
         await fsp.mkdir(profileDir, { recursive: true, mode: 0o700 });
         await fsp.mkdir(building, { mode: 0o700 });
-        files = await Promise.race([cloneFolders(state.source, plan.folders, join(building, "vault"), stop.signal), timedOut]);
+        const cloning = this.clone(state.source, plan.folders, join(building, "vault"), stop.signal);
+        copying = cloning.catch(() => undefined);
+        files = await Promise.race([cloning, timedOut]);
       } finally {
         clearTimeout(deadline);
         stop.abort();
@@ -411,7 +451,10 @@ export class ProfilePool {
       child = this.options.launcher.launch(spec);
       const launched = child;
       this.children.add(launched);
-      launched.once("exit", () => this.children.delete(launched));
+      launched.once("exit", () => {
+        this.children.delete(launched);
+        killGroup(launched); // what it left in its group: a call still running, the call's own children
+      });
       launched.once("error", () => {
         if (launched.pid === undefined) this.children.delete(launched);
       });
@@ -458,8 +501,11 @@ export class ProfilePool {
       const generation = [...this.generations].find((g) => g.id === id);
       if (generation !== undefined) this.dispose(generation);
       else {
-        if (child !== undefined) child.kill("SIGKILL");
-        this.removeDir(name, id, existsSync(dir) ? dir : building);
+        if (child !== undefined) killGroup(child);
+        // A copy stopped by its deadline ends at its next file: the leftovers go once it has, not before it writes again.
+        const leftovers = copying ?? Promise.resolve();
+        void leftovers.then(() => this.removeDir(name, id, existsSync(dir) ? dir : building));
+        this.removals.add(leftovers.then(() => undefined));
       }
       throw error instanceof ProfileBuildError ? error : new ProfileBuildError(message);
     }
@@ -682,7 +728,7 @@ export class ProfilePool {
         resolvePromise();
         return;
       }
-      const kill = setTimeout(() => child.kill("SIGKILL"), STOP_GRACE_MS);
+      const kill = setTimeout(() => killGroup(child), STOP_GRACE_MS);
       kill.unref?.();
       child.once("exit", () => {
         clearTimeout(kill);
@@ -706,7 +752,7 @@ export class ProfilePool {
       target = existsSync(dir) ? dir : null;
     }
     const removal = after
-      .then(() => (target === null ? undefined : fsp.rm(target, { recursive: true, force: true })))
+      .then(() => (target === null ? undefined : removeTree(target)))
       .then(() => this.options.onRemoved?.(profile, id))
       .catch((error: unknown) => this.options.log(`exocortex mcp: profile ${profile}: removing ${id} failed: ${error instanceof Error ? error.message : String(error)}`))
       .finally(() => this.removals.delete(removal));

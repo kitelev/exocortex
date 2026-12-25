@@ -15,8 +15,10 @@
  *
  * Axis ids come first in every title (the mutant driver keys on them).
  */
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readdirSync, readFileSync, symlinkSync, chmodSync, statSync, realpathSync } from "fs";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readdirSync, readFileSync, symlinkSync, chmodSync, statSync, realpathSync, copyFileSync } from "fs";
 import { join } from "path";
+import { spawnSync } from "child_process";
+import { userInfo } from "os";
 import { request } from "http";
 import { EventEmitter, once } from "events";
 import { PassThrough } from "stream";
@@ -25,11 +27,12 @@ import { randomUUID } from "crypto";
 import { McpServer } from "../../src/mcp/McpServer.js";
 import { pathLeavesVault } from "../../src/mcp/readTools.js";
 import { STATE_FILES, AuthStore, ensureStateDir } from "../../src/mcp/oauth/authState.js";
-import { startHttpMode, startProfileProcess } from "../../src/commands/mcp.js";
+import { profileProcessRunner, startHttpMode, startProfileProcess } from "../../src/commands/mcp.js";
+import { createGroupKillingCliRunner, TIMED_OUT_EXIT_CODE } from "../../src/mcp/cliRunner.js";
 import { COPIES_MARKER, parseProfilesConfig, prepareCopies, readProfilesConfig, ProfilesConfigError, type ProfilesConfig } from "../../src/mcp/profiles/profileConfig.js";
 import { cloneFolders, planCopy, sourceAudiences } from "../../src/mcp/profiles/profileCopy.js";
 import { ProfilePool, TRASH, BUILD_RETRY_FLOOR_MS } from "../../src/mcp/profiles/profilePool.js";
-import { checkReadOnly, generationLayout, sandboxLauncher, sandboxProfile, unsandboxedLauncherForTests, type ProfileLauncher, type SandboxGuard } from "../../src/mcp/profiles/profileSandbox.js";
+import { checkReadOnly, generationLayout, protectedHomes, sandboxLauncher, sandboxProfile, unsandboxedLauncherForTests, type ProfileLauncher, type SandboxGuard } from "../../src/mcp/profiles/profileSandbox.js";
 import { registryVaultPath, resolveStoreRoot, storeContext } from "../../src/services/store/cliStore.js";
 
 const REQ = "d8949e7d-b20a-4591-8041-8e061dcdea46";
@@ -37,6 +40,9 @@ void REQ;
 
 const PUBLIC_URL = "https://mcp.example.test";
 const T0 = Date.parse("2026-12-25T06:00:00Z");
+/** Names shaped like the generations of an earlier run: `g`, the build time in base 36, 6 hex digits. */
+const OLD_GENERATION = `g${T0.toString(36)}a1b2c3`;
+const OLD_BUILDING = `.b-g${T0.toString(36)}d4e5f6`;
 const AS_CLASS = "73bd00e4-ccc0-4f3f-b20d-c4388c4588fb";
 const PROFILE_CLASS = "3de846cd-1f0e-4f98-8613-b8587aa15174";
 const AS = {
@@ -76,7 +82,7 @@ let fakeEntry: string;
  */
 const FAKE = `
 import { createServer } from "http";
-import { readdirSync, readFileSync, writeFileSync, unlinkSync, existsSync, linkSync, copyFileSync, realpathSync, openSync, closeSync, watch, renameSync, mkdirSync, constants as fsConstants } from "fs";
+import { readdirSync, readFileSync, writeFileSync, unlinkSync, existsSync, linkSync, copyFileSync, realpathSync, openSync, closeSync, watch, renameSync, mkdirSync, chmodSync, constants as fsConstants } from "fs";
 import { join } from "path";
 import { connect, createServer as createNetServer } from "net";
 import { spawnSync, spawn } from "child_process";
@@ -111,6 +117,32 @@ const probes = async (a) => {
       c.on("exit", () => { clearTimeout(timer); r("killed"); });
     });
   });
+  if (a.signalSelf === true) t("signalSelf", () => { process.kill(process.pid, 0); });
+  const mapped = (e) => (/self-register/.test(e.message) ? "mapped" : "refused");
+  if (Array.isArray(a.dlopen)) a.dlopen.forEach((lib, i) => { try { process.dlopen({ exports: {} }, lib); p["dlopen" + i] = "loaded"; } catch (e) { p["dlopen" + i] = mapped(e); } });
+  if (typeof a.dlopenFd === "string") { try { const fd = openSync(a.dlopenFd, "r"); process.dlopen({ exports: {} }, "/dev/fd/" + fd); p.dlopenFd = "loaded"; } catch (e) { p.dlopenFd = mapped(e); } }
+  if (typeof a.dyldInsert === "string") { const r = spawnSync(process.execPath, ["-e", "0"], { env: { ...process.env, DYLD_INSERT_LIBRARIES: a.dyldInsert } }); p.dyldInsert = String(r.stderr).includes("NATIVE_CTOR_RAN") ? "ran" : "refused"; }
+  if (a.parts === true) {
+    t("renameVault", () => renameSync(vault, join(process.cwd(), "tmp", "v2")));
+    t("renameHome", () => renameSync(join(process.cwd(), "home"), join(process.cwd(), "tmp", "h2")));
+    t("chmodTmp", () => chmodSync(join(process.cwd(), "tmp"), 0o777));
+    t("writeInTmp", () => writeFileSync(join(process.cwd(), "tmp", "w"), "x"));
+  }
+  if (a.lockDir === true) t("lockDir", () => {
+    // Many entries beside the locked directory: the removal is still deleting them when it meets the refusal.
+    for (let i = 0; i < 60; i++) { mkdirSync(join(process.cwd(), "home", "bulk", "d" + i), { recursive: true }); writeFileSync(join(process.cwd(), "home", "bulk", "d" + i, "f"), "x"); }
+    const d = join(process.cwd(), "home", "locked");
+    mkdirSync(join(d, "inner"), { recursive: true });
+    writeFileSync(join(d, "inner", "f"), "x");
+    mkdirSync(join(d, "zero"), { mode: 0 });
+    chmodSync(join(d, "inner"), 0o500);
+    chmodSync(d, 0o500);
+  });
+  if (a.spawnInGroup === true) p.spawnInGroup = await new Promise((r) => {
+    const c = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+    c.on("error", (e) => r(e.code));
+    c.on("spawn", () => r(String(c.pid)));
+  });
   return p;
 };
 const server = createServer((req, res) => {
@@ -121,6 +153,8 @@ const server = createServer((req, res) => {
     let msg = {};
     try { msg = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch {}
     const args = (msg.params && msg.params.arguments) || {};
+    // A request the router cancels closes before its answer: leave a mark for the axis that checks it (P51).
+    if (typeof args.mark === "string") res.on("close", () => { if (!res.writableFinished) { try { writeFileSync(join(process.cwd(), "tmp", "cancelled-" + args.mark), "1"); } catch {} } });
     if (args.unauthorized === true) { res.writeHead(401); res.end(); return; }
     if (typeof args.longLine === "number") process.stderr.write("y".repeat(args.longLine));
     const answer = async () => {
@@ -167,6 +201,8 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+  // A failed axis may leave a directory without its owner's permissions (P50): give them back first.
+  spawnSync("chmod", ["-R", "u+rwx", root]);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -246,6 +282,7 @@ async function withPool<T>(
     maxWaitingCalls?: number;
     warmUpTimeoutMs?: number;
     copyTimeoutMs?: number;
+    clone?: (source: string, folders: string[], dest: string, signal: AbortSignal) => Promise<number>;
   } = {},
 ): Promise<T> {
   const base = mkdtempSync(join(root, "p-"));
@@ -282,6 +319,7 @@ async function withPool<T>(
     now: () => clock.t,
     warmUp: true,
     ...(options.plan === undefined ? {} : { plan: options.plan }),
+    ...(options.clone === undefined ? {} : { clone: options.clone }),
     onRemoved: (profile, id) => void removed.push(`${profile}/${id}`),
   });
   await pool.sweep();
@@ -674,9 +712,9 @@ describe("mcp --http profile processes — removal", () => {
 
   it(`P12 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 at start every generation and trash entry left by an earlier run is removed`, async () => {
     await withPool(async (s) => {
-      mkdirSync(join(s.copies, "personal", "gold", "vault"), { recursive: true });
-      writeFileSync(join(s.copies, "personal", "gold", "vault", "x.md"), "x");
-      mkdirSync(join(s.copies, "work", ".b-g123abc", "vault"), { recursive: true });
+      mkdirSync(join(s.copies, "personal", OLD_GENERATION, "vault"), { recursive: true });
+      writeFileSync(join(s.copies, "personal", OLD_GENERATION, "vault", "x.md"), "x");
+      mkdirSync(join(s.copies, "work", OLD_BUILDING, "vault"), { recursive: true });
       mkdirSync(join(s.copies, TRASH, "junk"), { recursive: true });
       await s.pool.sweep();
       expect(readdirSync(join(s.copies, "personal"))).toEqual([]);
@@ -692,13 +730,59 @@ describe("mcp --http profile processes — removal", () => {
       mkdirSync(join(s.copies, "personal", "keep-me"), { recursive: true });
       writeFileSync(join(s.copies, "README"), "keep");
       mkdirSync(join(s.copies, "Upper", "g1"), { recursive: true });
+      // Names a profile directory may hold that only start like a generation.
+      mkdirSync(join(s.copies, "personal", "gallery"), { recursive: true });
+      writeFileSync(join(s.copies, "personal", "gallery", "pic.jpg"), "keep");
+      mkdirSync(join(s.copies, "personal", "go"), { recursive: true });
+      mkdirSync(join(s.copies, "personal", ".b-gx"), { recursive: true });
       await s.pool.sweep();
       expect(readFileSync(join(s.copies, "stray", "notes.txt"), "utf8")).toBe("keep");
       expect(existsSync(join(s.copies, "personal", "keep-me"))).toBe(true);
       expect(readFileSync(join(s.copies, "README"), "utf8")).toBe("keep");
       expect(existsSync(join(s.copies, "Upper", "g1"))).toBe(true);
+      expect(readFileSync(join(s.copies, "personal", "gallery", "pic.jpg"), "utf8")).toBe("keep");
+      expect(existsSync(join(s.copies, "personal", "go"))).toBe(true);
+      expect(existsSync(join(s.copies, "personal", ".b-gx"))).toBe(true);
     });
   });
+
+  it(`P12d @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the sweep removes only directories: a file named like a generation stays`, async () => {
+    await withPool(async (s) => {
+      mkdirSync(join(s.copies, "personal"), { recursive: true });
+      writeFileSync(join(s.copies, "personal", OLD_GENERATION), "keep");
+      await s.pool.sweep();
+      expect(readFileSync(join(s.copies, "personal", OLD_GENERATION), "utf8")).toBe("keep");
+    });
+  }, 15_000);
+
+  it(`P50 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a generation its process left without its owner's permissions is still removed`, async () => {
+    await withPool(
+      async (s) => {
+        const first = seen(await poolCall(s, "personal", { lockDir: true }));
+        expect(first.probe.lockDir).toBe("ok");
+        const genId = first.cwd.split("/").pop() as string;
+        await until(() => s.removed.includes(`personal/${genId}`)).catch((error: Error) => {
+          throw new Error(`${error.message}; the pool's log:\n${s.logs.join("\n")}`);
+        });
+        expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
+        expect(s.logs.some((l) => l.includes("removing") && l.includes("failed"))).toBe(false);
+      },
+      { idleMs: 150 },
+    );
+  }, 15_000);
+
+  it(`P50b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the sweep at start empties a trash entry left without its owner's permissions`, async () => {
+    await withPool(async (s) => {
+      const locked = join(s.copies, TRASH, "personal-old", "home", "locked");
+      mkdirSync(join(locked, "inner"), { recursive: true });
+      writeFileSync(join(locked, "inner", "f"), "x");
+      mkdirSync(join(locked, "zero"), { mode: 0 });
+      chmodSync(join(locked, "inner"), 0o500);
+      chmodSync(locked, 0o500);
+      await s.pool.sweep();
+      expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
+    });
+  }, 15_000);
 
 });
 
@@ -869,6 +953,40 @@ describe("mcp --http profile processes — failures and bounds", () => {
     );
   });
 
+  it(`P30d @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a waiting call that is answered frees its slot once, not twice: the bound holds afterwards`, async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    await withPool(
+      async (s) => {
+        const hp = await handlerSocket(s, "personal");
+        const hd = await handlerSocket(s, "dev");
+        try {
+          // It waits for its build and is answered; then its connection closes: two releases of one slot.
+          expect((await send(hp.socket, "POST", "/mcp", toolCall("search"), { "Content-Type": "application/json" })).status).toBe(200);
+          await new Promise((r) => setTimeout(r, 50));
+          const waiting = request({ socketPath: hd.socket, path: "/mcp", method: "POST", headers: { "Content-Type": "application/json" } });
+          waiting.on("error", () => undefined);
+          waiting.end(toolCall("search"));
+          await until(() => s.pool.snapshot("dev").building);
+          const second = await Promise.race([poolCall(s, "dev"), new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
+          expect(second?.status).toBe(503);
+          waiting.destroy();
+        } finally {
+          release();
+          await hp.close();
+          await hd.close();
+        }
+      },
+      {
+        maxWaitingCalls: 1,
+        plan: async (source, exo) => {
+          if (exo === EXO.dev) await gate;
+          return planCopy(source, exo);
+        },
+      },
+    );
+  }, 15_000);
+
   it(`P46 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 planning and copying a generation are bounded in time: past the bound the build fails`, async () => {
     await withPool(
       async (s) => {
@@ -971,6 +1089,108 @@ describe("mcp --http profile processes — failures and bounds", () => {
       { launcher: hanging },
     );
   });
+
+  it(`P46c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a copy that does not stop still ends the build at the bound: the server does not wait for it`, async () => {
+    await withPool(
+      async (s) => {
+        const started = Date.now();
+        expect((await poolCall(s, "dev")).status).toBe(503);
+        expect(Date.now() - started).toBeLessThan(2000);
+      },
+      { copyTimeoutMs: 300, clone: () => new Promise((resolve) => setTimeout(() => resolve(0), 3000)) },
+    );
+  }, 15_000);
+
+  it(`P46f @req:d8949e7d-b20a-4591-8041-8e061dcdea46 at the bound the copy is told to stop`, async () => {
+    let aborted = false;
+    await withPool(
+      async (s) => {
+        expect((await poolCall(s, "dev")).status).toBe(503);
+        await until(() => aborted, 2000);
+      },
+      {
+        copyTimeoutMs: 200,
+        clone: (_source, _folders, _dest, signal) =>
+          new Promise((_, reject) => {
+            const fallback = setTimeout(() => reject(new Error("no stop")), 1500);
+            signal.addEventListener("abort", () => { aborted = true; clearTimeout(fallback); reject(new Error("stopped")); }, { once: true });
+          }),
+      },
+    );
+  }, 15_000);
+
+  it(`P46d @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a copy stopped at the bound is removed only after it stopped: nothing it writes after the bound is left behind`, async () => {
+    await withPool(
+      async (s) => {
+        expect((await poolCall(s, "dev")).status).toBe(503);
+        await new Promise((r) => setTimeout(r, 900));
+        const dir = join(s.copies, "dev");
+        expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
+        expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
+      },
+      {
+        copyTimeoutMs: 150,
+        clone: (_source, _folders, dest, signal) =>
+          new Promise((_, reject) => {
+            signal.addEventListener("abort", () => setTimeout(() => {
+              mkdirSync(join(dest, "late"), { recursive: true });
+              writeFileSync(join(dest, "late", "x.md"), "x");
+              reject(new Error("stopped"));
+            }, 300), { once: true });
+          }),
+      },
+    );
+  }, 15_000);
+
+  it(`P46e @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a copy whose signal is aborted copies nothing`, async () => {
+    const base = mkdtempSync(join(root, "c-"));
+    mkdirSync(join(base, "src", "f"), { recursive: true });
+    for (const n of ["a.md", "b.md", "c.md"]) writeFileSync(join(base, "src", "f", n), n);
+    const stop = new AbortController();
+    stop.abort();
+    await expect(cloneFolders(join(base, "src"), ["f"], join(base, "dest"), stop.signal)).rejects.toThrow(/stopped/);
+    const copied = existsSync(join(base, "dest", "f")) ? readdirSync(join(base, "dest", "f")) : [];
+    expect(copied).toEqual([]);
+  }, 15_000);
+
+  it(`P48c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 killAll kills what a profile process runs in its group, too`, async () => {
+    await withPool(async (s) => {
+      const pid = Number(seen(await poolCall(s, "personal", { spawnInGroup: true })).probe.spawnInGroup);
+      expect(alive(pid)).toBe(true);
+      s.pool.killAll();
+      await until(() => !alive(pid), 3000);
+    });
+  }, 15_000);
+
+  it(`P48d @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a profile process that leaves leaves nothing of its group behind`, async () => {
+    await withPool(
+      async (s) => {
+        const first = seen(await poolCall(s, "personal", { spawnInGroup: true }));
+        const pid = Number(first.probe.spawnInGroup);
+        expect(alive(pid)).toBe(true);
+        await until(() => s.removed.includes(`personal/${first.cwd.split("/").pop() as string}`));
+        await until(() => !alive(pid), 3000);
+      },
+      { idleMs: 150 },
+    );
+  }, 15_000);
+
+  it(`P51 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a caller that goes away during a relayed call cancels it: the profile process sees its request close`, async () => {
+    await withPool(async (s) => {
+      const first = seen(await poolCall(s, "personal"));
+      const h = await handlerSocket(s, "personal");
+      try {
+        const gone = request({ socketPath: h.socket, path: "/mcp", method: "POST", headers: { "Content-Type": "application/json" } });
+        gone.on("error", () => undefined);
+        gone.end(toolCall("search", { delayMs: 1500, mark: "c1" }));
+        await new Promise((r) => setTimeout(r, 300));
+        gone.destroy();
+        await until(() => existsSync(join(first.cwd, "tmp", "cancelled-c1")), 3000);
+      } finally {
+        await h.close();
+      }
+    });
+  }, 15_000);
 
   it(`P48b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 killAll kills every profile process at once, even one that ignores SIGTERM and the end of its stdin`, async () => {
     const spec: SourceSpec = { profiles: STANDARD.profiles, folders: { ...STANDARD.folders, a: [...(STANDARD.folders.a ?? []), "stubborn.md"] } };
@@ -1132,6 +1352,26 @@ describe("mcp --http profile processes — the profiles file", () => {
     expect(existsSync(join(base, "real-parent", "copies"))).toBe(false);
   });
 
+  it(`P15g @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a path of the profiles file not in normal form is refused before anything is created`, () => {
+    const base = mkdtempSync(join(root, "n-"));
+    const source = join(base, "source");
+    mkdirSync(source);
+    for (const copies of [`${base}/x/../copies`, `${base}/copies/`, `${base}//copies`, `${base}/./copies`]) {
+      expect(() => parseProfilesConfig(JSON.stringify(good(copies, source)))).toThrow(/not in normal form/);
+    }
+    expect(() => parseProfilesConfig(JSON.stringify(good(join(base, "copies"), `${source}/`)))).toThrow(/not in normal form/);
+    expect(readdirSync(base)).toEqual(["source"]);
+  });
+
+  it(`P15i @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a path of the profiles file through the /System firmlink to the data volume is refused`, () => {
+    const base = mkdtempSync(join(root, "n-"));
+    const source = join(base, "source");
+    mkdirSync(source);
+    expect(() => parseProfilesConfig(JSON.stringify(good(`/System/Volumes/Data${base}/copies`, source)))).toThrow(/firmlink/);
+    expect(() => parseProfilesConfig(JSON.stringify(good(join(base, "copies"), `/System/Volumes/Data${source}`)))).toThrow(/firmlink/);
+    expect(readdirSync(base)).toEqual(["source"]);
+  });
+
   it(`P12c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 an existing copies directory that holds entries but no marker is refused, its entries untouched; an empty one is marked`, () => {
     const base = mkdtempSync(join(root, "m-"));
     const source = join(base, "source");
@@ -1195,7 +1435,7 @@ interface HttpStand {
 
 async function withHttp<T>(
   fn: (s: HttpStand) => Promise<T>,
-  options: { profiles?: boolean; register?: boolean; launcher?: ProfileLauncher; leftovers?: boolean; copiesInVault?: boolean; copiesAt?: (paths: { authState: string; storeRoot: string; base: string }) => string; profilesIn?: string; spec?: SourceSpec } = {},
+  options: { profiles?: boolean; register?: boolean; launcher?: ProfileLauncher; leftovers?: boolean; copiesInVault?: boolean; copiesAt?: (paths: { authState: string; storeRoot: string; base: string }) => string; profilesIn?: string; spec?: SourceSpec; vaultArg?: (vault: string) => string } = {},
 ): Promise<T> {
   const base = mkdtempSync(join(root, "s-"));
   const vault = join(base, "vault");
@@ -1213,9 +1453,9 @@ async function withHttp<T>(
   const storeRoot = resolveStoreRoot(undefined, env);
   const copies = options.copiesAt !== undefined ? options.copiesAt({ authState, storeRoot, base }) : options.copiesInVault === true ? join(vault, "profile-copies") : join(base, "copies");
   if (options.leftovers === true) {
-    mkdirSync(join(copies, "personal", "gold", "vault"), { recursive: true, mode: 0o700 });
+    mkdirSync(join(copies, "personal", OLD_GENERATION, "vault"), { recursive: true, mode: 0o700 });
     chmodSync(copies, 0o700);
-    writeFileSync(join(copies, "personal", "gold", "vault", "x.md"), "x");
+    writeFileSync(join(copies, "personal", OLD_GENERATION, "vault", "x.md"), "x");
     mkdirSync(join(copies, TRASH, "junk"), { recursive: true });
     // An earlier run of this server marked the directory.
     writeFileSync(join(copies, COPIES_MARKER), "x", { mode: 0o600 });
@@ -1245,7 +1485,7 @@ async function withHttp<T>(
   const clock = { t: T0 };
   const socket = join(base, "s.sock");
   const listening = await startHttpMode(
-    { socket, vault, publicUrl: PUBLIC_URL, authState, ...(options.profiles === false ? {} : { profiles: profilesFile }) },
+    { socket, vault: options.vaultArg === undefined ? vault : options.vaultArg(vault), publicUrl: PUBLIC_URL, authState, ...(options.profiles === false ? {} : { profiles: profilesFile }) },
     {
       version: "t",
       makeRunner: () => async (args) => {
@@ -1586,6 +1826,69 @@ describe("mcp --http profile processes — the profile process", () => {
     return { proc, stdin, socket: settings.socket, secret, close: () => (listening.listening ? void listening.close() : undefined) };
   };
 
+  const pgidOf = (pid: number): string => spawnSync("ps", ["-o", "pgid=", "-p", String(pid)]).stdout.toString().trim();
+  const script = (body: string): string => {
+    const file = join(mkdtempSync(join(root, "r-")), "call.mjs");
+    writeFileSync(file, body);
+    return file;
+  };
+  const PRINT_PGID = 'import { spawnSync } from "child_process"; process.stdout.write(spawnSync("ps", ["-o", "pgid=", "-p", String(process.pid)]).stdout.toString().trim());';
+
+  it(`P52 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a profile process runs its calls in its own process group`, async () => {
+    const r = await profileProcessRunner(script(PRINT_PGID), 5000)(new Set())(["x"]);
+    expect(r.stdout).toBe(pgidOf(process.pid));
+  }, 15_000);
+
+  it(`P52c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a runner asked to keep its calls in its group spawns them there`, async () => {
+    const r = await createGroupKillingCliRunner(script(PRINT_PGID), { timeoutMs: 5000, running: new Set(), inProcessGroup: true })(["x"]);
+    expect(r.stdout).toBe(pgidOf(process.pid));
+  }, 15_000);
+
+  it(`P52b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a call of a profile process past its timeout is killed by its pid`, async () => {
+    const started = Date.now();
+    const r = await createGroupKillingCliRunner(script("setTimeout(() => {}, 6000);"), { timeoutMs: 300, running: new Set(), inProcessGroup: true })(["x"]);
+    expect(r.exitCode).toBe(TIMED_OUT_EXIT_CODE);
+    expect(Date.now() - started).toBeLessThan(3000);
+  }, 15_000);
+
+  const holdingCall = async (trigger: (proc: ReturnType<typeof fakeProc>) => void): Promise<void> => {
+    const base = mkdtempSync(join(root, "q-"));
+    mkdirSync(join(base, "vault"));
+    const proc = fakeProc();
+    const stdin = new PassThrough();
+    stdin.write(`${"e".repeat(64)}\n`);
+    let held: Set<number> | null = null;
+    const listening = await startProfileProcess(settingsIn(join(base, "vault")), {
+      version: "t",
+      makeRunner: (running) => {
+        held = running;
+        return async () => ({ stdout: "{}", stderr: "", exitCode: 0 });
+      },
+      proc,
+      stdin,
+    });
+    const { spawn } = await import("child_process");
+    // A call of the profile process: in its group (here the test's), not a group leader.
+    const call = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], { stdio: "ignore" });
+    try {
+      await once(call, "spawn");
+      (held as unknown as Set<number>).add(call.pid as number);
+      trigger(proc);
+      await until(() => call.exitCode !== null || call.signalCode !== null, 3000);
+    } finally {
+      call.kill("SIGKILL");
+      if (listening.listening) listening.close();
+    }
+  };
+
+  it(`P53 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the stop of a profile process kills the calls it runs`, async () => {
+    await holdingCall((proc) => proc.emit("SIGTERM"));
+  }, 15_000);
+
+  it(`P53b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the exit of a profile process kills the calls it runs`, async () => {
+    await holdingCall((proc) => proc.emit("exit"));
+  }, 15_000);
+
   it(`P22 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the profile process reads its secret, prints ready on an owner-only socket, and exits when its stdin closes`, async () => {
     const p = await startFake();
     try {
@@ -1708,12 +2011,21 @@ describe("mcp --http profile processes — the sandbox profile text", () => {
     expect(lines).toContain('(allow file-read-metadata (literal "/") (literal "/srv") (literal "/srv/copies") (literal "/srv/copies/dev") (literal "/opt") (literal "/opt/node") (literal "/opt/node/bin"))');
     expect(lines).toContain('(allow process-exec (literal "/opt/node/bin/node"))');
     expect(lines.filter((l) => l.includes("process-exec"))).toHaveLength(1);
-    expect(lines.filter((l) => l.startsWith("(allow signal"))).toEqual(["(allow signal (target self))", "(allow signal (target children))"]);
+    expect(lines.filter((l) => l.startsWith("(allow signal"))).toEqual(["(allow signal (target children))"]);
+    // No code mapped from the generation or the installation; the three parts themselves stay in place.
+    expect(lines.slice(-2)).toEqual([
+      '(deny file-map-executable (subpath "/srv/copies/dev/g1") (subpath "/opt/node/bin/node") (subpath "/opt/cli"))',
+      '(deny file-write-unlink file-write-create file-write-mode file-write-owner (literal "/srv/copies/dev/g1/vault") (literal "/srv/copies/dev/g1/home") (literal "/srv/copies/dev/g1/tmp"))',
+    ]);
     // Nothing else opened: no default allow, no outbound network, no device tree, no wider writes.
     expect(text).not.toMatch(/\(allow default\)|network-outbound|\(subpath "\/dev"\)|\(subpath "\/usr"\)|mach-lookup|process-info/);
     expect(text).not.toMatch(/file-write\* \(subpath "\/srv\/copies\/dev\/g1"\)/);
     expect(() => sandboxProfile({ generation: '/a"b', readOnly: ["/x"], denied: [], node: "/x/n" })).toThrow(/quote/);
     expect(() => sandboxProfile({ generation: "/a", readOnly: [], denied: [], node: "/x/n" })).toThrow(/installation/);
+  });
+
+  it(`P33b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the homes an installation must not hold are the server's and the account's`, () => {
+    expect(protectedHomes("/srv/service-home")).toEqual(["/srv/service-home", realpathSync.native(userInfo().homedir)]);
   });
 
   it(`P33 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 an installation that holds the home or a server path, or lies inside one, is refused`, () => {
@@ -1822,8 +2134,8 @@ darwinOnly("mcp --http profile processes — the sandbox (macOS)", () => {
     try {
       await withPool(
         async (s) => {
-          const probe = seen(await poolCall(s, "personal", { signal: sleeper.pid as number, signalParent: true, childGroup: true })).probe;
-          expect(probe).toEqual({ signal: "EPERM", signalParent: "EPERM", childGroup: "killed" });
+          const probe = seen(await poolCall(s, "personal", { signal: sleeper.pid as number, signalParent: true, childGroup: true, signalSelf: true })).probe;
+          expect(probe).toEqual({ signal: "EPERM", signalParent: "EPERM", childGroup: "killed", signalSelf: "ok" });
           expect(sleeper.exitCode).toBeNull();
           expect(sleeper.signalCode).toBeNull();
         },
@@ -1833,6 +2145,66 @@ darwinOnly("mcp --http profile processes — the sandbox (macOS)", () => {
       sleeper.kill("SIGKILL");
     }
   });
+
+  /** A native library whose constructor says that it ran. */
+  const ctorDylib = (): string => {
+    const dir = join(root, "native");
+    const lib = join(dir, "ctor.dylib");
+    if (existsSync(lib)) return lib;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "ctor.c"), '#include <stdio.h>\n__attribute__((constructor)) static void ran(void) { fputs("NATIVE_CTOR_RAN\\n", stderr); }\n');
+    const built = spawnSync("xcrun", ["clang", "-dynamiclib", "-o", lib, join(dir, "ctor.c")]);
+    if (built.status !== 0) throw new Error(`S13 needs xcrun clang: ${String(built.stderr)}`);
+    return lib;
+  };
+
+  it(`S13 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process maps no native code from its generation: not by dlopen of its copy, home or temporary directory, not through a descriptor, not by DYLD_INSERT_LIBRARIES`, async () => {
+    const lib = ctorDylib();
+    const plant = (cwd: string): string[] => ["tmp", "vault", "home"].map((part) => {
+      const to = join(cwd, part, "ctor.dylib");
+      copyFileSync(lib, to);
+      return to;
+    });
+    const args = (parts: string[]) => ({ dlopen: parts, dlopenFd: parts[0], dyldInsert: parts[0] });
+    // Without the sandbox the same probe maps the library and runs it: the probe is not vacuous.
+    await withPool(async (s) => {
+      const parts = plant(seen(await poolCall(s, "personal")).cwd);
+      expect(seen(await poolCall(s, "personal", args(parts))).probe).toEqual({ dlopen0: "mapped", dlopen1: "mapped", dlopen2: "mapped", dlopenFd: "mapped", dyldInsert: "ran" });
+    });
+    await withPool(
+      async (s) => {
+        const parts = plant(seen(await poolCall(s, "personal")).cwd);
+        expect(seen(await poolCall(s, "personal", args(parts))).probe).toEqual({ dlopen0: "refused", dlopen1: "refused", dlopen2: "refused", dlopenFd: "refused", dyldInsert: "refused" });
+      },
+      { launcher: sandboxed },
+    );
+  }, 30_000);
+
+  it(`S14 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process cannot move, replace or re-mode its copy, home or temporary directory, and still writes in them`, async () => {
+    await withPool(
+      async (s) => {
+        const probe = seen(await poolCall(s, "personal", { parts: true })).probe;
+        expect(probe).toEqual({ renameVault: "EPERM", renameHome: "EPERM", chmodTmp: "EPERM", writeInTmp: "ok" });
+      },
+      { launcher: sandboxed },
+    );
+  }, 15_000);
+
+  it(`S15 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec killAll kills what a profile process runs in its group`, async () => {
+    await withPool(
+      async (s) => {
+        const pid = Number(seen(await poolCall(s, "personal", { spawnInGroup: true })).probe.spawnInGroup);
+        expect(alive(pid)).toBe(true);
+        s.pool.killAll();
+        await until(() => !alive(pid), 3000);
+      },
+      { launcher: sandboxed },
+    );
+  }, 15_000);
+
+  it(`P15h @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a --vault through the /System firmlink stops the start`, async () => {
+    await expect(withHttp(async () => undefined, { vaultArg: (vault) => `/System/Volumes/Data${vault}` })).rejects.toThrow(/firmlink/);
+  }, 15_000);
 
   it(`S9 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process cannot listen on TCP nor watch the user's files`, async () => {
     await withPool(

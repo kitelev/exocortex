@@ -68,8 +68,8 @@
       "_note": "the generation is deleted in place, never seen in the trash."
     },
     "PM9_no_start_sweep": {
-      "from": "        renameSync(join(dir, generation), join(trash, ",
-      "to": "        if (dir === \"\") renameSync(join(dir, generation), join(trash, ",
+      "from": "        renameSync(join(dir, generation.name), join(trash, ",
+      "to": "        if (dir === \"\") renameSync(join(dir, generation.name), join(trash, ",
       "expect": ["P12", "P25"],
       "_note": "generations left by an earlier run stay."
     },
@@ -82,8 +82,8 @@
     "PM11_wait_holds_slot": {
       "from": "    let generation: Generation;\n    const ready = this.usable(state);",
       "to": "    let generation: Generation;\n    await this.chain;\n    const ready = this.usable(state);",
-      "expect": ["P30", "P30b", "P8"],
-      "_note": "every call waits for any running build (P30 and P30b also assert that a call past the bound is turned away at once — it now waits for the chain first)."
+      "expect": ["P30", "P30b", "P30d", "P8"],
+      "_note": "every call waits for any running build (P30, P30b and P30d also assert that a call past the bound is turned away at once — it now waits for the chain first)."
     },
     "PM13_effective_set_not_logged": {
       "from": "      this.options.log(`exocortex mcp: profile ${name}: effective set (",
@@ -94,8 +94,8 @@
     "PM14_waiting_unbounded": {
       "from": "      if (this.waiting >= this.maxWaitingCalls) {",
       "to": "      if (false) {",
-      "expect": ["P30", "P30b"],
-      "_note": "any number of calls wait for builds (the explicit and the default bound alike)."
+      "expect": ["P30", "P30b", "P30d"],
+      "_note": "any number of calls wait for builds (the explicit and the default bound alike; P30d checks the bound after an answered waiting call)."
     },
     "PM15_warm_up_unbounded": {
       "from": "      upstream.setTimeout(this.warmUpTimeoutMs, () => upstream.destroy(new ProfileBuildError(`the warm-up call did not answer within ${this.warmUpTimeoutMs} ms`)));\n",
@@ -134,10 +134,16 @@
       "_note": "a process names its own profile in the server log."
     },
     "PM22_sweep_everything": {
-      "from": "        if (!GENERATION_ENTRY.test(generation)) continue;\n",
-      "to": "",
+      "from": "const GENERATION_ENTRY = /^(?:\\.b-)?g[0-9a-z]{8,11}[0-9a-f]{6}$/;",
+      "to": "const GENERATION_ENTRY = /^(?:\\.b-)?g/;",
       "expect": ["P12b"],
-      "_note": "the sweep removes entries of a profile directory that are not generations."
+      "_note": "the sweep removes entries of a profile directory that only start like a generation (gallery, go)."
+    },
+    "PM31_sweep_files_too": {
+      "from": "!generation.isDirectory() || ",
+      "to": "",
+      "expect": ["P12d"],
+      "_note": "the sweep removes a file named like a generation."
     },
     "PM23_slot_held_by_gone_caller": {
       "from": "      res.once(\"close\", release);\n",
@@ -164,10 +170,58 @@
       "_note": "the pool's stop leaves every process running, one still starting included."
     },
     "PM27_kill_all_noop": {
-      "from": "        child.kill(\"SIGKILL\");\n      } catch {\n        // already gone",
-      "to": "        void child;\n      } catch {\n        // already gone",
-      "expect": ["P48", "P48b"],
-      "_note": "the server's exit leaves a stubborn profile process alive."
+      "from": "    for (const child of this.children) killGroup(child);",
+      "to": "    for (const child of this.children) void child;",
+      "expect": ["P48", "P48b", "P48c", "S15"],
+      "_note": "the server's exit leaves a stubborn profile process and what it runs alive."
+    },
+    "PM32_group_not_killed": {
+      "from": "    process.kill(-child.pid, \"SIGKILL\");\n  } catch {\n    try {",
+      "to": "    child.kill(\"SIGKILL\");\n  } catch {\n    try {",
+      "expect": ["P48c", "P48d", "S15"],
+      "_note": "only the profile process is killed: a call it runs, in its group, outlives it."
+    },
+    "PM33_exit_leaves_group": {
+      "from": "        killGroup(launched); // what it left in its group: a call still running, the call's own children\n",
+      "to": "",
+      "expect": ["P48d"],
+      "_note": "a profile process that leaves on its own leaves what it ran in its group running."
+    },
+    "PM34_no_permission_repair": {
+      "from": "    if ((stats.mode & 0o700) !== 0o700) await fsp.chmod(dir, 0o700);",
+      "to": "    void stats;",
+      "expect": ["P50", "P50b"],
+      "_note": "a generation left without its owner's permissions is never removed, and the sweep of such a trash entry stops the start."
+    },
+    "PM35_copy_not_raced": {
+      "from": "        files = await Promise.race([cloning, timedOut]);",
+      "to": "        files = await cloning;",
+      "expect": ["P46c"],
+      "_note": "a copy that does not stop holds the build past the bound."
+    },
+    "PM36_copy_not_told": {
+      "from": "        const cloning = this.clone(state.source, plan.folders, join(building, \"vault\"), stop.signal);",
+      "to": "        const cloning = this.clone(state.source, plan.folders, join(building, \"vault\"), new AbortController().signal);",
+      "expect": ["P46d", "P46f"],
+      "_note": "the copy never learns of the bound (P46d: a copy that stops only when told never ends, so its leftovers are never removed)."
+    },
+    "PM37_leftovers_removed_at_once": {
+      "from": "        const leftovers = copying ?? Promise.resolve();",
+      "to": "        const leftovers = Promise.resolve();",
+      "expect": ["P46d"],
+      "_note": "a copy stopped at the bound writes again after its leftovers were removed."
+    },
+    "PM38_relay_not_cancelled": {
+      "from": "        if (!res.writableFinished) upstream.destroy();",
+      "to": "        void upstream;",
+      "expect": ["P51"],
+      "_note": "a caller that goes away leaves its relayed call running in the profile process."
+    },
+    "PM39_slot_freed_twice": {
+      "from": "        if (released) return;\n",
+      "to": "",
+      "expect": ["P30", "P30d"],
+      "_note": "an answered waiting call frees its slot twice: the bound grows by one with every such call (P30 too starts with an answered waiting call — its first call of personal — so the bound it checks has grown)."
     },
     "PM28_default_waiting_unbounded": {
       "from": "export const MAX_WAITING_CALLS = 8;",

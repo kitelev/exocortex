@@ -145,6 +145,30 @@
       "expect": ["P48"],
       "_note": "the exit only asks: a process ignoring SIGTERM and the end of stdin outlives the server."
     },
+    "MM24_runner_own_groups": {
+      "from": "  return (running) => createGroupKillingCliRunner(entryPath, { timeoutMs, running, inProcessGroup: true });",
+      "to": "  return (running) => createGroupKillingCliRunner(entryPath, { timeoutMs, running });",
+      "expect": ["P52"],
+      "_note": "a profile process runs each call in a group of its own: the server's group kill misses them."
+    },
+    "MM25_stop_kills_groups": {
+      "from": "    killRunningCalls(running); // no run of the copy outlives its process",
+      "to": "    killRunningGroups(running); // no run of the copy outlives its process",
+      "expect": ["P53"],
+      "_note": "the stop of a profile process signals groups its calls do not lead: they survive."
+    },
+    "MM26_exit_kills_groups": {
+      "from": "    killRunningCalls(running); // any other way out, too",
+      "to": "    killRunningGroups(running); // any other way out, too",
+      "expect": ["P53b"],
+      "_note": "the exit of a profile process signals groups its calls do not lead: they survive."
+    },
+    "MM27_server_paths_unchecked": {
+      "from": "    for (const [what, path] of [[\"--vault\", vaultReal], [\"--auth-state\", authReal], [\"the profiles file\", profilesReal], [\"the store\", storeReal]] as const) checkSandboxPath(path, what);\n",
+      "to": "",
+      "expect": ["P15h"],
+      "_note": "a --vault through the /System firmlink starts: it reaches the sandbox profile unchecked."
+    },
     "MM23_secret_shape_unchecked": {
       "from": "if (secret === null || !/^[0-9a-f]{64}$/.test(secret)) {",
       "to": "if (secret === null) {",

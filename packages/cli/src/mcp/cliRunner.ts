@@ -87,10 +87,26 @@ export interface GroupKillingRunnerOptions {
    * when it shuts down ({@link killRunningGroups}), so no run outlives it.
    */
   running?: Set<number>;
+  /**
+   * Run each call in the caller's process group instead of a group of its own (a profile process, req d8949e7d):
+   * the server kills the profile process and its calls together; a timeout kills the call by its pid.
+   */
+  inProcessGroup?: boolean;
 }
 
 /** Exit code a run reports when it was killed because its client went away or the server stopped. */
 export const ABORTED_EXIT_CODE = 130;
+
+/** Kill every process in `running` by its pid: the calls of a profile process, which run in its group. */
+export function killRunningCalls(running: Set<number>): void {
+  for (const pid of running) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }
+}
 
 /** Kill every process group in `running` (the server is shutting down). */
 export function killRunningGroups(running: Set<number>): void {
@@ -126,6 +142,7 @@ export function createGroupKillingCliRunner(entryPath: string, options: GroupKil
         detached: true,
         stdio: ["ignore", "pipe", "pipe"],
         env,
+        ...(options.inProcessGroup === true ? { detached: false } : {}),
       });
 
       const out: Buffer[] = [];
@@ -138,6 +155,10 @@ export function createGroupKillingCliRunner(entryPath: string, options: GroupKil
       const killGroup = (): void => {
         if (child.pid === undefined) return;
         try {
+          if (options.inProcessGroup === true) {
+            process.kill(child.pid, "SIGKILL");
+            return;
+          }
           process.kill(-child.pid, "SIGKILL");
         } catch {
           // The group is already gone.

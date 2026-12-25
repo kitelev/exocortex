@@ -1,12 +1,18 @@
 /**
  * The process of a profile generation runs under `sandbox-exec` (requirement
- * d8949e7d). The profile denies by default — every operation it does not name
- * (file, network, signal, Mach service, process inspection, code mapping) is
- * refused — and imports the system base (`system.sb`: system libraries, the
- * standard devices, the system agents a process needs). On top of it the
- * process may read the node executable and the CLI installation, read and write
- * its generation directory, bind and accept its own socket there, run node and
- * nothing else, and signal itself and its children. The server's sensitive
+ * d8949e7d). The profile denies by default — every file, network, signal and
+ * Mach-service operation it does not name is refused — and imports the system
+ * base (`system.sb`: system libraries, the standard devices, the system agents
+ * a process needs). On top of it the process may read the node executable and
+ * the CLI installation, read and write the copy, home and temporary directory
+ * of its generation (not the three directories themselves: they are neither
+ * moved, removed, re-created nor re-moded), bind and accept its own socket
+ * there, run node and nothing else, and signal itself and its children.
+ * Mapping a file as code is denied for the generation and the installation
+ * explicitly: the default deny does not cover mapping a file the process may
+ * read. Two things stay open: inspecting other processes (their priority,
+ * whether a pid exists), and node loading JavaScript from its generation —
+ * the process reads its copy by design. The server's sensitive
  * paths (the copies directory, every source, the auth state, the legacy vault,
  * the store, the profiles file) are denied again after the installation, so an
  * installation inside one of them cannot reopen it. In `sandbox-exec` profiles
@@ -101,10 +107,19 @@ export function sandboxProfile(paths: SandboxPaths): string {
     `(allow file-write-create (require-all (literal ${literal(layout.socket)}) (vnode-type SOCKET)))`,
     "(allow process-fork)",
     `(allow process-exec (literal ${literal(paths.node)}))`,
-    "(allow signal (target self))",
+    // Signalling itself needs no rule (measured: SIGUSR2 to its own pid reaches its handler without one).
     "(allow signal (target children))",
+    // Reading a file allows mapping it as code under the default deny: nothing of the generation or the installation is.
+    `(deny file-map-executable ${subpaths([paths.generation, ...paths.readOnly])})`,
+    // The three directories themselves: not moved away, replaced by a link, removed, re-created or re-moded.
+    `(deny file-write-unlink file-write-create file-write-mode file-write-owner ${literals([layout.vault, layout.home, layout.tmp])})`,
   );
   return lines.join("\n");
+}
+
+/** The home directories an installation must not hold: the server's and the account's (they differ when the service runs with a HOME of its own). */
+export function protectedHomes(serverHome: string): string[] {
+  return [serverHome, realpathSync.native(userInfo().homedir)];
 }
 
 /**
@@ -169,16 +184,17 @@ export function sandboxLauncher(entry: string, callTimeoutSeconds: number, guard
   }
   const node = realpathSync.native(execPath);
   const readOnly = [node, cliPackageDir(entry)];
-  // The server's home and the account's (they differ when the service runs with a HOME of its own).
-  checkReadOnly(readOnly, guard.denied, [guard.home, realpathSync.native(userInfo().homedir)]);
+  checkReadOnly(readOnly, guard.denied, protectedHomes(guard.home));
   return {
     sandboxed: true,
     launch(spec) {
       const profile = sandboxProfile({ generation: spec.generation, readOnly, denied: guard.denied, node });
+      // A process group of its own, led by the profile process: its calls run in it, and the server kills the group.
       return spawn(SANDBOX_EXEC, ["-p", profile, node, ...profileProcessArgs(realpathSync.native(entry), spec, callTimeoutSeconds)], {
         cwd: spec.generation,
         env: environment(spec),
         stdio: ["pipe", "pipe", "pipe"],
+        detached: true,
       });
     },
   };
@@ -197,6 +213,7 @@ export function unsandboxedLauncherForTests(entry: string, callTimeoutSeconds: n
         cwd: spec.generation,
         env: environment(spec),
         stdio: ["pipe", "pipe", "pipe"],
+        detached: true,
       });
     },
   };

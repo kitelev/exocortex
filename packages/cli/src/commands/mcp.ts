@@ -7,11 +7,11 @@ import {
   type JsonRpcMessage,
   type JsonRpcResponse,
 } from "../mcp/McpServer.js";
-import { createGroupKillingCliRunner, createSelfCliRunner, killRunningGroups, type CliRunner } from "../mcp/cliRunner.js";
+import { createGroupKillingCliRunner, createSelfCliRunner, killRunningCalls, killRunningGroups, type CliRunner } from "../mcp/cliRunner.js";
 import { createMcpHttpHandler, listenOnSocket } from "../mcp/httpTransport.js";
 import { createOAuthRouter, OAuthServer, parsePublicUrl } from "../mcp/oauth/authServer.js";
 import { acquireServerLock, AuthStore, ensureStateDir } from "../mcp/oauth/authState.js";
-import { readProfilesConfig, prepareCopies, ProfilesConfigError } from "../mcp/profiles/profileConfig.js";
+import { checkSandboxPath, readProfilesConfig, prepareCopies, ProfilesConfigError } from "../mcp/profiles/profileConfig.js";
 import { sourceAudiences } from "../mcp/profiles/profileCopy.js";
 import { GENERATION_SECRET_HEADER, ProfilePool } from "../mcp/profiles/profilePool.js";
 import { sandboxLauncher, type ProfileLauncher, type SandboxGuard } from "../mcp/profiles/profileSandbox.js";
@@ -240,6 +240,11 @@ function firstLine(stream: NodeJS.ReadableStream): Promise<string | null> {
  * listening, and exit when stdin — the server's pipe — closes, or on
  * SIGTERM/SIGINT/SIGHUP.
  */
+/** The runner of a profile process (req d8949e7d): its calls stay in its process group, so the server kills them with it. */
+export function profileProcessRunner(entryPath: string, timeoutMs: number): (running: Set<number>) => CliRunner {
+  return (running) => createGroupKillingCliRunner(entryPath, { timeoutMs, running, inProcessGroup: true });
+}
+
 export async function startProfileProcess(
   settings: ProfileProcessSettings,
   deps: {
@@ -296,13 +301,13 @@ export async function startProfileProcess(
   const shutdown = (): void => {
     if (stopped) return;
     stopped = true;
-    killRunningGroups(running); // no run of the copy outlives its process
+    killRunningCalls(running); // no run of the copy outlives its process
     listening.close(); // removes the socket
     deps.proc.exit(0);
   };
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) deps.proc.once(signal, shutdown);
   deps.proc.once("exit", () => {
-    killRunningGroups(running); // any other way out, too
+    killRunningCalls(running); // any other way out, too
   });
   stopOnClose = shutdown;
   if (pipeClosed) {
@@ -356,6 +361,8 @@ export async function startHttpMode(
     const profilesReal = realpathSync.native(settings.profiles);
     const storeRoot = resolveStoreRoot(undefined, env);
     const storeReal = existsSync(storeRoot) ? realpathSync.native(storeRoot) : resolve(storeRoot);
+    // They are written into the profile of every process: a spelling the sandbox cannot name stops the start, not a build.
+    for (const [what, path] of [["--vault", vaultReal], ["--auth-state", authReal], ["the profiles file", profilesReal], ["the store", storeReal]] as const) checkSandboxPath(path, what);
     const prepared = prepareCopies(config, [
       ["--vault", vaultReal],
       ["--auth-state", authReal],
@@ -479,7 +486,7 @@ export function mcpCommand(version?: string): Command {
           const settings = profileProcessSettings(options);
           await startProfileProcess(settings, {
             version: version ?? "unknown",
-            makeRunner: (running) => createGroupKillingCliRunner(entryPath, { timeoutMs: settings.timeoutMs, running }),
+            makeRunner: profileProcessRunner(entryPath, settings.timeoutMs),
             proc: process,
             stdin: process.stdin,
           });
