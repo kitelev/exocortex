@@ -417,6 +417,15 @@ function momentsFinite(st: BivariateState): boolean {
   return [st.meanX, st.meanY, st.m2x, st.m2y, st.cxy].every((v) => Number.isFinite(v));
 }
 
+/**
+ * A statistic as a decimal, or NaN^^xsd:double when it is not finite: finite moments can
+ * still overflow in the quotient (slope = cxy/m2x with m2x ≈ 1e-320), and "Infinity" is no
+ * valid xsd:decimal (bug 38793ea7, review round 2 of PR #4781).
+ */
+function finiteDecimal(v: number): Literal {
+  return Number.isFinite(v) ? new Literal(String(v), XSD_DECIMAL) : new Literal("NaN", XSD_DOUBLE);
+}
+
 function isConstant(min: number, max: number): boolean {
   return min === max;
 }
@@ -485,7 +494,7 @@ export const corrAggregate: CustomAggregate = {
     // acos(r) or √(1−r²) would get NaN, so clamp to the mathematical range.
     // √m2x·√m2y, not √(m2x·m2y): the product under- or overflows on tiny or huge spreads.
     const r = cxy / (Math.sqrt(m2x) * Math.sqrt(m2y));
-    return new Literal(String(Math.max(-1, Math.min(1, r))), XSD_DECIMAL);
+    return finiteDecimal(Number.isFinite(r) ? Math.max(-1, Math.min(1, r)) : r);
   },
 };
 
@@ -504,7 +513,7 @@ export const slopeAggregate: CustomAggregate = {
     if (isConstant(minX, maxX)) return new Literal("NaN", XSD_DOUBLE);
     if (!momentsFinite(state as BivariateState)) return new Literal("NaN", XSD_DOUBLE);
     if (m2x <= 0) return new Literal("NaN", XSD_DOUBLE);
-    return new Literal(String(cxy / m2x), XSD_DECIMAL);
+    return finiteDecimal(cxy / m2x);
   },
 };
 
@@ -523,7 +532,7 @@ export const interceptAggregate: CustomAggregate = {
     if (!momentsFinite(state as BivariateState)) return new Literal("NaN", XSD_DOUBLE);
     if (m2x <= 0) return new Literal("NaN", XSD_DOUBLE);
     const b = cxy / m2x;
-    return new Literal(String(meanY - b * meanX), XSD_DECIMAL);
+    return finiteDecimal(meanY - b * meanX);
   },
 };
 

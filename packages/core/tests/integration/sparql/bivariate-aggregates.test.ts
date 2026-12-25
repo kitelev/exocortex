@@ -163,6 +163,12 @@ describe("bivariate aggregates: corr / slope / intercept (#3994)", () => {
     }
   });
 
+  it("axis 14 — a quotient that overflows from finite moments is NaN, not Infinity^^xsd:decimal (bug 38793ea7)", async () => {
+    for (let i = 0; i < 3; i++) await store.addAll(dpair(i, i * 1e-160, i * 1e150));
+    expect(val((await run(q("agg:slope(?x, ?y)")))[0].get("r"))).toBe("NaN");
+    expect(val((await run(q("agg:intercept(?x, ?y)")))[0].get("r"))).toBe("NaN");
+  });
+
   it("axis 11 — the mirror: a NEARLY constant column falling with y stays at r >= -1", async () => {
     for (let i = 0; i < 24; i++) {
       const x = 24.216666666666665 + (i % 2) * 1e-6;
