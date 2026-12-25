@@ -74,7 +74,7 @@
       "_note": "a copies directory reached through a link on its parent's path is accepted."
     },
     "FM11_marker_ignored": {
-      "from": "    if (readdirSync(copies).length > 0) {",
+      "from": "    if (entries.length > 0) {",
       "to": "    if (false) {",
       "expect": ["P12c"],
       "_note": "a non-empty directory without the marker is taken as the copies directory (its start would sweep it)."

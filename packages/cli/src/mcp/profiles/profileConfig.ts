@@ -221,18 +221,17 @@ export function prepareCopies(config: ProfilesConfig, others: ReadonlyArray<read
     const longest = join(copies, name, "g".padEnd(16, "x"), "s.sock");
     if (Buffer.byteLength(longest) > 103) throw new ProfilesConfigError(`copies ${copies} is too long for the socket of profile "${name}" (${Buffer.byteLength(longest)} of 103 bytes)`);
   }
-  const marker = join(copies, COPIES_MARKER);
-  let marked = true;
-  try {
-    lstatSync(marker);
-  } catch {
-    marked = false;
-  }
-  if (!marked) {
-    if (readdirSync(copies).length > 0) {
+  // No check-then-write on the marker's path: the listing decides, and the marker is created exclusively ("wx").
+  const entries = readdirSync(copies);
+  if (!entries.includes(COPIES_MARKER)) {
+    if (entries.length > 0) {
       throw new ProfilesConfigError(`copies ${copies} holds entries but no ${COPIES_MARKER}: it is not a copies directory of this server, and its start would remove them`);
     }
-    writeFileSync(marker, "the copies directory of exocortex mcp --profiles: the generations in it are removed at start\n", { mode: 0o600, flag: "wx" });
+    try {
+      writeFileSync(join(copies, COPIES_MARKER), "the copies directory of exocortex mcp --profiles: the generations in it are removed at start\n", { mode: 0o600, flag: "wx" });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
   }
   return { copies, sources };
 }
