@@ -27,7 +27,8 @@
     "P4_any_marker_refuses": {
       "from": "      const pluginMarker = pluginMountMarkerPath(spec.owner, spec.repo);",
       "to": "      const pluginMarker = `.exocortex/plugin-mounts/${spec.owner}`;",
-      "expect": ["PV4"]
+      "expect": ["PV3", "PV4"],
+      "_note": "Matrix 25.12 (b1886363, driver, load ≤31 and single-thread at load ~10): PV3 reds too: the repository is still refused, but the reason names the owner folder instead of .exocortex/plugin-mounts/<owner>/<repo>.json, and PV3 asserts the exact reason."
     },
     "P2_any_copy_refuses": {
       "from": "          (n) => n.startsWith(`${spec.repo}.pending-`) && REMOVAL_TAIL.test(n),",

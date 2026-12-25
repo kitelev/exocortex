@@ -14,7 +14,7 @@
   "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
   "mutants": {
     "CA4_watermark_base_ignored": {
-      "_note": "Measured by the driver 24.12 on 05c20f21: with an empty base every synced file reads as added, so every removal is refused at its first check — every axis that needs a removal to pass that check goes red, including the review-r2 axes on the move, the sweep and the stop (U15b, U17-U19b, U26, U28, U29) and the GitLab and file-space axes (U20, U20b, U22). Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
+      "_note": "Measured by the driver 24.12 on 05c20f21: with an empty base every synced file reads as added, so every removal is refused at its first check — every axis that needs a removal to pass that check goes red, including the review-r2 axes on the move, the sweep and the stop (U15b, U17-U19b, U26, U28, U29) and the GitLab and file-space axes (U20, U20b, U22). Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged. Matrix 25.12 (b1886363, driver, load ≤31 and single-thread at load ~10): U32 (added after this expect) reds too: with an empty base the removal of testlib is refused at its first check, and U32 asserts it was removed.",
       "from": "    base = watermark.files;",
       "to": "    base = [];",
       "expect": [
@@ -39,6 +39,7 @@
         "U28",
         "U29",
         "U3",
+        "U32",
         "U6",
         "U7",
         "U8",
@@ -181,9 +182,8 @@
     "T1_mount_base_tree_option_always_on": {
       "from": "    opts.mountBaseTreeAsBase === true &&",
       "to": "    true &&",
-      "_note": "PR-2 review r1 (25.12) (decision D): the CLI does not pass `mountBaseTreeAsBase`; with it forced on, a CLI vault with a mount base and no watermark/stored revision would read the remote tree instead of refusing. Expect measured by the driver.",
-      "expect": [],
-      "_canary": "R8_short_sha_not_resolved"
+      "_note": "PR-2 review r1 (25.12) (decision D): the CLI does not pass `mountBaseTreeAsBase`; with it forced on, a CLI vault with a mount base and no watermark/stored revision would read the remote tree instead of refusing. Expect measured by the driver. Matrix 25.12 (b1886363, driver, load ≤31 and single-thread at load ~10): the declared zero was false: U25 reds — a mount base prefix that names two stored revisions must refuse (\"no watermark and no stored revision of its mount base\"), and with the option forced on the CLI reads the remote tree as the base instead, exactly what the note above says the guard prevents.",
+      "expect": ["U25"]
     }
   }
 }

@@ -90,13 +90,13 @@
       "expect": ["RB1", "RB2"]
     },
     "RB_X1_rollback_stops_after_first_unpark": {
-      "_note": "Review mutant X1: the rollback returns after its first unpark, leaving every later arrival behind (RB17 orders the unpark first).",
+      "_note": "Review mutant X1: the rollback returns after its first unpark, leaving every later arrival behind (RB17 orders the unpark first). Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): RB2b reds too: the failure message names the folders left in place, and the rollback stopped before reaching them.",
       "from": "        continue;\n      }\n      let removeError",
       "to": "        return { notParked: leftInPlace, notRemoved };\n      }\n      let removeError",
-      "expect": ["RB17"]
+      "expect": ["RB17", "RB2b"]
     },
     "RB_X2X3_catch_rolls_back_nothing": {
-      "_note": "Review mutants X2/X3: on the reviewed head the occupied-path branch and the refused unpark each rolled back their own list; review MEDIUM-5 merged every rollback into this one call, so the two mutants share this anchor now. PR-2 review r1 (25.12): re-anchored — the rollback list is `mountedThisRun` (no failed download joins it any more) and the removal of a download goes through the record of its watermark first; expect re-measured by the driver. Re-anchored in review r2 of PR-2: the rollback list now also carries the download that failed half way (direct writes again); RB33 predicted red with it.",
+      "_note": "Review mutants X2/X3: on the reviewed head the occupied-path branch and the refused unpark each rolled back their own list; review MEDIUM-5 merged every rollback into this one call, so the two mutants share this anchor now. PR-2 review r1 (25.12): re-anchored — the rollback list is `mountedThisRun` (no failed download joins it any more) and the removal of a download goes through the record of its watermark first; expect re-measured by the driver. Re-anchored in review r2 of PR-2: the rollback list now also carries the download that failed half way (direct writes again); RB33 predicted red with it. Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): RB34 (new) reds as RB33 does: nothing is rolled back.",
       "from": "          leftovers = await this.rollbackRestMounts(\n            restMount,\n            failedDownload === null ? mountedThisRun : [...mountedThisRun, failedDownload],",
       "to": "          leftovers = await this.rollbackRestMounts(\n            restMount,\n            [],",
       "expect": [
@@ -111,22 +111,24 @@
         "RB28",
         "RB2b",
         "RB33",
+        "RB34",
         "RB5",
         "RB8",
         "RB9"
       ]
     },
     "RB_X4_download_never_removed": {
-      "_note": "Review mutant X4: the rollback never deletes a download. PR-2 review r1 (25.12): re-anchored — the rollback list is `mountedThisRun` (no failed download joins it any more) and the removal of a download goes through the record of its watermark first; expect re-measured by the driver. Re-anchored in review r3 of PR-2: the rollbackSha line it sat on is gone (the rollback of a download records no watermark any more, r3 C1).",
+      "_note": "Review mutant X4: the rollback never deletes a download. PR-2 review r1 (25.12): re-anchored — the rollback list is `mountedThisRun` (no failed download joins it any more) and the removal of a download goes through the record of its watermark first; expect re-measured by the driver. Re-anchored in review r3 of PR-2: the rollbackSha line it sat on is gone (the rollback of a download records no watermark any more, r3 C1). Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): RB33 and RB34 (new) red too: the failed download is never removed.",
       "from": "      const written = target.written;",
       "to": "      const written = target.written;\n      if (written !== undefined || written === undefined) continue;",
-      "expect": ["RB10", "RB15", "RB17", "RB18", "RB19", "RB5"]
+      "expect": ["RB10", "RB15", "RB17", "RB18", "RB19", "RB33", "RB34", "RB5"]
     },
     "RB_H2_abandoned_run_rolls_back": {
-      "_note": "Review HIGH-2: the explicit abandoned branch of the catch is disabled. Since round 2 the rollback's own moves, deletes and journal writes also go through `guarded`, so the rollback of an abandoned run stops at its first step anyway (RB12 stays green); what is lost is only the notice naming its half download (RB25).",
+      "_note": "Review HIGH-2: the explicit abandoned branch of the catch is disabled. Since round 2 the rollback's own moves, deletes and journal writes also go through `guarded`, so the rollback of an abandoned run stops at its first step anyway (RB12 stays green); what is lost is only the notice naming its half download (RB25). Matrix 25.12 (b1886363): 0 red at load ≤31 and again single-thread at load ~10 — a declared zero: with the explicit branch disabled, the rollback's park, removal and journal, the failure notice and the state save all go through `guarded`, which throws ApplyAbandonedError at the first step (caught); disk, journal, notices and flag stay as they were — the double guard of review r2. The canary RB_G1 (guarded itself checks nothing) reds RB21/RB22/RB24/RB26/RB29.",
       "from": "      if (abandoned()) {\n        // An abandoned run touches neither",
       "to": "      if ((false as boolean)) {\n        // An abandoned run touches neither",
-      "expect": ["RB25"]
+      "expect": [],
+      "_canary": "RB_G1_guarded_checks_nothing"
     },
     "RB_G1_guarded_checks_nothing": {
       "_note": "Review round 2 (Y1-Y5 merged): every change of the run goes through `guarded`, so the reviewer's five per-place mutants (no check after a mount, after an unpark, before a destroy, before a park, before the state write) are one mutant here — the helper checks nothing.",
@@ -148,10 +150,10 @@
       "_canary": "RB_G1_guarded_checks_nothing"
     },
     "RB_G4_mount_continues_when_abandoned": {
-      "_note": "Review round 2 (N3): the mount of an abandoned run writes its late download.",
+      "_note": "Review round 2 (N3): the mount of an abandoned run writes its late download. Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): RB25 reds too: the abandoned download goes on writing, so the next switch does not find the half RB25 sets up.",
       "from": "              shouldContinue: () => !abandoned(),",
       "to": "              shouldContinue: () => true,",
-      "expect": ["RB23"]
+      "expect": ["RB23", "RB25"]
     },
     "RB_G7_folder_of_twin_descriptor_refused": {
       "_note": "Review round 2 LOW-5 (N7): the second switch with two descriptors of one repository refuses its own folder.",

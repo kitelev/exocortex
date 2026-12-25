@@ -619,4 +619,23 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     expect([...h.fs.files.keys()].some((x) => x.startsWith(".exocortex/kept/"))).toBe(false);
     expect([...h.fs.files.keys()].some((x) => x.startsWith(".exocortex/plugin-mounts/"))).toBe(false);
   });
+
+  it("RB34 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 with the removal check wired, the half-written file of a failed write is the download's own too: the folder is removed, not kept aside (matrix of PR-2, N3)", async () => {
+    const h = setup({ includes: [NEW.uid], remote: { "exoas-new": TWO_FILES }, removal: { watermarks: {} } });
+    let writes = 0;
+    wrap(h.fs, "writeBinary", async (real, ...args) => {
+      if (++writes === 2) {
+        const [p] = args as unknown as [string];
+        await (real as unknown as (...a: unknown[]) => Promise<unknown>)(p, new TextEncoder().encode("tw").buffer);
+        throw new Error("EIO: disk full half way (injected)");
+      }
+      return (real as unknown as (...a: unknown[]) => Promise<unknown>)(...args);
+    });
+
+    expect(await h.run()).toMatch(/disk full half way/);
+
+    expect(gone(h.fs, NEW.folder)).toBe(true);
+    expect([...h.fs.files.keys()].some((x) => x.startsWith(".exocortex/kept/"))).toBe(false);
+    expect([...h.fs.files.keys()].some((x) => x.startsWith(".exocortex/plugin-mounts/"))).toBe(false);
+  });
 });

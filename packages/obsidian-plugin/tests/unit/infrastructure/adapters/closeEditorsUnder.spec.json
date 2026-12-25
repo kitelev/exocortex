@@ -22,7 +22,8 @@
     "C2_not_closed": {
       "from": "      leaf.detach();\n",
       "to": "",
-      "expect": ["CE1"]
+      "expect": ["CE1", "CE3"],
+      "_note": "Matrix 25.12 (b1886363, driver, load ≤31 and single-thread at load ~10): CE3 reds too: it asserts the editor of a file under the folder is detached (detached = [\"editor\"]) while the side panel stays; with no detach the list is empty."
     },
     "C4_side_panel_closed": {
       "from": "    if (view?.navigation === false) return;\n",

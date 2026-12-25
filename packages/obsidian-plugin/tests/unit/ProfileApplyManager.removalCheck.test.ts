@@ -333,6 +333,57 @@ describe("RFC daa1988f Ч2 — the REST switch of the plugin removes only folder
     expect(kept.map(([k, v]) => [k.slice(k.lastIndexOf("/") + 1), v])).toEqual([["mine.md", "unchecked\n"]]);
   });
 
+  it("RC30 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a pending copy of a repository that has no watermark now goes to .exocortex/kept/ as unchecked, never deleted (matrix of PR-2, PM37)", async () => {
+    const h = setup({ includes: [], removal: { watermarks: {} } });
+    await write(h.fs, `${REMOVING}/kitelev/exoas-new.pending-2147483647-2/mine.md`, "unchecked\n");
+
+    const notes = await h.mgr.sweepRemovalLeftovers();
+
+    expect(notes.join("\n")).toContain("it could not be checked and was moved to .exocortex/kept/kitelev/exoas-new-");
+    const kept = [...h.fs.files.entries()].filter(([k]) => k.startsWith(".exocortex/kept/kitelev/exoas-new-"));
+    expect(kept.map(([k, v]) => [k.slice(k.lastIndexOf("/") + 1), v])).toEqual([["mine.md", "unchecked\n"]]);
+    expect(removingEmpty(h)).toBe(true);
+  });
+
+  it("RC31 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a removal abandoned before its move moves nothing: the folder never leaves its mount path (matrix of PR-2, N16)", async () => {
+    const { wm, files } = await mountedA();
+    const h = setup({ includes: [], removal: { watermarks: { "exoas-a": wm } } });
+    await seed(h as never, A.folder, files);
+    let release: () => void = () => undefined;
+    let reach: () => void = () => undefined;
+    const reached = new Promise<void>((resolve) => {
+      reach = resolve;
+    });
+    let held = false;
+    let movedAfter = 0;
+    wrap(h.fs, "rename", async (real, ...args) => {
+      const [from] = args as unknown as [string, string];
+      if (held && from === A.folder) movedAfter++;
+      return (real as unknown as (...a: unknown[]) => Promise<unknown>)(...args);
+    });
+    wrap(h.fs, "write", async (real, ...args) => {
+      const [p] = args as unknown as [string];
+      if (!held && p.startsWith(`${REMOVING}/kitelev/exoas-a.pending-`) && p.endsWith(".json")) {
+        held = true;
+        reach();
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      return (real as unknown as (...a: unknown[]) => Promise<unknown>)(...args);
+    });
+
+    const run = h.run();
+    await reached;
+    h.mgr.abandonRuns();
+    release();
+    await run;
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(movedAfter).toBe(0);
+    expect(filesUnder(h.fs, A.folder)).toEqual(files);
+  });
+
   it("RC12 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a copy of a removal still running in another process is left alone", async () => {
     const h = setup({ includes: [] });
     // The parent of this test process is alive and is not this process.
@@ -563,7 +614,8 @@ describe("RFC daa1988f Ч2 — the REST switch of the plugin removes only folder
     const { wm, files } = await mountedA();
     const h = setup({ includes: [], removal: { watermarks: { "exoas-a": wm } } });
     await seed(h as never, A.folder, files);
-    const stanza = `[submodule "a"]\n\tpath = ${A.folder}\n\turl = https://github.com/kitelev/exoas-a\n`;
+    // The header names the path, as a mounted stanza does: the strip would match it (matrix of PR-2, R13).
+    const stanza = `[submodule "${A.folder}"]\n\tpath = ${A.folder}\n\turl = https://github.com/kitelev/exoas-a\n`;
     await write(h.fs, ".gitmodules", stanza);
     wrap(h.fs, "rename", async (real, ...args) => {
       const [, to] = args as unknown as [string, string];
