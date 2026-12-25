@@ -18,6 +18,7 @@ import { BUILT_IN_AGGREGATES } from "../aggregates/BuiltInAggregates";
 
 const XSD_INTEGER = new IRI("http://www.w3.org/2001/XMLSchema#integer");
 const XSD_DECIMAL = new IRI("http://www.w3.org/2001/XMLSchema#decimal");
+const XSD_DOUBLE = new IRI("http://www.w3.org/2001/XMLSchema#double");
 const XSD_STRING = new IRI("http://www.w3.org/2001/XMLSchema#string");
 
 /**
@@ -174,13 +175,22 @@ export class AggregateExecutor {
       }
 
       case "sum": {
-        const sum = this.computeSum(values);
-        return new Literal(String(sum), XSD_DECIMAL);
+        const { nums, dropped } = this.numericValues(values);
+        if (nums.length === 0 && dropped > 0) return new Literal("NaN", XSD_DOUBLE);
+        return this.finiteDecimal(nums.reduce((acc, n) => acc + n, 0));
       }
 
       case "avg": {
-        const avg = this.computeAvg(values);
-        return new Literal(String(avg), XSD_DECIMAL);
+        const { nums, dropped } = this.numericValues(values);
+        if (nums.length === 0) return dropped > 0 ? new Literal("NaN", XSD_DOUBLE) : new Literal("0", XSD_DECIMAL);
+        // Σ/n as before; only when the sum overflows (finite values ~1e308) fall back to a
+        // running mean, so ordinary groups keep byte-identical results.
+        const sum = nums.reduce((acc, n) => acc + n, 0);
+        if (Number.isFinite(sum)) return this.finiteDecimal(sum / nums.length);
+        // Σ(x/n): each term is bounded by |x|, so neither huge same-sign nor mixed-sign
+        // values overflow (a running mean x − mean does, review of PR #4785).
+        const n = nums.length;
+        return this.finiteDecimal(nums.reduce((acc, x) => acc + x / n, 0));
       }
 
       case "group_concat": {
@@ -342,7 +352,7 @@ export class AggregateExecutor {
       let value = this.evaluateExpression(expr.expression, solution);
       // A function or cast argument (SUM(xsd:decimal(?v)), AVG(xsd:double(?v))) evaluates to
       // an RDF term object, while a variable argument is already unwrapped to its lexical
-      // value above. Unwrap the term the same way: computeSum/computeAvg parse
+      // value above. Unwrap the term the same way: numericValues parses
       // String(value), and String(Literal) is `"1.5"^^<…#decimal>` — parseFloat gave NaN,
       // the value was dropped, and SUM answered 0 (ems__Bug 2da02a2a).
       if (value !== null && typeof value === "object" && "value" in value) {
@@ -456,30 +466,33 @@ export class AggregateExecutor {
    * than no number (review of ems__Bug 2da02a2a; the same rule asAllNumeric applies to
    * MIN/MAX). A non-numeric value is skipped, an empty string is not a zero.
    */
-  private numericValues(values: unknown[]): number[] {
+  private numericValues(values: unknown[]): { nums: number[]; dropped: number } {
+    // ⛔ Finite only (bug 5e003fec): "Infinity" and "1e309" passed the isNaN filter and
+    // SUM/AVG answered "Infinity"^^xsd:decimal, which is no valid decimal. An infinite
+    // value is skipped like a non-numeric one and counted, so a group of only infinite
+    // values answers NaN^^xsd:double rather than the empty-group 0.
     const nums: number[] = [];
+    let dropped = 0;
+    const take = (n: number) => {
+      if (Number.isFinite(n)) nums.push(n);
+      else if (!Number.isNaN(n)) dropped++;
+    };
     for (const v of values) {
       if (typeof v === "number") {
-        if (!isNaN(v)) nums.push(v);
+        take(v);
         continue;
       }
       const text = String(v).trim();
       if (text === "") continue;
-      const parsed = Number(text);
-      if (!isNaN(parsed)) nums.push(parsed);
+      // xsd:double spells infinity "INF" / "+INF" / "-INF"; Number() reads those as NaN.
+      take(text === "INF" || text === "+INF" ? Infinity : text === "-INF" ? -Infinity : Number(text));
     }
-    return nums;
+    return { nums, dropped };
   }
 
-  private computeSum(values: unknown[]): number {
-    const nums = this.numericValues(values);
-    return nums.reduce((acc, n) => acc + n, 0);
-  }
-
-  private computeAvg(values: unknown[]): number {
-    const nums = this.numericValues(values);
-    if (nums.length === 0) return 0;
-    return nums.reduce((acc, n) => acc + n, 0) / nums.length;
+  /** A decimal result, or NaN^^xsd:double when it overflowed (finite input, e.g. 1e308 + 1e308). */
+  private finiteDecimal(v: number): Literal {
+    return Number.isFinite(v) ? new Literal(String(v), XSD_DECIMAL) : new Literal("NaN", XSD_DOUBLE);
   }
 
   /**

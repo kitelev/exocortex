@@ -95,6 +95,17 @@ describe("single-column aggregates skip non-finite values (bug 8bb5e8ac)", () =>
     expect(Number((await run("agg:median(?v)")).value)).toBe(0);
   });
 
+  it("F8 — xsd:double INF / -INF count as infinite (review of PR #4785)", async () => {
+    const dbl = new IRI(XSD_DOUBLE);
+    for (const lex of ["INF", "+INF", "-INF"]) {
+      store = new InMemoryTripleStore();
+      executor = new QueryExecutor(store);
+      await store.addAll([new Triple(new IRI(`${EX}a`), new IRI(`${EX}v`), new Literal(lex, dbl))]);
+      const r = await run("agg:median(?v)");
+      expect([lex, r.value, r.datatype?.value]).toEqual([lex, "NaN", XSD_DOUBLE]);
+    }
+  });
+
   it("F4 — a variance that overflows on finite values is NaN^^xsd:double", async () => {
     await seed(["1e200", "2e200", "3e200"]);
     for (const fn of ["agg:variance(?v)", "agg:stddev(?v)"]) {

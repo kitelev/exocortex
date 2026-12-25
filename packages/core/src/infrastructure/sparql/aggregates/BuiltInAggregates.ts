@@ -16,6 +16,14 @@ export const EXO_AGGREGATE_NS = "https://exocortex.my/ontology/agg#";
  * @param term - The term to extract value from
  * @returns Numeric value or NaN if not numeric
  */
+/** parseFloat plus the xsd:double spellings of infinity ("INF", "+INF", "-INF"), which it reads as NaN. */
+function parseNumber(text: string): number {
+  const t = text.trim();
+  if (t === "INF" || t === "+INF") return Infinity;
+  if (t === "-INF") return -Infinity;
+  return parseFloat(t);
+}
+
 export function getNumericValue(term: Term): number {
   if (term === null || term === undefined) {
     return NaN;
@@ -26,11 +34,11 @@ export function getNumericValue(term: Term): number {
   }
 
   if (typeof term === "string") {
-    return parseFloat(term);
+    return parseNumber(term);
   }
 
   if (term instanceof Literal) {
-    return parseFloat(term.value);
+    return parseNumber(term.value);
   }
 
   if (term instanceof IRI) {
