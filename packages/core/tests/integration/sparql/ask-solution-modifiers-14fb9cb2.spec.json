@@ -229,10 +229,11 @@
       "expect": ["A21"]
     },
     "M22_group_on_raw_group_by": {
-      "_note": "Implementation review round 2 (V31): Group built from the RAW `GROUP BY` instead of the translated variables. GROUP BY by an expression yields no variable today (ems__Bug 38328fcc), so the solutions collapse into ONE group — `GROUP BY (STR(?s)) OFFSET 1` answers false, worse than the base. Locked by the absolute axis A22. Re-anchored by ems__Bug 2653916f: the raw GROUP BY is `explicitGroup` now; HAVING alone no longer groups, so the mutant drops that half to stay one concern.",
+      "_note": "Implementation review round 2 (V31): Group built from the RAW `GROUP BY` instead of the translated variables. GROUP BY by an expression yields no variable today (ems__Bug 38328fcc), so the solutions collapse into ONE group — `GROUP BY (STR(?s)) OFFSET 1` answers false, worse than the base. Locked by the absolute axis A22. Re-anchored by ems__Bug 2653916f: the raw GROUP BY is `explicitGroup` now; HAVING alone no longer groups, so the mutant drops that half to stay one concern. Since ems__Bug 38328fc (GROUP BY an expression binds its own key variable) every GROUP BY key yields a group variable, so this mutation changes no answer: the guard is defensive — declared zero.",
       "from": "    const explicitGroup = (modifiers.group?.length ?? 0) > 0;\n\n    if (aggregates.length > 0 || groupVars.length > 0 || (explicitGroup && havingExpressions.length > 0)) {",
       "to": "    const explicitGroup = (modifiers.group?.length ?? 0) > 0;\n\n    if (explicitGroup || aggregates.length > 0 || groupVars.length > 0) {",
-      "expect": ["A22"]
+      "expect": [],
+      "_canary": "M21_having_no_aggregate_groups"
     },
     "M23_empty_pattern_limit_zero_only": {
       "_note": "Implementation review round 2 (V39): a shortcut for the empty pattern that slices only LIMIT 0 — `ASK {} OFFSET 1` then answers true. A4 carries OFFSET forms over `{}`.",

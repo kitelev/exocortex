@@ -118,7 +118,9 @@ export class ExoQLAlgebraTranslator {
       ? query.variables.filter((v): v is SparqljsVariable => !("termType" in v && v.termType === "Wildcard"))
       : [];
     const aggregates = this.aggregateTranslator.extractAggregatesWithMapping(selectVars, aggregateVarMap);
-    const groupVars = this.aggregateTranslator.extractGroupVariables(query.group);
+    const grouped = this.extendGroupExpressions(query.group, operation);
+    operation = grouped.input;
+    const groupVars = grouped.variables;
 
     const havingExpressions = this.aggregateTranslator.extractHavingExpressions(
       query.having,
@@ -239,6 +241,34 @@ export class ExoQLAlgebraTranslator {
    * `@types/sparqljs` types AskQuery without the modifiers, but the parser
    * fills them for ASK as for SELECT (vault-exodev ems__Bug 14fb9cb2).
    */
+  /**
+   * GROUP BY keys, in order. A key that is an expression — `GROUP BY (expr AS ?k)` or a bare
+   * `GROUP BY STR(?x)` — is evaluated on every solution BEFORE grouping, as an Extend on the
+   * group's input, and the group is keyed by its variable (SPARQL 1.1 §11.4 / §18.2.4.1). Before,
+   * such keys were dropped: everything fell into one group and ?k stayed unbound
+   * (ems__Bug 38328fc). A bare expression gets a hidden name.
+   */
+  private extendGroupExpressions(
+    group: SelectQuery["group"],
+    input: AlgebraOperation,
+  ): { input: AlgebraOperation; variables: string[] } {
+    const variables: string[] = [];
+    let operation = input;
+    (group ?? []).forEach((g, index) => {
+      const expr = g.expression as SparqljsExpression & { termType?: string; value?: string };
+      if (expr && expr.termType === "Variable" && expr.value !== undefined) {
+        variables.push(expr.value);
+        return;
+      }
+      if (!expr) return;
+      const name = (g as { variable?: { value: string } }).variable?.value ?? `__group${index}`;
+      const keyExpression = this.expressionTranslator.translateExpression(expr);
+      operation = { type: "extend", variable: name, expression: keyExpression, input: operation };
+      variables.push(name);
+    });
+    return { input: operation, variables };
+  }
+
   private translateAsk(query: AskQuery): AskOperation {
     let where: AlgebraOperation = query.where && query.where.length > 0
       ? this.patternTranslator.translateWhere(query.where)
@@ -248,7 +278,9 @@ export class ExoQLAlgebraTranslator {
 
     const aggregateVarMap = new Map<SparqljsExpression, string>();
     const aggregates: AggregateBinding[] = [];
-    const groupVars = this.aggregateTranslator.extractGroupVariables(modifiers.group);
+    const grouped = this.extendGroupExpressions(modifiers.group, where);
+    where = grouped.input;
+    const groupVars = grouped.variables;
     const havingExpressions = this.aggregateTranslator.extractHavingExpressions(
       modifiers.having,
       aggregates,
