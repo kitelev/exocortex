@@ -53,6 +53,23 @@ describe("SUM keeps xsd:integer for integer values (bug 5108e43)", () => {
     expect((await run("SUM(?v)"))[1]).toBe(XSD + "decimal");
   });
 
+  it("I6 — SUM(DISTINCT) of integers is xsd:integer", async () => {
+    await seed([["5", "integer"], ["5", "integer"], ["3", "integer"]]);
+    expect(await run("SUM(DISTINCT ?v)")).toEqual(["8", XSD + "integer"]);
+  });
+
+  it("I7 — an ill-formed xsd:integer lexical form keeps the sum decimal (review of PR #4788)", async () => {
+    for (const bad of ["abc", "1.5", "1e2"]) {
+      await seed([[bad, "integer"], ["5", "integer"]]);
+      expect([bad, (await run("SUM(?v)"))[1]]).toEqual([bad, XSD + "decimal"]);
+    }
+  });
+
+  it("I8 — an inexact running sum stays decimal (9007199254740991 + 2 − 2)", async () => {
+    await seed([["9007199254740991", "integer"], ["2", "integer"], ["-2", "integer"]]);
+    expect((await run("SUM(?v)"))[1]).toBe(XSD + "decimal");
+  });
+
   it("I5 — AVG of integers stays decimal", async () => {
     await seed([["1", "integer"], ["2", "integer"]]);
     expect(await run("AVG(?v)")).toEqual(["1.5", XSD + "decimal"]);

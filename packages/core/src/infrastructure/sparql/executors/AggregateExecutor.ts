@@ -185,8 +185,11 @@ export class AggregateExecutor {
         if (nums.length === 0 && dropped > 0) return new Literal("NaN", XSD_DOUBLE);
         const sum = nums.reduce((acc, n) => acc + n, 0);
         // op:numeric-add keeps integers integer (SPARQL 1.1 §18.5.1.3): a sum over a variable
-        // bound only to xsd:integer-family literals is xsd:integer (ems__Bug 5108e43).
-        if (nums.length > 0 && Number.isSafeInteger(sum) && this.variableBoundToIntegersOnly(expr, solutions)) {
+        // bound only to xsd:integer-family literals is xsd:integer (ems__Bug 5108e43) — and only
+        // while the arithmetic is exact: every partial sum a safe integer, else the value may be
+        // rounded and must not wear a type that promises precision. An empty group keeps the
+        // historical "0"^^xsd:decimal.
+        if (nums.length > 0 && this.exactIntegerSum(nums) && this.variableBoundToIntegersOnly(expr, solutions)) {
           return new Literal(String(sum), XSD_INTEGER);
         }
         return this.finiteDecimal(sum);
@@ -371,6 +374,16 @@ export class AggregateExecutor {
    * xsd:integer (or a type derived from it). Computed expressions yield untyped JS values
    * (ems__Bug 864dc82a), so they keep the decimal result.
    */
+  /** Every partial sum of the integers is a safe integer, so the result is exact. */
+  private exactIntegerSum(nums: number[]): boolean {
+    let acc = 0;
+    for (const n of nums) {
+      acc += n;
+      if (!Number.isSafeInteger(n) || !Number.isSafeInteger(acc)) return false;
+    }
+    return true;
+  }
+
   private variableBoundToIntegersOnly(expr: AggregateExpression, solutions: SolutionMapping[]): boolean {
     if (!expr.expression || expr.expression.type !== "variable") return false;
     const name = (expr.expression as import("../algebra/AlgebraOperation").VariableExpression).name;
@@ -379,6 +392,8 @@ export class AggregateExecutor {
       const term = solution.get(name);
       if (term == null) continue; // unbound: not part of the sum
       if (!(term instanceof Literal) || !XSD_INTEGER_FAMILY.has(term.datatype?.value ?? "")) return false;
+      // An ill-formed lexical form ("abc", "1.5" under xsd:integer) is not an integer value.
+      if (!/^\s*[+-]?[0-9]+\s*$/.test(term.value) || !Number.isSafeInteger(Number(term.value))) return false;
       bound++;
     }
     return bound > 0;
