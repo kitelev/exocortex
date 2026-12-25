@@ -369,11 +369,6 @@ export class AggregateExecutor {
     return aggregate.finalize(state);
   }
 
-  /**
-   * True when the aggregate argument is a variable and every solution that binds it binds an
-   * xsd:integer (or a type derived from it). Computed expressions yield untyped JS values
-   * (ems__Bug 864dc82a), so they keep the decimal result.
-   */
   /** Every partial sum of the integers is a safe integer, so the result is exact. */
   private exactIntegerSum(nums: number[]): boolean {
     let acc = 0;
@@ -384,6 +379,11 @@ export class AggregateExecutor {
     return true;
   }
 
+  /**
+   * True when the aggregate argument is a variable and every solution that binds it binds an
+   * xsd:integer (or a type derived from it). Computed expressions yield untyped JS values
+   * (ems__Bug 864dc82a), so they keep the decimal result.
+   */
   private variableBoundToIntegersOnly(expr: AggregateExpression, solutions: SolutionMapping[]): boolean {
     if (!expr.expression || expr.expression.type !== "variable") return false;
     const name = (expr.expression as import("../algebra/AlgebraOperation").VariableExpression).name;
