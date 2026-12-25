@@ -164,10 +164,34 @@
       "_note": "the exit of a profile process signals groups its calls do not lead: they survive."
     },
     "MM27_server_paths_unchecked": {
-      "from": "    for (const [what, path] of [[\"--vault\", vaultReal], [\"--auth-state\", authReal], [\"the profiles file\", profilesReal], [\"the store\", storeReal]] as const) checkSandboxPath(path, what);\n",
+      "from": "      if (problem !== null) throw new Error(`the profile processes cannot start: ${problem}`);\n",
       "to": "",
+      "expect": ["P15h", "P15j", "P15k", "P15l"],
+      "_note": "the server's paths through the /System firmlink start: they reach the sandbox profile unchecked."
+    },
+    "MM28_vault_unchecked": {
+      "from": "[[\"--vault\", vaultReal], [\"--auth-state\", authReal]",
+      "to": "[[\"--auth-state\", authReal]",
       "expect": ["P15h"],
-      "_note": "a --vault through the /System firmlink starts: it reaches the sandbox profile unchecked."
+      "_note": "a --vault through the firmlink starts."
+    },
+    "MM29_auth_unchecked": {
+      "from": ", [\"--auth-state\", authReal], [\"the profiles file\"",
+      "to": ", [\"the profiles file\"",
+      "expect": ["P15j"],
+      "_note": "an auth state through the firmlink starts."
+    },
+    "MM30_profiles_unchecked": {
+      "from": ", [\"the profiles file\", profilesReal], [\"the store\"",
+      "to": ", [\"the store\"",
+      "expect": ["P15k"],
+      "_note": "a profiles file through the firmlink starts."
+    },
+    "MM31_store_unchecked": {
+      "from": ", [\"the store\", storeReal]] as const) {",
+      "to": "] as const) {",
+      "expect": ["P15l"],
+      "_note": "a store through the firmlink starts."
     },
     "MM23_secret_shape_unchecked": {
       "from": "if (secret === null || !/^[0-9a-f]{64}$/.test(secret)) {",

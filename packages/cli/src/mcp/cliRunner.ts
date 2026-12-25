@@ -76,9 +76,9 @@ export const TIMED_OUT_EXIT_CODE = 124;
 export const SPARQL_SERVICE_ENV = "EXOCORTEX_SPARQL_SERVICE";
 
 export interface GroupKillingRunnerOptions {
-  /** Time budget of one run; on expiry the whole process group is killed. */
+  /** Time budget of one run; on expiry its process group is killed (the call alone with {@link inProcessGroup}). */
   timeoutMs: number;
-  /** Output ceiling per stream; beyond it the group is killed and the run fails. */
+  /** Output ceiling per stream; beyond it the run is killed as on a timeout and fails. */
   maxBufferBytes?: number;
   /** Environment of the server; the child gets a copy without {@link SPARQL_SERVICE_ENV}. */
   env?: NodeJS.ProcessEnv;
@@ -151,12 +151,18 @@ export function createGroupKillingCliRunner(entryPath: string, options: GroupKil
       let errBytes = 0;
       let failure: { exitCode: number; message: string } | null = null;
       let settled = false;
+      // In a profile process's group a call is killed by its pid, not as a group it does not lead.
+      const killed = options.inProcessGroup === true ? "the call was killed" : "the process group was killed";
 
       const killGroup = (): void => {
         if (child.pid === undefined) return;
         try {
           if (options.inProcessGroup === true) {
             process.kill(child.pid, "SIGKILL");
+            // A process the call started may hold its stdio: the answer does not wait for it (the group kill of the
+            // profile process ends it).
+            child.stdout?.destroy();
+            child.stderr?.destroy();
             return;
           }
           process.kill(-child.pid, "SIGKILL");
@@ -167,20 +173,20 @@ export function createGroupKillingCliRunner(entryPath: string, options: GroupKil
 
       if (child.pid !== undefined) options.running?.add(child.pid);
       const onAbort = (): void => {
-        failure ??= { exitCode: ABORTED_EXIT_CODE, message: "the client went away; the process group was killed" };
+        failure ??= { exitCode: ABORTED_EXIT_CODE, message: `the client went away; ${killed}` };
         killGroup();
       };
       runOptions?.signal?.addEventListener("abort", onAbort, { once: true });
 
       const timer = setTimeout(() => {
-        failure = { exitCode: TIMED_OUT_EXIT_CODE, message: `timed out after ${Math.round(options.timeoutMs / 1000)} s; the process group was killed` };
+        failure = { exitCode: TIMED_OUT_EXIT_CODE, message: `timed out after ${Math.round(options.timeoutMs / 1000)} s; ${killed}` };
         killGroup();
       }, options.timeoutMs);
 
       child.stdout?.on("data", (chunk: Buffer) => {
         outBytes += chunk.length;
         if (outBytes > maxBuffer) {
-          failure ??= { exitCode: 1, message: "output exceeded the buffer limit; the process group was killed" };
+          failure ??= { exitCode: 1, message: `output exceeded the buffer limit; ${killed}` };
           killGroup();
           return;
         }

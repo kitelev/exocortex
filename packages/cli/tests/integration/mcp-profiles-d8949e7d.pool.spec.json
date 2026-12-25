@@ -136,8 +136,8 @@
     "PM22_sweep_everything": {
       "from": "const GENERATION_ENTRY = /^(?:\\.b-)?g[0-9a-z]{8,11}[0-9a-f]{6}$/;",
       "to": "const GENERATION_ENTRY = /^(?:\\.b-)?g/;",
-      "expect": ["P12b"],
-      "_note": "the sweep removes entries of a profile directory that only start like a generation (gallery, go)."
+      "expect": ["P12b", "P12e"],
+      "_note": "the sweep removes entries of a profile directory that only start like a generation (gallery, go). P12e also goes red: its two names (time part of 7 and of 12 characters) start with g as well, so the bare prefix takes them too."
     },
     "PM31_sweep_files_too": {
       "from": "!generation.isDirectory() || ",
@@ -172,8 +172,8 @@
     "PM27_kill_all_noop": {
       "from": "    for (const child of this.children) killGroup(child);",
       "to": "    for (const child of this.children) void child;",
-      "expect": ["P48", "P48b", "P48c", "S15"],
-      "_note": "the server's exit leaves a stubborn profile process and what it runs alive."
+      "expect": ["P48", "P48b", "P48c", "P48e", "S15"],
+      "_note": "the server's exit leaves a stubborn profile process and what it runs alive. P48e also goes red: with killAll a no-op, the process its launcher did not make a group leader is not killed either."
     },
     "PM32_group_not_killed": {
       "from": "    process.kill(-child.pid, \"SIGKILL\");\n  } catch {\n    try {",
@@ -188,8 +188,8 @@
       "_note": "a profile process that leaves on its own leaves what it ran in its group running."
     },
     "PM34_no_permission_repair": {
-      "from": "    if ((stats.mode & 0o700) !== 0o700) await fsp.chmod(dir, 0o700);",
-      "to": "    void stats;",
+      "from": "    await runTool(\"/bin/chmod\", [\"-R\", \"-P\", \"u+rwx\", path]);\n",
+      "to": "",
       "expect": ["P50", "P50b"],
       "_note": "a generation left without its owner's permissions is never removed, and the sweep of such a trash entry stops the start."
     },
@@ -216,6 +216,54 @@
       "to": "        void upstream;",
       "expect": ["P51"],
       "_note": "a caller that goes away leaves its relayed call running in the profile process."
+    },
+    "PM42_removal_by_path": {
+      "from": "  const removed = await runTool(\"/bin/rm\", [\"-rf\", \"--\", path]);",
+      "to": "  const removed = await fsp.rm(path, { recursive: true, force: true }).then(() => ({ stderr: \"\" }), (error: Error) => ({ stderr: error.message }));",
+      "expect": ["P50c", "P50h", "S16"],
+      "_note": "the tree is removed by path: a path the trash makes longer than PATH_MAX, or a tree deeper than any path, stays."
+    },
+    "PM43_flags_kept": {
+      "from": "    await runTool(\"/usr/bin/chflags\", [\"-R\", \"-P\", \"nouchg,nouappnd\", path]);\n",
+      "to": "",
+      "expect": ["P50e"],
+      "_note": "a file or directory flagged uchg/uappnd stops the removal."
+    },
+    "PM44_acl_kept": {
+      "from": "    await runTool(\"/bin/chmod\", [\"-R\", \"-P\", \"-N\", path]);\n",
+      "to": "",
+      "expect": ["P50f"],
+      "_note": "an ACL that denies deletion stops the removal."
+    },
+    "PM45_links_followed": {
+      "from": "[\"-R\", \"-P\", \"u+rwx\", path]",
+      "to": "[\"-R\", \"-L\", \"u+rwx\", path]",
+      "expect": ["P50g"],
+      "_note": "the removal follows a link out of the tree and changes the mode of what it reaches."
+    },
+    "PM46_sweep_stops_on_failure": {
+      "from": "      if (outcome.status === \"fulfilled\") return;\n",
+      "to": "      if (outcome.status === \"fulfilled\") return;\n      throw outcome.reason;\n",
+      "expect": ["P50d"],
+      "_note": "a trash entry the start cannot remove stops the start."
+    },
+    "PM47_disposed_twice": {
+      "from": "      if (made !== null) {\n        if (!made.disposed) this.dispose(made);\n      } else {",
+      "to": "      const found = [...this.generations].find((g) => g.id === id);\n      if (found !== undefined) {\n        this.dispose(found);\n      } else {",
+      "expect": ["P49b"],
+      "_note": "a process that died before ready has its generation removed twice."
+    },
+    "PM48_no_lone_kill": {
+      "from": "    try {\n      child.kill(\"SIGKILL\");\n    } catch {",
+      "to": "    try {\n      void child;\n    } catch {",
+      "expect": ["P48e"],
+      "_note": "a profile process that leads no group survives killAll."
+    },
+    "PM49_time_part_unbounded": {
+      "from": "g[0-9a-z]{8,11}[0-9a-f]{6}$",
+      "to": "g[0-9a-z]+[0-9a-f]{6}$",
+      "expect": ["P12e"],
+      "_note": "the sweep takes names whose time part is shorter or longer than a generation's."
     },
     "PM39_slot_freed_twice": {
       "from": "        if (released) return;\n",

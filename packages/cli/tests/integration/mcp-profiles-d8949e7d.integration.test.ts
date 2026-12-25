@@ -32,7 +32,7 @@ import { createGroupKillingCliRunner, TIMED_OUT_EXIT_CODE } from "../../src/mcp/
 import { COPIES_MARKER, parseProfilesConfig, prepareCopies, readProfilesConfig, ProfilesConfigError, type ProfilesConfig } from "../../src/mcp/profiles/profileConfig.js";
 import { cloneFolders, planCopy, sourceAudiences } from "../../src/mcp/profiles/profileCopy.js";
 import { ProfilePool, TRASH, BUILD_RETRY_FLOOR_MS } from "../../src/mcp/profiles/profilePool.js";
-import { checkReadOnly, generationLayout, protectedHomes, sandboxLauncher, sandboxProfile, unsandboxedLauncherForTests, type ProfileLauncher, type SandboxGuard } from "../../src/mcp/profiles/profileSandbox.js";
+import { checkReadOnly, generationLayout, profileProcessArgs, protectedHomes, sandboxLauncher, sandboxProfile, unsandboxedLauncherForTests, type ProfileLauncher, type SandboxGuard } from "../../src/mcp/profiles/profileSandbox.js";
 import { registryVaultPath, resolveStoreRoot, storeContext } from "../../src/services/store/cliStore.js";
 
 const REQ = "d8949e7d-b20a-4591-8041-8e061dcdea46";
@@ -138,6 +138,25 @@ const probes = async (a) => {
     chmodSync(join(d, "inner"), 0o500);
     chmodSync(d, 0o500);
   });
+  if (a.longPath === true) t("longPath", () => {
+    // A file whose absolute path takes the whole of PATH_MAX (1023 bytes): moved into the trash it is longer.
+    let at = join(process.cwd(), "home");
+    while (1022 - Buffer.byteLength(at) > 255) { at = join(at, "a".repeat(Math.min(200, 1022 - Buffer.byteLength(at) - 255))); mkdirSync(at); }
+    const file = join(at, "b".repeat(1022 - Buffer.byteLength(at)));
+    writeFileSync(file, "x");
+    return String(Buffer.byteLength(file));
+  });
+  if (typeof a.deepTree === "number") t("deepTree", () => {
+    // Deeper than any absolute path the system takes, built by relative steps.
+    const start = process.cwd();
+    try {
+      process.chdir(join(start, "tmp"));
+      for (let i = 0; i < a.deepTree; i++) { mkdirSync("d".repeat(200)); process.chdir("d".repeat(200)); }
+      writeFileSync("leaf", "x");
+    } finally {
+      process.chdir(start);
+    }
+  });
   if (a.spawnInGroup === true) p.spawnInGroup = await new Promise((r) => {
     const c = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
     c.on("error", (e) => r(e.code));
@@ -201,7 +220,13 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  // A failed axis may leave a directory without its owner's permissions (P50): give them back first.
+  // A failed axis may leave a tree that resists removal — file flags (P50e), an ACL that denies deletion (P50f), a
+  // directory without its owner's permissions (P50): clear them first, or the cleanup fails the whole suite and hides
+  // which axis was red.
+  if (process.platform === "darwin") {
+    spawnSync("/usr/bin/chflags", ["-R", "-P", "nouchg,nouappnd", root]);
+    spawnSync("/bin/chmod", ["-R", "-P", "-N", root]);
+  }
   spawnSync("chmod", ["-R", "u+rwx", root]);
   rmSync(root, { recursive: true, force: true });
 });
@@ -283,6 +308,7 @@ async function withPool<T>(
     warmUpTimeoutMs?: number;
     copyTimeoutMs?: number;
     clone?: (source: string, folders: string[], dest: string, signal: AbortSignal) => Promise<number>;
+    remove?: (path: string) => Promise<void>;
   } = {},
 ): Promise<T> {
   const base = mkdtempSync(join(root, "p-"));
@@ -320,6 +346,7 @@ async function withPool<T>(
     warmUp: true,
     ...(options.plan === undefined ? {} : { plan: options.plan }),
     ...(options.clone === undefined ? {} : { clone: options.clone }),
+    ...(options.remove === undefined ? {} : { remove: options.remove }),
     onRemoved: (profile, id) => void removed.push(`${profile}/${id}`),
   });
   await pool.sweep();
@@ -746,6 +773,14 @@ describe("mcp --http profile processes — removal", () => {
     });
   });
 
+  it(`P12e @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the sweep takes a time part of 8 to 11 characters only: a shorter or a longer one stays`, async () => {
+    await withPool(async (s) => {
+      for (const name of ["gabcdefga1b2c3", "gabcdefghijkla1b2c3"]) mkdirSync(join(s.copies, "personal", name), { recursive: true });
+      await s.pool.sweep();
+      expect(readdirSync(join(s.copies, "personal")).sort()).toEqual(["gabcdefga1b2c3", "gabcdefghijkla1b2c3"]);
+    });
+  }, 15_000);
+
   it(`P12d @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the sweep removes only directories: a file named like a generation stays`, async () => {
     await withPool(async (s) => {
       mkdirSync(join(s.copies, "personal"), { recursive: true });
@@ -1090,6 +1125,84 @@ describe("mcp --http profile processes — failures and bounds", () => {
     );
   });
 
+  it(`P50c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a generation holding a path as long as the system takes is still removed`, async () => {
+    await withPool(
+      async (s) => {
+        const first = seen(await poolCall(s, "personal", { longPath: true }));
+        expect(first.probe.longPath).toBe("1023");
+        const genId = first.cwd.split("/").pop() as string;
+        await until(() => s.removed.includes(`personal/${genId}`)).catch((error: Error) => {
+          throw new Error(`${error.message}; the pool's log:\n${s.logs.join("\n")}`);
+        });
+        expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
+      },
+      { idleMs: 150 },
+    );
+  }, 15_000);
+
+  it(`P50h @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a generation holding a tree deeper than any absolute path is still removed`, async () => {
+    await withPool(
+      async (s) => {
+        const first = seen(await poolCall(s, "personal", { deepTree: 12 }));
+        expect(first.probe.deepTree).toBe("ok");
+        const genId = first.cwd.split("/").pop() as string;
+        await until(() => s.removed.includes(`personal/${genId}`)).catch((error: Error) => {
+          throw new Error(`${error.message}; the pool's log:\n${s.logs.join("\n")}`);
+        });
+        expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
+      },
+      { idleMs: 150 },
+    );
+  }, 15_000);
+
+  it(`P50d @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a trash entry the start cannot remove is logged and the start goes on; the other entries go`, async () => {
+    await withPool(
+      async (s) => {
+        mkdirSync(join(s.copies, TRASH, "stuck"), { recursive: true });
+        mkdirSync(join(s.copies, TRASH, "loose"), { recursive: true });
+        await s.pool.sweep();
+        expect(readdirSync(join(s.copies, TRASH))).toEqual(["stuck"]);
+        expect(s.logs.some((l) => l.includes("the trash entry stuck could not be removed") && l.includes("the server starts without it"))).toBe(true);
+      },
+      {
+        remove: async (path) => {
+          if (path.endsWith("/stuck")) throw new Error("refused");
+          rmSync(path, { recursive: true, force: true });
+        },
+      },
+    );
+  }, 15_000);
+
+  it(`P50g @req:d8949e7d-b20a-4591-8041-8e061dcdea46 removing a tree never follows a link out of it`, async () => {
+    await withPool(async (s) => {
+      const outside = join(mkdtempSync(join(root, "o-")), "kept");
+      mkdirSync(join(outside, "sub"), { recursive: true });
+      writeFileSync(join(outside, "sub", "f"), "keep");
+      chmodSync(join(outside, "sub"), 0o555);
+      mkdirSync(join(s.copies, TRASH, "with-link"), { recursive: true });
+      symlinkSync(outside, join(s.copies, TRASH, "with-link", "out"));
+      await s.pool.sweep();
+      expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
+      expect(statSync(join(outside, "sub")).mode & 0o777).toBe(0o555);
+      expect(readFileSync(join(outside, "sub", "f"), "utf8")).toBe("keep");
+      chmodSync(join(outside, "sub"), 0o755);
+    });
+  }, 15_000);
+
+  it(`P46g @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a copy that stops writes nothing after it rejected: every worker ends first`, async () => {
+    const base = mkdtempSync(join(root, "c-"));
+    mkdirSync(join(base, "src", "f"), { recursive: true });
+    for (let i = 0; i < 300; i++) writeFileSync(join(base, "src", "f", `n${i}.md`), "x".repeat(4096));
+    // The walk looks once per entry (300); from the 41st look of the workers on, the signal says "stop" — the other
+    // workers are copying at that moment.
+    let looks = 0;
+    const signal = { get aborted(): boolean { looks++; return looks > 340; } } as unknown as AbortSignal;
+    await expect(cloneFolders(join(base, "src"), ["f"], join(base, "dest"), signal)).rejects.toThrow(/stopped/);
+    const atRejection = readdirSync(join(base, "dest", "f")).length;
+    await new Promise((r) => setTimeout(r, 300));
+    expect(readdirSync(join(base, "dest", "f")).length).toBe(atRejection);
+  }, 15_000);
+
   it(`P46c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a copy that does not stop still ends the build at the bound: the server does not wait for it`, async () => {
     await withPool(
       async (s) => {
@@ -1102,17 +1215,23 @@ describe("mcp --http profile processes — failures and bounds", () => {
   }, 15_000);
 
   it(`P46f @req:d8949e7d-b20a-4591-8041-8e061dcdea46 at the bound the copy is told to stop`, async () => {
+    // The bound covers the plan too (its timer starts before the plan walks the source): under load a short bound
+    // ends during the plan, the copy never starts and there is nothing to tell — so the bound leaves the plan room.
+    let started = false;
     let aborted = false;
     await withPool(
       async (s) => {
         expect((await poolCall(s, "dev")).status).toBe(503);
-        await until(() => aborted, 2000);
+        await until(() => aborted, 6000).catch((error: Error) => {
+          throw new Error(started ? `${error.message}: the copy was not told to stop` : `${error.message}: the copy never started — the plan took the whole bound`);
+        });
       },
       {
-        copyTimeoutMs: 200,
+        copyTimeoutMs: 1500,
         clone: (_source, _folders, _dest, signal) =>
           new Promise((_, reject) => {
-            const fallback = setTimeout(() => reject(new Error("no stop")), 1500);
+            started = true;
+            const fallback = setTimeout(() => reject(new Error("no stop")), 5000);
             signal.addEventListener("abort", () => { aborted = true; clearTimeout(fallback); reject(new Error("stopped")); }, { once: true });
           }),
       },
@@ -1151,6 +1270,40 @@ describe("mcp --http profile processes — failures and bounds", () => {
     await expect(cloneFolders(join(base, "src"), ["f"], join(base, "dest"), stop.signal)).rejects.toThrow(/stopped/);
     const copied = existsSync(join(base, "dest", "f")) ? readdirSync(join(base, "dest", "f")) : [];
     expect(copied).toEqual([]);
+  }, 15_000);
+
+  it(`P48e @req:d8949e7d-b20a-4591-8041-8e061dcdea46 killAll kills a profile process the launcher did not make a group leader`, async () => {
+    const { spawn } = await import("child_process");
+    const spec: SourceSpec = { profiles: STANDARD.profiles, folders: { ...STANDARD.folders, a: [...(STANDARD.folders.a ?? []), "stubborn.md"] } };
+    const plain: ProfileLauncher = {
+      sandboxed: false,
+      launch: (launch) => spawn(process.execPath, profileProcessArgs(fakeEntry, launch, 60), { cwd: launch.generation, env: { HOME: launch.home, TMPDIR: launch.tmp, PATH: "/usr/bin:/bin" }, stdio: ["pipe", "pipe", "pipe"] }),
+    };
+    await withPool(
+      async (s) => {
+        const p = seen(await poolCall(s, "personal"));
+        const pid = Number(readFileSync(join(p.cwd, "tmp", "pid"), "utf8"));
+        expect(alive(pid)).toBe(true);
+        s.pool.killAll();
+        await until(() => !alive(pid), 3000);
+      },
+      { spec, launcher: plain },
+    );
+  }, 15_000);
+
+  it(`P49b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a profile process that dies before it is ready has its generation removed once`, async () => {
+    const { spawn } = await import("child_process");
+    const dying: ProfileLauncher = { sandboxed: false, launch: () => spawn(process.execPath, ["-e", "process.exit(3)"], { stdio: ["pipe", "pipe", "pipe"] }) };
+    await withPool(
+      async (s) => {
+        expect((await poolCall(s, "personal")).status).toBe(503);
+        await s.pool.settled();
+        await new Promise((r) => setTimeout(r, 200));
+        const ids = s.removed.filter((r) => r.startsWith("personal/"));
+        expect(ids).toHaveLength(1);
+      },
+      { launcher: dying },
+    );
   }, 15_000);
 
   it(`P48c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 killAll kills what a profile process runs in its group, too`, async () => {
@@ -1368,6 +1521,7 @@ describe("mcp --http profile processes — the profiles file", () => {
     const source = join(base, "source");
     mkdirSync(source);
     expect(() => parseProfilesConfig(JSON.stringify(good(`/System/Volumes/Data${base}/copies`, source)))).toThrow(/firmlink/);
+    expect(() => parseProfilesConfig(JSON.stringify(good("/System/Volumes/Data", source)))).toThrow(/firmlink/);
     expect(() => parseProfilesConfig(JSON.stringify(good(join(base, "copies"), `/System/Volumes/Data${source}`)))).toThrow(/firmlink/);
     expect(readdirSync(base)).toEqual(["source"]);
   });
@@ -1435,7 +1589,7 @@ interface HttpStand {
 
 async function withHttp<T>(
   fn: (s: HttpStand) => Promise<T>,
-  options: { profiles?: boolean; register?: boolean; launcher?: ProfileLauncher; leftovers?: boolean; copiesInVault?: boolean; copiesAt?: (paths: { authState: string; storeRoot: string; base: string }) => string; profilesIn?: string; spec?: SourceSpec; vaultArg?: (vault: string) => string } = {},
+  options: { profiles?: boolean; register?: boolean; launcher?: ProfileLauncher; leftovers?: boolean; copiesInVault?: boolean; copiesAt?: (paths: { authState: string; storeRoot: string; base: string }) => string; profilesIn?: string; spec?: SourceSpec; vaultArg?: (vault: string) => string; authArg?: (authState: string) => string; profilesArg?: (file: string) => string; storeArg?: (root: string) => string } = {},
 ): Promise<T> {
   const base = mkdtempSync(join(root, "s-"));
   const vault = join(base, "vault");
@@ -1444,7 +1598,7 @@ async function withHttp<T>(
   writeSource(source, options.spec ?? STANDARD);
   const home = join(base, "home");
   mkdirSync(home);
-  const env = { HOME: home };
+  const env: Record<string, string> = { HOME: home };
   if (options.register !== false) {
     await storeContext(resolveStoreRoot(undefined, env), undefined, env).registry.bind(registryVaultPath(source), "personal");
   }
@@ -1478,6 +1632,7 @@ async function withHttp<T>(
     }),
     { mode: 0o600 },
   );
+  if (options.storeArg !== undefined) env.EXOCORTEX_STORE_ROOT = options.storeArg(storeRoot);
   const proc = fakeProc();
   const calls: string[][] = [];
   const launcher = fakeLauncher();
@@ -1485,7 +1640,13 @@ async function withHttp<T>(
   const clock = { t: T0 };
   const socket = join(base, "s.sock");
   const listening = await startHttpMode(
-    { socket, vault: options.vaultArg === undefined ? vault : options.vaultArg(vault), publicUrl: PUBLIC_URL, authState, ...(options.profiles === false ? {} : { profiles: profilesFile }) },
+    {
+      socket,
+      vault: options.vaultArg === undefined ? vault : options.vaultArg(vault),
+      publicUrl: PUBLIC_URL,
+      authState: options.authArg === undefined ? authState : options.authArg(authState),
+      ...(options.profiles === false ? {} : { profiles: options.profilesArg === undefined ? profilesFile : options.profilesArg(profilesFile) }),
+    },
     {
       version: "t",
       makeRunner: () => async (args) => {
@@ -1849,6 +2010,15 @@ describe("mcp --http profile processes — the profile process", () => {
     const r = await createGroupKillingCliRunner(script("setTimeout(() => {}, 6000);"), { timeoutMs: 300, running: new Set(), inProcessGroup: true })(["x"]);
     expect(r.exitCode).toBe(TIMED_OUT_EXIT_CODE);
     expect(Date.now() - started).toBeLessThan(3000);
+    // The answer says what was killed: the call, not a group it does not lead.
+    expect(r.stderr).toContain("the call was killed");
+    expect(r.stderr).not.toContain("process group");
+  }, 15_000);
+
+  it(`P52e @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a call in a group of its own past its timeout still says its process group was killed`, async () => {
+    const r = await createGroupKillingCliRunner(script("setTimeout(() => {}, 6000);"), { timeoutMs: 300, running: new Set() })(["x"]);
+    expect(r.exitCode).toBe(TIMED_OUT_EXIT_CODE);
+    expect(r.stderr).toContain("the process group was killed");
   }, 15_000);
 
   const holdingCall = async (trigger: (proc: ReturnType<typeof fakeProc>) => void): Promise<void> => {
@@ -1880,6 +2050,16 @@ describe("mcp --http profile processes — the profile process", () => {
       if (listening.listening) listening.close();
     }
   };
+
+  it(`P52d @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a call of a profile process past its timeout answers at once even when a process it started holds its output`, async () => {
+    const started = Date.now();
+    const r = await createGroupKillingCliRunner(
+      script('import { spawn } from "child_process"; spawn(process.execPath, ["-e", "setTimeout(() => {}, 6000)"], { stdio: ["ignore", "inherit", "inherit"] }); setTimeout(() => {}, 6000);'),
+      { timeoutMs: 300, running: new Set(), inProcessGroup: true },
+    )(["x"]);
+    expect(r.exitCode).toBe(TIMED_OUT_EXIT_CODE);
+    expect(Date.now() - started).toBeLessThan(3000);
+  }, 15_000);
 
   it(`P53 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the stop of a profile process kills the calls it runs`, async () => {
     await holdingCall((proc) => proc.emit("SIGTERM"));
@@ -2203,8 +2383,58 @@ darwinOnly("mcp --http profile processes — the sandbox (macOS)", () => {
   }, 15_000);
 
   it(`P15h @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a --vault through the /System firmlink stops the start`, async () => {
-    await expect(withHttp(async () => undefined, { vaultArg: (vault) => `/System/Volumes/Data${vault}` })).rejects.toThrow(/firmlink/);
+    await expect(withHttp(async () => undefined, { vaultArg: (vault) => `/System/Volumes/Data${vault}` })).rejects.toThrow(/profile processes cannot start: --vault .*firmlink/);
   }, 15_000);
+
+  it(`P15j @req:d8949e7d-b20a-4591-8041-8e061dcdea46 an auth state through the /System firmlink stops the start`, async () => {
+    await expect(withHttp(async () => undefined, { authArg: (dir) => `/System/Volumes/Data${dir}` })).rejects.toThrow(/profile processes cannot start: --auth-state .*firmlink/);
+  }, 15_000);
+
+  it(`P15k @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a profiles file through the /System firmlink stops the start`, async () => {
+    await expect(withHttp(async () => undefined, { profilesArg: (file) => `/System/Volumes/Data${file}` })).rejects.toThrow(/profile processes cannot start: the profiles file .*firmlink/);
+  }, 15_000);
+
+  it(`P15l @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a store through the /System firmlink stops the start`, async () => {
+    await expect(withHttp(async () => undefined, { storeArg: (root) => `/System/Volumes/Data${root}` })).rejects.toThrow(/profile processes cannot start: the store .*firmlink/);
+  }, 15_000);
+
+  it(`P50e @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a trash entry holding file flags is removed at start`, async () => {
+    await withPool(async (s) => {
+      const d = join(s.copies, TRASH, "flags", "d");
+      mkdirSync(d, { recursive: true });
+      writeFileSync(join(d, "f"), "x");
+      expect(spawnSync("/usr/bin/chflags", ["uchg", join(d, "f")]).status).toBe(0);
+      expect(spawnSync("/usr/bin/chflags", ["uappnd", d]).status).toBe(0);
+      await s.pool.sweep();
+      expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
+    });
+  }, 15_000);
+
+  it(`P50f @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a trash entry holding an ACL that denies deletion is removed at start`, async () => {
+    await withPool(async (s) => {
+      const d = join(s.copies, TRASH, "acl", "d");
+      mkdirSync(d, { recursive: true });
+      writeFileSync(join(d, "f"), "x");
+      expect(spawnSync("/bin/chmod", ["+a", "everyone deny delete", join(d, "f")]).status).toBe(0);
+      await s.pool.sweep();
+      expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
+    });
+  }, 15_000);
+
+  it(`S16 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process can build a tree deeper than any absolute path, and its generation is still removed`, async () => {
+    await withPool(
+      async (s) => {
+        const first = seen(await poolCall(s, "personal", { deepTree: 12, longPath: true }));
+        expect(first.probe).toEqual({ deepTree: "ok", longPath: "1023" });
+        const genId = first.cwd.split("/").pop() as string;
+        await until(() => s.removed.includes(`personal/${genId}`)).catch((error: Error) => {
+          throw new Error(`${error.message}; the pool's log:\n${s.logs.join("\n")}`);
+        });
+        expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
+      },
+      { launcher: sandboxed, idleMs: 150 },
+    );
+  }, 30_000);
 
   it(`S9 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process cannot listen on TCP nor watch the user's files`, async () => {
     await withPool(

@@ -17,10 +17,10 @@
  *   start everything left by an earlier run is removed.
  */
 import { randomBytes } from "crypto";
-import { promises as fsp, renameSync, readdirSync, mkdirSync, existsSync } from "fs";
+import { promises as fsp, renameSync, readdirSync, mkdirSync, existsSync, lstatSync } from "fs";
 import { request, type IncomingMessage, type ServerResponse } from "http";
 import { join } from "path";
-import type { ChildProcess } from "child_process";
+import { execFile, type ChildProcess } from "child_process";
 import type { McpRequestHandler } from "../oauth/authServer.js";
 import { POLICY_NAME } from "../oauth/accessPolicy.js";
 import type { ProfilesConfig, ServedProfile } from "./profileConfig.js";
@@ -70,23 +70,48 @@ function killGroup(child: ChildProcess): void {
   }
 }
 
+/** Bound of one step of a removal (the tree of one copy takes seconds). */
+const REMOVE_STEP_TIMEOUT_MS = 10 * 60_000;
+
+/** Run a system tool of the removal; its exit code and error output, never a throw. */
+function runTool(file: string, args: string[]): Promise<{ code: number; stderr: string }> {
+  return new Promise((resolvePromise) => {
+    execFile(file, args, { timeout: REMOVE_STEP_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (error, _stdout, stderr) => {
+      const code = error === null ? 0 : typeof (error as { code?: unknown }).code === "number" ? (error as { code: number }).code : 1;
+      resolvePromise({ code, stderr: String(stderr) });
+    });
+  });
+}
+
 /**
- * Remove a tree a profile process wrote. A directory it left without write or search permission for its owner
- * would stop the removal (and the next start's sweep), so every directory of the tree first gets u+rwx where it
- * lacks it — found by lstat, never through a link — and only then is the tree removed. (Removing first and
- * repairing on the refusal races the removal's own deletions: they go on after it rejects.)
+ * Remove a tree a profile process wrote. Its writer chose the names, the depth, the modes, the file flags and the
+ * ACLs, and a path the server builds from the root of such a tree can be longer than the system takes. So the
+ * system tools walk it — fts, by descriptor and chdir, links never followed — and neither length nor depth stops
+ * them: file flags `uchg`/`uappnd` and ACLs off (macOS), u+rwx on, then `rm -rf`. A step that fails is not fatal
+ * by itself; the removal fails when the tree is still there afterwards.
  */
 export async function removeTree(path: string): Promise<void> {
-  const repair = async (dir: string): Promise<void> => {
-    const stats = await fsp.lstat(dir).catch(() => null);
-    if (stats === null || !stats.isDirectory()) return;
-    if ((stats.mode & 0o700) !== 0o700) await fsp.chmod(dir, 0o700);
-    for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
-      if (entry.isDirectory()) await repair(join(dir, entry.name));
+  const present = (): boolean => {
+    try {
+      lstatSync(path);
+      return true;
+    } catch {
+      return false;
     }
   };
-  await repair(path);
-  await fsp.rm(path, { recursive: true, force: true });
+  if (!present()) return;
+  if (process.platform === "darwin") {
+    await runTool("/usr/bin/chflags", ["-R", "-P", "nouchg,nouappnd", path]);
+    await runTool("/bin/chmod", ["-R", "-P", "-N", path]);
+    await runTool("/bin/chmod", ["-R", "-P", "u+rwx", path]);
+  } else {
+    await runTool("chmod", ["-R", "u+rwx", path]);
+  }
+  const removed = await runTool("/bin/rm", ["-rf", "--", path]);
+  if (present()) {
+    const why = removed.stderr.trim().split("\n")[0] ?? "";
+    throw new Error(`the tree ${path} could not be removed${why === "" ? "" : `: ${why}`}`);
+  }
 }
 
 /** Headers of a client request a profile process receives; everything else (Authorization above all) stays behind. */
@@ -131,6 +156,8 @@ export interface ProfilePoolOptions {
   now?: () => number;
   /** Plan of a copy (test seam); `planCopy` by default. */
   plan?: (source: string, exoProfile: string) => Promise<CopyPlan>;
+  /** Removal of a tree (test seam); {@link removeTree} by default. */
+  remove?: (path: string) => Promise<void>;
   /** The copy itself (test seam); `cloneFolders` by default. */
   clone?: (source: string, folders: string[], dest: string, signal: AbortSignal) => Promise<number>;
   /** Run one warm-up call in a new generation before it serves (default true). */
@@ -195,6 +222,7 @@ export class ProfilePool {
   private readonly now: () => number;
   private readonly plan: (source: string, exoProfile: string) => Promise<CopyPlan>;
   private readonly clone: (source: string, folders: string[], dest: string, signal: AbortSignal) => Promise<number>;
+  private readonly remove: (path: string) => Promise<void>;
   private readonly warmUp: boolean;
   private readonly warmUpTimeoutMs: number;
   private readonly maxWaitingCalls: number;
@@ -213,6 +241,7 @@ export class ProfilePool {
     this.now = options.now ?? Date.now;
     this.plan = options.plan ?? planCopy;
     this.clone = options.clone ?? cloneFolders;
+    this.remove = options.remove ?? removeTree;
     this.warmUp = options.warmUp ?? true;
     this.warmUpTimeoutMs = options.warmUpTimeoutMs ?? WARM_UP_TIMEOUT_MS;
     this.maxWaitingCalls = options.maxWaitingCalls ?? MAX_WAITING_CALLS;
@@ -246,7 +275,14 @@ export class ProfilePool {
         renameSync(join(dir, generation.name), join(trash, `${entry.name}-${generation.name}-${this.now()}-${randomBytes(3).toString("hex")}`));
       }
     }
-    await Promise.all(readdirSync(trash).map((entry) => removeTree(join(trash, entry))));
+    const entries = readdirSync(trash);
+    const outcomes = await Promise.allSettled(entries.map((entry) => this.remove(join(trash, entry))));
+    outcomes.forEach((outcome, at) => {
+      if (outcome.status === "fulfilled") return;
+      // No profile process reaches the trash any more: an entry it cannot remove is logged, and the start goes on.
+      const why = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+      this.options.log(`exocortex mcp: the trash entry ${entries[at]} could not be removed (${why}); the server starts without it`);
+    });
   }
 
   /** The request handler of `profile`'s MCP endpoint, or `undefined` when it is not served. */
@@ -420,6 +456,7 @@ export class ProfilePool {
     const dir = join(profileDir, id);
     let child: ChildProcess | undefined;
     let copying: Promise<unknown> | null = null;
+    let made: Generation | null = null;
     try {
       const copyTimeoutMs = this.options.copyTimeoutMs ?? COPY_TIMEOUT_MS;
       const stop = new AbortController();
@@ -477,6 +514,7 @@ export class ProfilePool {
         dead: false,
         child,
       };
+      made = generation;
       this.watch(state, generation);
       this.generations.add(generation);
       await this.ready(generation);
@@ -498,14 +536,17 @@ export class ProfilePool {
       state.failedAt = this.now();
       state.failure = message;
       this.options.log(`exocortex mcp: profile ${name}: the build failed: ${message}`);
-      const generation = [...this.generations].find((g) => g.id === id);
-      if (generation !== undefined) this.dispose(generation);
-      else {
+      // A generation already made is disposed once: its process may have died and been disposed before ready.
+      if (made !== null) {
+        if (!made.disposed) this.dispose(made);
+      } else {
         if (child !== undefined) killGroup(child);
-        // A copy stopped by its deadline ends at its next file: the leftovers go once it has, not before it writes again.
+        // A copy stopped by its deadline rejects once every worker has ended: the leftovers go after that, not while one still writes.
         const leftovers = copying ?? Promise.resolve();
-        void leftovers.then(() => this.removeDir(name, id, existsSync(dir) ? dir : building));
-        this.removals.add(leftovers.then(() => undefined));
+        const tracked: Promise<void> = leftovers
+          .then(() => this.removeDir(name, id, existsSync(dir) ? dir : building))
+          .finally(() => this.removals.delete(tracked));
+        this.removals.add(tracked);
       }
       throw error instanceof ProfileBuildError ? error : new ProfileBuildError(message);
     }
@@ -728,7 +769,8 @@ export class ProfilePool {
         resolvePromise();
         return;
       }
-      const kill = setTimeout(() => killGroup(child), STOP_GRACE_MS);
+      // The process alone: its exit kills what it left in its group (see the exit handler of build).
+      const kill = setTimeout(() => child.kill("SIGKILL"), STOP_GRACE_MS);
       kill.unref?.();
       child.once("exit", () => {
         clearTimeout(kill);
@@ -741,7 +783,7 @@ export class ProfilePool {
   }
 
   /** Rename a generation's directory into the trash at once, then delete it (after its process exited). */
-  private removeDir(profile: string, id: string, dir: string, after: Promise<void> = Promise.resolve()): void {
+  private removeDir(profile: string, id: string, dir: string, after: Promise<void> = Promise.resolve()): Promise<void> {
     const trash = join(this.options.copies, TRASH);
     let target: string | null = null;
     try {
@@ -752,10 +794,11 @@ export class ProfilePool {
       target = existsSync(dir) ? dir : null;
     }
     const removal = after
-      .then(() => (target === null ? undefined : removeTree(target)))
+      .then(() => (target === null ? undefined : this.remove(target)))
       .then(() => this.options.onRemoved?.(profile, id))
       .catch((error: unknown) => this.options.log(`exocortex mcp: profile ${profile}: removing ${id} failed: ${error instanceof Error ? error.message : String(error)}`))
       .finally(() => this.removals.delete(removal));
     this.removals.add(removal);
+    return removal;
   }
 }

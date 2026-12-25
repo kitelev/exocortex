@@ -11,7 +11,7 @@ import { createGroupKillingCliRunner, createSelfCliRunner, killRunningCalls, kil
 import { createMcpHttpHandler, listenOnSocket } from "../mcp/httpTransport.js";
 import { createOAuthRouter, OAuthServer, parsePublicUrl } from "../mcp/oauth/authServer.js";
 import { acquireServerLock, AuthStore, ensureStateDir } from "../mcp/oauth/authState.js";
-import { checkSandboxPath, readProfilesConfig, prepareCopies, ProfilesConfigError } from "../mcp/profiles/profileConfig.js";
+import { sandboxPathProblem, readProfilesConfig, prepareCopies, ProfilesConfigError } from "../mcp/profiles/profileConfig.js";
 import { sourceAudiences } from "../mcp/profiles/profileCopy.js";
 import { GENERATION_SECRET_HEADER, ProfilePool } from "../mcp/profiles/profilePool.js";
 import { sandboxLauncher, type ProfileLauncher, type SandboxGuard } from "../mcp/profiles/profileSandbox.js";
@@ -362,7 +362,10 @@ export async function startHttpMode(
     const storeRoot = resolveStoreRoot(undefined, env);
     const storeReal = existsSync(storeRoot) ? realpathSync.native(storeRoot) : resolve(storeRoot);
     // They are written into the profile of every process: a spelling the sandbox cannot name stops the start, not a build.
-    for (const [what, path] of [["--vault", vaultReal], ["--auth-state", authReal], ["the profiles file", profilesReal], ["the store", storeReal]] as const) checkSandboxPath(path, what);
+    for (const [what, path] of [["--vault", vaultReal], ["--auth-state", authReal], ["the profiles file", profilesReal], ["the store", storeReal]] as const) {
+      const problem = sandboxPathProblem(path, what);
+      if (problem !== null) throw new Error(`the profile processes cannot start: ${problem}`);
+    }
     const prepared = prepareCopies(config, [
       ["--vault", vaultReal],
       ["--auth-state", authReal],

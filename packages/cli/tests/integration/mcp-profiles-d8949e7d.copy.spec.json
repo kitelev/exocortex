@@ -64,8 +64,14 @@
     "CM10_abort_ignored": {
       "from": "    if (signal?.aborted === true) throw new ProfileBuildError(",
       "to": "    if (false) throw new ProfileBuildError(",
-      "expect": ["P46e"],
-      "_note": "an aborted copy goes on copying."
+      "expect": ["P46e", "P46g"],
+      "_note": "an aborted copy goes on copying. P46g also goes red: the copy never looks at the stop, so the rejection it waits for (stopped) never comes."
+    },
+    "CM11_workers_not_awaited": {
+      "from": "  const outcomes = await Promise.allSettled(Array.from({ length: Math.min(COPY_CONCURRENCY, files.length) }, worker));",
+      "to": "  const outcomes: PromiseSettledResult<void>[] = await Promise.all(Array.from({ length: Math.min(COPY_CONCURRENCY, files.length) }, worker)).then(() => []);",
+      "expect": ["P46g"],
+      "_note": "a stopped copy rejects while its other workers still write."
     },
     "CM9_floor_not_named": {
       "from": "        names.add(`${uid} (floor, no folder)`);\n",

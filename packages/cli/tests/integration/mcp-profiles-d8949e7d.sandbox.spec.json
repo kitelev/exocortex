@@ -41,9 +41,10 @@
         "S10",
         "S13",
         "S14",
-        "S15"
+        "S15",
+        "S16"
       ],
-      "_note": "the process cannot read or write its copy, home and tmp: it never gets ready, so every S axis that starts one fails (S* run on macOS only; S6 and S11 never use the generation's parts)."
+      "_note": "the process cannot read or write its copy, home and tmp: it never gets ready, so every S axis that starts one fails (S* run on macOS only; S16 starts one too, for its deep tree; S6 and S11 never use the generation's parts)."
     },
     "XM4_no_re_deny": {
       "from": "  if (paths.denied.length > 0) lines.push(",
@@ -98,6 +99,7 @@
         "S13",
         "S14",
         "S15",
+        "S16",
         "S2",
         "S3",
         "S4",
@@ -106,7 +108,7 @@
         "S8",
         "S9"
       ],
-      "_note": "path lookups stat no ancestor: a profile process cannot even bind its socket, so it never gets ready (every S axis that starts one), and realpath of the installation fails (S12). S6 and S11 do not stat ancestors."
+      "_note": "path lookups stat no ancestor: a profile process cannot even bind its socket, so it never gets ready (every S axis that starts one), and realpath of the installation fails (S12). S16 starts one too, for its deep tree; S6 and S11 do not stat ancestors."
     },
     "XM12_generation_dir_writable": {
       "from": "${subpaths([layout.vault, layout.home, layout.tmp])})`,",

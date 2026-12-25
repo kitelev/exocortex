@@ -139,7 +139,9 @@ export async function cloneFolders(source: string, folders: string[], dest: stri
       await fsp.chmod(to, 0o600);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(COPY_CONCURRENCY, files.length) }, worker));
+  // Every worker ends before the copy does: a copy stopped by its deadline writes nothing after it rejected.
+  const outcomes = await Promise.allSettled(Array.from({ length: Math.min(COPY_CONCURRENCY, files.length) }, worker));
+  for (const outcome of outcomes) if (outcome.status === "rejected") throw outcome.reason;
   return files.length;
 }
 

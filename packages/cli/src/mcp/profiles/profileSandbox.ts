@@ -10,9 +10,11 @@
  * there, run node and nothing else, and signal itself and its children.
  * Mapping a file as code is denied for the generation and the installation
  * explicitly: the default deny does not cover mapping a file the process may
- * read. Two things stay open: inspecting other processes (their priority,
- * whether a pid exists), and node loading JavaScript from its generation —
- * the process reads its copy by design. The server's sensitive
+ * read. Open stay: inspecting other processes (their priority, whether a pid
+ * exists); node loading JavaScript from its generation — the process reads its
+ * copy by design; and, for native code should it ever run (only through an
+ * exploit of the engine — no file can be mapped), reading the arguments and
+ * environment of the account's processes: `system.sb` allows sysctl-read. The server's sensitive
  * paths (the copies directory, every source, the auth state, the legacy vault,
  * the store, the profiles file) are denied again after the installation, so an
  * installation inside one of them cannot reopen it. In `sandbox-exec` profiles

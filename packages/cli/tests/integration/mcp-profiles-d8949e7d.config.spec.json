@@ -86,16 +86,22 @@
       "_note": "copies overlapping the legacy vault, the auth state, the profiles file or the store are accepted."
     },
     "FM14_not_normal_form": {
-      "from": "  if (normalize(path) !== path || (path.length > 1 && path.endsWith(\"/\"))) throw",
-      "to": "  if (false) throw",
+      "from": "  if (normalize(path) !== path || (path.length > 1 && path.endsWith(\"/\"))) return",
+      "to": "  if (false) return",
       "expect": ["P15g"],
       "_note": "a path with ., .., a doubled or trailing / is taken, and the overlap checks compare spellings."
     },
     "FM15_firmlink_allowed": {
-      "from": "  if (path === \"/System/Volumes/Data\" || path.startsWith(\"/System/Volumes/Data/\")) throw",
-      "to": "  if (false) throw",
-      "expect": ["P15h", "P15i"],
+      "from": "  if (path === \"/System/Volumes/Data\" || path.startsWith(\"/System/Volumes/Data/\")) return",
+      "to": "  if (false) return",
+      "expect": ["P15h", "P15i", "P15j", "P15k", "P15l"],
       "_note": "a path through the /System firmlink is taken: the overlap checks miss its canonical twin."
+    },
+    "FM16_firmlink_root_allowed": {
+      "from": "path === \"/System/Volumes/Data\" || ",
+      "to": "",
+      "expect": ["P15i"],
+      "_note": "the data volume itself through the firmlink is taken."
     },
     "FM13_created_through_link": {
       "from": "        if (realpathSync.native(ancestor) !== ancestor) throw",
