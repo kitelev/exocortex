@@ -250,7 +250,8 @@ describe(SUITE, () => {
     );
     expect(r).toHaveLength(1);
     expect(describeTerm(r[0].get("c"))).toEqual(int(2));
-    expect(describeTerm(r[0].get("su"))).toEqual(["lit", "49", `${XSD}decimal`]);
+    // SUM of xsd:integer values is xsd:integer since ems__Bug 5108e43 (op:numeric-add).
+    expect(describeTerm(r[0].get("su"))).toEqual(["lit", "49", `${XSD}integer`]);
     expect(describeTerm(r[0].get("a"))).toEqual(["lit", "24.5", `${XSD}decimal`]);
     expect((describeTerm(r[0].get("g")) as string[])[1].split(",").sort()).toEqual(["42", "7"]);
   });

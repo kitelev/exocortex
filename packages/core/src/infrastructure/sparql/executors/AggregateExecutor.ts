@@ -19,6 +19,12 @@ import { BUILT_IN_AGGREGATES } from "../aggregates/BuiltInAggregates";
 const XSD_INTEGER = new IRI("http://www.w3.org/2001/XMLSchema#integer");
 const XSD_DECIMAL = new IRI("http://www.w3.org/2001/XMLSchema#decimal");
 const XSD_DOUBLE = new IRI("http://www.w3.org/2001/XMLSchema#double");
+const XSD_INTEGER_FAMILY = new Set(
+  [
+    "integer", "nonPositiveInteger", "negativeInteger", "long", "int", "short", "byte",
+    "nonNegativeInteger", "unsignedLong", "unsignedInt", "unsignedShort", "unsignedByte", "positiveInteger",
+  ].map((t) => `http://www.w3.org/2001/XMLSchema#${t}`),
+);
 const XSD_STRING = new IRI("http://www.w3.org/2001/XMLSchema#string");
 
 /**
@@ -177,7 +183,16 @@ export class AggregateExecutor {
       case "sum": {
         const { nums, dropped } = this.numericValues(expr.distinct ? this.distinctValues(values) : values);
         if (nums.length === 0 && dropped > 0) return new Literal("NaN", XSD_DOUBLE);
-        return this.finiteDecimal(nums.reduce((acc, n) => acc + n, 0));
+        const sum = nums.reduce((acc, n) => acc + n, 0);
+        // op:numeric-add keeps integers integer (SPARQL 1.1 §18.5.1.3): a sum over a variable
+        // bound only to xsd:integer-family literals is xsd:integer (ems__Bug 5108e43) — and only
+        // while the arithmetic is exact: every partial sum a safe integer, else the value may be
+        // rounded and must not wear a type that promises precision. An empty group keeps the
+        // historical "0"^^xsd:decimal.
+        if (nums.length > 0 && this.exactIntegerSum(nums) && this.variableBoundToIntegersOnly(expr, solutions)) {
+          return new Literal(String(sum), XSD_INTEGER);
+        }
+        return this.finiteDecimal(sum);
       }
 
       case "avg": {
@@ -352,6 +367,36 @@ export class AggregateExecutor {
 
     // Finalize and return result
     return aggregate.finalize(state);
+  }
+
+  /** Every partial sum of the integers is a safe integer, so the result is exact. */
+  private exactIntegerSum(nums: number[]): boolean {
+    let acc = 0;
+    for (const n of nums) {
+      acc += n;
+      if (!Number.isSafeInteger(n) || !Number.isSafeInteger(acc)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * True when the aggregate argument is a variable and every solution that binds it binds an
+   * xsd:integer (or a type derived from it). Computed expressions yield untyped JS values
+   * (ems__Bug 864dc82a), so they keep the decimal result.
+   */
+  private variableBoundToIntegersOnly(expr: AggregateExpression, solutions: SolutionMapping[]): boolean {
+    if (!expr.expression || expr.expression.type !== "variable") return false;
+    const name = (expr.expression as import("../algebra/AlgebraOperation").VariableExpression).name;
+    let bound = 0;
+    for (const solution of solutions) {
+      const term = solution.get(name);
+      if (term == null) continue; // unbound: not part of the sum
+      if (!(term instanceof Literal) || !XSD_INTEGER_FAMILY.has(term.datatype?.value ?? "")) return false;
+      // An ill-formed lexical form ("abc", "1.5" under xsd:integer) is not an integer value.
+      if (!/^\s*[+-]?[0-9]+\s*$/.test(term.value) || !Number.isSafeInteger(Number(term.value))) return false;
+      bound++;
+    }
+    return bound > 0;
   }
 
   private extractValues(expr: AggregateExpression, solutions: SolutionMapping[]): unknown[] {
