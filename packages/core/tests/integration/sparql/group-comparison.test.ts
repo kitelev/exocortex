@@ -124,6 +124,20 @@ describe("group comparison: meanDiff / mannWhitneyP / welchP", () => {
     expect(Math.abs(p - 0.6990824143310842)).toBeLessThan(1e-9);
   });
 
+  it("G7b — the far tail keeps relative accuracy (8 vs 5000 and 3 vs 20000 at extreme U)", async () => {
+    // Every rare value above every ordinary one ⇒ U at its maximum; scipy mannwhitneyu: 2.05e-25 (= 2 / C(5008, 8)).
+    await seed("ordinary", Array.from({ length: 5000 }, (_, i) => i + 0.5));
+    await seed("rare", [6000, 6001, 6002, 6003, 6004, 6005, 6006, 6007]);
+    const p = num(await run("agg:mannWhitneyP(?g, ?v)"));
+    expect(Math.abs(p / 2.049582171044961e-25 - 1)).toBeLessThan(1e-6);
+    store = new InMemoryTripleStore();
+    executor = new QueryExecutor(store);
+    await seed("ordinary", Array.from({ length: 20000 }, (_, i) => i + 0.5));
+    await seed("rare", [30000, 30001, 30002]);
+    const p3 = num(await run("agg:mannWhitneyP(?g, ?v)"));
+    expect(Math.abs(p3 / 1.4995500937331279e-12 - 1)).toBeLessThan(1e-6);
+  });
+
   it("G8 — every value tied gives p = 1, as scipy", async () => {
     await seed("a", [2, 2]);
     await seed("b", [2, 2, 2]);
