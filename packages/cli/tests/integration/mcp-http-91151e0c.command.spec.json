@@ -104,10 +104,10 @@
       "_note": "the auth state directory is neither created nor checked (req 4153eb29): a wide-open one is used, a missing one breaks every token issue. F2b: also H40 — it starts the server on a fresh auth state through startHttpMode, like H39."
     },
     "M16_router_unwired": {
-      "from": "createOAuthRouter(createMcpHttpHandler(server), oauth)",
-      "to": "oauth.resource === \"\" ? createOAuthRouter(createMcpHttpHandler(server), oauth) : createMcpHttpHandler(server)",
+      "from": "createOAuthRouter(createMcpHttpHandler(server), oauth, profileHandler)",
+      "to": "oauth.resource === \"\" ? createOAuthRouter(createMcpHttpHandler(server), oauth, profileHandler) : createMcpHttpHandler(server)",
       "expect": ["H39", "H40"],
-      "_note": "the MCP handler serves every path without a token (req 4153eb29). F2b: also H40 — without the router `/` is served without a token and /mcp is not 404."
+      "_note": "the MCP handler serves every path without a token (req 4153eb29). F2b: also H40 — without the router `/` is served without a token and /mcp is not 404. Re-anchored 2026-12-25 (req d8949e7d): the router call also passes the profile handler."
     },
     "M17_public_url_path_dropped": {
       "from": "  const publicUrl = parsePublicUrl(options.publicUrl);",

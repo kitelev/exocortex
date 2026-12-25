@@ -66,7 +66,7 @@ const own = (value: object, key: string): boolean => Object.prototype.hasOwnProp
  * A key that appears twice in one object of `text` (valid JSON). JSON.parse keeps
  * the last one silently, so such a file would say two things at once.
  */
-function repeatedKey(text: string): string | undefined {
+export function repeatedKey(text: string): string | undefined {
   const objects: Array<Set<string> | null> = [];
   let keyNext = false;
   for (let i = 0; i < text.length; i += 1) {
@@ -98,7 +98,7 @@ function repeatedKey(text: string): string | undefined {
   return undefined;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 

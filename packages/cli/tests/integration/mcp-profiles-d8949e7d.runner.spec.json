@@ -1,0 +1,53 @@
+{
+  "_doc": "Revert-verify mutants for req d8949e7d (profile processes of `mcp --http`, RFC a9bfd970 phase 3), subject cliRunner.ts: each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145). S* axes run on macOS only (sandbox-exec); on another platform they are skipped and a mutant expecting them shows them missing.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› ([PS]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/cliRunner.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-profiles-d8949e7d.integration.test.ts --verbose --forceExit 2>&1",
+  "mutants": {
+    "RM3_stdio_kept": {
+      "from": "            child.stdout?.destroy();\n            child.stderr?.destroy();\n            // A call that has exited",
+      "to": "            // A call that has exited",
+      "expect": ["P52d", "P52f"],
+      "_note": "the answer of a killed call waits for a process the call started that holds its output, whether the call still runs (P52d) or has exited (P52f)."
+    },
+    "RM4_answer_says_group": {
+      "from": "const killed = options.inProcessGroup === true ? \"the call was killed\" : \"the process group was killed\";",
+      "to": "const killed = false ? \"the call was killed\" : \"the process group was killed\";",
+      "expect": ["P52b"],
+      "_note": "a call of a profile process past its timeout says its process group was killed, though only the call was."
+    },
+    "RM5_answer_says_call": {
+      "from": "const killed = options.inProcessGroup === true ? \"the call was killed\" : \"the process group was killed\";",
+      "to": "const killed = true ? \"the call was killed\" : \"the process group was killed\";",
+      "expect": ["P52e"],
+      "_note": "a call in a group of its own past its timeout says only the call was killed, though its group was."
+    },
+    "RM1_own_group_kept": {
+      "from": "        ...(options.inProcessGroup === true ? { detached: false } : {}),\n",
+      "to": "",
+      "expect": ["P52", "P52c"],
+      "_note": "a call asked to stay in the caller's group gets a group of its own."
+    },
+    "RM2_timeout_kills_group": {
+      "from": "          if (options.inProcessGroup === true) {\n            // A process the call started may hold its stdio",
+      "to": "          if (false) {\n            // A process the call started may hold its stdio",
+      "expect": ["P52b", "P52d", "P52f"],
+      "_note": "past its timeout a call in the caller's group is signalled as a group it does not lead: it runs on, and its held output keeps the answer waiting."
+    },
+    "RM6_signal_before_release": {
+      "from": "            child.stdout?.destroy();\n            child.stderr?.destroy();\n            // A call that has exited is not signalled: its pid may be another process's by now.\n            if (child.exitCode === null && child.signalCode === null) process.kill(child.pid, \"SIGKILL\");\n",
+      "to": "            process.kill(child.pid, \"SIGKILL\");\n            child.stdout?.destroy();\n            child.stderr?.destroy();\n",
+      "expect": ["P52f"],
+      "_note": "the call is signalled before its output is let go: a call that has exited throws ESRCH, and its held output keeps the answer waiting."
+    }
+  }
+}

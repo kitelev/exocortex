@@ -172,7 +172,7 @@ function integerIn(value: unknown, min: number, max: number): number | null {
 
 /**
  * Refuse a vault-relative path that could leave the vault: absolute, with an
- * empty, `.` or `..` segment, or whose real path (symlinks resolved) is outside
+ * empty segment or one starting with `.` (`.`, `..`, `.exocortex`, …), or whose real path (symlinks resolved) is outside
  * the real path of the vault. A path that does not exist is left to the CLI,
  * which reports it as not found.
  */
@@ -181,8 +181,9 @@ export function pathLeavesVault(vault: string, relative: string): string | null 
     return "an absolute path is not accepted";
   }
   const segments = relative.split(/[\\/]/);
-  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
-    return "a path with an empty, . or .. segment is not accepted";
+  // A segment starting with "." covers "." and ".." and also the vault's own state (`.exocortex/…`, `.obsidian/…`) (req d8949e7d).
+  if (segments.some((segment) => segment === "" || segment.startsWith("."))) {
+    return "a path with an empty segment or a segment starting with . is not accepted";
   }
   let realVault: string;
   try {
