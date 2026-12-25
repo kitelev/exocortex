@@ -65,10 +65,13 @@ export const RELATIONS_EMPTY_ADD_TEXT = "+ Add relation";
 
 /**
  * RFC 40ac205a phase 1 (req 48009c63) — the empty-state text below a
- * coexisting Layout whose blocks show every related asset: the section stays
- * (with its «+ Add relation»), and it does not claim there are none.
+ * coexisting Layout whose blocks cover every related asset: the section stays
+ * (with its «+ Add relation»), and it does not claim there are none. «Cover»,
+ * not «show»: a block also takes the rows it hides (archived, a hidden status)
+ * or cuts by its limit, and a query block its groups even when the query
+ * fails — so the text says only that nothing else is related.
  */
-export const RELATIONS_ALL_SHOWN_TEXT = "All related assets are shown above";
+export const RELATIONS_ALL_SHOWN_TEXT = "No other related assets";
 
 /**
  * Legacy hardcoded fallback map for `groupSpecificProperties`.

@@ -61,7 +61,7 @@
     "LM9_query_bindings_not_read": {
       "from": "        for (const p of lastHops(triple.predicate)) out.add(p);\n",
       "to": "",
-      "expect": ["P9", "R9a", "R9b", "R10a", "R10b", "R10c", "R10d"],
+      "expect": ["P9", "R9a", "R9b", "R10a", "R10b", "R10c", "R10d", "R10e"],
       "_note": "No property is read as bound to $currentAsset: the core axes R9a/R9b/R10a-d and the plugin page axis P9 (the contribution group of the query block stays in the remainder)."
     },
     "LM10_remainder_keeps_claimed": {
@@ -94,12 +94,12 @@
     "LM18_negated_exists_counted_as_binding": {
       "from": "  if (node.type === \"operation\" && node.operator === \"!\") return;\n",
       "to": "",
-      "expect": ["R10b"]
+      "expect": ["R10e"]
     },
     "LM19_inverse_path_not_a_binding": {
       "from": "        triple.predicate.pathType === \"^\" &&\n",
       "to": "        triple.predicate.pathType === \"|\" &&\n",
-      "expect": ["R10d"],
+      "expect": ["R10d", "R10f"],
       "_note": "Type-preserving: the inverse-path branch checks another path type, so `$currentAsset ^p ?x` binds nothing (R10d). An earlier form (`false &&`) narrowed triple.predicate to never and broke type-checking under ts-jest (BROKEN), hence this form."
     },
     "LM20_depth_cap_removed": {
@@ -125,7 +125,17 @@
     "LM15_variable_named_like_asset": {
       "from": "    isObject(term) && term.termType === \"NamedNode\" && term.value === CURRENT_ASSET_MARK\n",
       "to": "    isObject(term) && term.termType === \"Variable\" && term.value === \"currentAsset\"\n",
-      "expect": ["P9", "R9a", "R9b", "R10a", "R10b", "R10c", "R10d"],
+      "expect": [
+        "P9",
+        "R9a",
+        "R9b",
+        "R10a",
+        "R10b",
+        "R10c",
+        "R10d",
+        "R10e",
+        "R10f"
+      ],
       "_note": "Only a variable named currentAsset counts as the asset, and the marker the core substitutes for $currentAsset is not one: no binding is read — R9a/R9b/R10a-d and the plugin page axis P9."
     },
     "LM16_total_without_text_rows": {

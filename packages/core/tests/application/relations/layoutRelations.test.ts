@@ -15,8 +15,9 @@
  *       hides (R8b: a row hidden BY the block does not come back below it)
  *   R9a/R9b  the properties a query binds to $currentAsset / the remainder
  *       leaves their groups out
- *   R10a–R10d  MINUS, FILTER NOT EXISTS / FILTER(!EXISTS), ?currentAsset are not
- *       bindings; `$currentAsset ^p ?x` is
+ *   R10a–R10f  MINUS (a), FILTER NOT EXISTS (b), FILTER(!EXISTS) (e),
+ *       ?currentAsset (c) are not bindings; `$currentAsset ^p ?x` is — next to
+ *       a forward binding (d) and alone (f)
  *   R11 a query row without an asset is not a core row but counts in the
  *       block total, as in the plugin footer
  *   R12 rows with equal sort keys keep one order whatever order they arrive in
@@ -585,10 +586,13 @@ describe("query bindings, totals, order and status lists (req 48009c63)", () => 
     ]);
   });
 
-  test("R10b @req:48009c63-78fa-402b-80f2-c7782b4994ee a property under FILTER NOT EXISTS or FILTER(!EXISTS) is not a binding", () => {
+  test("R10b @req:48009c63-78fa-402b-80f2-c7782b4994ee a property under FILTER NOT EXISTS is not a binding", () => {
     expect(
       bound("  FILTER NOT EXISTS { ?x demo:negated $currentAsset . }"),
     ).toEqual(["demo__kept"]);
+  });
+
+  test("R10e @req:48009c63-78fa-402b-80f2-c7782b4994ee a property under FILTER(!EXISTS) is not a binding", () => {
     expect(
       bound("  FILTER(!EXISTS { ?x demo:negatedToo $currentAsset . })"),
     ).toEqual(["demo__kept"]);
@@ -605,6 +609,14 @@ describe("query bindings, totals, order and status lists (req 48009c63)", () => 
       "demo__inverse",
       "demo__kept",
     ]);
+  });
+
+  test("R10f @req:48009c63-78fa-402b-80f2-c7782b4994ee a query that binds only through `$currentAsset ^p ?x` binds p", () => {
+    expect(
+      queryPropertiesBoundToCurrentAsset(
+        "PREFIX demo: <https://exocortex.my/ontology/demo#>\nSELECT ?x WHERE { $currentAsset ^demo:inverse ?x . }",
+      ),
+    ).toEqual(["demo__inverse"]);
   });
 
   test("R11 @req:48009c63-78fa-402b-80f2-c7782b4994ee a query row whose first value is not an asset is not a core row but counts in the total", async () => {

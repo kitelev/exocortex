@@ -8,8 +8,8 @@
  *       remainder (a property edit of the open asset must not bring the
  *       block's rows back below the blocks);
  *   P6a/P6b  when the blocks took every relation the Relations section stays
- *       empty with «All related assets are shown above» (not «No related assets
- *       yet», which would contradict the rows above) — in the full render (an
+ *       empty with «No other related assets» (not «No related assets yet»,
+ *       which would contradict the rows above) — in the full render (an
  *       asset with no relations keeps the plain empty state) and in the
  *       incremental one;
  *   P9  the groups a query-table block binds to $currentAsset leave the
@@ -17,7 +17,9 @@
  *       resolver (the production path);
  *   P7  the incremental re-render uses the Layout of the last full render (the
  *       blocks on the page), not one re-resolved from a frontmatter that has
- *       changed since.
+ *       changed since;
+ *   P12 with the Layout renderer off the page draws no Layout, so the full and
+ *       the incremental render both draw every relation.
  *
  * revert-verify: `UniversalLayoutRenderer.relationsRemainder.spec.json`.
  */
@@ -203,12 +205,16 @@ describe("UniversalLayoutRenderer — the Relations table below a coexisting Lay
 
   afterEach(() => resetContainer());
 
-  function build(relations: unknown[], withQueryBlock = false) {
+  function build(
+    relations: unknown[],
+    withQueryBlock = false,
+    enableExoLayoutRenderer = true,
+  ) {
     const blocks = withQueryBlock ? [tasksBlock, queryBlock] : [tasksBlock];
     const layout: Layout = { ...goalLayout, blocks: blocks.map((b) => b.uid) };
     const renderer = new UniversalLayoutRenderer(
       mockApp,
-      { enableExoLayoutRenderer: true } as ExocortexSettings,
+      { enableExoLayoutRenderer } as ExocortexSettings,
       { saveSettings: jest.fn() } as never,
       mockVaultAdapter,
       {
@@ -366,6 +372,26 @@ describe("UniversalLayoutRenderer — the Relations table below a coexisting Lay
     await incremental(b);
     expect(b.relationsRenderer.render).toHaveBeenCalledTimes(1);
     expect(pathsOf(b.relationsRenderer.render.mock.calls[0])).toEqual([
+      NOTE.path,
+    ]);
+  });
+  it(`P12 ${REQ} with the Layout renderer off the full and the incremental render draw every relation`, async () => {
+    const b = build([TASK, NOTE], false, false);
+    await b.renderer.render(
+      "",
+      enhance(document.createElement("div")),
+      {} as never,
+    );
+    expect(b.relationsRenderer.render).toHaveBeenCalledTimes(1);
+    expect(pathsOf(b.relationsRenderer.render.mock.calls[0])).toEqual([
+      TASK.path,
+      NOTE.path,
+    ]);
+    b.relationsRenderer.render.mockClear();
+    await incremental(b);
+    expect(b.relationsRenderer.render).toHaveBeenCalledTimes(1);
+    expect(pathsOf(b.relationsRenderer.render.mock.calls[0])).toEqual([
+      TASK.path,
       NOTE.path,
     ]);
   });

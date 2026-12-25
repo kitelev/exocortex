@@ -14,8 +14,11 @@
  *       row), Trashed out.
  *   P8  includeSubclasses: the plugin reads exo__Class_superClass from
  *       metadataCache (scalar and list) and draws the core's rows.
- *   P10 the Relations section below a Layout that shows every relation keeps
- *       «+ Add relation» and says the relations are shown above.
+ *   P10 the Relations section below a Layout that covers every relation keeps
+ *       «+ Add relation» and says there are no other related assets.
+ *   P11 a block draws only the relations through its own property: the notes
+ *       that link the goal by exo__Asset_relates are no row of an
+ *       ems__Effort_parent block.
  *
  * The vault is synthetic; the plugin side runs the real RelationsRenderer,
  * ExoLayoutRenderer and AssetRelationsTable over a fake metadataCache.
@@ -582,7 +585,7 @@ describe("relations by Layout: subclasses and the all-shown section (req 48009c6
     expect(await pluginBlockRows(layout, snap)).toEqual(core);
   });
 
-  test("P10 @req:48009c63-78fa-402b-80f2-c7782b4994ee the section stays when the blocks show every relation: «+ Add relation», no «No related assets yet»", async () => {
+  test("P10 @req:48009c63-78fa-402b-80f2-c7782b4994ee the section stays when the blocks cover every relation: «+ Add relation», no «No related assets yet»", async () => {
     const el = enhance(document.createElement("div"));
     await pluginRenderer().render(
       el,
@@ -597,5 +600,13 @@ describe("relations by Layout: subclasses and the all-shown section (req 48009c6
     expect(text).toContain(RELATIONS_ALL_SHOWN_TEXT);
     expect(text).toContain(RELATIONS_EMPTY_ADD_TEXT);
     expect(text).not.toContain(RELATIONS_EMPTY_TEXT);
+  });
+
+  test("P11 @req:48009c63-78fa-402b-80f2-c7782b4994ee a block draws only the relations through its own property: no note linked by exo__Asset_relates is a row", async () => {
+    const rows = await pluginBlockRows();
+    expect(rows.filter((r) => r.startsWith("block-by-label|")).length).toBeGreaterThan(0);
+    for (const note of [N1, N2, N3]) {
+      expect(rows.filter((r) => r.endsWith(`|${note}`))).toEqual([]);
+    }
   });
 });

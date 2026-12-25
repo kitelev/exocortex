@@ -22,7 +22,7 @@
     "UR3_handler_reresolves_layout": {
       "from": "        this.defaultViewRelations(this.currentRelationsLayout, relations),\n",
       "to": "        this.defaultViewRelations(this.resolveLayoutForFile(_file), relations),\n",
-      "expect": ["P7"]
+      "expect": ["P12", "P7"]
     },
     "UR2_all_shown_text_dropped": {
       "from": "      ? { rows: below.rows, emptyText: RELATIONS_ALL_SHOWN_TEXT }\n",
@@ -33,6 +33,11 @@
       "from": "      this.queryBody = (queryUid) => ownQueryBodies.resolveSparql(queryUid);\n",
       "to": "      this.queryBody = async () => null;\n",
       "expect": ["P9"]
+    },
+    "UR5_layout_kept_when_renderer_off": {
+      "from": "      this.currentRelationsLayout = layoutActive ? layout : null;\n",
+      "to": "      this.currentRelationsLayout = layout;\n",
+      "expect": ["P12"]
     }
   }
 }
