@@ -816,35 +816,34 @@ export const meanDiffAggregate: CustomAggregate = {
   },
 };
 
-/** P(U ≥ u) for the exact null distribution of U with group sizes n1, n2 (no ties). */
+/**
+ * P(U ≥ u) for the exact null distribution of U with group sizes n1, n2 (no ties).
+ *
+ * The counts of U are the coefficients of the Gaussian binomial [n1+n2 choose m]_q,
+ * m = min(n1, n2): one polynomial of degree m·n, built as Π_{i=1..m} (1 − q^{n+i}) / (1 − q^i)
+ * in place — multiply by (1 − q^{n+i}) (descending), divide by (1 − q^i) (ascending prefix
+ * sums). Time O(m²·n), memory O(m·n). ⛔ The earlier 2-D recurrence kept every table:
+ * 8 against 5000 values took 3.3 s and 2.8 GB (review of PR #4782).
+ */
 function exactUpperTail(u: number, n1: number, n2: number): number {
-  // counts[k] = number of arrangements with U = k, built by the standard recurrence
-  // f(n1, n2, k) = f(n1 − 1, n2, k − n2) + f(n1, n2 − 1, k), one row of n2 at a time.
-  const maxU = n1 * n2;
-  let prev: number[][] = [];
-  for (let j = 0; j <= n2; j++) prev.push([1]);
-  for (let i = 1; i <= n1; i++) {
-    const cur: number[][] = [new Array(1).fill(1)];
-    for (let j = 1; j <= n2; j++) {
-      const size = i * j + 1;
-      const row = new Array<number>(size).fill(0);
-      const a = prev[j]; // f(i − 1, j, ·), shifted by j
-      const b = cur[j - 1]; // f(i, j − 1, ·)
-      for (let k = 0; k < size; k++) {
-        const fromA = k - j >= 0 && k - j < a.length ? a[k - j] : 0;
-        const fromB = k < b.length ? b[k] : 0;
-        row[k] = fromA + fromB;
-      }
-      cur.push(row);
-    }
-    prev = cur;
+  const m = Math.min(n1, n2);
+  const n = Math.max(n1, n2);
+  const poly = new Float64Array(m * n + n + m + 1);
+  poly[0] = 1;
+  let deg = 0;
+  for (let i = 1; i <= m; i++) {
+    const shift = n + i;
+    for (let k = deg + shift; k >= shift; k--) poly[k] -= poly[k - shift];
+    deg += shift;
+    for (let k = i; k <= deg; k++) poly[k] += poly[k - i];
+    deg -= i;
   }
-  const counts = prev[n2];
   let total = 0;
   let tail = 0;
-  for (let k = 0; k <= maxU; k++) {
-    total += counts[k];
-    if (k >= u) tail += counts[k];
+  for (let k = 0; k <= deg; k++) {
+    const c = poly[k] > 0 ? poly[k] : 0;
+    total += c;
+    if (k >= u) tail += c;
   }
   return tail / total;
 }
@@ -852,7 +851,7 @@ function exactUpperTail(u: number, n1: number, n2: number): number {
 /**
  * Two-sided Mann–Whitney p-value as scipy.stats.mannwhitneyu(method='auto'): exact when a
  * group has at most 8 values and there are no ties, otherwise the normal approximation
- * with tie and continuity corrections. NaN unless exactly two non-empty groups.
+ * with tie and continuity corrections. NaN unless exactly two groups; every value tied ⇒ 1.
  */
 export const mannWhitneyPAggregate: CustomAggregate = {
   arity: 2,
@@ -881,7 +880,8 @@ export const mannWhitneyPAggregate: CustomAggregate = {
       let tieTerm = 0;
       for (const t of counts.values()) tieTerm += t * t * t - t;
       const s = Math.sqrt(((n1 * n2) / 12) * (n + 1 - tieTerm / (n * (n - 1))));
-      if (!(s > 0)) return new Literal("NaN", XSD_DOUBLE);
+      // Every value tied ⇒ no spread: U equals its mean and scipy reports p = 1.
+      if (!(s > 0)) return finiteDecimal(1);
       p = 2 * normalSf((u - (n1 * n2) / 2 - 0.5) / s);
     }
     return finiteDecimal(Math.max(0, Math.min(1, p)));

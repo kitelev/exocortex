@@ -114,6 +114,45 @@ describe("group comparison: meanDiff / mannWhitneyP / welchP", () => {
     expect(Math.abs(num(await run("agg:mannWhitneyP(?g, ?v)")) - EXACT_BIG_P)).toBeLessThan(1e-9);
   });
 
+  it("G7 — exact path for 8 values against 5000 matches scipy and stays fast (review of PR #4782)", async () => {
+    await seed("ordinary", Array.from({ length: 5000 }, (_, i) => i + 0.5));
+    await seed("rare", [10.25, 100.25, 999.25, 2500.25, 3000.25, 4999.75, 4999.85, 4999.95]);
+    const t0 = Date.now();
+    const p = num(await run("agg:mannWhitneyP(?g, ?v)"));
+    // did-it-hang guard, not a benchmark: the 2-D recurrence took 3.3 s and 2.8 GB here
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(Math.abs(p - 0.6990824143310842)).toBeLessThan(1e-9);
+  });
+
+  it("G8 — every value tied gives p = 1, as scipy", async () => {
+    await seed("a", [2, 2]);
+    await seed("b", [2, 2, 2]);
+    expect(num(await run("agg:mannWhitneyP(?g, ?v)"))).toBe(1);
+  });
+
+  it("G9 — a row with an unbound group is skipped; an IRI works as the key", async () => {
+    for (const [g, v] of [["no", 4], ["no", 5], ["yes", 8], ["yes", 9]] as const) {
+      const s = new IRI(`${EX}s${id++}`);
+      await store.addAll([
+        new Triple(s, new IRI(`${EX}g`), new IRI(`${EX}${g}`)),
+        new Triple(s, new IRI(`${EX}v`), new Literal(String(v), XSD_DECIMAL)),
+      ]);
+    }
+    const orphan = new IRI(`${EX}s${id++}`);
+    await store.addAll([new Triple(orphan, new IRI(`${EX}v`), new Literal("100", XSD_DECIMAL))]);
+    const r = (
+      await executor.executeAll(
+        translator.translate(
+          parser.parse(`
+    PREFIX ex: <${EX}>
+    PREFIX agg: <${AGG}>
+    SELECT (agg:meanDiff(?g, ?v) AS ?r) WHERE { ?s ex:v ?v . OPTIONAL { ?s ex:g ?g } }`),
+        ),
+      )
+    )[0].get("r");
+    expect(num(r)).toBeCloseTo(4, 12);
+  });
+
   it("G4 — meanDiff is the second key's mean minus the first's (yes − no), whatever the insertion order", async () => {
     await seed("yes", YES);
     await seed("no", NO);

@@ -53,12 +53,8 @@ The error lists what IS registered, so a typo (`agg:medain`) is self-correcting.
 | `agg:corrP(?x, ?y)`     | two-sided p-value of Pearson's r (H0 ρ = 0; t with df = n − 2) |
 | `agg:spearman(?x, ?y)`  | Spearman's ρ — Pearson over ranks, ties get the average rank |
 | `agg:spearmanP(?x, ?y)` | two-sided p-value of Spearman's ρ (same t-approximation as `scipy.stats.spearmanr`) |
-| `agg:meanDiff(?grp, ?v)` | mean of the second group minus the first, groups ordered by key (`"no"`/`"yes"` ⇒ yes − no) |
-| `agg:mannWhitneyP(?grp, ?v)` | two-sided Mann–Whitney p-value (exact for a group ≤ 8 without ties, else normal with tie and continuity corrections — as `scipy.stats.mannwhitneyu`) |
-| `agg:welchP(?grp, ?v)` | two-sided Welch t-test p-value (as `scipy.stats.ttest_ind(equal_var=False)`) |
 
-Group comparison takes the group key first (`BIND(IF(BOUND(?event), "yes", "no") AS ?grp)`);
-not exactly two groups ⇒ `NaN`. p-values need n ≥ 3 (n = 2 ⇒ `NaN`). At n = 3 a p below ≈ 6e-7 is reported as 0, and with
+p-values need n ≥ 3 (n = 2 ⇒ `NaN`). At n = 3 a p below ≈ 6e-7 is reported as 0, and with
 values near epoch seconds p is accurate to ~1e-5; from n = 5 both effects are below 1e-12.
 
 Accumulation is single-pass and O(1) in group size — running means and centred
@@ -70,6 +66,28 @@ every pair, so they keep O(n) memory, like `agg:median`.
 ```sparql
 SELECT (agg:corr(?x, ?y) AS ?r) (agg:slope(?x, ?y) AS ?b) (agg:intercept(?x, ?y) AS ?a)
 WHERE { ?s ex:x ?x . ?s ex:y ?y }
+```
+
+## Two-group comparison
+
+| Aggregate | Returns |
+| --- | --- |
+| `agg:meanDiff(?grp, ?v)` | mean of the second group minus the first, groups ordered by key (`"no"`/`"yes"` ⇒ yes − no) |
+| `agg:mannWhitneyP(?grp, ?v)` | two-sided Mann–Whitney p-value (exact for a group ≤ 8 without ties, else normal with tie and continuity corrections — as `scipy.stats.mannwhitneyu`) |
+| `agg:welchP(?grp, ?v)` | two-sided Welch t-test p-value (as `scipy.stats.ttest_ind(equal_var=False)`) |
+
+The first argument is the group key, the second the measured value:
+`BIND(IF(BOUND(?event), "yes", "no") AS ?grp)`. A row counts only when the key is bound
+and the value is numeric and finite. Keys are compared by their string value in
+code-point order — an integer `1` and a string `"1"` are one group, and numeric keys sort
+as text (`"10"` before `"9"`), so prefer string labels. Not exactly two groups ⇒ `NaN`;
+Welch needs two values per group and some spread; every value tied gives Mann–Whitney
+p = 1 (as scipy). All three keep every value — O(n) memory, like `agg:median`; the exact
+Mann–Whitney path costs O(m²·n) time for a small group of m against n values.
+
+```sparql
+SELECT (agg:meanDiff(?grp, ?mood) AS ?d) (agg:mannWhitneyP(?grp, ?mood) AS ?pmw) (agg:welchP(?grp, ?mood) AS ?pw)
+WHERE { ?o k:SelfObservation_mood ?mood . OPTIONAL { ?o ex:afterWorkout ?w } BIND(IF(BOUND(?w), "yes", "no") AS ?grp) }
 ```
 
 A pair is counted **only when both columns are numeric**: an unbound or non-numeric `?y`
