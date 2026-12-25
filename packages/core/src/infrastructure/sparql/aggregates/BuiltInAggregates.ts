@@ -45,12 +45,6 @@ export function getNumericValue(term: Term): number {
 }
 
 /**
- * Helper to create a decimal literal from a number.
- *
- * @param value - The numeric value
- * @returns A Literal with xsd:decimal datatype
- */
-/**
  * Result of a single-column aggregate whose group holds no finite value. A truly empty
  * group keeps the historical 0; a group whose every value was skipped as infinite is
  * NaN^^xsd:double — 0 would read as a measurement («variance 0 = all equal»), the
@@ -60,6 +54,20 @@ function allSkipped(dropped: number | undefined): Literal {
   return dropped ? new Literal("NaN", XSD_DOUBLE) : createDecimalLiteral(0);
 }
 
+/**
+ * (a + b) / 2 without overflow: with opposite signs the sum cannot overflow, with equal
+ * signs a + (b − a)/2 cannot — and neither form loses subnormals the way a/2 + b/2 does.
+ */
+function midpoint(a: number, b: number): number {
+  return Math.sign(a) !== Math.sign(b) ? (a + b) / 2 : a + (b - a) / 2;
+}
+
+/**
+ * Helper to create a decimal literal from a number.
+ *
+ * @param value - The numeric value
+ * @returns A Literal with xsd:decimal datatype
+ */
 export function createDecimalLiteral(value: number): Literal {
   return new Literal(String(value), XSD_DECIMAL);
 }
@@ -134,7 +142,7 @@ export const medianAggregate: CustomAggregate = {
     // For even length: return average of two middle values
     const median = sorted.length % 2 !== 0
       ? sorted[mid]
-      : sorted[mid - 1] / 2 + sorted[mid] / 2; // not (a + b) / 2: the sum overflows at ~1e308
+      : midpoint(sorted[mid - 1], sorted[mid]);
 
     return finiteDecimal(median);
   },

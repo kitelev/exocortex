@@ -71,6 +71,14 @@ describe("single-column aggregates skip non-finite values (bug 8bb5e8ac)", () =>
   it("F5 — median of two huge finite values does not overflow (review of PR #4784)", async () => {
     await seed(["1e308", "1e308"]);
     expect(Number((await run("agg:median(?v)")).value)).toBe(1e308);
+    store = new InMemoryTripleStore();
+    executor = new QueryExecutor(store);
+    await seed(["-1e308", "1e308"]);
+    expect(Number((await run("agg:median(?v)")).value)).toBe(0);
+    store = new InMemoryTripleStore();
+    executor = new QueryExecutor(store);
+    await seed(["5e-324", "5e-324"]);
+    expect(Number((await run("agg:median(?v)")).value)).toBe(5e-324);
   });
 
   it("F6 — a group of only infinite values is NaN^^xsd:double, not the empty-group 0", async () => {
