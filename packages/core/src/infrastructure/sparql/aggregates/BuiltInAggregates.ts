@@ -581,9 +581,9 @@ function correlationPValue(r: number, n: number): Literal {
   if (n < 3 || Number.isNaN(r)) return new Literal("NaN", XSD_DOUBLE);
   const df = n - 2;
   const r2 = r * r;
-  // Defensive: at r² = 1 the arithmetic already gives t² = ∞ ⇒ I_0 = 0 (axis C3 stays
-  // green without this line); kept so the boundary does not rest on IEEE division.
-  if (r2 >= 1) return new Literal("0", XSD_DECIMAL);
+  // A perfect line is p = 0. Rounding leaves r = 0.9999999999999998 on y = 2x + 1, which
+  // would give p ≈ 4e-24; 1 − r² below a few ulps is treated as the perfect case (axis C3).
+  if (1 - r2 <= 1e-12) return new Literal("0", XSD_DECIMAL);
   const t2 = (r2 * df) / (1 - r2);
   const p = regularizedIncompleteBeta(df / 2, 0.5, df / (df + t2));
   return new Literal(String(Math.max(0, Math.min(1, p))), XSD_DECIMAL);
@@ -594,7 +594,7 @@ function pearsonFromState(st: BivariateState): number {
   if (st.n < 2) return NaN;
   if (isConstant(st.minX, st.maxX) || isConstant(st.minY, st.maxY)) return NaN;
   if (st.m2x <= 0 || st.m2y <= 0) return NaN;
-  return Math.max(-1, Math.min(1, st.cxy / Math.sqrt(st.m2x * st.m2y)));
+  return Math.max(-1, Math.min(1, st.cxy / (Math.sqrt(st.m2x) * Math.sqrt(st.m2y))));
 }
 
 /**
