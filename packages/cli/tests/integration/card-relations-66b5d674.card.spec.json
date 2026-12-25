@@ -1,0 +1,100 @@
+{
+  "_doc": "Revert-verify mutants for req 66b5d674-f338-44de-a435-1ff3ddfa9198 (CLI `card` relations, RFC 40ac205a phase 2), SUBJECT packages/cli/src/commands/card.ts. Harness: the two relations suites (axes R1-R5). `tree`/`subject` are placeholders (§A145): run on a copy with them set to your checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/card.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "● .*› @req:\\S+ (R\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/card-relations-66b5d674.integration.test.ts packages/cli/tests/integration/card-relations-one-process-66b5d674.integration.test.ts 2>&1",
+  "mutants": {
+    "M1_no_layout": {
+      "_note": "«relations without the Layout»: the view gets no Layout — blocks vanish, the remainder becomes the whole default view.",
+      "from": "    relations: collected,\n    layout,\n",
+      "to": "    relations: collected,\n    layout: null,\n",
+      "expect": ["R1", "R1u", "R2p", "R3", "R5"]
+    },
+    "M2_no_query_runner": {
+      "_note": "«query-table blocks without a query runner»: the query returns nothing — the Contributed block is empty with problem «query not found».",
+      "from": "    runQuery: (block) =>\n      runner.run(",
+      "to": "    runQuery: async (block) => null && \n      runner.run(",
+      "expect": ["R1", "R1u", "R2p", "R3", "R5"]
+    },
+    "M3_selector_without_uid_resolver": {
+      "_note": "«uid resolver absent»: the goal's class is a bare uid link, the Layout's targetClass a label — without the resolver no Layout is selected.",
+      "from": "{ all: snapshot.layouts }, { resolveUid }).resolve(",
+      "to": "{ all: snapshot.layouts }, {}).resolve(",
+      "expect": ["R1", "R1u", "R2p", "R3", "R5"]
+    },
+    "M4_relations_not_in_document": {
+      "_note": "«relations not in the document».",
+      "from": "      buttons: { groups, hidden },\n      relations,\n",
+      "to": "      buttons: { groups, hidden },\n      relations: undefined as unknown as AssetRelationsView,\n",
+      "expect": ["R1", "R1k", "R1u", "R2", "R2c", "R2p", "R3", "R5"]
+    },
+    "M5_inferred_layer_as_source": {
+      "_note": "«backlinks from the inferred layer too»: a prototype instance's inherited body link becomes a source of the goal (only a cache built by index carries that layer).",
+      "from": "explicitTriples: loaded.triples.slice(0, loaded.explicitCount),",
+      "to": "explicitTriples: loaded.triples,",
+      "expect": ["R2p"]
+    },
+    "M6_sources_unsorted": {
+      "_note": "«sources unsorted»: the incoming relations in walk order — the prototype in a folder is walked before the root notes, while path order puts it after.",
+      "from": "  collected.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));\n",
+      "to": "",
+      "expect": []
+    },
+    "M7_no_symbolic_target_iri": {
+      "_note": "A class is referred to by its symbolic IRI: without it the class has no incoming relations.",
+      "from": "  if (symbolic) targetIris.add(symbolic.value);\n",
+      "to": "",
+      "expect": ["R2c"]
+    },
+    "M8_no_superclass_walk": {
+      "_note": "includeSubclasses needs the super classes: without them the memo (a subclass of the note class) leaves the Notes about block.",
+      "from": "    superClassesOf: (classRef) => {\n      const target = linkTarget(classRef);\n      if (!target) return [];",
+      "to": "    superClassesOf: (classRef) => {\n      const target = linkTarget(classRef);\n      if (target || !target) return [];",
+      "expect": ["R1", "R1u", "R2p", "R3", "R5"]
+    },
+    "M9_describe_asset_absent": {
+      "_note": "The query-table row contract reads the row asset: without it the row is dropped (the total still counts it).",
+      "from": "      const file = fileOf(path);\n      if (!file) return null;\n      return { metadata: frontmatterOf(path) ?? {}, basename: file.basename };",
+      "to": "      const file = fileOf(path);\n      if (file || !file) return null;\n      return { metadata: frontmatterOf(path) ?? {}, basename: file.basename };",
+      "expect": ["R1", "R1u", "R2p", "R3"]
+    },
+    "M10_rules_without_uid_resolver": {
+      "_note": "The block and status rules compare canonical forms: without the uid resolver a row class written as a bare uid no longer matches a block's class named by label.",
+      "from": "  const context: RelationRowContext = {\n    resolveUid,\n",
+      "to": "  const context: RelationRowContext = {\n    resolveUid: () => null,\n",
+      "expect": ["R1", "R1u", "R2p", "R3", "R5"]
+    },
+    "M11_second_graph_load": {
+      "_note": "«a second load for the relations».",
+      "from": "  const { vaultAdapter, vaultRelative, tripleStore } = input;\n",
+      "to": "  const { vaultAdapter, vaultRelative, tripleStore } = input;\n  await loadVaultTriples(input.resolvedVault, { useCache: false, vaultAdapter });\n",
+      "expect": ["R3"]
+    },
+    "M12_child_process": {
+      "_note": "«relations through a second CLI call»: any process started during the card call.",
+      "from": "  const { vaultAdapter, vaultRelative, tripleStore } = input;\n",
+      "to": "  const { vaultAdapter, vaultRelative, tripleStore } = input;\n  (await import(\"child_process\")).execFileSync(process.execPath, [\"-e\", \"0\"]);\n",
+      "expect": ["R3"]
+    },
+    "M13_no_symbolic_file_name": {
+      "_note": "A label-named file `prefix__Name.md` linked as [[prefix__Name]] is referred to by the symbolic IRI of its FILE NAME: without it the file has no incoming relations.",
+      "from": "  if (symbolicName) targetIris.add(symbolicName.value);\n",
+      "to": "",
+      "expect": []
+    },
+    "M14_alias_fallback_in_uid_resolver": {
+      "_note": "The uid resolver does not resolve by alias (the plugin's metadataCache does not either).",
+      "from": "    const file = vaultAdapter.getFirstLinkpathDest(uuid, \"\", { allowAliasFallback: false });",
+      "to": "    const file = vaultAdapter.getFirstLinkpathDest(uuid, \"\");",
+      "expect": []
+    }
+  }
+}

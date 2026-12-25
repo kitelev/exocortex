@@ -18,6 +18,24 @@
       "from": "        if (withoutPlumbing.length === 0) continue;\n",
       "to": "",
       "expect": ["R16"]
+    },
+    "M66_no_name_fallback": {
+      "_note": "req 66b5d674: a property naming the target by its label, alias or bare prefix__Name stays a body link without the name fallback.",
+      "from": "        referencingProperties = referencingPropertiesByName(\n          metadata,\n          port.frontmatter(target.path),\n        );",
+      "to": "        referencingProperties = [];",
+      "expect": ["R17"]
+    },
+    "M66_no_bare_symbolic": {
+      "_note": "req 66b5d674: the bare value `prefix__Name` (no wikilink) is the target's symbolic label.",
+      "from": "    if (isBareSymbolic(value)) add(key);",
+      "to": "",
+      "expect": ["R17"]
+    },
+    "M66_title_untrimmed": {
+      "_note": "req 66b5d674: the row name is the trimmed label.",
+      "from": "typeof rawTitle === \"string\" && rawTitle.trim() ? rawTitle.trim() : basename;",
+      "to": "typeof rawTitle === \"string\" && rawTitle.trim() ? rawTitle : basename;",
+      "expect": ["R17"]
     }
   }
 }

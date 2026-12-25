@@ -564,9 +564,14 @@ async function buildCardRelations(input: CardRelationsInput): Promise<AssetRelat
   // The notes whose OWN triples link to the target: the explicit layer only, so the
   // inferred layer a cache may carry (prototype inheritance) adds no source.
   const targetIris = new Set<string>([new DomainIRI(vaultPathToIRI(vaultRelative)).value]);
+  // A `prefix__Name` label — or file name, for a link written `[[prefix__Name]]` — is
+  // emitted as the target's symbolic IRI by the converter (dual-IRI).
   const targetLabel = frontmatterOf(vaultRelative)?.["exo__Asset_label"];
   const symbolic = labelToSymbolicIRI(typeof targetLabel === "string" ? targetLabel.trim() : null);
   if (symbolic) targetIris.add(symbolic.value);
+  const targetFile = fileOf(vaultRelative);
+  const symbolicName = labelToSymbolicIRI(targetFile?.basename ?? null);
+  if (symbolicName) targetIris.add(symbolicName.value);
   const sources = new Set<string>();
   for (const t of input.explicitTriples) {
     const object = t.object;
@@ -576,7 +581,7 @@ async function buildCardRelations(input: CardRelationsInput): Promise<AssetRelat
     const path = iriToVaultPath(subject.value);
     if (path !== null && path !== vaultRelative) sources.add(path);
   }
-  const backlinks = [...sources].sort();
+  const backlinks = [...sources];
 
   const port: AssetRelationsPort = {
     backlinks: (path) => (path === vaultRelative ? backlinks : []),
@@ -586,17 +591,21 @@ async function buildCardRelations(input: CardRelationsInput): Promise<AssetRelat
     },
     frontmatter: frontmatterOf,
   };
-  const targetFile = fileOf(vaultRelative);
   const collected = await collectAssetRelations(
     { path: vaultRelative, basename: targetFile?.basename ?? vaultRelative },
     port,
     { store: tripleStore, notePathToIRI: (p) => new DomainIRI(vaultPathToIRI(p)) },
   );
+  // Path order (req 66b5d674 item 5): neither the vault walk (per directory) nor the
+  // store's insertion order (a delta cache appends) is path order. Stable: the
+  // relations of one source keep their order.
+  collected.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
   // Classes as the plugin reads them: a uid resolves to its asset's label; a reference's
   // direct super classes are its `exo__Class_superClass` values.
   const resolveUid = (uuid: string): string | null => {
-    const file = vaultAdapter.getFirstLinkpathDest(uuid, "");
+    // No alias fallback: the plugin's metadataCache does not resolve by alias either.
+    const file = vaultAdapter.getFirstLinkpathDest(uuid, "", { allowAliasFallback: false });
     const label = file ? frontmatterOf(file.path)?.["exo__Asset_label"] : undefined;
     return typeof label === "string" && label.length > 0 ? label : null;
   };
@@ -605,7 +614,7 @@ async function buildCardRelations(input: CardRelationsInput): Promise<AssetRelat
     superClassesOf: (classRef) => {
       const target = linkTarget(classRef);
       if (!target) return [];
-      const file = vaultAdapter.getFirstLinkpathDest(target, "");
+      const file = vaultAdapter.getFirstLinkpathDest(target, "", { allowAliasFallback: false });
       return file ? stringValues(frontmatterOf(file.path)?.["exo__Class_superClass"]) : [];
     },
   };
