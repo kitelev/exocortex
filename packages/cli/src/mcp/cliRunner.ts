@@ -158,11 +158,12 @@ export function createGroupKillingCliRunner(entryPath: string, options: GroupKil
         if (child.pid === undefined) return;
         try {
           if (options.inProcessGroup === true) {
-            process.kill(child.pid, "SIGKILL");
             // A process the call started may hold its stdio: the answer does not wait for it (the group kill of the
-            // profile process ends it).
+            // profile process ends it) — whether the call still runs or has already exited.
             child.stdout?.destroy();
             child.stderr?.destroy();
+            // A call that has exited is not signalled: its pid may be another process's by now.
+            if (child.exitCode === null && child.signalCode === null) process.kill(child.pid, "SIGKILL");
             return;
           }
           process.kill(-child.pid, "SIGKILL");

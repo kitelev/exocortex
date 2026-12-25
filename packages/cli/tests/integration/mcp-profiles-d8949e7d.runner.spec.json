@@ -14,10 +14,10 @@
   "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-profiles-d8949e7d.integration.test.ts --verbose --forceExit 2>&1",
   "mutants": {
     "RM3_stdio_kept": {
-      "from": "            child.stdout?.destroy();\n            child.stderr?.destroy();\n",
-      "to": "",
-      "expect": ["P52d"],
-      "_note": "the answer of a killed call waits for a process the call started that holds its output."
+      "from": "            child.stdout?.destroy();\n            child.stderr?.destroy();\n            // A call that has exited",
+      "to": "            // A call that has exited",
+      "expect": ["P52d", "P52f"],
+      "_note": "the answer of a killed call waits for a process the call started that holds its output, whether the call still runs (P52d) or has exited (P52f)."
     },
     "RM4_answer_says_group": {
       "from": "const killed = options.inProcessGroup === true ? \"the call was killed\" : \"the process group was killed\";",
@@ -38,10 +38,16 @@
       "_note": "a call asked to stay in the caller's group gets a group of its own."
     },
     "RM2_timeout_kills_group": {
-      "from": "          if (options.inProcessGroup === true) {\n            process.kill(child.pid, \"SIGKILL\");\n",
-      "to": "          if (false) {\n            process.kill(child.pid, \"SIGKILL\");\n",
-      "expect": ["P52b", "P52d"],
-      "_note": "past its timeout a call in the caller's group is signalled as a group it does not lead: it runs on."
+      "from": "          if (options.inProcessGroup === true) {\n            // A process the call started may hold its stdio",
+      "to": "          if (false) {\n            // A process the call started may hold its stdio",
+      "expect": ["P52b", "P52d", "P52f"],
+      "_note": "past its timeout a call in the caller's group is signalled as a group it does not lead: it runs on, and its held output keeps the answer waiting."
+    },
+    "RM6_signal_before_release": {
+      "from": "            child.stdout?.destroy();\n            child.stderr?.destroy();\n            // A call that has exited is not signalled: its pid may be another process's by now.\n            if (child.exitCode === null && child.signalCode === null) process.kill(child.pid, \"SIGKILL\");\n",
+      "to": "            process.kill(child.pid, \"SIGKILL\");\n            child.stdout?.destroy();\n            child.stderr?.destroy();\n",
+      "expect": ["P52f"],
+      "_note": "the call is signalled before its output is let go: a call that has exited throws ESRCH, and its held output keeps the answer waiting."
     }
   }
 }

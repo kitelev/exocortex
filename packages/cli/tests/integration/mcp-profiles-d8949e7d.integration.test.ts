@@ -31,7 +31,7 @@ import { profileProcessRunner, startHttpMode, startProfileProcess } from "../../
 import { createGroupKillingCliRunner, TIMED_OUT_EXIT_CODE } from "../../src/mcp/cliRunner.js";
 import { COPIES_MARKER, parseProfilesConfig, prepareCopies, readProfilesConfig, ProfilesConfigError, type ProfilesConfig } from "../../src/mcp/profiles/profileConfig.js";
 import { cloneFolders, planCopy, sourceAudiences } from "../../src/mcp/profiles/profileCopy.js";
-import { ProfilePool, TRASH, BUILD_RETRY_FLOOR_MS } from "../../src/mcp/profiles/profilePool.js";
+import { ProfilePool, TRASH, BUILD_RETRY_FLOOR_MS, STOP_GRACE_MS, removeTree } from "../../src/mcp/profiles/profilePool.js";
 import { checkReadOnly, generationLayout, profileProcessArgs, protectedHomes, sandboxLauncher, sandboxProfile, unsandboxedLauncherForTests, type ProfileLauncher, type SandboxGuard } from "../../src/mcp/profiles/profileSandbox.js";
 import { registryVaultPath, resolveStoreRoot, storeContext } from "../../src/services/store/cliStore.js";
 
@@ -223,12 +223,20 @@ afterAll(() => {
   // A failed axis may leave a tree that resists removal — file flags (P50e), an ACL that denies deletion (P50f), a
   // directory without its owner's permissions (P50): clear them first, or the cleanup fails the whole suite and hides
   // which axis was red.
-  if (process.platform === "darwin") {
-    spawnSync("/usr/bin/chflags", ["-R", "-P", "nouchg,nouappnd", root]);
-    spawnSync("/bin/chmod", ["-R", "-P", "-N", root]);
+  // A flag or an ACL under a directory closed to its owner needs more than one pass (P50j–P50l).
+  for (let pass = 0; pass < 10 && existsSync(root); pass++) {
+    if (process.platform === "darwin") {
+      spawnSync("/usr/bin/chflags", ["-R", "-P", "nouchg,nouappnd", root]);
+      spawnSync("/bin/chmod", ["-R", "-P", "-N", root]);
+    }
+    spawnSync("chmod", ["-R", "u+rwx", root]);
+    try {
+      rmSync(root, { recursive: true, force: true });
+    } catch {
+      // another pass
+    }
   }
-  spawnSync("chmod", ["-R", "u+rwx", root]);
-  rmSync(root, { recursive: true, force: true });
+  if (existsSync(root)) rmSync(root, { recursive: true, force: true });
 });
 
 // ------------------------------------------------------------------ fixtures
@@ -790,6 +798,33 @@ describe("mcp --http profile processes — removal", () => {
     });
   }, 15_000);
 
+  (process.getuid?.() === 0 ? it.skip : it)(`P50i @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a tree that cannot be removed fails its removal: it is not reported removed`, async () => {
+    const base = mkdtempSync(join(root, "r-"));
+    mkdirSync(join(base, "tree", "d"), { recursive: true });
+    writeFileSync(join(base, "tree", "d", "f"), "x");
+    chmodSync(base, 0o500); // the tree's parent: nothing in it can be unlinked
+    try {
+      await expect(removeTree(join(base, "tree"))).rejects.toThrow(/could not be removed/);
+    } finally {
+      chmodSync(base, 0o700);
+    }
+  }, 15_000);
+
+  it(`P50m @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a removal handed a link removes the link alone: what it points to keeps its modes`, async () => {
+    const base = mkdtempSync(join(root, "r-"));
+    const target = join(base, "target");
+    mkdirSync(join(target, "d"), { recursive: true });
+    writeFileSync(join(target, "f"), "x");
+    chmodSync(join(target, "f"), 0o400);
+    chmodSync(join(target, "d"), 0o555);
+    symlinkSync(target, join(base, "link"));
+    await removeTree(join(base, "link"));
+    expect(existsSync(join(base, "link"))).toBe(false);
+    expect(statSync(join(target, "f")).mode & 0o777).toBe(0o400);
+    expect(statSync(join(target, "d")).mode & 0o777).toBe(0o555);
+    chmodSync(join(target, "d"), 0o755);
+  }, 15_000);
+
   it(`P50 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a generation its process left without its owner's permissions is still removed`, async () => {
     await withPool(
       async (s) => {
@@ -1261,6 +1296,32 @@ describe("mcp --http profile processes — failures and bounds", () => {
     );
   }, 15_000);
 
+  it(`P46h @req:d8949e7d-b20a-4591-8041-8e061dcdea46 settled waits for the removal of a build stopped at its bound, the copy still writing`, async () => {
+    let started = false;
+    await withPool(
+      async (s) => {
+        expect((await poolCall(s, "dev")).status).toBe(503);
+        expect(started).toBe(true);
+        await s.pool.settled();
+        const dir = join(s.copies, "dev");
+        expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
+        expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
+      },
+      {
+        copyTimeoutMs: 1500,
+        clone: (_source, _folders, dest, signal) =>
+          new Promise((_, reject) => {
+            started = true;
+            signal.addEventListener("abort", () => setTimeout(() => {
+              mkdirSync(join(dest, "late"), { recursive: true });
+              writeFileSync(join(dest, "late", "x.md"), "x");
+              reject(new Error("stopped"));
+            }, 500), { once: true });
+          }),
+      },
+    );
+  }, 15_000);
+
   it(`P46e @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a copy whose signal is aborted copies nothing`, async () => {
     const base = mkdtempSync(join(root, "c-"));
     mkdirSync(join(base, "src", "f"), { recursive: true });
@@ -1290,6 +1351,21 @@ describe("mcp --http profile processes — failures and bounds", () => {
       { spec, launcher: plain },
     );
   }, 15_000);
+
+  it(`P53c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a profile process that ignores its stop is killed when the grace runs out`, async () => {
+    const spec: SourceSpec = { profiles: STANDARD.profiles, folders: { ...STANDARD.folders, a: [...(STANDARD.folders.a ?? []), "stubborn.md"] } };
+    await withPool(
+      async (s) => {
+        const p = seen(await poolCall(s, "personal"));
+        const pid = Number(readFileSync(join(p.cwd, "tmp", "pid"), "utf8"));
+        // Retired after its idle time; it ignores SIGTERM and the end of its stdin.
+        await new Promise((r) => setTimeout(r, 1000));
+        expect(alive(pid)).toBe(true);
+        await until(() => !alive(pid), STOP_GRACE_MS + 3000);
+      },
+      { spec, idleMs: 150 },
+    );
+  }, 20_000);
 
   it(`P49b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a profile process that dies before it is ready has its generation removed once`, async () => {
     const { spawn } = await import("child_process");
@@ -2061,6 +2137,16 @@ describe("mcp --http profile processes — the profile process", () => {
     expect(Date.now() - started).toBeLessThan(3000);
   }, 15_000);
 
+  it(`P52f @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a call of a profile process that has exited but left its output held answers at once past its timeout`, async () => {
+    const started = Date.now();
+    const r = await createGroupKillingCliRunner(
+      script('import { spawn } from "child_process"; spawn(process.execPath, ["-e", "setTimeout(() => {}, 6000)"], { stdio: ["ignore", "inherit", "inherit"] }).unref();'),
+      { timeoutMs: 300, running: new Set(), inProcessGroup: true },
+    )(["x"]);
+    expect(r.exitCode).toBe(TIMED_OUT_EXIT_CODE);
+    expect(Date.now() - started).toBeLessThan(3000);
+  }, 15_000);
+
   it(`P53 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the stop of a profile process kills the calls it runs`, async () => {
     await holdingCall((proc) => proc.emit("SIGTERM"));
   }, 15_000);
@@ -2416,6 +2502,49 @@ darwinOnly("mcp --http profile processes — the sandbox (macOS)", () => {
       mkdirSync(d, { recursive: true });
       writeFileSync(join(d, "f"), "x");
       expect(spawnSync("/bin/chmod", ["+a", "everyone deny delete", join(d, "f")]).status).toBe(0);
+      await s.pool.sweep();
+      expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
+    });
+  }, 15_000);
+
+  it(`P50j @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a trash entry whose flagged file or directory sits under a directory closed to its owner is removed at start`, async () => {
+    await withPool(async (s) => {
+      const a = join(s.copies, TRASH, "under-a", "d");
+      mkdirSync(a, { recursive: true });
+      writeFileSync(join(a, "f"), "x");
+      expect(spawnSync("/usr/bin/chflags", ["uchg", join(a, "f")]).status).toBe(0);
+      chmodSync(a, 0o000);
+      const e = join(s.copies, TRASH, "under-e", "d");
+      mkdirSync(join(e, "g"), { recursive: true });
+      expect(spawnSync("/usr/bin/chflags", ["uchg", join(e, "g")]).status).toBe(0);
+      chmodSync(e, 0o000);
+      await s.pool.sweep();
+      expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
+    });
+  }, 15_000);
+
+  it(`P50k @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a trash entry whose file holds an ACL that denies deletion under a directory closed to its owner is removed at start`, async () => {
+    await withPool(async (s) => {
+      const b = join(s.copies, TRASH, "under-b", "d");
+      mkdirSync(b, { recursive: true });
+      writeFileSync(join(b, "f"), "x");
+      expect(spawnSync("/bin/chmod", ["+a", "everyone deny delete", join(b, "f")]).status).toBe(0);
+      chmodSync(b, 0o000);
+      await s.pool.sweep();
+      expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
+    });
+  }, 15_000);
+
+  it(`P50l @req:d8949e7d-b20a-4591-8041-8e061dcdea46 a trash entry layering closed directories and flags two deep is removed at start`, async () => {
+    await withPool(async (s) => {
+      const d = join(s.copies, TRASH, "layers", "d");
+      const g = join(d, "g");
+      mkdirSync(g, { recursive: true });
+      writeFileSync(join(g, "f"), "x");
+      expect(spawnSync("/usr/bin/chflags", ["uchg", join(g, "f")]).status).toBe(0);
+      chmodSync(g, 0o000);
+      expect(spawnSync("/usr/bin/chflags", ["uchg", g]).status).toBe(0);
+      chmodSync(d, 0o000);
       await s.pool.sweep();
       expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
     });

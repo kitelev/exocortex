@@ -20,7 +20,7 @@ import { randomBytes } from "crypto";
 import { promises as fsp, renameSync, readdirSync, mkdirSync, existsSync, lstatSync } from "fs";
 import { request, type IncomingMessage, type ServerResponse } from "http";
 import { join } from "path";
-import { execFile, type ChildProcess } from "child_process";
+import { spawn, type ChildProcess } from "child_process";
 import type { McpRequestHandler } from "../oauth/authServer.js";
 import { POLICY_NAME } from "../oauth/accessPolicy.js";
 import type { ProfilesConfig, ServedProfile } from "./profileConfig.js";
@@ -72,14 +72,30 @@ function killGroup(child: ChildProcess): void {
 
 /** Bound of one step of a removal (the tree of one copy takes seconds). */
 const REMOVE_STEP_TIMEOUT_MS = 10 * 60_000;
+/** Safety bound of the passes of one removal; a pass that reaches nothing new ends it long before. */
+const MAX_REMOVE_PASSES = 1_000;
+/** Error output of a removal step kept for the verdict (the rest is counted, never buffered). */
+const KEPT_STDERR_BYTES = 64 * 1024;
 
-/** Run a system tool of the removal; its exit code and error output, never a throw. */
+/**
+ * Run a system tool of the removal; its exit code and error output, never a throw. The output is not buffered
+ * whole: a tool walking a large tree may complain about every entry, and a buffer limit would kill it half-way.
+ */
 function runTool(file: string, args: string[]): Promise<{ code: number; stderr: string }> {
   return new Promise((resolvePromise) => {
-    execFile(file, args, { timeout: REMOVE_STEP_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (error, _stdout, stderr) => {
-      const code = error === null ? 0 : typeof (error as { code?: unknown }).code === "number" ? (error as { code: number }).code : 1;
-      resolvePromise({ code, stderr: String(stderr) });
+    const kept: Buffer[] = [];
+    let keptBytes = 0;
+    let totalBytes = 0;
+    const child = spawn(file, args, { stdio: ["ignore", "ignore", "pipe"], timeout: REMOVE_STEP_TIMEOUT_MS, killSignal: "SIGKILL" });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      totalBytes += chunk.length;
+      if (keptBytes < KEPT_STDERR_BYTES) {
+        kept.push(chunk.subarray(0, KEPT_STDERR_BYTES - keptBytes));
+        keptBytes = Math.min(KEPT_STDERR_BYTES, keptBytes + chunk.length);
+      }
     });
+    child.once("error", (error) => resolvePromise({ code: 1, stderr: error.message }));
+    child.once("close", (code) => resolvePromise({ code: code ?? 1, stderr: `${Buffer.concat(kept).toString()}\u0000${totalBytes}` }));
   });
 }
 
@@ -87,8 +103,13 @@ function runTool(file: string, args: string[]): Promise<{ code: number; stderr: 
  * Remove a tree a profile process wrote. Its writer chose the names, the depth, the modes, the file flags and the
  * ACLs, and a path the server builds from the root of such a tree can be longer than the system takes. So the
  * system tools walk it — fts, by descriptor and chdir, links never followed — and neither length nor depth stops
- * them: file flags `uchg`/`uappnd` and ACLs off (macOS), u+rwx on, then `rm -rf`. A step that fails is not fatal
- * by itself; the removal fails when the tree is still there afterwards.
+ * them: file flags `uchg`/`uappnd` and ACLs off (macOS), u+rwx on, then `rm -rf`. One pass may not be enough: a
+ * directory closed to its owner hides the flags and ACLs below it from that pass, and an immutable directory refuses
+ * the mode its children need until its flag is off. So passes repeat while the tree is there and each one reaches
+ * something the last did not (the error output of `rm` changed). A root that is not a directory — a link above all —
+ * is removed alone: no tool is handed a link it could follow. A hard link inside the tree would have its file's flags,
+ * ACL and mode changed wherever that file lives; a profile process cannot make one (the sandbox denies `link`, and a
+ * copy shares no inode with its source). The removal fails when the tree is still there at the end.
  */
 export async function removeTree(path: string): Promise<void> {
   const present = (): boolean => {
@@ -99,17 +120,37 @@ export async function removeTree(path: string): Promise<void> {
       return false;
     }
   };
-  if (!present()) return;
-  if (process.platform === "darwin") {
-    await runTool("/usr/bin/chflags", ["-R", "-P", "nouchg,nouappnd", path]);
-    await runTool("/bin/chmod", ["-R", "-P", "-N", path]);
-    await runTool("/bin/chmod", ["-R", "-P", "u+rwx", path]);
+  const root = ((): ReturnType<typeof lstatSync> | null => {
+    try {
+      return lstatSync(path);
+    } catch {
+      return null;
+    }
+  })();
+  if (root === null || root === undefined) return;
+  let removed = { code: 0, stderr: "" };
+  if (!root.isDirectory()) {
+    await fsp.rm(path, { force: true }).catch((error: Error) => {
+      removed = { code: 1, stderr: error.message };
+    });
   } else {
-    await runTool("chmod", ["-R", "u+rwx", path]);
+    let previous: string | null = null;
+    for (let pass = 1; pass <= MAX_REMOVE_PASSES; pass++) {
+      if (process.platform === "darwin") {
+        await runTool("/usr/bin/chflags", ["-R", "-P", "nouchg,nouappnd", path]);
+        await runTool("/bin/chmod", ["-R", "-P", "-N", path]);
+        await runTool("/bin/chmod", ["-R", "-P", "u+rwx", path]);
+      } else {
+        await runTool("/bin/chmod", ["-R", "u+rwx", path]);
+      }
+      removed = await runTool("/bin/rm", ["-rf", "--", path]);
+      if (!present()) return;
+      if (removed.stderr === previous) break; // this pass reached nothing the last one did not
+      previous = removed.stderr;
+    }
   }
-  const removed = await runTool("/bin/rm", ["-rf", "--", path]);
   if (present()) {
-    const why = removed.stderr.trim().split("\n")[0] ?? "";
+    const why = removed.stderr.split("\u0000")[0]?.trim().split("\n")[0] ?? "";
     throw new Error(`the tree ${path} could not be removed${why === "" ? "" : `: ${why}`}`);
   }
 }
@@ -275,14 +316,16 @@ export class ProfilePool {
         renameSync(join(dir, generation.name), join(trash, `${entry.name}-${generation.name}-${this.now()}-${randomBytes(3).toString("hex")}`));
       }
     }
-    const entries = readdirSync(trash);
-    const outcomes = await Promise.allSettled(entries.map((entry) => this.remove(join(trash, entry))));
-    outcomes.forEach((outcome, at) => {
-      if (outcome.status === "fulfilled") return;
-      // No profile process reaches the trash any more: an entry it cannot remove is logged, and the start goes on.
-      const why = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
-      this.options.log(`exocortex mcp: the trash entry ${entries[at]} could not be removed (${why}); the server starts without it`);
-    });
+    // One entry at a time: a removal runs system tools, and entries that resist it pile up across starts.
+    for (const entry of readdirSync(trash)) {
+      try {
+        await this.remove(join(trash, entry));
+      } catch (error) {
+        // No profile process reaches the trash any more: an entry it cannot remove is logged, and the start goes on.
+        const why = error instanceof Error ? error.message : String(error);
+        this.options.log(`exocortex mcp: the trash entry ${entry} could not be removed (${why}); the server starts without it`);
+      }
+    }
   }
 
   /** The request handler of `profile`'s MCP endpoint, or `undefined` when it is not served. */

@@ -188,10 +188,10 @@
       "_note": "a profile process that leaves on its own leaves what it ran in its group running."
     },
     "PM34_no_permission_repair": {
-      "from": "    await runTool(\"/bin/chmod\", [\"-R\", \"-P\", \"u+rwx\", path]);\n",
+      "from": "        await runTool(\"/bin/chmod\", [\"-R\", \"-P\", \"u+rwx\", path]);\n",
       "to": "",
-      "expect": ["P50", "P50b"],
-      "_note": "a generation left without its owner's permissions is never removed, and the sweep of such a trash entry stops the start."
+      "expect": ["P50", "P50b", "P50j", "P50k", "P50l"],
+      "_note": "a generation left without its owner's permissions is never removed, and the sweep of such a trash entry stops at it; P50j-P50l also go red: their flags and ACLs sit under a directory closed to its owner, which is never opened."
     },
     "PM35_copy_not_raced": {
       "from": "        files = await Promise.race([cloning, timedOut]);",
@@ -202,8 +202,8 @@
     "PM36_copy_not_told": {
       "from": "        const cloning = this.clone(state.source, plan.folders, join(building, \"vault\"), stop.signal);",
       "to": "        const cloning = this.clone(state.source, plan.folders, join(building, \"vault\"), new AbortController().signal);",
-      "expect": ["P46d", "P46f"],
-      "_note": "the copy never learns of the bound (P46d: a copy that stops only when told never ends, so its leftovers are never removed)."
+      "expect": ["P46d", "P46f", "P46h"],
+      "_note": "the copy never learns of the bound (P46d: a copy that stops only when told never ends, so its leftovers are never removed). P46h also goes red: its copy ends only when told to stop, so the removal settled() waits for never starts."
     },
     "PM37_leftovers_removed_at_once": {
       "from": "        const leftovers = copying ?? Promise.resolve();",
@@ -218,22 +218,22 @@
       "_note": "a caller that goes away leaves its relayed call running in the profile process."
     },
     "PM42_removal_by_path": {
-      "from": "  const removed = await runTool(\"/bin/rm\", [\"-rf\", \"--\", path]);",
-      "to": "  const removed = await fsp.rm(path, { recursive: true, force: true }).then(() => ({ stderr: \"\" }), (error: Error) => ({ stderr: error.message }));",
+      "from": "      removed = await runTool(\"/bin/rm\", [\"-rf\", \"--\", path]);",
+      "to": "      removed = await fsp.rm(path, { recursive: true, force: true }).then(() => ({ code: 0, stderr: \"\" }), (error: Error) => ({ code: 1, stderr: error.message }));",
       "expect": ["P50c", "P50h", "S16"],
       "_note": "the tree is removed by path: a path the trash makes longer than PATH_MAX, or a tree deeper than any path, stays."
     },
     "PM43_flags_kept": {
-      "from": "    await runTool(\"/usr/bin/chflags\", [\"-R\", \"-P\", \"nouchg,nouappnd\", path]);\n",
+      "from": "        await runTool(\"/usr/bin/chflags\", [\"-R\", \"-P\", \"nouchg,nouappnd\", path]);\n",
       "to": "",
-      "expect": ["P50e"],
-      "_note": "a file or directory flagged uchg/uappnd stops the removal."
+      "expect": ["P50e", "P50j", "P50l"],
+      "_note": "a file or directory flagged uchg/uappnd stops the removal (P50j and P50l hold flags under a closed directory)."
     },
     "PM44_acl_kept": {
-      "from": "    await runTool(\"/bin/chmod\", [\"-R\", \"-P\", \"-N\", path]);\n",
+      "from": "        await runTool(\"/bin/chmod\", [\"-R\", \"-P\", \"-N\", path]);\n",
       "to": "",
-      "expect": ["P50f"],
-      "_note": "an ACL that denies deletion stops the removal."
+      "expect": ["P50f", "P50k"],
+      "_note": "an ACL that denies deletion stops the removal (P50k holds one under a closed directory)."
     },
     "PM45_links_followed": {
       "from": "[\"-R\", \"-P\", \"u+rwx\", path]",
@@ -242,10 +242,47 @@
       "_note": "the removal follows a link out of the tree and changes the mode of what it reaches."
     },
     "PM46_sweep_stops_on_failure": {
-      "from": "      if (outcome.status === \"fulfilled\") return;\n",
-      "to": "      if (outcome.status === \"fulfilled\") return;\n      throw outcome.reason;\n",
+      "from": "        await this.remove(join(trash, entry));\n      } catch (error) {\n",
+      "to": "        await this.remove(join(trash, entry));\n      } catch (error) {\n        if (error !== null) throw error;\n",
       "expect": ["P50d"],
       "_note": "a trash entry the start cannot remove stops the start."
+    },
+    "PM50_removal_never_fails": {
+      "from": "    throw new Error(`the tree ${path} could not be removed",
+      "to": "    void new Error(`the tree ${path} could not be removed",
+      "expect": ["P50i"],
+      "_note": "a tree that stays is reported removed."
+    },
+    "PM51_single_pass": {
+      "from": "for (let pass = 1; pass <= MAX_REMOVE_PASSES; pass++) {",
+      "to": "for (let pass = 1; pass <= 1; pass++) {",
+      "expect": ["P50j", "P50k", "P50l"],
+      "_note": "one pass only: a flag or an ACL under a directory closed to its owner stays."
+    },
+    "PM52_two_passes": {
+      "from": "for (let pass = 1; pass <= MAX_REMOVE_PASSES; pass++) {",
+      "to": "for (let pass = 1; pass <= 2; pass++) {",
+      "expect": ["P50l"],
+      "_note": "two passes only: closed directories and flags layered two deep stay."
+    },
+    "PM53_root_link_handed_on": {
+      "from": "  if (!root.isDirectory()) {",
+      "to": "  if (false) {",
+      "expect": [],
+      "_note": "the tools are handed a root that is a link. Declared zero on macOS: with -P neither chflags nor chmod follows a link named on the command line, and rm removes the link (measured, probe D of the round-4 delta review). GNU chmod on Linux follows it, so P50m goes red there (CI).",
+      "_canary": "PM1_no_single_flight"
+    },
+    "PM54_build_removal_untracked": {
+      "from": "        this.removals.add(tracked);",
+      "to": "        void tracked;",
+      "expect": ["P46h"],
+      "_note": "the removal of a failed build is not tracked: settled() and close() return while a stopped copy still writes."
+    },
+    "PM55_grace_kill_dropped": {
+      "from": "      const kill = setTimeout(() => child.kill(\"SIGKILL\"), STOP_GRACE_MS);",
+      "to": "      const kill = setTimeout(() => undefined, STOP_GRACE_MS);",
+      "expect": ["P53c"],
+      "_note": "a profile process that ignores its stop is never killed when the grace runs out."
     },
     "PM47_disposed_twice": {
       "from": "      if (made !== null) {\n        if (!made.disposed) this.dispose(made);\n      } else {",
