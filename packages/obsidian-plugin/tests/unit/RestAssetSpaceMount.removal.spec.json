@@ -104,6 +104,11 @@
       "to": "            if (await adapter.exists(target).catch(() => false)) {",
       "expect": ["RB25"]
     },
+    "N17_move_aside_ignores_the_stop": {
+      "from": "    goOn();\n    await this.adapter.rename(from, kept);",
+      "to": "    await this.adapter.rename(from, kept);",
+      "expect": ["KS9"]
+    },
     "N12_pre_switch_markers_dropped": {
       "from": "          if (!keepMarkers) await this.adapter.remove(file);",
       "to": "          await this.adapter.remove(file);",
@@ -150,8 +155,8 @@
       "expect": ["RC28"]
     },
     "N8_half_folder_not_moved_aside": {
-      "from": "          if (await this.adapter.exists(target)) {\n            const kept = await this.keepAside(target);",
-      "to": "          if ((false as boolean)) {\n            const kept = await this.keepAside(target);",
+      "from": "          if (await this.adapter.exists(target)) {\n            const kept = await this.keepAside(target, Date.now(), go);",
+      "to": "          if ((false as boolean)) {\n            const kept = await this.keepAside(target, Date.now(), go);",
       "expect": ["RB25", "S4", "S5", "S6"]
     },
     "N9_marker_kept_after_settle": {

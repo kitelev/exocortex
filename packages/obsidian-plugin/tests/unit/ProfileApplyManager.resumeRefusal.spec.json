@@ -15,8 +15,8 @@
   "red_re": "› (RR-\\d+[jnmr]?|P9-8) ",
   "mutants": {
     "M1_refusal_rethrown": {
-      "_note": "The base: every refusal escapes the resume — the in-progress flag stays set on every reload, ExoSync silently vetoed. RR-11/RR-12 (round 4) also expect the window closed — with the handler bypassed both reject.",
-      "from": "        if (mutationGateReached) throw e;",
+      "_note": "The base: every refusal escapes the resume — the in-progress flag stays set on every reload, ExoSync silently vetoed. RR-11/RR-12 (round 4) also expect the window closed — with the handler bypassed both reject. Re-anchored in review r4 of PR-2 (RFC daa1988f Ч2): the guard now also rethrows ApplyAbandonedError (an unloaded plugin keeps the resume window open); the mutation is the same — always rethrow.",
+      "from": "        if (mutationGateReached || e instanceof ApplyAbandonedError) throw e;",
       "to": "        throw e;",
       "expect": [
         "P9-8",

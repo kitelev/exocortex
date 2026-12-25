@@ -709,6 +709,13 @@ export class ProfileApplyManager {
    * newer apply's lock or pinging on its behalf.
    */
   private applyGeneration = 0;
+  /** The plugin unloaded: this manager changes nothing more. */
+  private disposed = false;
+  /** REST runs whose mutation has not returned yet (an abandoned one included). */
+  private restRunsInFlight = 0;
+  private readonly assertLoaded = (): void => {
+    if (this.disposed) throw new ApplyAbandonedError();
+  };
 
   constructor(options: ProfileApplyManagerOptions) {
     this.app = options.app;
@@ -1843,7 +1850,10 @@ export class ProfileApplyManager {
       : (this.restMount as RestAssetSpaceMount);
     // RFC daa1988f Ч2 — what an interrupted removal left under
     // `.exocortex/removing/` is settled before the plan reads the mount state.
-    await this.sweepRemovalLeftovers(restMount, true);
+    // The marker stays only while an abandoned run may still write.
+    this.assertLoaded();
+    await this.sweepRemovalLeftovers(restMount, this.restRunsInFlight > 0);
+    this.assertLoaded();
     const startedAt = this.now().getTime();
     const prevActiveProfileUid = localDataStore.getActiveProfileUid();
     const targetProfileLabel = await this.profileLabel(targetProfileUid);
@@ -2149,6 +2159,7 @@ export class ProfileApplyManager {
     // the watchdog gave up on while it waited for `.exocortex/` or for the lock
     // must not wake up, claim the newest generation and apply its old plan
     // over the switch that ran meanwhile.
+    this.assertLoaded();
     const startGen = this.applyGeneration;
     // Ensure `.exocortex/` exists before the lock/journal writes (Issue #3532).
     await this.ensureExocortexDir();
@@ -2165,6 +2176,7 @@ export class ProfileApplyManager {
     }
     // Generation claim AFTER acquire (code-review LOW) — see runApplyMutation.
     const myGen = ++this.applyGeneration;
+    this.restRunsInFlight++;
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
     // #3548 atomicity bookkeeping: AssetSpaces mounted THIS run (for rollback on
     // mount-failure) + whether the mount loop completed (so the catch surfaces
@@ -2583,6 +2595,7 @@ export class ProfileApplyManager {
       }
       throw e;
     } finally {
+      this.restRunsInFlight--;
       if (heartbeatTimer !== null) clearInterval(heartbeatTimer);
       // Release only if still the active generation (code-review LOW) — see
       // runApplyMutation.
@@ -2759,6 +2772,16 @@ export class ProfileApplyManager {
   }
 
   /**
+   * Review r3 C2 (4) and r4 R4-1 of PR-2 — the plugin unloads: every run of
+   * this manager is abandoned (a download still in flight writes nothing more),
+   * and the manager plans, sweeps and resumes nothing after it.
+   */
+  abandonRuns(): void {
+    this.disposed = true;
+    this.applyGeneration++;
+  }
+
+  /**
    * RFC daa1988f Ч2 — settle what an interrupted removal left under
    * `.exocortex/removing/`, at plugin load and before every REST switch, under
    * the switch lock (busy ⇒ left for the next time):
@@ -2769,20 +2792,15 @@ export class ProfileApplyManager {
    *     is the one recorded at the move; otherwise it is checked against the
    *     watermark — nothing unsent ⇒ deleted, anything unsent or no check ⇒
    *     moved to `.exocortex/kept/` (review r2 B4);
-   *   - a download that stopped is moved to `.exocortex/kept/` whole;
+   *   - a download that stopped is moved to `.exocortex/kept/` whole; its
+   *     marker stays only while a run of this instance may still write
+   *     (`keepMarkers`, review r4 R4-2), so the sync of that repository is
+   *     refused no longer than that;
    *   - a copy whose remover still runs (the CLI, on the desktop) is left alone.
    *
    * Every outcome is named in one notice. Never throws: a failure is named and
    * the rest goes on.
    */
-  /**
-   * Review r3 C2 (4) of PR-2 — the plugin unloads: every run of this manager is
-   * abandoned, so a download still in flight writes nothing more.
-   */
-  abandonRuns(): void {
-    this.applyGeneration++;
-  }
-
   async sweepRemovalLeftovers(restMountArg?: RestAssetSpaceMount, keepMarkers = false): Promise<string[]> {
     const notes: string[] = [];
     try {
@@ -2799,9 +2817,10 @@ export class ProfileApplyManager {
         return notes;
       }
       await this.ensureExocortexDir();
+      this.assertLoaded();
       if (!(await this.lockMgr.acquireLock("sweep-removals"))) return notes;
       try {
-        notes.push(...(await restMount.settleInterruptedDownloads(keepMarkers)));
+        notes.push(...(await restMount.settleInterruptedDownloads(keepMarkers, this.assertLoaded)));
         const listed = await restMount.listRemovalCopies();
         const ports = listed.some((c) => c.state === "pending") && this.removalCheckPorts !== undefined
           ? await this.removalCheckPorts().catch(() => null)
@@ -2812,6 +2831,7 @@ export class ProfileApplyManager {
             continue;
           }
           const mountPath = `assetspaces/${copy.owner}/${copy.repo}`;
+          this.assertLoaded();
           try {
             if (copy.state === "checked") {
               await restMount.deleteRemovalCopy(copy.path);
@@ -2843,6 +2863,7 @@ export class ProfileApplyManager {
               }
             }
           } catch (err) {
+            if (err instanceof ApplyAbandonedError) throw err;
             notes.push(
               `could not settle the rest of an interrupted removal ${copy.path} (${this.redactError(err instanceof Error ? err.message : String(err))}); it is left as it is`,
             );
@@ -2853,6 +2874,8 @@ export class ProfileApplyManager {
         await this.lockMgr.releaseLock().catch(() => undefined);
       }
     } catch (err) {
+      // Review r4 R4-1 — the plugin unloaded: stop without a notice.
+      if (err instanceof ApplyAbandonedError) return notes;
       notes.push(
         `could not read .exocortex/removing/ (${this.redactError(err instanceof Error ? err.message : String(err))})`,
       );
@@ -3052,7 +3075,9 @@ export class ProfileApplyManager {
           // and no later switch touches, and the path is named.
           let keptAt: string | null = null;
           try {
-            keptAt = await guarded(() => restMount.keepAside(target.submodulePath));
+            keptAt = await guarded(() => restMount.keepAside(target.submodulePath, Date.now(), () => {
+              if (!shouldContinue()) throw new ApplyAbandonedError();
+            }));
           } catch (keepErr) {
             if (keepErr instanceof ApplyAbandonedError) throw keepErr;
           }
@@ -3231,6 +3256,7 @@ export class ProfileApplyManager {
       // stale lock — a live same-session apply (this pid, fresh) is left intact
       // so the resume can't stomp a concurrent user-triggered apply (it would
       // instead fail to acquire and defer to the next reload — strictly safe).
+      this.assertLoaded();
       await this.lockMgr.reclaimIfForeignOrStale().catch(() => {});
       let mutationGateReached = false;
       try {
@@ -3243,7 +3269,7 @@ export class ProfileApplyManager {
       } catch (e) {
         // Past the gate this run took the lock and wrote state: keep the base
         // handling (rethrow; the next reload retries).
-        if (mutationGateReached) throw e;
+        if (mutationGateReached || e instanceof ApplyAbandonedError) throw e;
         // Review rounds 2–4: the resume runs at onLayoutReady. Obsidian's
         // `metadataCache.initialized` is already true there, but files NEW
         // since the last session (an empty / evicted IndexedDB cache, a fresh

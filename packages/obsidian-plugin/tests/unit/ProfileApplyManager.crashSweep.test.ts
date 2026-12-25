@@ -89,6 +89,41 @@ function syncSafe(fs: MemFs, extra: readonly string[] = []): boolean {
   return s === "full" || s === "absent" || fs.files.has(MARKER);
 }
 
+/**
+ * The watchdog under the test's hand (review r4 of PR-2: KS2 raced a real 25 ms
+ * timer and failed under load). A run gets `timeoutMs: WATCH`; its deadline is
+ * WATCH × units, so the only timers with a multiple of WATCH are watchdogs.
+ * They never fire on their own; `fire()` gives up every live one.
+ */
+const WATCH = 987_654;
+function controlledWatchdog(): { fire: () => void; restore: () => void } {
+  const realSet = global.setTimeout;
+  const realClear = global.clearTimeout;
+  const live = new Map<unknown, () => void>();
+  global.setTimeout = ((cb: (...x: unknown[]) => void, ms?: number, ...rest: unknown[]) => {
+    if (ms === undefined || ms <= 0 || ms % WATCH !== 0) return realSet(cb, ms, ...rest);
+    const handle = realSet(() => undefined, 2 ** 30);
+    (handle as unknown as { unref?: () => void }).unref?.();
+    live.set(handle, () => cb(...rest));
+    return handle;
+  }) as typeof setTimeout;
+  global.clearTimeout = ((handle?: Parameters<typeof clearTimeout>[0]) => {
+    live.delete(handle);
+    realClear(handle);
+  }) as typeof clearTimeout;
+  return {
+    fire: () => {
+      const due = [...live.values()];
+      live.clear();
+      for (const f of due) f();
+    },
+    restore: () => {
+      global.setTimeout = realSet;
+      global.clearTimeout = realClear;
+    },
+  };
+}
+
 describe("RFC daa1988f Ч2 — a stopped download never looks mounted (review r2 of PR-2)", () => {
   it("KS1 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a crash at every adapter call of a switch, then a restart: the mount path is whole or nothing, and the next switch mounts it whole", async () => {
     let calls = 0;
@@ -137,13 +172,19 @@ describe("RFC daa1988f Ч2 — a stopped download never looks mounted (review r2
   }, 120000);
 
   it("KS2 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 an abandoned run held at every adapter call of its download wakes after a newer run: the newer folder and an edit in it stay", async () => {
+    const watchdog = controlledWatchdog();
+    try {
     let calls = 0;
     const bad: string[] = [];
     for (let k = 1; k < 200; k++) {
-      const h = setup({ includes: [NEW.uid], remote: REMOTE, removal, timeoutMs: 25 });
+      const h = setup({ includes: [NEW.uid], remote: REMOTE, removal, timeoutMs: WATCH });
       strict(h.fs);
       let n = 0;
       let hit = "";
+      let reached: () => void = () => undefined;
+      const atHold = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
       let armed = true;
       let go: () => void = () => undefined;
       for (const o of OPS) {
@@ -152,6 +193,7 @@ describe("RFC daa1988f Ч2 — a stopped download never looks mounted (review r2
           if (armed && h.state().inProgress && /plugin-mounts|exoas-new/.test(p) && ++n === k) {
             hit = `${o} ${p.slice(0, 110)}`;
             armed = false;
+            reached();
             await new Promise<void>((resolve) => {
               go = resolve;
             });
@@ -159,11 +201,14 @@ describe("RFC daa1988f Ч2 — a stopped download never looks mounted (review r2
           return (real as unknown as Real)(...a);
         });
       }
-      await Promise.race([h.run(), tick(400)]);
+      const first = h.run();
+      await Promise.race([first, atHold]);
       if (hit === "") {
         calls = k - 1;
         break;
       }
+      watchdog.fire();
+      await first;
       const e2 = await Promise.race([h.run(), tick(400).then(() => "NEVER RETURNED")]);
       if (e2 !== null || mountState(h.fs) !== "full") {
         bad.push(`k=${k} at ${hit}: the newer run gave ${String(e2).slice(0, 80)} ${mountState(h.fs)}`);
@@ -180,6 +225,9 @@ describe("RFC daa1988f Ч2 — a stopped download never looks mounted (review r2
     }
     expect(calls).toBeGreaterThan(10);
     expect(bad).toEqual([]);
+    } finally {
+      watchdog.restore();
+    }
   }, 120000);
 
   it("KS3 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a marker cut by a failed write never locks the asset space: the next switch mounts it (review r2 B3)", async () => {
@@ -283,5 +331,143 @@ describe("RFC daa1988f Ч2 — a stopped download never looks mounted (review r2
     expect(Object.keys(filesUnder(h.fs, NEW.folder)).length).toBeLessThan(Object.keys(FULL).length);
     expect(h.fs.files.has(MARKER)).toBe(true);
     expect(syncSafe(h.fs)).toBe(true);
+  });
+
+  it("KS7 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 an unloaded plugin instance changes nothing more: its switch and its sweep leave the disk as it was (review r4 R4-1)", async () => {
+    const h = setup({ includes: [NEW.uid], remote: REMOTE, removal });
+    // A download stopped half way: its folder and its marker are on disk.
+    await write(h.fs, `${NEW.folder}/ns1/1.md`, "one\n");
+    await write(h.fs, MARKER, JSON.stringify({ version: 1, runId: "1-1", target: NEW.folder, startedAt: "2026-12-25T00:00:00Z" }));
+    strict(h.fs);
+    const disk = (): string =>
+      JSON.stringify([
+        [...h.fs.files].filter(([k]) => k !== ".exocortex/switch-journal.jsonl").sort(),
+        [...h.fs.dirs].sort(),
+      ]);
+    const before = disk();
+
+    h.mgr.abandonRuns();
+    const switched = await h.run();
+    const noted = h.notes.length;
+    const swept = await h.mgr.sweepRemovalLeftovers();
+
+    expect(switched).not.toBeNull();
+    expect(swept).toEqual([]);
+    expect(h.notes.length).toBe(noted);
+    expect(disk()).toBe(before);
+  });
+
+  it("KS8 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a download the watchdog gave up on keeps its marker only while its run may still write: the next switch drops it, and the asset space added afterwards syncs and survives a restart (review r4 R4-2)", async () => {
+    const watchdog = controlledWatchdog();
+    try {
+      const h = setup({
+        includes: [NEW.uid],
+        profiles: { target: [NEW.uid], none: [] },
+        remote: REMOTE,
+        removal: { watermarks: { "exoas-new": await watermarkOf("a".repeat(40), FULL) } },
+        timeoutMs: WATCH,
+      });
+      strict(h.fs);
+      let writes = 0;
+      let release: () => void = () => undefined;
+      let reached: () => void = () => undefined;
+      const atHold = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      wrap(h.fs, "writeBinary", async (real, ...a) => {
+        if (++writes === 2) {
+          reached();
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        return (real as unknown as Real)(...a);
+      });
+
+      const first = h.run();
+      await atHold;
+      watchdog.fire();
+      expect(await first).toMatch(/timed out/);
+      release();
+      await tick(20);
+      expect(h.fs.files.has(MARKER)).toBe(true);
+
+      expect(await h.run("none")).toBeNull();
+      expect(h.fs.files.has(MARKER)).toBe(false);
+
+      // "Add AssetSpace" puts the whole package on the mount path; the user edits it.
+      for (const [k, v] of Object.entries({ ...FULL, "mine.md": "mine\n" })) {
+        const path = `${NEW.folder}/${k}`;
+        for (let d = path.slice(0, path.lastIndexOf("/")); d.includes("/"); d = d.slice(0, d.lastIndexOf("/"))) h.fs.dirs.add(d);
+        h.fs.files.set(path, v);
+      }
+      // The next start.
+      await h.mgr.sweepRemovalLeftovers();
+
+      expect(h.fs.files.has(MARKER)).toBe(false);
+      expect(mountState(h.fs, ["mine.md"])).toBe("full");
+      expect(h.fs.files.get(`${NEW.folder}/mine.md`)).toBe("mine\n");
+    } finally {
+      watchdog.restore();
+    }
+  });
+
+  it("KS9 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 the rollback of an edited failed download that the watchdog gave up on never moves the newer run's folder aside (review r4 R4-3)", async () => {
+    const watchdog = controlledWatchdog();
+    try {
+      const h = setup({
+        includes: [NEW.uid],
+        remote: REMOTE,
+        removal: { watermarks: { "exoas-new": await watermarkOf("a".repeat(40), FULL) } },
+        timeoutMs: WATCH,
+      });
+      strict(h.fs);
+      let writes = 0;
+      let failed = false;
+      let held = false;
+      let release: () => void = () => undefined;
+      let reached: () => void = () => undefined;
+      const atHold = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      wrap(h.fs, "writeBinary", async (real, ...a) => {
+        if (!failed && ++writes === 3) {
+          failed = true;
+          await write(h.fs, `${NEW.folder}/mine.md`, "mine\n");
+          throw new Error("ENOSPC (injected)");
+        }
+        return (real as unknown as Real)(...a);
+      });
+      for (const o of OPS) {
+        wrap(h.fs, o, async (real, ...a) => {
+          if (failed && !held && String(a[0]).startsWith(".exocortex/kept")) {
+            held = true;
+            reached();
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+          }
+          return (real as unknown as Real)(...a);
+        });
+      }
+
+      const first = h.run();
+      await atHold;
+      // The held rollback named its kept copy already; a later name for the newer
+      // run's copy keeps the two apart (same millisecond = a rename onto a taken
+      // name, which would hide the defect by luck).
+      await tick(3);
+      watchdog.fire();
+      expect(await first).toMatch(/timed out/);
+      expect(await h.run()).toBeNull();
+      expect(mountState(h.fs)).toBe("full");
+      release();
+      await tick(20);
+
+      expect(mountState(h.fs)).toBe("full");
+      expect([...h.fs.files].some(([k, v]) => k.startsWith(".exocortex/kept/") && k.endsWith("/mine.md") && v === "mine\n")).toBe(true);
+    } finally {
+      watchdog.restore();
+    }
   });
 });

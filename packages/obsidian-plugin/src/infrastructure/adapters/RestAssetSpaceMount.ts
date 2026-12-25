@@ -586,15 +586,16 @@ export class RestAssetSpaceMount {
    *
    * @returns the kept copy's path.
    */
-  public async keepAside(submodulePath: string, time: number = Date.now()): Promise<string> {
+  public async keepAside(submodulePath: string, time: number = Date.now(), goOn: () => void = () => undefined): Promise<string> {
     const safePath = validateVaultPathArg(submodulePath);
     const { owner, repo } = removalOwnerRepoOf(safePath);
-    return this.moveToKept(safePath, owner, repo, time);
+    return this.moveToKept(safePath, owner, repo, time, goOn);
   }
 
-  private async moveToKept(from: string, owner: string, repo: string, time: number): Promise<string> {
+  private async moveToKept(from: string, owner: string, repo: string, time: number, goOn: () => void = () => undefined): Promise<string> {
     const kept = validateVaultPathArg(`${KEPT_ROOT}/${owner}/${repo}-${time}`);
     await this.ensureParentDir(kept);
+    goOn();
     await this.adapter.rename(from, kept);
     return kept;
   }
@@ -610,8 +611,19 @@ export class RestAssetSpaceMount {
    *
    * @returns one line per download settled.
    */
-  public async settleInterruptedDownloads(keepMarkers = false): Promise<string[]> {
+  public async settleInterruptedDownloads(keepMarkers = false, goOn: () => void = () => undefined): Promise<string[]> {
     const notes: string[] = [];
+    // Review r4 of PR-2 — a stop asked by `goOn` (the plugin unloaded) ends the
+    // whole settle at once: no "could not be moved" line, no next marker.
+    let halted: unknown = undefined;
+    const go = (): void => {
+      try {
+        goOn();
+      } catch (err) {
+        halted = err;
+        throw err;
+      }
+    };
     if (!(await this.adapter.exists(PLUGIN_MOUNTS_ROOT))) return notes;
     for (const ownerDir of (await this.adapter.list(PLUGIN_MOUNTS_ROOT)).folders) {
       const owner = ownerDir.slice(ownerDir.lastIndexOf("/") + 1);
@@ -621,11 +633,13 @@ export class RestAssetSpaceMount {
         const target = `assetspaces/${owner}/${repo}`;
         try {
           if (await this.adapter.exists(target)) {
-            const kept = await this.keepAside(target);
-            notes.push(`a download of ${owner}/${repo} stopped before it finished; its folder was moved to ${kept} and the next profile switch downloads it again`);
+            const kept = await this.keepAside(target, Date.now(), go);
+            notes.push(`a download of ${owner}/${repo} stopped before it finished; its folder was moved to ${kept} and a switch to a profile that includes it downloads it again`);
           }
+          go();
           if (!keepMarkers) await this.adapter.remove(file);
         } catch (err) {
+          if (err === halted) throw err;
           notes.push(
             `a download of ${owner}/${repo} stopped before it finished, and its folder ${target} could not be moved aside (${err instanceof Error ? err.message : String(err)}); no sync reads it and no switch mounts onto it until it is moved or deleted by hand`,
           );
