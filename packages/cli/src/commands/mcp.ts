@@ -11,6 +11,10 @@ import { createGroupKillingCliRunner, createSelfCliRunner, killRunningGroups, ty
 import { createMcpHttpHandler, listenOnSocket } from "../mcp/httpTransport.js";
 import { createOAuthRouter, OAuthServer, parsePublicUrl } from "../mcp/oauth/authServer.js";
 import { acquireServerLock, AuthStore, ensureStateDir } from "../mcp/oauth/authState.js";
+import { readProfilesConfig, prepareCopies, ProfilesConfigError } from "../mcp/profiles/profileConfig.js";
+import { sourceAudiences } from "../mcp/profiles/profileCopy.js";
+import { ProfilePool } from "../mcp/profiles/profilePool.js";
+import { sandboxLauncher, type ProfileLauncher } from "../mcp/profiles/profileSandbox.js";
 import { existsSync, readdirSync, statSync } from "fs";
 import { join, resolve } from "path";
 import type { Server } from "http";
@@ -23,6 +27,9 @@ interface McpCommandOptions {
   callTimeout?: string;
   publicUrl?: string;
   authState?: string;
+  profiles?: string;
+  profileProcess?: boolean;
+  profileName?: string;
 }
 
 /** Default time budget of one read tool call, in seconds (the connector allows 240). */
@@ -35,6 +42,8 @@ export interface HttpModeSettings {
   timeoutMs: number;
   publicUrl: string;
   authState: string;
+  /** The profiles file (req d8949e7d); absent — no profile processes. */
+  profiles?: string;
 }
 
 /**
@@ -63,7 +72,38 @@ export function httpModeSettings(options: McpCommandOptions): HttpModeSettings {
   if (options.authState === undefined || options.authState.trim() === "") {
     throw new Error("--http requires --auth-state <dir>: the owner-only directory of the OAuth state (req 4153eb29)");
   }
-  return { socket: resolve(options.socket), vault, timeoutMs: seconds * 1000, publicUrl, authState: resolve(options.authState) };
+  if (options.profiles !== undefined && options.profiles.trim() === "") {
+    throw new Error("--profiles requires a path to the profiles file (req d8949e7d)");
+  }
+  return {
+    socket: resolve(options.socket),
+    vault,
+    timeoutMs: seconds * 1000,
+    publicUrl,
+    authState: resolve(options.authState),
+    ...(options.profiles === undefined ? {} : { profiles: resolve(options.profiles) }),
+  };
+}
+
+/** Settings of the profile-process mode after validation (req d8949e7d). */
+export interface ProfileProcessSettings {
+  socket: string;
+  vault: string;
+  timeoutMs: number;
+  profileName: string;
+}
+
+/** Parse the options of `mcp --profile-process`; throws with a readable message. */
+export function profileProcessSettings(options: McpCommandOptions): ProfileProcessSettings {
+  if (options.socket === undefined || options.socket.trim() === "") throw new Error("--profile-process requires --socket <path>");
+  if (options.vault === undefined || options.vault.trim() === "") throw new Error("--profile-process requires --vault <path>");
+  const vault = resolve(options.vault);
+  if (!existsSync(vault) || !statSync(vault).isDirectory()) throw new Error(`--vault ${vault} is not a directory`);
+  const budget = options.callTimeout === undefined ? DEFAULT_CALL_TIMEOUT_SECONDS : Number(options.callTimeout);
+  if (!(Number.isInteger(budget) && budget >= 1 && budget <= 3600)) {
+    throw new Error("--call-timeout must be an integer number of seconds from 1 to 3600");
+  }
+  return { socket: resolve(options.socket), vault, timeoutMs: budget * 1000, profileName: options.profileName ?? "" };
 }
 
 /**
@@ -159,6 +199,58 @@ export interface HttpModeProcess {
 }
 
 /**
+ * The process of one profile generation (req d8949e7d), started by the HTTP
+ * server under `sandbox-exec`: refuse a copy with symbolic links, serve the
+ * read tools of req 91151e0c over HTTP on an owner-only unix socket with no
+ * OAuth (the router checked the token), write a journal line per call naming
+ * the profile, print `ready` on stdout once listening, and exit when stdin —
+ * the server's pipe — closes, or on SIGTERM/SIGINT/SIGHUP.
+ */
+export async function startProfileProcess(
+  settings: ProfileProcessSettings,
+  deps: {
+    version: string;
+    makeRunner: (running: Set<number>) => CliRunner;
+    proc: HttpModeProcess & { stdout: { write(text: string): unknown } };
+    stdin: NodeJS.ReadableStream;
+  },
+): Promise<Server> {
+  const copyLinks = findSymlinks(settings.vault);
+  if (copyLinks.length !== 0) {
+    throw new Error(`the copy holds symbolic links (${copyLinks.join(", ")}); a profile process serves only a copy without them`);
+  }
+  deps.proc.umask(0o077); // the graph cache the CLI writes into the copy is owner-only
+  const running = new Set<number>();
+  const server = new McpServer({
+    runCli: deps.makeRunner(running),
+    version: deps.version,
+    readOnly: {
+      vault: settings.vault,
+      log: (entry) => deps.proc.stderr.write(JSON.stringify({ ts: new Date().toISOString(), profile: settings.profileName, ...entry }) + "\n"),
+    },
+  });
+  const listening = await listenOnSocket(createMcpHttpHandler(server), settings.socket);
+  let stopped = false;
+  const shutdown = (): void => {
+    if (stopped) return;
+    stopped = true;
+    killRunningGroups(running); // no run of the copy outlives its process
+    listening.close(); // removes the socket
+    deps.proc.exit(0);
+  };
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) deps.proc.once(signal, shutdown);
+  deps.proc.once("exit", () => {
+    killRunningGroups(running); // any other way out, too
+  });
+  deps.stdin.on("end", shutdown);
+  deps.stdin.on("close", shutdown);
+  deps.stdin.on("error", shutdown);
+  deps.stdin.resume();
+  deps.proc.stdout.write("ready\n");
+  return listening;
+}
+
+/**
  * Start the read-only HTTP mode (req 91151e0c): refuse a vault with symbolic
  * links, narrow the umask so the graph cache the CLI writes is owner-only,
  * open the OAuth state (req 4153eb29: the MCP endpoint — `/mcp`, or `/` under a
@@ -170,8 +262,17 @@ export interface HttpModeProcess {
  * writes files) are not seen.
  */
 export async function startHttpMode(
-  settings: { socket: string; vault: string; publicUrl: string; authState: string },
-  deps: { version: string; makeRunner: (running: Set<number>) => CliRunner; proc: HttpModeProcess; now?: () => number },
+  settings: { socket: string; vault: string; publicUrl: string; authState: string; profiles?: string },
+  deps: {
+    version: string;
+    makeRunner: (running: Set<number>) => CliRunner;
+    proc: HttpModeProcess;
+    now?: () => number;
+    /** Starts the profile processes; required with `settings.profiles` (the sandbox launcher in production). */
+    profileLauncher?: ProfileLauncher;
+    /** Environment the server's store is resolved from (`process.env` by default). */
+    env?: NodeJS.ProcessEnv;
+  },
 ): Promise<Server> {
   const links = findSymlinks(settings.vault);
   if (links.length > 0) {
@@ -181,7 +282,31 @@ export async function startHttpMode(
   const store = new AuthStore(ensureStateDir(settings.authState), deps.now);
   // A broken access policy (req bea88451) stops the start: the server never runs on a policy it cannot read.
   const policy = store.policy();
+  // A broken profiles file, a source outside the server's store or an unusable copies directory stops the start too (req d8949e7d).
+  let profiles: { pool: ProfilePool; served: string[]; ignored: string[] } | null = null;
+  if (settings.profiles !== undefined) {
+    if (deps.profileLauncher === undefined) throw new ProfilesConfigError("no profile launcher");
+    const config = readProfilesConfig(settings.profiles);
+    const prepared = prepareCopies(config);
+    await sourceAudiences(prepared.sources, deps.env ?? process.env);
+    const log = (line: string): void => void deps.proc.stderr.write(line + "\n");
+    const pool = new ProfilePool({ config, copies: prepared.copies, sources: prepared.sources, launcher: deps.profileLauncher, log, now: deps.now });
+    const names = Object.keys(policy.profiles);
+    const legacy = policy.legacy?.profile ?? null;
+    const served = pool.profiles().filter((name) => names.includes(name) && name !== legacy);
+    const ignored = pool.profiles().filter((name) => !served.includes(name));
+    profiles = { pool, served, ignored };
+  }
   const releaseLock = await acquireServerLock(store.dir);
+  if (profiles !== null) {
+    try {
+      // Only the holder of the lock removes what an earlier run left in the copies directory.
+      await profiles.pool.sweep();
+    } catch (error) {
+      releaseLock();
+      throw error;
+    }
+  }
   const oauth = new OAuthServer({ publicUrl: settings.publicUrl, store, now: deps.now });
   const running = new Set<number>();
   const server = new McpServer({
@@ -192,13 +317,18 @@ export async function startHttpMode(
       log: (entry) => deps.proc.stderr.write(JSON.stringify({ ts: new Date().toISOString(), ...entry }) + "\n"),
     },
   });
-  const listening = await listenOnSocket(createOAuthRouter(createMcpHttpHandler(server), oauth), settings.socket).catch((error: unknown) => {
+  const pool = profiles?.pool;
+  const served = new Set(profiles?.served ?? []);
+  const profileHandler = (name: string) => (served.has(name) ? pool?.handler(name) : undefined);
+  const listening = await listenOnSocket(createOAuthRouter(createMcpHttpHandler(server), oauth, profileHandler), settings.socket).catch((error: unknown) => {
     releaseLock();
     throw error;
   });
   const shutdown = (): void => {
     releaseLock();
     killRunningGroups(running);
+    // Every profile process is stopped; their copies go with the next start's sweep if the removal does not finish.
+    void pool?.close();
     // Closing a unix-socket server removes the socket file at once (libuv unlinks it on close).
     listening.close();
     deps.proc.exit(0);
@@ -210,12 +340,18 @@ export async function startHttpMode(
   // included: no run outlives the server (only SIGKILL cannot be caught).
   // The lock is not released here: the system closes its socket when the process dies, and the next start takes it over.
   deps.proc.once("exit", () => killRunningGroups(running));
+  if (pool !== undefined) deps.proc.once("exit", () => void pool.close());
   deps.proc.stderr.write(`exocortex mcp: read-only HTTP on ${settings.socket}, vault ${settings.vault}, resource ${oauth.resource}\n`);
   if (policy.explicit && policy.legacy !== null) {
     deps.proc.stderr.write(
       `exocortex mcp: access policy: owners ${Object.keys(policy.owners).join(", ")}; profiles ${Object.keys(policy.profiles).join(", ")}; ` +
-        `this vault serves the legacy profile ${policy.legacy.profile} (also at ${oauth.issuer}/p/${policy.legacy.profile}/mcp); other profiles answer 503 profile_not_served\n`,
+        `this vault serves the legacy profile ${policy.legacy.profile} (also at ${oauth.issuer}/p/${policy.legacy.profile}/mcp); ` +
+        (served.size > 0 ? `profiles served by their own processes: ${[...served].join(", ")}; ` : "") +
+        `other profiles answer 503 profile_not_served\n`,
     );
+  }
+  if (profiles !== null && profiles.ignored.length > 0) {
+    deps.proc.stderr.write(`exocortex mcp: the profiles file names ${profiles.ignored.join(", ")}, which the access policy does not serve by a process; they are ignored\n`);
   }
   if (store.listPasskeys().length === 0) {
     deps.proc.stderr.write(
@@ -251,12 +387,30 @@ export function mcpCommand(version?: string): Command {
     .option("--vault <path>", "Vault of the HTTP mode, fixed at start (tools do not accept a vault argument)")
     .option("--public-url <url>", "Public base URL of the HTTP mode: an https origin (the protected resource is <url>/mcp), or an origin with a path behind a proxy that removes it (the resource is <url> itself) (req 4153eb29)")
     .option("--auth-state <dir>", "Owner-only directory (0700) of the OAuth state of the HTTP mode; see `exocortex mcp-auth`")
+    .option("--profiles <file>", "Profiles file of the HTTP mode: profiles of the access policy served each by a process of its own under sandbox-exec (macOS) from a copy of a vault of the server's store (req d8949e7d)")
+    .option("--profile-process", "Internal: the process of one profile generation, started by the HTTP mode under sandbox-exec (req d8949e7d)")
+    .option("--profile-name <name>", "Internal: the profile a --profile-process serves (journal lines name it)")
     .option(
       "--call-timeout <seconds>",
       `Time budget of one tool call in the HTTP mode; on expiry the process group is killed (default ${DEFAULT_CALL_TIMEOUT_SECONDS})`,
     )
     .action(async (options: McpCommandOptions) => {
       const entryPath = options.entry ?? process.argv[1];
+      if (options.profileProcess) {
+        try {
+          const settings = profileProcessSettings(options);
+          await startProfileProcess(settings, {
+            version: version ?? "unknown",
+            makeRunner: (running) => createGroupKillingCliRunner(entryPath, { timeoutMs: settings.timeoutMs, running }),
+            proc: process,
+            stdin: process.stdin,
+          });
+        } catch (error) {
+          process.stderr.write(`exocortex mcp: ${error instanceof Error ? error.message : String(error)}\n`);
+          process.exit(2);
+        }
+        return;
+      }
       if (options.http) {
         try {
           const settings = httpModeSettings(options);
@@ -264,6 +418,7 @@ export function mcpCommand(version?: string): Command {
             version: version ?? "unknown",
             makeRunner: (running) => createGroupKillingCliRunner(entryPath, { timeoutMs: settings.timeoutMs, running }),
             proc: process,
+            ...(settings.profiles === undefined ? {} : { profileLauncher: sandboxLauncher(entryPath, settings.timeoutMs / 1000) }),
           });
         } catch (error) {
           process.stderr.write(`exocortex mcp: ${error instanceof Error ? error.message : String(error)}\n`);

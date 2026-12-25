@@ -1,0 +1,558 @@
+/**
+ * Profile processes of `exocortex mcp --http` (requirement d8949e7d): the
+ * router side. For every served profile it keeps generations — a copy of the
+ * profile under `<copies>/<profile>/<generation>/vault` and the process that
+ * serves it — and delivers each request of the profile's MCP endpoint to the
+ * current generation's process.
+ *
+ * - Builds are single-flight per profile and run one at a time on the server;
+ *   a call waiting for a build holds no call slot (the slots live in the
+ *   profile process) and its going away does not stop the build.
+ * - A copy's age counts from the start of its build: from M/2 a call starts a
+ *   rebuild in the background and is answered by the current copy; at age M or
+ *   later no call is answered from it.
+ * - Each generation counts its calls in flight; it is removed after N idle
+ *   minutes (never while a call runs), and a superseded one once its last call
+ *   ends. Removal renames it into `<copies>/.trash/` and then deletes it; at
+ *   start everything left by an earlier run is removed.
+ */
+import { randomBytes } from "crypto";
+import { promises as fsp, renameSync, readdirSync, mkdirSync, existsSync } from "fs";
+import { request, type IncomingMessage, type ServerResponse } from "http";
+import { join } from "path";
+import type { ChildProcess } from "child_process";
+import type { McpRequestHandler } from "../oauth/authServer.js";
+import type { ProfilesConfig, ServedProfile } from "./profileConfig.js";
+import { ProfileBuildError, cloneFolders, planCopy, type CopyPlan } from "./profileCopy.js";
+import type { LaunchSpec, ProfileLauncher } from "./profileSandbox.js";
+
+/** A failed build is not retried sooner than this; calls in between get 503 at once. */
+export const BUILD_RETRY_FLOOR_MS = 60_000;
+/** Time a profile process gets to report it is listening. */
+export const READY_TIMEOUT_MS = 30_000;
+/** Time a stopped profile process gets before it is killed. */
+export const STOP_GRACE_MS = 5_000;
+/** Largest request body delivered to a profile process (the transport's own limit). */
+export const MAX_FORWARDED_BODY_BYTES = 256 * 1024;
+/** Name of the trash directory inside the copies directory. */
+export const TRASH = ".trash";
+
+/** Headers of a client request a profile process receives; everything else (Authorization above all) stays behind. */
+const FORWARDED_REQUEST_HEADERS = ["content-type", "accept", "mcp-protocol-version"];
+/** Headers of a profile process's answer the client receives. */
+const FORWARDED_RESPONSE_HEADERS = ["content-type", "retry-after", "allow"];
+
+interface Generation {
+  id: string;
+  profile: string;
+  dir: string;
+  socket: string;
+  /** Start of the build: the age of the copy counts from here. */
+  builtAt: number;
+  inflight: number;
+  retired: boolean;
+  disposed: boolean;
+  dead: boolean;
+  child: ChildProcess;
+}
+
+interface ProfileState {
+  served: ServedProfile;
+  source: string;
+  current: Generation | null;
+  building: Promise<Generation> | null;
+  failedAt: number | null;
+  failure: string | null;
+  idleTimer: NodeJS.Timeout | null;
+}
+
+export interface ProfilePoolOptions {
+  config: Pick<ProfilesConfig, "idleMs" | "maxAgeMs" | "profiles">;
+  /** Real path of the copies directory (prepared by `prepareCopies`). */
+  copies: string;
+  /** Real paths of the sources, per profile. */
+  sources: Map<string, string>;
+  launcher: ProfileLauncher;
+  log: (line: string) => void;
+  now?: () => number;
+  /** Plan of a copy (test seam); `planCopy` by default. */
+  plan?: (source: string, exoProfile: string) => Promise<CopyPlan>;
+  /** Run one warm-up call in a new generation before it serves (default true). */
+  warmUp?: boolean;
+  /** Called when a generation's directory has been deleted (test seam). */
+  onRemoved?: (profile: string, generation: string) => void;
+}
+
+/** What the pool reports about a profile (diagnostics and tests). */
+export interface ProfileSnapshot {
+  current: { id: string; ageMs: number; inflight: number } | null;
+  building: boolean;
+  generations: number;
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const text = JSON.stringify(body);
+  res.writeHead(status, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(text)) });
+  res.end(text);
+}
+
+function readBody(req: IncomingMessage, limit: number): Promise<Buffer | null> {
+  return new Promise((resolvePromise, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let settled = false;
+    req.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > limit) {
+        settled = true;
+        req.pause();
+        resolvePromise(null);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (!settled) {
+        settled = true;
+        resolvePromise(Buffer.concat(chunks));
+      }
+    });
+    req.on("error", (error) => {
+      if (!settled) {
+        settled = true;
+        reject(error);
+      }
+    });
+  });
+}
+
+export class ProfilePool {
+  private readonly states = new Map<string, ProfileState>();
+  private readonly generations = new Set<Generation>();
+  private readonly now: () => number;
+  private readonly plan: (source: string, exoProfile: string) => Promise<CopyPlan>;
+  private readonly warmUp: boolean;
+  /** The build chain: at most one build runs on the server at once. */
+  private chain: Promise<unknown> = Promise.resolve();
+  private closed = false;
+  private readonly removals = new Set<Promise<void>>();
+  /** Builds in the order they started (diagnostics and tests). */
+  readonly buildLog: Array<{ profile: string; generation: string; startedAt: number }> = [];
+
+  constructor(private readonly options: ProfilePoolOptions) {
+    this.now = options.now ?? Date.now;
+    this.plan = options.plan ?? planCopy;
+    this.warmUp = options.warmUp ?? true;
+    for (const [name, served] of options.config.profiles) {
+      const source = options.sources.get(name);
+      if (source === undefined) throw new Error(`no source for profile "${name}"`);
+      this.states.set(name, { served, source, current: null, building: null, failedAt: null, failure: null, idleTimer: null });
+    }
+  }
+
+  /** The names of the served profiles. */
+  profiles(): string[] {
+    return [...this.states.keys()];
+  }
+
+  /**
+   * Remove everything an earlier run left in the copies directory: each entry
+   * is renamed into the trash at once, then the trash is emptied. Resolves when
+   * nothing is left.
+   */
+  async sweep(): Promise<void> {
+    const trash = join(this.options.copies, TRASH);
+    mkdirSync(trash, { recursive: true, mode: 0o700 });
+    for (const entry of readdirSync(this.options.copies)) {
+      if (entry === TRASH) continue;
+      renameSync(join(this.options.copies, entry), join(trash, `${entry}-${this.now()}-${randomBytes(3).toString("hex")}`));
+    }
+    await Promise.all(readdirSync(trash).map((entry) => fsp.rm(join(trash, entry), { recursive: true, force: true })));
+  }
+
+  /** The request handler of `profile`'s MCP endpoint, or `undefined` when it is not served. */
+  handler(profile: string): McpRequestHandler | undefined {
+    const state = this.states.get(profile);
+    if (state === undefined || this.closed) return undefined;
+    return (req, res) => this.serve(state, req, res);
+  }
+
+  /** A view of a profile's state. */
+  snapshot(profile: string): ProfileSnapshot {
+    const state = this.states.get(profile);
+    if (state === undefined) throw new Error(`profile "${profile}" is not served`);
+    const current = state.current;
+    return {
+      current: current === null ? null : { id: current.id, ageMs: this.now() - current.builtAt, inflight: current.inflight },
+      building: state.building !== null,
+      generations: [...this.generations].filter((g) => g.profile === profile && !g.disposed).length,
+    };
+  }
+
+  /** Stop every profile process; their directories are removed (the next start sweeps what is left). */
+  async close(): Promise<void> {
+    this.closed = true;
+    for (const state of this.states.values()) {
+      if (state.idleTimer !== null) clearTimeout(state.idleTimer);
+      state.idleTimer = null;
+      state.current = null;
+    }
+    for (const generation of this.generations) this.dispose(generation);
+    await Promise.all([...this.removals]);
+  }
+
+  /** Resolves when every removal started so far has finished (tests). */
+  async settled(): Promise<void> {
+    await Promise.all([...this.removals]);
+  }
+
+  // ------------------------------------------------------------ serving
+
+  private async serve(state: ProfileState, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // The body is read before anything waits, so a slow build never holds a half-read request.
+    let body: Buffer | null;
+    try {
+      body = await readBody(req, MAX_FORWARDED_BODY_BYTES);
+    } catch {
+      sendJson(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error: the request body could not be read" } });
+      return;
+    }
+    if (body === null) {
+      res.once("finish", () => req.destroy());
+      sendJson(res, 413, { jsonrpc: "2.0", id: null, error: { code: -32600, message: `Request body larger than ${MAX_FORWARDED_BODY_BYTES} bytes` } });
+      return;
+    }
+    let gone = false;
+    res.once("close", () => {
+      if (!res.writableFinished) gone = true;
+    });
+    let generation: Generation;
+    try {
+      generation = await this.generationFor(state);
+    } catch (error) {
+      if (!gone && !res.headersSent) {
+        sendJson(res, 503, { error: "profile_unavailable", error_description: "the copy of this profile could not be built" });
+      }
+      void error;
+      return;
+    }
+    // A caller that went away while the build ran gets nothing; the build stays.
+    if (gone || res.destroyed) return;
+    // A call in flight keeps its generation: the idle timer removes only a generation with no call (armIdle), and it is re-armed when the last call ends.
+    generation.inflight++;
+    try {
+      await this.forward(generation, req, res, body);
+    } finally {
+      generation.inflight--;
+      this.afterCall(state, generation);
+    }
+  }
+
+  /** The generation that answers a call now: the current one if younger than M, else a new one. */
+  private generationFor(state: ProfileState): Promise<Generation> {
+    const current = state.current;
+    const { maxAgeMs } = this.options.config;
+    if (current !== null && !current.dead) {
+      const age = this.now() - current.builtAt;
+      if (age < maxAgeMs) {
+        if (age >= maxAgeMs / 2 && state.building === null) {
+          this.startBuild(state).catch(() => undefined);
+        }
+        return Promise.resolve(current);
+      }
+    }
+    if (state.building === null && state.failedAt !== null && this.now() - state.failedAt < BUILD_RETRY_FLOOR_MS) {
+      return Promise.reject(new ProfileBuildError(state.failure ?? "the last build failed"));
+    }
+    return this.startBuild(state);
+  }
+
+  /** The single build of a profile: shared by every caller while it runs. */
+  private startBuild(state: ProfileState): Promise<Generation> {
+    if (state.building !== null) return state.building;
+    const run = this.chain.then(() => this.build(state));
+    this.chain = run.catch(() => undefined);
+    state.building = run.finally(() => {
+      state.building = null;
+    });
+    return state.building;
+  }
+
+  private async build(state: ProfileState): Promise<Generation> {
+    if (this.closed) throw new ProfileBuildError("the server is stopping");
+    const name = state.served.name;
+    const builtAt = this.now();
+    const id = `g${builtAt.toString(36)}${randomBytes(3).toString("hex")}`;
+    this.buildLog.push({ profile: name, generation: id, startedAt: builtAt });
+    const profileDir = join(this.options.copies, name);
+    const building = join(profileDir, `.b-${id}`);
+    const dir = join(profileDir, id);
+    let child: ChildProcess | undefined;
+    try {
+      const plan = await this.plan(state.source, state.served.exoProfile);
+      this.options.log(`exocortex mcp: profile ${name}: effective set (${plan.effective.length}): ${plan.effective.join(", ")}`);
+      await fsp.mkdir(profileDir, { recursive: true, mode: 0o700 });
+      await fsp.mkdir(building, { mode: 0o700 });
+      const files = await cloneFolders(state.source, plan.folders, join(building, "vault"));
+      await fsp.mkdir(join(building, "home"), { mode: 0o700 });
+      await fsp.mkdir(join(building, "tmp"), { mode: 0o700 });
+      await fsp.rename(building, dir);
+      const spec: LaunchSpec = {
+        profile: name,
+        generation: dir,
+        vault: join(dir, "vault"),
+        socket: join(dir, "s.sock"),
+        home: join(dir, "home"),
+        tmp: join(dir, "tmp"),
+        copies: this.options.copies,
+      };
+      child = this.options.launcher.launch(spec);
+      const generation: Generation = {
+        id,
+        profile: name,
+        dir,
+        socket: spec.socket,
+        builtAt,
+        inflight: 0,
+        retired: false,
+        disposed: false,
+        dead: false,
+        child,
+      };
+      this.watch(state, generation);
+      this.generations.add(generation);
+      await this.ready(generation);
+      if (this.warmUp) await this.warm(generation);
+      if (this.closed) {
+        this.dispose(generation);
+        throw new ProfileBuildError("the server is stopping");
+      }
+      const previous = state.current;
+      state.current = generation;
+      state.failedAt = null;
+      state.failure = null;
+      if (previous !== null) this.retire(previous);
+      this.armIdle(state);
+      this.options.log(`exocortex mcp: profile ${name}: generation ${id} serves (${files} files${this.options.launcher.sandboxed ? ", sandboxed" : ", NOT sandboxed"})`);
+      return generation;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      state.failedAt = this.now();
+      state.failure = message;
+      this.options.log(`exocortex mcp: profile ${name}: the build failed: ${message}`);
+      const generation = [...this.generations].find((g) => g.id === id);
+      if (generation !== undefined) this.dispose(generation);
+      else {
+        if (child !== undefined) child.kill("SIGKILL");
+        this.removeDir(name, id, existsSync(dir) ? dir : building);
+      }
+      throw error instanceof ProfileBuildError ? error : new ProfileBuildError(message);
+    }
+  }
+
+  /** Forward the child's journal lines, and drop the generation when its process dies. */
+  private watch(state: ProfileState, generation: Generation): void {
+    const child = generation.child;
+    let pending = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      pending += chunk.toString("utf8");
+      let at: number;
+      while ((at = pending.indexOf("\n")) !== -1) {
+        const line = pending.slice(0, at);
+        pending = pending.slice(at + 1);
+        if (line.length > 0) this.options.log(line);
+      }
+    });
+    child.once("exit", (code, signal) => {
+      generation.dead = true;
+      if (state.current === generation) {
+        state.current = null;
+        if (state.idleTimer !== null) clearTimeout(state.idleTimer);
+        state.idleTimer = null;
+      }
+      if (!generation.disposed) {
+        this.options.log(`exocortex mcp: profile ${generation.profile}: the process of generation ${generation.id} exited (${signal ?? code})`);
+        this.dispose(generation);
+      }
+    });
+  }
+
+  /** Resolves when the process prints its ready line; rejects when it exits or the time runs out. */
+  private ready(generation: Generation): Promise<void> {
+    const child = generation.child;
+    return new Promise((resolvePromise, reject) => {
+      let seen = "";
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new ProfileBuildError(`the profile process did not get ready within ${READY_TIMEOUT_MS} ms`));
+      }, READY_TIMEOUT_MS);
+      const onData = (chunk: Buffer): void => {
+        seen += chunk.toString("utf8");
+        if (seen.split("\n").some((line) => line.trim() === "ready")) {
+          cleanup();
+          resolvePromise();
+        }
+      };
+      const onExit = (code: number | null, signal: NodeJS.Signals | null): void => {
+        cleanup();
+        reject(new ProfileBuildError(`the profile process exited before it was ready (${signal ?? code})`));
+      };
+      const cleanup = (): void => {
+        clearTimeout(timer);
+        child.stdout?.off("data", onData);
+        child.off("exit", onExit);
+      };
+      child.stdout?.on("data", onData);
+      child.once("exit", onExit);
+    });
+  }
+
+  /** One call through the new process before it serves: the copy's graph cache is built here, not by the first caller. */
+  private async warm(generation: Generation): Promise<void> {
+    const body = JSON.stringify({ jsonrpc: "2.0", id: "warm-up", method: "tools/call", params: { name: "sparql_query", arguments: { query: "ASK { ?s ?p ?o }" } } });
+    const answer = await new Promise<{ status: number; text: string }>((resolvePromise, reject) => {
+      const upstream = request(
+        { socketPath: generation.socket, method: "POST", path: "/mcp", headers: { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(body)) } },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer) => chunks.push(chunk));
+          res.on("end", () => resolvePromise({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
+        },
+      );
+      upstream.on("error", reject);
+      upstream.end(body);
+    });
+    let parsed: { result?: { isError?: boolean } } | undefined;
+    try {
+      parsed = JSON.parse(answer.text) as { result?: { isError?: boolean } };
+    } catch {
+      parsed = undefined;
+    }
+    if (answer.status !== 200 || parsed?.result === undefined || parsed.result.isError === true) {
+      throw new ProfileBuildError(`the warm-up call of the new copy failed (HTTP ${answer.status})`);
+    }
+  }
+
+  private forward(generation: Generation, req: IncomingMessage, res: ServerResponse, body: Buffer): Promise<void> {
+    return new Promise((resolvePromise) => {
+      const headers: Record<string, string> = { "Content-Length": String(body.length) };
+      for (const name of FORWARDED_REQUEST_HEADERS) {
+        const value = req.headers[name];
+        if (typeof value === "string") headers[name] = value;
+      }
+      let done = false;
+      const finish = (): void => {
+        if (!done) {
+          done = true;
+          resolvePromise();
+        }
+      };
+      const upstream = request({ socketPath: generation.socket, method: req.method ?? "POST", path: "/mcp", headers }, (answer) => {
+        const out: Record<string, string> = {};
+        for (const name of FORWARDED_RESPONSE_HEADERS) {
+          const value = answer.headers[name];
+          if (typeof value === "string") out[name] = value;
+        }
+        const length = answer.headers["content-length"];
+        if (typeof length === "string") out["content-length"] = length;
+        res.writeHead(answer.statusCode ?? 502, out);
+        answer.pipe(res);
+        answer.once("end", finish);
+        answer.once("error", () => {
+          res.destroy();
+          finish();
+        });
+      });
+      upstream.on("error", () => {
+        if (!res.headersSent) sendJson(res, 502, { error: "profile_process_failed", error_description: "the profile process did not answer" });
+        else res.destroy();
+        finish();
+      });
+      // The client going away cancels the call: the profile process sees its socket close and kills the run.
+      res.once("close", () => {
+        if (!res.writableFinished) upstream.destroy();
+        finish();
+      });
+      upstream.end(body);
+    });
+  }
+
+  // ------------------------------------------------------------ lifetime
+
+  private afterCall(state: ProfileState, generation: Generation): void {
+    if (generation.retired) {
+      if (generation.inflight === 0) this.dispose(generation);
+      return;
+    }
+    if (state.current === generation && generation.inflight === 0) this.armIdle(state);
+  }
+
+  private clearIdle(state: ProfileState): void {
+    if (state.idleTimer !== null) clearTimeout(state.idleTimer);
+    state.idleTimer = null;
+  }
+
+  /** After N without calls the current generation is removed — never while a call runs. */
+  private armIdle(state: ProfileState): void {
+    this.clearIdle(state);
+    const current = state.current;
+    if (current === null || current.inflight > 0 || this.closed) return;
+    state.idleTimer = setTimeout(() => {
+      state.idleTimer = null;
+      if (state.current === current && current.inflight === 0) {
+        state.current = null;
+        this.options.log(`exocortex mcp: profile ${state.served.name}: generation ${current.id} idle for ${this.options.config.idleMs} ms, removed`);
+        this.retire(current);
+      }
+    }, this.options.config.idleMs);
+    state.idleTimer.unref?.();
+  }
+
+  /** A superseded or idle generation: removed as soon as its last call ends. */
+  private retire(generation: Generation): void {
+    generation.retired = true;
+    if (generation.inflight === 0) this.dispose(generation);
+  }
+
+  private dispose(generation: Generation): void {
+    if (generation.disposed) return;
+    generation.disposed = true;
+    this.generations.delete(generation);
+    const child = generation.child;
+    const exited = new Promise<void>((resolvePromise) => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        resolvePromise();
+        return;
+      }
+      const kill = setTimeout(() => child.kill("SIGKILL"), STOP_GRACE_MS);
+      kill.unref?.();
+      child.once("exit", () => {
+        clearTimeout(kill);
+        resolvePromise();
+      });
+      child.stdin?.end();
+      child.kill("SIGTERM");
+    });
+    this.removeDir(generation.profile, generation.id, generation.dir, exited);
+  }
+
+  /** Rename a generation's directory into the trash at once, then delete it (after its process exited). */
+  private removeDir(profile: string, id: string, dir: string, after: Promise<void> = Promise.resolve()): void {
+    const trash = join(this.options.copies, TRASH);
+    let target: string | null = null;
+    try {
+      mkdirSync(trash, { recursive: true, mode: 0o700 });
+      target = join(trash, `${profile}-${id}-${randomBytes(3).toString("hex")}`);
+      renameSync(dir, target);
+    } catch {
+      target = existsSync(dir) ? dir : null;
+    }
+    const removal = after
+      .then(() => (target === null ? undefined : fsp.rm(target, { recursive: true, force: true })))
+      .then(() => this.options.onRemoved?.(profile, id))
+      .catch((error: unknown) => this.options.log(`exocortex mcp: profile ${profile}: removing ${id} failed: ${error instanceof Error ? error.message : String(error)}`))
+      .finally(() => this.removals.delete(removal));
+    this.removals.add(removal);
+  }
+}
