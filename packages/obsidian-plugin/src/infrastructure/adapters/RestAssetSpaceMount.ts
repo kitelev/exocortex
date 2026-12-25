@@ -785,6 +785,7 @@ export class RestAssetSpaceMount {
     } = {},
   ): FileSystemPort {
     const adapter = this.adapter;
+    const dropMountMarker = (p: string, runId: string): Promise<void> => this.dropMountMarker(p, runId);
     return {
       exists: (p) => adapter.exists(p),
       read: (p) => adapter.read(p),
@@ -824,15 +825,25 @@ export class RestAssetSpaceMount {
           const { owner, repo } = removalOwnerRepoOf(targetPath);
           const marker = pluginMountMarkerPath(owner, repo);
           guard.onWriteStart?.();
+          const stopped = (): boolean => guard.shouldContinue !== undefined && !guard.shouldContinue();
           try {
             await ensureDirChain(parentDir(marker));
+            // A run abandoned while it made the folder writes no marker: the
+            // mount path may already be a newer run's (review r2, probe KS2).
+            if (stopped()) throw new MountAbortedError(targetPath, 0);
             await adapter.write(
               marker,
               JSON.stringify({ version: 1, runId: guard.runId, target: targetPath, startedAt: new Date().toISOString() }),
             );
           } catch (err) {
-            await adapter.remove(marker).catch(() => undefined);
+            if (!(err instanceof MountAbortedError)) await adapter.remove(marker).catch(() => undefined);
             throw err;
+          }
+          // …and one abandoned while the write was in flight takes back only
+          // its own marker.
+          if (stopped()) {
+            await dropMountMarker(targetPath, guard.runId);
+            throw new MountAbortedError(targetPath, 0);
           }
         } else {
           guard.onWriteStart?.();

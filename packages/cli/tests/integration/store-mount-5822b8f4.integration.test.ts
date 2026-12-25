@@ -840,6 +840,22 @@ describe(`mount through the store (req ${REQ})`, () => {
     );
   });
 
+  it("B21 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 the CLI mount recovery leaves the Obsidian plugin's download marker and its folder alone (RFC daa1988f Ч2, review r2 of the plugin PR-2)", async () => {
+    const v = newVault("v");
+    const half = path.join(v, "assetspaces", OWNER, REPO, "half.md");
+    const pluginMarker = path.join(v, ".exocortex", "plugin-mounts", OWNER, `${REPO}.json`);
+    fs.mkdirSync(path.dirname(half), { recursive: true });
+    fs.writeFileSync(half, "half\n");
+    fs.mkdirSync(path.dirname(pluginMarker), { recursive: true });
+    fs.writeFileSync(pluginMarker, JSON.stringify({ version: 1, runId: "1-2", target: `assetspaces/${OWNER}/${REPO}` }));
+
+    const rec = await recoverInterruptedMounts(await mountPipelineContext(v, { env: env() }));
+
+    expect(rec).toEqual([]);
+    expect(fs.readFileSync(half, "utf-8")).toBe("half\n");
+    expect(fs.existsSync(pluginMarker)).toBe(true);
+  });
+
   it(`B7 @req:${REQ} mounted files are writable, independent of the store, and not links into it`, async () => {
     const v = newVault("v");
     await new StoreRegistry(storeRoot, nodeStoreFs(), undefined, { pid: process.pid }).bind(

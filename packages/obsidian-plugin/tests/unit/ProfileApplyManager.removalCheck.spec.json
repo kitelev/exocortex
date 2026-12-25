@@ -11,8 +11,8 @@
     "packages/services/node_modules"
   ],
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/ProfileApplyManager.ts",
-  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ProfileApplyManager.removalCheck.test.ts tests/unit/ProfileApplyManager.restRollbackKeepsLocal.test.ts --verbose 2>&1",
-  "red_re": "› ((?:RC|RB)\\d+[a-e]?) ",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ProfileApplyManager.removalCheck.test.ts tests/unit/ProfileApplyManager.restRollbackKeepsLocal.test.ts tests/unit/ProfileApplyManager.crashSweep.test.ts --verbose 2>&1",
+  "red_re": "› ((?:RC|RB|KS)\\d+[a-e]?) ",
   "mutants": {
     "PM1_no_check": {
       "from": "    const removal = await this.checkRemovals(toDestroy, infoBySubmodulePath);",

@@ -11,8 +11,8 @@
     "packages/services/node_modules"
   ],
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/RestAssetSpaceMount.ts",
-  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ProfileApplyManager.removalCheck.test.ts tests/unit/ProfileApplyManager.restRollbackKeepsLocal.test.ts tests/unit/sync/RemovalThroughRemoving.sync.integration.test.ts --verbose 2>&1",
-  "red_re": "› ((?:RC|RB|S)\\d+[a-e]?) ",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ProfileApplyManager.removalCheck.test.ts tests/unit/ProfileApplyManager.restRollbackKeepsLocal.test.ts tests/unit/sync/RemovalThroughRemoving.sync.integration.test.ts tests/unit/ProfileApplyManager.crashSweep.test.ts --verbose 2>&1",
+  "red_re": "› ((?:RC|RB|KS|S)\\d+[a-e]?) ",
   "mutants": {
     "R1_rmdir_in_place": {
       "from": "    goOn();\n    const staged = await this.stageRemoval(",
@@ -90,9 +90,9 @@
       "expect": ["RB15", "RB25", "RC28", "S4"]
     },
     "N2_cut_marker_kept": {
-      "from": "            await adapter.remove(marker).catch(() => undefined);\n            throw err;",
-      "to": "            throw err;",
-      "expect": ["RB15b"]
+      "from": "            if (!(err instanceof MountAbortedError)) await adapter.remove(marker).catch(() => undefined);\n",
+      "to": "",
+      "expect": ["KS3", "RB15b"]
     },
     "N3_failed_file_kept": {
       "from": "            if (live && (await adapter.exists(target).catch(() => false))) await adapter.remove(target).catch(() => undefined);",
@@ -103,6 +103,16 @@
       "from": "            const live = guard.shouldContinue === undefined || guard.shouldContinue();",
       "to": "            const live = true;",
       "expect": ["RB25"]
+    },
+    "N10_abandoned_run_writes_its_marker": {
+      "from": "            if (stopped()) throw new MountAbortedError(targetPath, 0);\n",
+      "to": "",
+      "expect": ["KS2"]
+    },
+    "N11_abandoned_run_keeps_its_marker": {
+      "from": "          if (stopped()) {\n            await dropMountMarker(targetPath, guard.runId);",
+      "to": "          if ((false as boolean)) {\n            await dropMountMarker(targetPath, guard.runId);",
+      "expect": ["KS2"]
     },
     "N6_marker_of_another_run_removed": {
       "from": "      if ((JSON.parse(text) as { runId?: unknown }).runId !== runId) return;\n",
