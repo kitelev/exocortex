@@ -210,8 +210,12 @@ export class AggregateExecutor {
       }
 
       case "group_concat": {
-        const concat = this.computeGroupConcat(values, expr.separator || " ", expr.distinct);
-        return new Literal(concat || " ", XSD_STRING);
+        // SPARQL 1.1 §18.5.1.7: the separator defaults to a single space only when absent —
+        // SEPARATOR="" joins with nothing — and an empty multiset gives the empty string. A
+        // Literal cannot be empty, so "" is returned as a plain string, the form the engine
+        // already uses for an empty string (SUBSTR, REPLACE) (ems__Bug 91bed780).
+        const concat = this.computeGroupConcat(values, expr.separator ?? " ", expr.distinct);
+        return concat.length > 0 ? new Literal(concat, XSD_STRING) : "";
       }
 
       default: {
