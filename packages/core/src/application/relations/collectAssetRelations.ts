@@ -202,6 +202,61 @@ export interface CollectAssetRelationsTarget {
   readonly basename: string;
 }
 
+/**
+ * req 66b5d674 (RFC 40ac205a phase 2) — the properties of a source that name the
+ * target by one of its NAMES: a wikilink to its `exo__Asset_label` or to one of
+ * its `aliases` (`[[Main goal]]`, `[[tst__Task]]`), or — for a `prefix__Name`
+ * label — the bare value `prefix__Name` the converter reads as the target's
+ * symbolic IRI. Added to the properties found by file name and uid, so a link of
+ * any of these forms is a property relation, not a body link.
+ *
+ * The match is EXACT: the link target (before `|` and `#`) equals the name. A
+ * path-suffix match (`[[notes/Index]]` against the alias `Index`), which the
+ * file-name lookup allows, would credit the target with a link to another file.
+ */
+export function referencingPropertiesByName(
+  metadata: Record<string, unknown>,
+  targetFrontmatter: Record<string, unknown> | null,
+): string[] {
+  if (!targetFrontmatter) return [];
+  const names = new Set<string>();
+  const rawLabel = targetFrontmatter.exo__Asset_label;
+  const label = typeof rawLabel === "string" ? rawLabel.trim() : "";
+  if (label) names.add(label);
+  const rawAliases = targetFrontmatter.aliases;
+  const aliases = Array.isArray(rawAliases) ? rawAliases : [rawAliases];
+  for (const alias of aliases) {
+    if (typeof alias === "string" && alias.trim()) names.add(alias.trim());
+  }
+  if (names.size === 0) return [];
+  const symbolicLabel = label && labelToSymbolicIRI(label) !== null ? label : null;
+  const isBareSymbolic = (value: unknown): boolean =>
+    symbolicLabel !== null &&
+    (typeof value === "string"
+      ? value.trim() === symbolicLabel
+      : Array.isArray(value) && value.some((v) => typeof v === "string" && v.trim() === symbolicLabel));
+  const properties: string[] = [];
+  const add = (key: string): void => {
+    if (!properties.includes(key)) properties.push(key);
+  };
+  const linksByName = (value: unknown): boolean => {
+    if (typeof value === "string") {
+      const wikiLink = /\[\[([^[\]]+)\]\]/g;
+      let match: RegExpExecArray | null;
+      while ((match = wikiLink.exec(value)) !== null) {
+        const linkTarget = match[1].split("|")[0].split("#")[0].trim();
+        if (names.has(linkTarget)) return true;
+      }
+      return false;
+    }
+    return Array.isArray(value) && value.some(linksByName);
+  };
+  for (const [key, value] of Object.entries(metadata)) {
+    if (linksByName(value) || isBareSymbolic(value)) add(key);
+  }
+  return properties;
+}
+
 function labelOf(port: AssetRelationsPort, path: string): string | null {
   return port.label ? port.label(path) : null;
 }
@@ -265,6 +320,16 @@ export async function collectAssetRelations(
           );
         }
       }
+      // req 66b5d674 — a property naming the target by its label, an alias or
+      // its bare `prefix__Name` is a relation too, beside the ones found by file
+      // name or uid (a source may use several forms in different properties).
+      const byName = referencingPropertiesByName(
+        metadata,
+        port.frontmatter(target.path),
+      ).filter((key) => !referencingProperties.includes(key));
+      if (byName.length > 0) {
+        referencingProperties = [...referencingProperties, ...byName];
+      }
 
       // A source referencing the asset ONLY via exo__Statement_* slots is a
       // statement asset surfacing as plumbing; its logical edge comes through
@@ -280,7 +345,9 @@ export async function collectAssetRelations(
       const enrichedMetadata: Record<string, unknown> = { ...metadata };
       const resolvedLabel = labelOf(port, sourcePath);
       if (resolvedLabel) enrichedMetadata.exo__Asset_label = resolvedLabel;
-      const title = (enrichedMetadata.exo__Asset_label as string) || basename;
+      const rawTitle = enrichedMetadata.exo__Asset_label;
+      const title =
+        typeof rawTitle === "string" && rawTitle.trim() ? rawTitle.trim() : basename;
       const created = sourceFile.ctime || 0;
       const modified = sourceFile.mtime || 0;
       const blocked = port.isBlocked ? { isBlocked: port.isBlocked(metadata) } : {};

@@ -864,3 +864,115 @@ describe("block rules moved from the plugin, and the edges (req 48009c63)", () =
     ]);
   });
 });
+
+describe("references by name and date sort keys (req 66b5d674)", () => {
+  test("R17 @req:66b5d674-f338-44de-a435-1ff3ddfa9198 a property naming the target by its label, an alias or its bare prefix__Name is a relation, not a body link", async () => {
+    const fm: Record<string, Record<string, unknown>> = {
+      [`goals/${T5}.md`]: {
+        exo__Asset_uid: T5,
+        exo__Asset_label: "tst__Goal",
+        aliases: ["Main goal"],
+      },
+      [`tasks/${T1}.md`]: {
+        exo__Asset_uid: T1,
+        exo__Asset_label: " Alpha ",
+        ems__Effort_parent: "[[Main goal]]",
+      },
+      [`tasks/${T2}.md`]: {
+        exo__Asset_uid: T2,
+        tst__Task_goal: "[[tst__Goal|the goal]]",
+      },
+      [`tasks/${T3}.md`]: { exo__Asset_uid: T3, tst__Task_kind: ["tst__Goal"] },
+      [`tasks/${T4}.md`]: {
+        exo__Asset_uid: T4,
+        tst__Task_note: "the Main goal in prose",
+      },
+    };
+    const relations = await collectAssetRelations(
+      { path: `goals/${T5}.md`, basename: T5 },
+      {
+        backlinks: () => [
+          `tasks/${T1}.md`,
+          `tasks/${T2}.md`,
+          `tasks/${T3}.md`,
+          `tasks/${T4}.md`,
+        ],
+        file: (path) => (fm[path] ? {} : null),
+        frontmatter: (path) => fm[path] ?? null,
+      },
+    );
+    expect(relations.map((r) => [r.path, r.propertyName ?? null])).toEqual([
+      [`tasks/${T1}.md`, "ems__Effort_parent"],
+      [`tasks/${T2}.md`, "tst__Task_goal"],
+      [`tasks/${T3}.md`, "tst__Task_kind"],
+      [`tasks/${T4}.md`, null],
+    ]);
+    // The row name is the trimmed label.
+    expect(relations[0].title).toBe("Alpha");
+  });
+
+  test("R17b @req:66b5d674-f338-44de-a435-1ff3ddfa9198 the name lookup adds to the uid lookup, and matches the link target exactly", async () => {
+    const fm: Record<string, Record<string, unknown>> = {
+      [`goals/${T5}.md`]: {
+        exo__Asset_uid: T5,
+        exo__Asset_label: "Main goal",
+        aliases: ["Index"],
+      },
+      // uid in one property, the alias in another: both are relations.
+      [`tasks/${T1}.md`]: {
+        exo__Asset_uid: T1,
+        exo__Asset_relates: `[[${T5}]]`,
+        tst__Task_goal: "[[Index]]",
+      },
+      // a link to ANOTHER file whose name ends like the alias is not the target's.
+      [`tasks/${T2}.md`]: {
+        exo__Asset_uid: T2,
+        exo__Asset_relates: "[[notes/Index]]",
+        tst__Task_goal: "[[Main goal#Plan|the plan]]",
+      },
+    };
+    const relations = await collectAssetRelations(
+      { path: `goals/${T5}.md`, basename: T5 },
+      {
+        backlinks: () => [`tasks/${T1}.md`, `tasks/${T2}.md`],
+        file: (path) => (fm[path] ? {} : null),
+        frontmatter: (path) => fm[path] ?? null,
+      },
+    );
+    expect(relations.map((r) => [r.path, r.propertyName ?? null])).toEqual([
+      [`tasks/${T1}.md`, "exo__Asset_relates"],
+      [`tasks/${T1}.md`, "tst__Task_goal"],
+      [`tasks/${T2}.md`, "tst__Task_goal"],
+    ]);
+  });
+
+  test("R18 @req:66b5d674-f338-44de-a435-1ff3ddfa9198 a Date sort key (an unquoted YAML timestamp) sorts by its date, not by its text", () => {
+    // 2026-12-19 is a Saturday, 2026-12-21 a Monday: by `String(date)` "Mon…" < "Sat…".
+    const relations = [
+      relation(
+        T1,
+        "Monday",
+        {
+          exo__Instance_class: `[[${TASK_CLASS}]]`,
+          exo__Asset_createdAt: new Date("2026-12-21T10:00:00Z"),
+        },
+        "ems__Effort_parent",
+      ),
+      relation(
+        T2,
+        "Saturday",
+        {
+          exo__Instance_class: `[[${TASK_CLASS}]]`,
+          exo__Asset_createdAt: new Date("2026-12-19T10:00:00Z"),
+        },
+        "ems__Effort_parent",
+      ),
+    ];
+    const rows = selectBacklinksBlockRows(
+      relations,
+      backlinksBlock({ sortBy: "exo__Asset_createdAt" }),
+      context,
+    );
+    expect(uidsOf(rows.rows)).toEqual([T2, T1]);
+  });
+});

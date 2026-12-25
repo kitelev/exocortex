@@ -18,6 +18,36 @@
       "from": "        if (withoutPlumbing.length === 0) continue;\n",
       "to": "",
       "expect": ["R16"]
+    },
+    "M66_no_name_fallback": {
+      "_note": "req 66b5d674: without the name lookup a property naming the target by its label or alias stays a body link.",
+      "from": "    if (linksByName(value) || isBareSymbolic(value)) add(key);",
+      "to": "    if (isBareSymbolic(value)) add(key);",
+      "expect": ["R17", "R17b"]
+    },
+    "M66_no_bare_symbolic": {
+      "_note": "req 66b5d674: the bare value `prefix__Name` (no wikilink) is the target's symbolic label.",
+      "from": "    if (linksByName(value) || isBareSymbolic(value)) add(key);",
+      "to": "    if (linksByName(value)) add(key);",
+      "expect": ["R17"]
+    },
+    "M66_title_untrimmed": {
+      "_note": "req 66b5d674: the row name is the trimmed label.",
+      "from": "typeof rawTitle === \"string\" && rawTitle.trim() ? rawTitle.trim() : basename;",
+      "to": "typeof rawTitle === \"string\" && rawTitle.trim() ? rawTitle : basename;",
+      "expect": ["R17"]
+    },
+    "M66_name_only_as_fallback": {
+      "_note": "req 66b5d674: the name lookup ADDS to the file-name/uid lookups — as a fallback, a source with the uid in one property loses the property naming the target by alias.",
+      "from": "      if (byName.length > 0) {",
+      "to": "      if (byName.length > 0 && referencingProperties.length === 0) {",
+      "expect": ["R17b"]
+    },
+    "M66_suffix_match": {
+      "_note": "req 66b5d674: the name match is exact — a path-suffix match credits the target with [[notes/Index]], a link to another file.",
+      "from": "        if (names.has(linkTarget)) return true;",
+      "to": "        if ([...names].some((n) => linkTarget === n || linkTarget.endsWith(`/${n}`))) return true;",
+      "expect": ["R17b"]
     }
   }
 }

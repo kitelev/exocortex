@@ -745,6 +745,7 @@ export {
   isNonRelationPredicate,
   mergeReifiedRelations,
   predicateIriToKey,
+  referencingPropertiesByName,
   REIFICATION_PLUMBING_KEYS,
   type AssetRelationsPort,
   type CollectAssetRelationsTarget,

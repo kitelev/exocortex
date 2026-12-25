@@ -147,6 +147,12 @@
       "from": "    return a.item.path < b.item.path ? -1 : a.item.path > b.item.path ? 1 : 0;\n",
       "to": "    return 0;\n",
       "expect": ["R12"]
+    },
+    "M66_date_as_text": {
+      "_note": "req 66b5d674: a Date sort key sorts by String(date) — weekday name first.",
+      "from": "  if (value instanceof Date) return Number.isNaN(value.getTime()) ? \"\" : value.toISOString();\n",
+      "to": "",
+      "expect": ["R18"]
     }
   }
 }

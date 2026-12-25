@@ -149,6 +149,8 @@ const TASK_CARD = {
   properties: TASK_PROPERTIES,
   body: { text: TASK_BODY_START, truncated: true, length: 506 },
   buttons: { groups: TASK_GROUPS, hidden: TASK_HIDDEN },
+  // req 66b5d674 — nothing refers to the task and no Layout targets its class.
+  relations: { layoutUid: null, blocks: [], groups: [] },
 };
 
 const PROJECT_CARD = {
@@ -175,6 +177,19 @@ const PROJECT_CARD = {
   buttons: {
     groups: [{ category: "review", title: "Review", buttons: [button(107, "Close Project", "close-project")] }],
     hidden: [],
+  },
+  // req 66b5d674 — the task refers to the project through tst__Task_related; no Layout.
+  relations: {
+    layoutUid: null,
+    blocks: [],
+    groups: [
+      {
+        property: "tst__Task_related",
+        rows: [
+          { uid: TASK, path: TASK_PATH, name: "Card task", classes: [`[[${CLASS_TASK}]]`], status: null, closed: false },
+        ],
+      },
+    ],
   },
 };
 

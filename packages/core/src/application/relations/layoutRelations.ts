@@ -159,13 +159,24 @@ export function backlinksBlockStatusPolicy(
   };
 }
 
+/**
+ * The text a value sorts by. A YAML 1.1 timestamp written unquoted reaches the
+ * core as a `Date` (the CLI's frontmatter reader): it sorts by its ISO form —
+ * `String(date)` would order by weekday name and the process time zone
+ * (req 66b5d674).
+ */
+function sortText(value: unknown): string {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? "" : value.toISOString();
+  return value == null ? "" : String(value);
+}
+
 function sortValue(row: RelationRowLike, column: string): string | number {
   if (column === "exo__Asset_label") return row.title ?? "";
   const value = row.metadata[column];
   if (typeof value === "number") return value;
   if (typeof value === "string") return value;
-  if (Array.isArray(value)) return String(value[0] ?? "");
-  return value == null ? "" : String(value);
+  if (Array.isArray(value)) return sortText(value[0]);
+  return sortText(value);
 }
 
 function openFirst<T extends { readonly closed: boolean }>(rows: readonly T[]): T[] {
