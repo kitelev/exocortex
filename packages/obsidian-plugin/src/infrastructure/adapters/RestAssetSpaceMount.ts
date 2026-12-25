@@ -313,6 +313,7 @@ export class RestAssetSpaceMount {
       opts.pid ?? removerPid(),
       opts.time ?? Date.now(),
       opts.lastSyncedSha,
+      goOn,
     );
     if (staged === null) {
       // Gone before its removal: nothing to lose, only the stanza remains.
@@ -324,7 +325,7 @@ export class RestAssetSpaceMount {
       // Review r1 MEDIUM-9 of PR-2 — a run abandoned while its move was in
       // flight puts the folder back (the newer switch planned with it there);
       // an occupied path keeps the copy, which the sweep names.
-      await this.restoreRemoval(safePath, staged).catch(() => undefined);
+      if (opts.neverReturn !== true) await this.restoreRemoval(safePath, staged).catch(() => undefined);
       throw new MountAbortedError(safePath, 0);
     }
     if (opts.lossesOf !== undefined) {
@@ -442,6 +443,7 @@ export class RestAssetSpaceMount {
     pid: number,
     time: number,
     lastSyncedSha?: string | null,
+    goOn: () => void = () => undefined,
   ): Promise<string | null> {
     const safePath = validateVaultPathArg(submodulePath);
     if (!(await this.adapter.exists(safePath))) return null;
@@ -459,6 +461,7 @@ export class RestAssetSpaceMount {
       // rechecked by the sweep instead of moved back, never lost.
       await this.adapter.write(removalRecordPath(staged), JSON.stringify(record)).catch(() => undefined);
     }
+    goOn();
     try {
       await this.adapter.rename(safePath, staged);
     } catch (err) {
@@ -586,9 +589,13 @@ export class RestAssetSpaceMount {
   public async keepAside(submodulePath: string, time: number = Date.now()): Promise<string> {
     const safePath = validateVaultPathArg(submodulePath);
     const { owner, repo } = removalOwnerRepoOf(safePath);
+    return this.moveToKept(safePath, owner, repo, time);
+  }
+
+  private async moveToKept(from: string, owner: string, repo: string, time: number): Promise<string> {
     const kept = validateVaultPathArg(`${KEPT_ROOT}/${owner}/${repo}-${time}`);
     await this.ensureParentDir(kept);
-    await this.adapter.rename(safePath, kept);
+    await this.adapter.rename(from, kept);
     return kept;
   }
 
@@ -597,11 +604,13 @@ export class RestAssetSpaceMount {
    * finished left its marker `.exocortex/plugin-mounts/<owner>/<repo>.json`
    * (readable or not): its folder is moved WHOLE to `.exocortex/kept/` —
    * nothing in it is lost, none of it stays on the mount path — and the
-   * marker goes. The switch then downloads the asset space again.
+   * marker goes — except right before a switch (`keepMarkers`): a run the
+   * watchdog gave up on may still be writing there, so only the load sweep or
+   * a completed download removes the marker (review r3 C2).
    *
    * @returns one line per download settled.
    */
-  public async settleInterruptedDownloads(): Promise<string[]> {
+  public async settleInterruptedDownloads(keepMarkers = false): Promise<string[]> {
     const notes: string[] = [];
     if (!(await this.adapter.exists(PLUGIN_MOUNTS_ROOT))) return notes;
     for (const ownerDir of (await this.adapter.list(PLUGIN_MOUNTS_ROOT)).folders) {
@@ -613,9 +622,9 @@ export class RestAssetSpaceMount {
         try {
           if (await this.adapter.exists(target)) {
             const kept = await this.keepAside(target);
-            notes.push(`a download of ${owner}/${repo} stopped before it finished; its folder was moved to ${kept} and it is downloaded again by the switch`);
+            notes.push(`a download of ${owner}/${repo} stopped before it finished; its folder was moved to ${kept} and the next profile switch downloads it again`);
           }
-          await this.adapter.remove(file);
+          if (!keepMarkers) await this.adapter.remove(file);
         } catch (err) {
           notes.push(
             `a download of ${owner}/${repo} stopped before it finished, and its folder ${target} could not be moved aside (${err instanceof Error ? err.message : String(err)}); no sync reads it and no switch mounts onto it until it is moved or deleted by hand`,
@@ -655,9 +664,7 @@ export class RestAssetSpaceMount {
     }
     const owner = copy.slice(REMOVING_ROOT.length + 1, copy.lastIndexOf("/"));
     const repo = copy.slice(copy.lastIndexOf("/") + 1, tail.index);
-    const kept = validateVaultPathArg(`${KEPT_ROOT}/${owner}/${repo}-${time}`);
-    await this.ensureParentDir(kept);
-    await this.adapter.rename(copy, kept);
+    const kept = await this.moveToKept(copy, owner, repo, time);
     await this.dropRecord(copy);
     await this.pruneRemovingRoot().catch(() => undefined);
     return kept;
@@ -798,7 +805,9 @@ export class RestAssetSpaceMount {
       ): Promise<number> {
         const ensureDir = async (dir: string): Promise<void> => {
           if (dir.length === 0) return;
-          if (!(await adapter.exists(dir))) await adapter.mkdir(dir);
+          if (await adapter.exists(dir)) return;
+          if (guard.shouldContinue !== undefined && !guard.shouldContinue()) throw new MountAbortedError(targetPath, 0);
+          await adapter.mkdir(dir);
         };
         const created = new Set<string>([targetPath]);
         const ensureDirChain = async (dir: string): Promise<void> => {
@@ -836,7 +845,8 @@ export class RestAssetSpaceMount {
               JSON.stringify({ version: 1, runId: guard.runId, target: targetPath, startedAt: new Date().toISOString() }),
             );
           } catch (err) {
-            if (!(err instanceof MountAbortedError)) await adapter.remove(marker).catch(() => undefined);
+            // An abandoned run removes nothing: the marker may be a newer run's.
+            if (!(err instanceof MountAbortedError) && !stopped()) await adapter.remove(marker).catch(() => undefined);
             throw err;
           }
           // …and one abandoned while the write was in flight takes back only
@@ -864,15 +874,17 @@ export class RestAssetSpaceMount {
           }
           const parent = parentDir(target);
           if (parent.length > 0) await ensureDirChain(parent);
+          if (guard.shouldContinue !== undefined && !guard.shouldContinue()) throw new MountAbortedError(targetPath, 0);
           try {
             await adapter.writeBinary(target, toArrayBuffer(file.content));
           } catch (err) {
             // Review r1 HIGH-1 of PR-2 — the file whose write failed is this
             // download's: it goes, so the rollback sees only whole files.
             // An abandoned run removes nothing: the file may already be a
-            // newer run's.
-            const live = guard.shouldContinue === undefined || guard.shouldContinue();
-            if (live && (await adapter.exists(target).catch(() => false))) await adapter.remove(target).catch(() => undefined);
+            // newer run's (asked after the last await, review r3 C2).
+            if ((await adapter.exists(target).catch(() => false)) && (guard.shouldContinue === undefined || guard.shouldContinue())) {
+              await adapter.remove(target).catch(() => undefined);
+            }
             throw err;
           }
           guard.onFileWritten?.(file.relPath, file.content);
@@ -1012,6 +1024,12 @@ export function removerAlive(pid: number): boolean {
 /** How {@link RestAssetSpaceMount.unmount} checks and stops. */
 export interface RemovalOptions {
   /**
+   * Review r3 C1 of PR-2 — the folder is the rollback of a download: it never
+   * goes back onto its mount path (not when the run is abandoned, and no
+   * record lets the sweep move it back).
+   */
+  neverReturn?: boolean;
+  /**
    * What a removal of the folder would lose right now (no request) — asked
    * before the move and of the moved copy. Absent: nothing is checked.
    */
@@ -1065,7 +1083,7 @@ export class RemovalMarkError extends Error {
     readonly reason: unknown,
   ) {
     super(
-      `"${mountPath}" was moved to "${copyPath}" but could not be marked checked (${reason instanceof Error ? reason.message : String(reason)}); the copy is kept there and a sync of the repository is refused until it is moved back or deleted by hand`,
+      `"${mountPath}" was moved to "${copyPath}" but could not be marked checked (${reason instanceof Error ? reason.message : String(reason)}); the copy is kept there and a sync of the repository is refused until the next switch or a reload settles it`,
     );
     this.name = "RemovalMarkError";
   }

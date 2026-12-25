@@ -2088,6 +2088,10 @@ export default class ExocortexPlugin extends Plugin {
     // reloaded plugin's notifications don't fan into this (now-stale) buffer.
     setDefaultNotificationActivityRecorder(undefined);
 
+    // RFC daa1988f Ч2 (review r3 C2 of PR-2) — a profile switch still in
+    // flight stops before its next write.
+    this.profileApplyManager?.abandonRuns();
+
     // Dispose timer manager first to prevent any more timer callbacks from firing
     if (this.timerManager) {
       this.timerManager.dispose();

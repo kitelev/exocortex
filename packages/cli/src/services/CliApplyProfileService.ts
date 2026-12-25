@@ -176,16 +176,16 @@ export function nonGitHubReasonOf(
   return undefined;
 }
 
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
 /**
  * RFC daa1988f Ч2 — the switch is refused as a whole, before its first
  * change: an asset space it would remove holds edits that have not reached
  * the remote (or no base shows it holds none), or — offline — an asset space
  * it would mount has no revision in the store.
  */
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 export class ApplyProfileRefusedError extends Error {
   constructor(readonly reasons: string[]) {
     super(`no asset space changed: ${reasons.join("; ")}`);

@@ -593,7 +593,7 @@ describe("RFC daa1988f Ч2 — the REST switch of the plugin removes only folder
     const err = await h.run();
 
     expect(err).toContain(
-      `remove-refused: kitelev/exoas-a — an interrupted removal left ${REMOVING}/kitelev/exoas-a.pending-2147483647-2; move it back or delete it by hand first`,
+      `remove-refused: kitelev/exoas-a — an interrupted removal left ${REMOVING}/kitelev/exoas-a.pending-2147483647-2, which the sweep could not settle; move it back or delete it by hand`,
     );
     expect(err).not.toContain("push the edits");
     expect(filesUnder(h.fs, A.folder)).toEqual({ "x.md": "remote\n" });

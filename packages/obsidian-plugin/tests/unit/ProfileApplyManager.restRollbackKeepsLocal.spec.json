@@ -117,9 +117,9 @@
       ]
     },
     "RB_X4_download_never_removed": {
-      "_note": "Review mutant X4: the rollback never deletes a download. PR-2 review r1 (25.12): re-anchored — the rollback list is `mountedThisRun` (no failed download joins it any more) and the removal of a download goes through the record of its watermark first; expect re-measured by the driver.",
-      "from": "      const rollbackSha = await this.lastSyncedShaOf(ports, target.submodulePath);",
-      "to": "      const rollbackSha = await this.lastSyncedShaOf(ports, target.submodulePath);\n      if (rollbackSha !== null || rollbackSha === null) continue;",
+      "_note": "Review mutant X4: the rollback never deletes a download. PR-2 review r1 (25.12): re-anchored — the rollback list is `mountedThisRun` (no failed download joins it any more) and the removal of a download goes through the record of its watermark first; expect re-measured by the driver. Re-anchored in review r3 of PR-2: the rollbackSha line it sat on is gone (the rollback of a download records no watermark any more, r3 C1).",
+      "from": "      const written = target.written;",
+      "to": "      const written = target.written;\n      if (written !== undefined || written === undefined) continue;",
       "expect": ["RB10", "RB15", "RB17", "RB18", "RB19", "RB5"]
     },
     "RB_H2_abandoned_run_rolls_back": {

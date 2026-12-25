@@ -65,7 +65,7 @@
       "expect": ["RC23"]
     },
     "R12_abandoned_move_not_put_back": {
-      "from": "      await this.restoreRemoval(safePath, staged).catch(() => undefined);\n      throw new MountAbortedError(safePath, 0);",
+      "from": "      if (opts.neverReturn !== true) await this.restoreRemoval(safePath, staged).catch(() => undefined);\n      throw new MountAbortedError(safePath, 0);",
       "to": "      throw new MountAbortedError(safePath, 0);",
       "expect": ["RB21b"]
     },
@@ -90,19 +90,44 @@
       "expect": ["RB15", "RB25", "RC28", "S4"]
     },
     "N2_cut_marker_kept": {
-      "from": "            if (!(err instanceof MountAbortedError)) await adapter.remove(marker).catch(() => undefined);\n",
+      "from": "            if (!(err instanceof MountAbortedError) && !stopped()) await adapter.remove(marker).catch(() => undefined);\n",
       "to": "",
       "expect": ["KS3", "RB15b"]
     },
     "N3_failed_file_kept": {
-      "from": "            if (live && (await adapter.exists(target).catch(() => false))) await adapter.remove(target).catch(() => undefined);",
-      "to": "",
+      "from": "              await adapter.remove(target).catch(() => undefined);\n            }\n            throw err;",
+      "to": "            }\n            throw err;",
       "expect": ["RB33"]
     },
     "N4_abandoned_run_removes_a_newer_file": {
-      "from": "            const live = guard.shouldContinue === undefined || guard.shouldContinue();",
-      "to": "            const live = true;",
+      "from": "            if ((await adapter.exists(target).catch(() => false)) && (guard.shouldContinue === undefined || guard.shouldContinue())) {",
+      "to": "            if (await adapter.exists(target).catch(() => false)) {",
       "expect": ["RB25"]
+    },
+    "N12_pre_switch_markers_dropped": {
+      "from": "          if (!keepMarkers) await this.adapter.remove(file);",
+      "to": "          await this.adapter.remove(file);",
+      "expect": ["KS5"]
+    },
+    "N13_no_check_before_mkdir": {
+      "from": "          if (guard.shouldContinue !== undefined && !guard.shouldContinue()) throw new MountAbortedError(targetPath, 0);\n          await adapter.mkdir(dir);",
+      "to": "          await adapter.mkdir(dir);",
+      "expect": ["KS5"]
+    },
+    "N14_no_check_before_write": {
+      "from": "          if (guard.shouldContinue !== undefined && !guard.shouldContinue()) throw new MountAbortedError(targetPath, 0);\n          try {\n            await adapter.writeBinary(",
+      "to": "          try {\n            await adapter.writeBinary(",
+      "expect": ["KS5", "KS6"]
+    },
+    "N15_rollback_copy_put_back_when_abandoned": {
+      "from": "      if (opts.neverReturn !== true) await this.restoreRemoval(safePath, staged).catch(() => undefined);",
+      "to": "      await this.restoreRemoval(safePath, staged).catch(() => undefined);",
+      "expect": ["KS5"]
+    },
+    "N16_no_check_before_move": {
+      "from": "    goOn();\n    try {\n      await this.adapter.rename(safePath, staged);",
+      "to": "    try {\n      await this.adapter.rename(safePath, staged);",
+      "expect": ["RB21b"]
     },
     "N10_abandoned_run_writes_its_marker": {
       "from": "            if (stopped()) throw new MountAbortedError(targetPath, 0);\n",
@@ -130,9 +155,9 @@
       "expect": ["RB25", "S4", "S5", "S6"]
     },
     "N9_marker_kept_after_settle": {
-      "from": "          await this.adapter.remove(file);\n        } catch (err) {",
+      "from": "          if (!keepMarkers) await this.adapter.remove(file);\n        } catch (err) {",
       "to": "        } catch (err) {",
-      "expect": ["RB25", "S4", "S5", "S6"]
+      "expect": ["S4", "S5", "S6"]
     }
   }
 }

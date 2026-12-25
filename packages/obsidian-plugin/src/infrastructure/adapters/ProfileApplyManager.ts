@@ -1843,7 +1843,7 @@ export class ProfileApplyManager {
       : (this.restMount as RestAssetSpaceMount);
     // RFC daa1988f Ч2 — what an interrupted removal left under
     // `.exocortex/removing/` is settled before the plan reads the mount state.
-    await this.sweepRemovalLeftovers(restMount);
+    await this.sweepRemovalLeftovers(restMount, true);
     const startedAt = this.now().getTime();
     const prevActiveProfileUid = localDataStore.getActiveProfileUid();
     const targetProfileLabel = await this.profileLabel(targetProfileUid);
@@ -2652,7 +2652,7 @@ export class ProfileApplyManager {
       const pendingCopy = pending.find((c) => c.owner === o && c.repo === r);
       if (pendingCopy !== undefined) {
         refusals.push(
-          `remove-refused: ${o}/${r} — an interrupted removal left ${pendingCopy.path}; move it back or delete it by hand first (a sync of ${o}/${r} is refused while it exists)`,
+          `remove-refused: ${o}/${r} — an interrupted removal left ${pendingCopy.path}, which the sweep could not settle; move it back or delete it by hand (a sync of ${o}/${r} is refused while it exists)`,
         );
         continue;
       }
@@ -2764,16 +2764,26 @@ export class ProfileApplyManager {
    * the switch lock (busy ⇒ left for the next time):
    *
    *   - a checked copy (checked right before its removal) is deleted;
-   *   - a pending copy (moved, not yet checked) is moved back onto its mount
-   *     path while that is free and no sync has started in this session — the
-   *     repair of the interrupted removal; otherwise it is named and kept, and
-   *     never deleted (it may hold work no check saw);
+   *   - a pending copy (moved, not yet checked) is moved back onto its free
+   *     mount path when it is the only copy of its repository and the watermark
+   *     is the one recorded at the move; otherwise it is checked against the
+   *     watermark — nothing unsent ⇒ deleted, anything unsent or no check ⇒
+   *     moved to `.exocortex/kept/` (review r2 B4);
+   *   - a download that stopped is moved to `.exocortex/kept/` whole;
    *   - a copy whose remover still runs (the CLI, on the desktop) is left alone.
    *
    * Every outcome is named in one notice. Never throws: a failure is named and
    * the rest goes on.
    */
-  async sweepRemovalLeftovers(restMountArg?: RestAssetSpaceMount): Promise<string[]> {
+  /**
+   * Review r3 C2 (4) of PR-2 — the plugin unloads: every run of this manager is
+   * abandoned, so a download still in flight writes nothing more.
+   */
+  abandonRuns(): void {
+    this.applyGeneration++;
+  }
+
+  async sweepRemovalLeftovers(restMountArg?: RestAssetSpaceMount, keepMarkers = false): Promise<string[]> {
     const notes: string[] = [];
     try {
       const restMount =
@@ -2791,7 +2801,7 @@ export class ProfileApplyManager {
       await this.ensureExocortexDir();
       if (!(await this.lockMgr.acquireLock("sweep-removals"))) return notes;
       try {
-        notes.push(...(await restMount.settleInterruptedDownloads()));
+        notes.push(...(await restMount.settleInterruptedDownloads(keepMarkers)));
         const listed = await restMount.listRemovalCopies();
         const ports = listed.some((c) => c.state === "pending") && this.removalCheckPorts !== undefined
           ? await this.removalCheckPorts().catch(() => null)
@@ -3014,11 +3024,10 @@ export class ProfileApplyManager {
       // downloading) keeps it, named. Every file counts (file-space rule), a
       // file that cannot be read or a link keeps it too.
       const written = target.written;
-      const rollbackSha = await this.lastSyncedShaOf(ports, target.submodulePath);
       try {
         const outcome = await guarded(() =>
           restMount.unmount(target.submodulePath, {
-            ...(rollbackSha !== undefined ? { lastSyncedSha: rollbackSha } : {}),
+            neverReturn: true,
             ...(ports !== null && written !== undefined
               ? {
                   lossesOf: async (dir: string) =>
@@ -4389,6 +4398,7 @@ export class ProfileApplyManager {
     const deadline = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
         timedOut = true;
+        this.applyGeneration++;
         reject(
           new Error(
             `applyProfile "${label}" timed out after ${timeoutMs}ms — ` +

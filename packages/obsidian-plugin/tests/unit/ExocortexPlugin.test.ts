@@ -563,12 +563,12 @@ describe("ExocortexPlugin", () => {
       };
     };
 
-    it("W1 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 wires the removal check on desktop", async () => {
+    it("WR1 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 wires the removal check on desktop", async () => {
       await plugin.onload();
       expect(wired()).toEqual({ ports: "function", editors: "function" });
     });
 
-    it("W3 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 sweeps .exocortex/removing/ on load", async () => {
+    it("WR3 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 sweeps .exocortex/removing/ on load", async () => {
       const sweep = jest.spyOn(ProfileApplyManager.prototype, "sweepRemovalLeftovers");
       try {
         await plugin.onload();
@@ -578,7 +578,19 @@ describe("ExocortexPlugin", () => {
       }
     });
 
-    it("W2 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 wires the removal check on mobile (no Platform gating)", async () => {
+    it("WR4 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 unloading abandons the runs of the profile switch (review r3 C2)", async () => {
+      const abandon = jest.spyOn(ProfileApplyManager.prototype, "abandonRuns");
+      try {
+        await plugin.onload();
+        expect(abandon).not.toHaveBeenCalled();
+        plugin.onunload();
+        expect(abandon).toHaveBeenCalledTimes(1);
+      } finally {
+        abandon.mockRestore();
+      }
+    });
+
+    it("WR2 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 wires the removal check on mobile (no Platform gating)", async () => {
       const obsidianMock = await import("obsidian");
       const platform = (
         obsidianMock as unknown as {

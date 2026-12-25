@@ -56,7 +56,7 @@
       "expect": ["RC6", "RC7"]
     },
     "PM6_no_sweep_before_plan": {
-      "from": "    await this.sweepRemovalLeftovers(restMount);\n",
+      "from": "    await this.sweepRemovalLeftovers(restMount, true);\n",
       "to": "",
       "expect": ["RB25", "RC13"]
     },
@@ -171,7 +171,7 @@
       "expect": ["RC29"]
     },
     "PM34_downloads_not_settled": {
-      "from": "        notes.push(...(await restMount.settleInterruptedDownloads()));",
+      "from": "        notes.push(...(await restMount.settleInterruptedDownloads(keepMarkers)));",
       "to": "",
       "expect": ["RB25", "RC29"]
     },
@@ -204,6 +204,26 @@
       "from": "              runId,\n              onWriteStart: () => {",
       "to": "              onWriteStart: () => {",
       "expect": ["RB15", "RB25", "RC28"]
+    },
+    "PM41_watchdog_keeps_the_generation": {
+      "from": "        timedOut = true;\n        this.applyGeneration++;",
+      "to": "        timedOut = true;",
+      "expect": ["KS5"]
+    },
+    "PM42_pre_switch_sweep_drops_markers": {
+      "from": "    await this.sweepRemovalLeftovers(restMount, true);",
+      "to": "    await this.sweepRemovalLeftovers(restMount);",
+      "expect": ["KS5"]
+    },
+    "PM43_rollback_copy_returnable": {
+      "from": "            neverReturn: true,\n",
+      "to": "            lastSyncedSha: await this.lastSyncedShaOf(ports, target.submodulePath),\n",
+      "expect": ["KS4"]
+    },
+    "PM44_abandon_is_a_no_op": {
+      "from": "  abandonRuns(): void {\n    this.applyGeneration++;",
+      "to": "  abandonRuns(): void {\n    void this.applyGeneration;",
+      "expect": ["KS6"]
     },
     "PM32_markers_ignored_for_the_lock": {
       "from": "      if (copies.length === 0 && !markers) {",

@@ -448,6 +448,7 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     expect(h.notes.join("\n")).toContain(
       "a download of kitelev/exoas-new stopped before it finished; its folder was moved to .exocortex/kept/kitelev/exoas-new-",
     );
+    expect(h.notes.join("\n")).toContain("and the next profile switch downloads it again");
 
     release(new Error("EIO (injected)"));
     await tick(50);

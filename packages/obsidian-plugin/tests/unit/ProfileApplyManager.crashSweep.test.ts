@@ -19,6 +19,8 @@ import {
   write,
   tick,
   filesUnder,
+  failSecondWrite,
+  watermarkOf,
   NEW,
   type MemFs,
 } from "./helpers/restApplyHarness";
@@ -200,5 +202,86 @@ describe("RFC daa1988f Ч2 — a stopped download never looks mounted (review r2
 
     expect(mountState(h.fs)).toBe("full");
     expect(h.fs.files.has(MARKER)).toBe(false);
+  });
+
+  it("KS4 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 the rolled-back half of a failed download never goes back onto its mount path, even when its removal stops half way (review r3 C1)", async () => {
+    const h = setup({
+      includes: [NEW.uid],
+      remote: REMOTE,
+      removal: { watermarks: { "exoas-new": await watermarkOf("a".repeat(40), FULL) } },
+    });
+    failSecondWrite(h.fs);
+    h.fs.failRenameInto.push(".exocortex/removing/kitelev/exoas-new.checked-");
+
+    expect(await h.run()).toMatch(/disk full/);
+    // The load sweep of the next start.
+    await h.mgr.sweepRemovalLeftovers();
+
+    expect(syncSafe(h.fs)).toBe(true);
+    expect(mountState(h.fs)).toBe("absent");
+    expect([...h.fs.dirs].some((d) => /^\.exocortex\/removing\/kitelev\/exoas-new\.pending-/.test(d))).toBe(false);
+  });
+
+  it("KS5 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a slow download outlives the watchdog and the user repeats the switch at once: no half folder is ever left for a sync (review r3 C2)", async () => {
+    const many: Record<string, string> = {};
+    for (let i = 0; i < 60; i++) many[`ns${Math.floor(i / 6)}/${i}.md`] = `f${i}\n`;
+    const state = (fs: MemFs): string => {
+      const n = Object.keys(filesUnder(fs, NEW.folder)).length;
+      return n === 60 ? "full" : n === 0 ? "absent" : `PARTIAL ${n}/60`;
+    };
+    const bad: string[] = [];
+    let timedOut = 0;
+    for (let t = 20; t < 140; t += 6) {
+      const h = setup({
+        includes: [NEW.uid],
+        remote: { "exoas-new": { files: many } },
+        removal: { watermarks: { "exoas-new": await watermarkOf("a".repeat(40), many) } },
+        timeoutMs: t,
+      });
+      let slow = true;
+      for (const o of OPS) {
+        wrap(h.fs, o, async (real, ...a) => {
+          if (slow) await tick(o === "writeBinary" ? 1 : 0);
+          return (real as unknown as Real)(...a);
+        });
+      }
+      const e1 = await h.run();
+      if (e1 === null) break;
+      timedOut++;
+      const e2 = await h.run();
+      await tick(160);
+      slow = false;
+      const st = state(h.fs);
+      if (!(st === "full" || st === "absent" || h.fs.files.has(MARKER))) bad.push(`t=${t}: ${st} with no marker, the repeat gave ${String(e2).slice(0, 60)}`);
+    }
+    expect(timedOut).toBeGreaterThan(3);
+    expect(bad).toEqual([]);
+  }, 120000);
+
+
+  it("KS6 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 abandoning the runs (the plugin unloads) stops a download before its next write and keeps its marker (review r3 C2)", async () => {
+    const h = setup({ includes: [NEW.uid], remote: REMOTE, removal });
+    let release: () => void = () => undefined;
+    let held = false;
+    wrap(h.fs, "writeBinary", async (real, ...a) => {
+      if (!held) {
+        held = true;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      return (real as unknown as Real)(...a);
+    });
+
+    const run = h.run();
+    await tick(20);
+    h.mgr.abandonRuns();
+    release();
+    await run;
+    await tick(20);
+
+    expect(Object.keys(filesUnder(h.fs, NEW.folder)).length).toBeLessThan(Object.keys(FULL).length);
+    expect(h.fs.files.has(MARKER)).toBe(true);
+    expect(syncSafe(h.fs)).toBe(true);
   });
 });
