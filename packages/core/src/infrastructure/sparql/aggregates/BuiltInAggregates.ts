@@ -376,7 +376,8 @@ export function createPercentileAggregate(percentile: number): CustomAggregate {
 /**
  * Accumulator shared by the three two-column statistics.
  *
- * One pass, six running sums — no pair is retained, so memory is O(1) in the group
+ * One pass over centred moments (Welford: n, x̄, ȳ, Σ(x−x̄)², Σ(y−ȳ)², Σ(x−x̄)(y−ȳ))
+ * plus each column's extremes — no pair is retained, so memory is O(1) in the group
  * size (unlike `median`, which must keep every value). A pair is counted ONLY when
  * both columns are numeric: an unbound or non-numeric ?y must not silently shift the
  * ?x-only statistics, which is precisely how a partially-bound join would corrupt a
@@ -384,15 +385,30 @@ export function createPercentileAggregate(percentile: number): CustomAggregate {
  */
 interface BivariateState extends AggregateState {
   n: number;
-  sx: number;
-  sy: number;
-  sxx: number;
-  syy: number;
-  sxy: number;
+  /** Running means and centred co-moments (Welford): m2x = Σ(x−x̄)², cxy = Σ(x−x̄)(y−ȳ). */
+  meanX: number;
+  meanY: number;
+  m2x: number;
+  m2y: number;
+  cxy: number;
+  /** Extremes of each column: a column is constant iff its min equals its max. */
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
 }
 
 function bivariateInit(): BivariateState {
-  return { n: 0, sx: 0, sy: 0, sxx: 0, syy: 0, sxy: 0 };
+  return { n: 0, meanX: 0, meanY: 0, m2x: 0, m2y: 0, cxy: 0, minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+}
+
+/**
+ * A constant column, judged by its extremes rather than by a computed variance: a
+ * variance from raw sums leaves a rounding residue for values not exactly representable
+ * in binary (bug fa99d5b4). Defensive since the state became centred — see corr.
+ */
+function isConstant(min: number, max: number): boolean {
+  return min === max;
 }
 
 function bivariateStep(state: AggregateState, value: Term, value2?: Term): void {
@@ -400,17 +416,26 @@ function bivariateStep(state: AggregateState, value: Term, value2?: Term): void 
   const x = getNumericValue(value);
   const y = getNumericValue(value2 as Term);
   if (isNaN(x) || isNaN(y)) return;
+  // ⛔ Centred updates, not raw sums: n·Σx² − (Σx)² cancels catastrophically when the
+  // values sit far from zero (hours ≈ 24, epoch seconds ≈ 1.7e9) — a column varying by
+  // 1e-6 around 24.2 gave r = 0.70 instead of 1 (found by axis 10, bug fa99d5b4).
   st.n += 1;
-  st.sx += x;
-  st.sy += y;
-  st.sxx += x * x;
-  st.syy += y * y;
-  st.sxy += x * y;
+  const dx = x - st.meanX;
+  st.meanX += dx / st.n;
+  const dy = y - st.meanY;
+  st.meanY += dy / st.n;
+  st.m2x += dx * (x - st.meanX);
+  st.m2y += dy * (y - st.meanY);
+  st.cxy += dx * (y - st.meanY);
+  if (x < st.minX) st.minX = x;
+  if (x > st.maxX) st.maxX = x;
+  if (y < st.minY) st.minY = y;
+  if (y > st.maxY) st.maxY = y;
 }
 
 /**
  * Pearson correlation r = Σ(x-x̄)(y-ȳ) / √(Σ(x-x̄)² · Σ(y-ȳ)²), computed from the
- * running sums.
+ * centred co-moments of the state.
  *
  * ⛔ Returns `NaN`^^xsd:double rather than 0 when r is undefined — n < 2, or either
  * column is constant (zero variance ⇒ division by zero). `0` would read as "measured,
@@ -425,26 +450,28 @@ function bivariateStep(state: AggregateState, value: Term, value2?: Term): void 
  * empty") — so `NaN` is the honest encoding available: standard for xsd:double, and
  * distinguishable from every real value of r.
  *
- * ⛤ Both guards below are DEFENSIVE, not load-bearing, and a test cannot tell them
- * apart from the arithmetic: at n < 2 the variance is 0, and when a column is constant
- * the covariance numerator is 0 as well (Σxy = c·Σy and Σx = n·c cancel exactly), so
- * the expression evaluates to 0/0 = NaN on its own. They are kept because relying on
- * IEEE-754 to produce NaN — rather than ±Infinity, which a differently-shaped numerator
- * WOULD yield — is a fragile contract to leave implicit. What the tests pin is the
- * observable decision (NaN rather than 0), not these two lines.
+ * ⛤ What makes a constant column yield NaN is the centred (Welford) state: every
+ * deviation from the running mean is exactly 0, so m2 = cxy = 0 and r = 0/0. With the
+ * earlier raw sums this was FALSE for values not exactly representable in binary (bug
+ * fa99d5b4: r ≈ −2.5e-9 at n = 24). The extremes guard and the `m2 <= 0` checks below
+ * are defensive — removing both keeps axes 8–10 green; reverting the state to raw sums
+ * AND dropping the extremes guard turns all three red (raw sums with the guard kept
+ * leave axes 8–9 held by the guard and only axis 10 red).
  */
 export const corrAggregate: CustomAggregate = {
   arity: 2,
   init: bivariateInit,
   step: bivariateStep,
   finalize(state: AggregateState): Literal {
-    const { n, sx, sy, sxx, syy, sxy } = state as BivariateState;
+    const { n, m2x, m2y, cxy, minX, maxX, minY, maxY } = state as BivariateState;
     if (n < 2) return new Literal("NaN", XSD_DOUBLE);
-    const cov = n * sxy - sx * sy;
-    const vx = n * sxx - sx * sx;
-    const vy = n * syy - sy * sy;
-    if (vx <= 0 || vy <= 0) return new Literal("NaN", XSD_DOUBLE);
-    return new Literal(String(cov / Math.sqrt(vx * vy)), XSD_DECIMAL);
+    if (isConstant(minX, maxX) || isConstant(minY, maxY)) return new Literal("NaN", XSD_DOUBLE);
+    if (m2x <= 0 || m2y <= 0) return new Literal("NaN", XSD_DOUBLE);
+    // Rounding can put |r| a hair above 1 (1.0000000003 on axis 10); a reader taking
+    // acos(r) or √(1−r²) would get NaN, so clamp to the mathematical range.
+    // √m2x·√m2y, not √(m2x·m2y): the product under- or overflows on tiny or huge spreads.
+    const r = cxy / (Math.sqrt(m2x) * Math.sqrt(m2y));
+    return new Literal(String(Math.max(-1, Math.min(1, r))), XSD_DECIMAL);
   },
 };
 
@@ -458,11 +485,11 @@ export const slopeAggregate: CustomAggregate = {
   init: bivariateInit,
   step: bivariateStep,
   finalize(state: AggregateState): Literal {
-    const { n, sx, sy, sxx, sxy } = state as BivariateState;
+    const { n, m2x, cxy, minX, maxX } = state as BivariateState;
     if (n < 2) return new Literal("NaN", XSD_DOUBLE);
-    const vx = n * sxx - sx * sx;
-    if (vx <= 0) return new Literal("NaN", XSD_DOUBLE);
-    return new Literal(String((n * sxy - sx * sy) / vx), XSD_DECIMAL);
+    if (isConstant(minX, maxX)) return new Literal("NaN", XSD_DOUBLE);
+    if (m2x <= 0) return new Literal("NaN", XSD_DOUBLE);
+    return new Literal(String(cxy / m2x), XSD_DECIMAL);
   },
 };
 
@@ -475,12 +502,12 @@ export const interceptAggregate: CustomAggregate = {
   init: bivariateInit,
   step: bivariateStep,
   finalize(state: AggregateState): Literal {
-    const { n, sx, sy, sxx, sxy } = state as BivariateState;
+    const { n, meanX, meanY, m2x, cxy, minX, maxX } = state as BivariateState;
     if (n < 2) return new Literal("NaN", XSD_DOUBLE);
-    const vx = n * sxx - sx * sx;
-    if (vx <= 0) return new Literal("NaN", XSD_DOUBLE);
-    const b = (n * sxy - sx * sy) / vx;
-    return new Literal(String((sy - b * sx) / n), XSD_DECIMAL);
+    if (isConstant(minX, maxX)) return new Literal("NaN", XSD_DOUBLE);
+    if (m2x <= 0) return new Literal("NaN", XSD_DOUBLE);
+    const b = cxy / m2x;
+    return new Literal(String(meanY - b * meanX), XSD_DECIMAL);
   },
 };
 
