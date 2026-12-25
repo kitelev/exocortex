@@ -192,6 +192,12 @@ export class ExoQLAlgebraTranslator {
       if (varNames.length > 0) {
         operation = { type: "project", variables: varNames, input: operation };
       }
+    } else if (aggregates.length > 0) {
+      // SELECT * over a grouped level — an aggregate only in HAVING or ORDER BY; the parser
+      // rejects SELECT * with GROUP BY, so the group is the implicit one and has no keys. Its
+      // row carries only the engine's own __agg<N> names, which must not reach the answer
+      // (ems__Bug 539defe): nothing is projected, one empty row per surviving group.
+      operation = { type: "project", variables: [], input: operation };
     }
 
     if (query.distinct) {
