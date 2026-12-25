@@ -106,6 +106,12 @@ describe("correlation significance: corrP / spearman / spearmanP", () => {
     expect(Math.abs(num(await run("agg:spearman(?x, ?y)")) - SPEARMAN)).toBeLessThan(1e-9);
   });
 
+  it("S4 — an infinite value is skipped by corrP and spearman (bug 38793ea7)", async () => {
+    await seed([...X, Infinity], [...Y, 6]);
+    expect(Math.abs(num(await run("agg:corrP(?x, ?y)")) - PEARSON_P)).toBeLessThan(1e-6);
+    expect(Math.abs(num(await run("agg:spearman(?x, ?y)")) - SPEARMAN)).toBeLessThan(1e-6);
+  });
+
   it("S3 — spearman is NaN for one pair and for an all-ties column", async () => {
     await seed([1], [2]);
     expect(val(await run("agg:spearman(?x, ?y)"))).toBe("NaN");

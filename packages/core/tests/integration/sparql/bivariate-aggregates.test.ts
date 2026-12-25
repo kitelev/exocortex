@@ -146,6 +146,29 @@ describe("bivariate aggregates: corr / slope / intercept (#3994)", () => {
     expect(r).toBeLessThanOrEqual(1); // rounding must not push |r| past 1
   });
 
+  it("axis 12 — an infinite value is skipped like a non-numeric one, not turned into NaN^^xsd:decimal (bug 38793ea7)", async () => {
+    for (let i = 0; i < 5; i++) await store.addAll(dpair(i, i + 1, 2 * (i + 1) + 1));
+    await store.addAll(dpair(9, Infinity, 7));
+    await store.addAll(dpair(10, 4, -Infinity));
+    expect(num((await run(q("agg:corr(?x, ?y)")))[0].get("r"))).toBeCloseTo(1, 9);
+    expect(num((await run(q("agg:slope(?x, ?y)")))[0].get("r"))).toBeCloseTo(2, 9);
+    expect(num((await run(q("agg:intercept(?x, ?y)")))[0].get("r"))).toBeCloseTo(1, 9);
+  });
+
+  it("axis 13 — finite values whose squares overflow give NaN, never a wrong 0 (bug 38793ea7)", async () => {
+    for (let i = 1; i <= 3; i++) await store.addAll(dpair(i, i * 1e200, i));
+    for (const fn of ["agg:corr(?x, ?y)", "agg:slope(?x, ?y)", "agg:intercept(?x, ?y)", "agg:corrP(?x, ?y)"]) {
+      const r = (await run(q(fn)))[0].get("r") as { value: string; datatype?: { value: string } };
+      expect(r.value).toBe("NaN");
+    }
+  });
+
+  it("axis 14 — a quotient that overflows from finite moments is NaN, not Infinity^^xsd:decimal (bug 38793ea7)", async () => {
+    for (let i = 0; i < 3; i++) await store.addAll(dpair(i, i * 1e-160, i * 1e150));
+    expect(val((await run(q("agg:slope(?x, ?y)")))[0].get("r"))).toBe("NaN");
+    expect(val((await run(q("agg:intercept(?x, ?y)")))[0].get("r"))).toBe("NaN");
+  });
+
   it("axis 11 — the mirror: a NEARLY constant column falling with y stays at r >= -1", async () => {
     for (let i = 0; i < 24; i++) {
       const x = 24.216666666666665 + (i % 2) * 1e-6;
