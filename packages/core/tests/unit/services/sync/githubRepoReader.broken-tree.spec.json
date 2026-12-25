@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for ems__Bug d14bb852 / ff2a15b7 — a recursive tree listing broken in transit is re-read per directory; HTTP statuses, truncated, malformed and corrupt-cache answers stay loud. Axes R1-R7. R1 has no mutant of its own: it is the control for the unchanged single-request path (G2 reddens it).",
+  "_doc": "Revert-verify for ems__Bug d14bb852 / ff2a15b7 — a recursive tree listing broken in transit is re-read per directory; HTTP statuses, truncated, malformed and corrupt-cache answers stay loud. Axes R1-R8. R1 has no mutant of its own: it is the control for the unchanged single-request path (G2 reddens it).",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -16,13 +16,13 @@
       "_note": "The base behaviour: the failure is rethrown.",
       "from": "    if (!isTransportFailure(err)) throw err;\n",
       "to": "    if (err !== undefined) throw err;\n",
-      "expect": ["R2", "R3", "R4", "R6", "R7"]
+      "expect": ["R2", "R3", "R4", "R6", "R7", "R8"]
     },
     "G2_always_plain_first": {
       "_note": "The healthy path stops being one recursive request. Every axis reddens by construction: each of them keys its answers or its request log on `root?recursive=1`; R1 is reddened by this mutant only.",
       "from": "`${url}?recursive=1`, treeSha);",
       "to": "url, treeSha);",
-      "expect": ["R1", "R2", "R3", "R4", "R5", "R6", "R7"]
+      "expect": ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8"]
     },
     "G3_any_error_rereads": {
       "_note": "HTTP statuses, truncated, malformed and corrupt-cache answers are re-read.",
@@ -47,6 +47,18 @@
       "from": "      if (!dir || !dirSha) {\n        throw new Error(`ExoSync: malformed tree response for ${treeSha}`);\n      }\n",
       "to": "      if (!dir || !dirSha) continue;\n",
       "expect": ["R7"]
+    },
+    "G7_no_limit": {
+      "_note": "One deadline per directory, however many break.",
+      "from": "    if (++tally.broken > MAX_BROKEN_LISTINGS) throw err;\n",
+      "to": "",
+      "expect": ["R8"]
+    },
+    "G8_limit_one_lower": {
+      "_note": "The boundary: the fourth broken listing already ends the read.",
+      "from": "++tally.broken > MAX_BROKEN_LISTINGS",
+      "to": "++tally.broken >= MAX_BROKEN_LISTINGS",
+      "expect": ["R8"]
     }
   }
 }

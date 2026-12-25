@@ -105,6 +105,29 @@ describe("getTree — a listing broken in transit (ems__Bug d14bb852)", () => {
     await expect(getTree(transport, "o", "r", "root")).rejects.toThrow(/tree t08 is truncated/);
   });
 
+  it("R8 four broken listings are survived, the fifth ends the read", async () => {
+    const wide = (dirs: number) => {
+      const log: string[] = [];
+      const transport: RestCommitTransport = async (req) => {
+        const key = req.url.split("/git/trees/")[1];
+        log.push(key);
+        if (key.endsWith("?recursive=1")) return broken();
+        const tree =
+          key === "root"
+            ? Array.from({ length: dirs }, (_, i) => ({ path: `d${i}`, type: "tree", sha: `t${i}` }))
+            : [{ path: "x.md", type: "blob", sha: `b-${key}` }];
+        return { status: 200, json: { sha: key, truncated: false, tree } };
+      };
+      return { transport, log };
+    };
+    const three = wide(3);
+    expect(await getTree(three.transport, "o", "r", "root")).toHaveLength(3);
+
+    const many = wide(20);
+    await expect(getTree(many.transport, "o", "r", "root")).rejects.toThrow(/aborted due to timeout/);
+    expect(many.log.filter((k) => k.endsWith("?recursive=1"))).toHaveLength(5);
+  });
+
   it("R7 a directory without a sha refuses the tree instead of dropping its files", async () => {
     const { transport } = github({
       "root?recursive=1": broken,

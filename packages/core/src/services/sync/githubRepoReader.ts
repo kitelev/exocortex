@@ -99,6 +99,9 @@ export async function getCommitInfo(
  */
 export const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
+/** Broken listings one {@link getTree} call tolerates before giving up. */
+const MAX_BROKEN_LISTINGS = 4;
+
 /**
  * GET git/trees/{treeSha}?recursive=1 → blob entries (path + sha).
  *
@@ -113,7 +116,10 @@ export const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
  * ems__Bug d14bb852 / ff2a15b7 — a large listing that breaks in transit (the
  * peer cancels the stream, or the request deadline fires mid-body) is re-read
  * directory by directory: one plain listing of the tree plus one recursive
- * listing per subdirectory. Each of those answers is a fraction of the size.
+ * listing per subdirectory. Splitting shrinks the answers of a tree that has
+ * several directories; for a single-directory tree it amounts to a retry.
+ * After {@link MAX_BROKEN_LISTINGS} broken listings the read gives up, so a
+ * network that keeps breaking costs minutes, not one deadline per directory.
  * ONLY a transport failure takes this path: an HTTP status, a truncated or a
  * malformed answer and a corrupt local cache entry stay loud, as before.
  */
@@ -124,6 +130,17 @@ export async function getTree(
   treeSha: string,
   baseURL?: string,
 ): Promise<RemoteTreeEntry[]> {
+  return readTree(transport, owner, repo, treeSha, baseURL, { broken: 0 });
+}
+
+async function readTree(
+  transport: RestCommitTransport,
+  owner: string,
+  repo: string,
+  treeSha: string,
+  baseURL: string | undefined,
+  tally: { broken: number },
+): Promise<RemoteTreeEntry[]> {
   if (treeSha === EMPTY_TREE_SHA) return [];
   const url = `${api(baseURL)}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(treeSha)}`;
   let items: unknown[];
@@ -131,6 +148,7 @@ export async function getTree(
     items = await readTreeItems(transport, `${url}?recursive=1`, treeSha);
   } catch (err) {
     if (!isTransportFailure(err)) throw err;
+    if (++tally.broken > MAX_BROKEN_LISTINGS) throw err;
     const entries: RemoteTreeEntry[] = [];
     for (const item of await readTreeItems(transport, url, treeSha)) {
       const rec = asRecord(item);
@@ -145,7 +163,7 @@ export async function getTree(
       if (!dir || !dirSha) {
         throw new Error(`ExoSync: malformed tree response for ${treeSha}`);
       }
-      for (const e of await getTree(transport, owner, repo, dirSha, baseURL)) {
+      for (const e of await readTree(transport, owner, repo, dirSha, baseURL, tally)) {
         entries.push({ ...e, path: `${dir}/${e.path}` });
       }
     }
