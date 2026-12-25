@@ -14,7 +14,11 @@ export async function closeEditorsUnder(app: App, folders: readonly string[]): P
   const under = (p: string): boolean => folders.some((d) => p === d || p.startsWith(`${d}/`));
   const open: Array<{ leaf: { detach(): void; view: unknown }; path: string }> = [];
   app.workspace.iterateAllLeaves((leaf) => {
-    const file = (leaf.view as { file?: { path?: unknown } | null } | null)?.file;
+    const view = leaf.view as { file?: { path?: unknown } | null; navigation?: unknown } | null;
+    // Review r2 LOW-1 — a side panel that follows the active file (outline,
+    // backlinks: `navigation === false`) is not an editor and stays open.
+    if (view?.navigation === false) return;
+    const file = view?.file;
     if (typeof file?.path === "string" && under(file.path)) open.push({ leaf, path: file.path });
   });
   const failed: string[] = [];

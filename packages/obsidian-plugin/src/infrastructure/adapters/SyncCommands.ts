@@ -140,8 +140,6 @@ export interface SyncCommandsDeps {
 export class SyncCommands {
   private readonly deps: SyncCommandsDeps;
   private running = false;
-  /** Set once the first sync / pull / push of this session starts ({@link hasStarted}). */
-  private started = false;
   /**
    * Masking of the current run — the engine's `redact` once it is built (on
    * GitLab it masks the stored token VALUE, req de7e45bc п. 5); identity
@@ -167,14 +165,6 @@ export class SyncCommands {
     return this.running;
   }
 
-  /**
-   * RFC daa1988f Ч2 — whether a sync (sync / pull / push) has started in this
-   * session: a copy an interrupted removal left pending is moved back onto its
-   * mount path only before the first one (`ProfileApplyManager.hasSyncStarted`).
-   */
-  hasStarted(): boolean {
-    return this.started;
-  }
 
   /**
    * #3499 — mirror a step trace line to a user-facing Notice when the opt-in
@@ -309,7 +299,6 @@ export class SyncCommands {
       return;
     }
     this.running = true;
-    this.started = true;
     this.runningLabel = label;
     this.runRedact = (m) => m;
     try {
@@ -523,6 +512,7 @@ export class SyncCommands {
     // toast point at `exosync dedup-uids` (CLI) / the dedup helper.
     const dupUids = new Set<string>();
     const problems: string[] = [];
+    const skipNotices: string[] = [];
     let authRequired = false;
 
     for (const r of results) {
@@ -573,6 +563,9 @@ export class SyncCommands {
           problems.push(`${r.repoKey}: PAT rejected`);
           break;
         case "skipped-not-materialized":
+          // RFC daa1988f Ч2 — a skip the user must act on is named (one line).
+          if (r.skipNotice !== undefined) skipNotices.push(`${r.repoKey} was not synced: ${r.skipNotice}`);
+          break;
         case "skipped-pull-only":
         case "busy":
           // Skips are visible in the log; not a failure. (req c0810b83 — a
@@ -584,6 +577,7 @@ export class SyncCommands {
     }
 
     const summary = { quarantined, deferred, authRequired };
+    const skipSuffix = skipNotices.map((n) => `\n${n}`).join("");
 
     // ExoSync Phase 0 (measure-first) — aggregate the per-AS breakdowns into a
     // run total and surface the dominant phase. The concise line rides the
@@ -642,14 +636,14 @@ export class SyncCommands {
         : "");
     if (problems.length === 0) {
       this.deps.notify(
-        `${label} done: ${synced}/${results.length} repo(s) — ${counts}${timingSuffix}`,
+        `${label} done: ${synced}/${results.length} repo(s) — ${counts}${skipSuffix}${timingSuffix}`,
       );
       logInfo(
         `[ExoSync] ${label} OK: ${synced}/${results.length} repo(s) — ${counts}`,
       );
     } else {
       this.deps.notify(
-        `${label} finished with issues (${problems.join("; ")}) — ${counts}. See console for details.${timingSuffix}`,
+        `${label} finished with issues (${problems.join("; ")}) — ${counts}. See console for details.${skipSuffix}${timingSuffix}`,
       );
     }
     return summary;

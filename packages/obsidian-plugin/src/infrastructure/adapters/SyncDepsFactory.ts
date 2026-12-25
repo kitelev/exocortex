@@ -23,6 +23,7 @@ import {
   mountMarkerPath,
   REMOVING_ROOT,
   REMOVAL_TAIL,
+  pluginMountMarkerPath,
   type LocalFilesPort,
   type MaterializationCheckPort,
   type QuarantinePort,
@@ -451,6 +452,23 @@ export function vaultMaterializationCheck(
           reason: `mount marker of ${spec.owner}/${spec.repo} could not be checked`,
         };
       }
+      // RFC daa1988f Ч2 (review r2 of PR-2) — a download of the profile switch
+      // has not finished (or stopped): its folder is partial.
+      try {
+        if (await opts.adapter.exists(pluginMountMarkerPath(spec.owner, spec.repo))) {
+          return {
+            fullyMaterialized: false,
+            reason: `the download of ${spec.owner}/${spec.repo} by a profile switch has not finished — the next switch (or a reload) settles it`,
+            tellUser: true,
+          };
+        }
+      } catch {
+        return {
+          fullyMaterialized: false,
+          reason: `the download marker of ${spec.owner}/${spec.repo} could not be checked`,
+          tellUser: true,
+        };
+      }
       // RFC daa1988f Ч2 (review r1 of PR-2, decision A) — an unchecked copy of
       // this repository is under `.exocortex/removing/`: a folder now on the
       // mount path may be a new one, and a sync would delete on the remote
@@ -464,7 +482,8 @@ export function vaultMaterializationCheck(
           if (copy !== undefined) {
             return {
               fullyMaterialized: false,
-              reason: `an interrupted removal left ${copy} unchecked — move it back or delete it by hand first`,
+              reason: `an interrupted removal left ${copy} unchecked — the next switch (or a reload) settles it`,
+              tellUser: true,
             };
           }
         }
@@ -472,6 +491,7 @@ export function vaultMaterializationCheck(
         return {
           fullyMaterialized: false,
           reason: `${REMOVING_ROOT}/${spec.owner} could not be checked for an interrupted removal`,
+          tellUser: true,
         };
       }
       const asUid = opts.asUidByRepoKey.get(spec.repoKey);

@@ -27,6 +27,8 @@ import {
   removalOwnerRepoOf,
   sourceHostOf,
   SYNC_BRANCH,
+  PLUGIN_MOUNTS_ROOT,
+  pluginMountMarkerPath,
   type RemovalCheck,
   type RemovalCheckPorts,
   type RemovalLoss,
@@ -371,12 +373,6 @@ export interface ProfileApplyManagerOptions {
    */
   removalCheckPorts?: () => Promise<RemovalCheckPorts>;
   /**
-   * Whether a sync has started in this session. A copy an interrupted removal
-   * left pending under `.exocortex/removing/` is moved back onto its mount path
-   * only before the first one; after it, the copy is named and left.
-   */
-  hasSyncStarted?: () => boolean;
-  /**
    * RFC daa1988f Ч2 (review r1 MEDIUM-3 of PR-2) — save and close the open
    * editors of files under the given folders; returns the files whose save
    * failed. Called after the confirm card, before the first folder is moved.
@@ -703,7 +699,6 @@ export class ProfileApplyManager {
   private readonly vaultRootPath?: string;
   private readonly isSyncBusy?: () => boolean;
   private readonly removalCheckPorts?: () => Promise<RemovalCheckPorts>;
-  private readonly hasSyncStarted?: () => boolean;
   private readonly closeEditorsUnder?: (folders: string[]) => Promise<string[]>;
   private readonly applyTimeoutMs: number;
   /**
@@ -740,7 +735,6 @@ export class ProfileApplyManager {
     this.vaultRootPath = options.vaultRootPath;
     this.isSyncBusy = options.isSyncBusy;
     this.removalCheckPorts = options.removalCheckPorts;
-    this.hasSyncStarted = options.hasSyncStarted;
     this.closeEditorsUnder = options.closeEditorsUnder;
     // Negative is meaningless — clamp to 0 (disabled). `0` keeps the unbounded
     // behaviour (tests that assert pre-watchdog semantics).
@@ -1874,6 +1868,14 @@ export class ProfileApplyManager {
       allInfos.map((i) => i.folderName),
       infoBySubmodulePath,
     );
+    // Review r2 of PR-2 — a folder whose download never finished (its marker
+    // stayed after the sweep) is not a mounted asset space.
+    for (const info of allInfos) {
+      const { owner, repo } = removalOwnerRepoOf(info.folderName);
+      if (await this.app.vault.adapter.exists(pluginMountMarkerPath(owner, repo)).catch(() => true)) {
+        currentAsUids.delete(info.uid);
+      }
+    }
 
     // EKA Alpha (issue #3511) — keep the catalog (registry/profiles) mounted.
     this.keepMaterializedCatalog(effectiveAsUids, allInfos, currentAsUids);
@@ -2202,9 +2204,12 @@ export class ProfileApplyManager {
     // RFC daa1988f Ч2 — checked copies whose delete failed (the folder already
     // left its mount path; the next sweep deletes them).
     const leftCopies: string[] = [];
-    // RFC daa1988f Ч2 — staging folders of failed downloads that could not be
-    // deleted (the mount marker stays; the next switch discards them).
-    const leftStaging: Array<{ path: string; staging: string }> = [];
+    // RFC daa1988f Ч2 (review r2 of PR-2) — the id this run writes into the
+    // marker of each download (`.exocortex/plugin-mounts/`); only it removes it.
+    const runId = `${myGen}-${startedAt}`;
+    // A download that began writing and failed: its folder joins the rollback
+    // (its own files go; a foreign edit sends the folder to .exocortex/kept/).
+    let failedDownload: RestMountedThisRun | null = null;
     let mountsComplete = false;
     try {
       // ExoSync D11 re-check (code-reviewer MEDIUM, PR #3461) — same
@@ -2310,6 +2315,8 @@ export class ProfileApplyManager {
         if (await this.app.vault.adapter.exists(target.submodulePath)) {
           throw new MountPathOccupiedError(target.submodulePath);
         }
+        let startedWriting = false;
+        let mountReturned = false;
         // RFC daa1988f Ч2 (review MEDIUM-3) — what the download wrote, hashed as
         // it goes: the base a rollback compares the folder with.
         const hashing: Array<Promise<{ path: string; blobSha: string }>> = [];
@@ -2344,13 +2351,14 @@ export class ProfileApplyManager {
               // Review round 2 — asked before the first write and before
               // every file: an abandoned run writes nothing more.
               shouldContinue: () => !abandoned(),
-              // RFC daa1988f Ч2 (review r1 of PR-2, decisions A/B) — the
-              // download goes to `.exocortex/staging/` under the mount marker,
-              // then one rename: the mount path never holds a partial download
-              // (a failed one removes its own staging; an abandoned one is
-              // settled by the next sweep), and no sync reads the repository
-              // while the marker exists.
-              throughStaging: true,
+              // RFC daa1988f Ч2 (review r2 of PR-2) — the files go straight to
+              // the mount path (Obsidian sees them as before) under this run's
+              // marker: no sync reads the repository until the download is
+              // complete; one that stops is moved aside by the next sweep.
+              runId,
+              onWriteStart: () => {
+                startedWriting = true;
+              },
               ...(sha1 !== undefined
                 ? {
                     onFileWritten: (relPath: string, content: Uint8Array) => {
@@ -2359,13 +2367,19 @@ export class ProfileApplyManager {
                   }
                 : {}),
             },
-            ),
+            ).then(() => {
+              mountReturned = true;
+            }),
           );
         } catch (mountErr) {
-          // Through staging a failed download leaves nothing on its mount
-          // path; a staging folder it could not delete is named.
-          const left = (mountErr as { stagingLeft?: unknown } | null)?.stagingLeft;
-          if (typeof left === "string") leftStaging.push({ path: target.submodulePath, staging: left });
+          if (startedWriting && !mountReturned) {
+            failedDownload = {
+              asUid: target.asUid,
+              submodulePath: target.submodulePath,
+              source: "pull",
+              ...(sha1 !== undefined ? { written: await writtenBase() } : {}),
+            };
+          }
           throw mountErr;
         }
         mountedThisRun.push({
@@ -2514,8 +2528,9 @@ export class ProfileApplyManager {
       // overwrite its record. Stop without touching anything.
       if (abandoned()) {
         // An abandoned run touches neither the disk, nor the journal, nor the
-        // flag. A download it began is in `.exocortex/staging/` (RFC daa1988f
-        // Ч2), never on its mount path; the next sweep settles it.
+        // flag. A download it began keeps its marker under
+        // `.exocortex/plugin-mounts/` (RFC daa1988f Ч2): no sync reads that
+        // folder, and the next sweep moves it aside whole.
         throw e;
       }
       // #3548 + bug 48199d43 — a failure before every arrival is in place is
@@ -2525,11 +2540,12 @@ export class ProfileApplyManager {
         try {
           leftovers = await this.rollbackRestMounts(
             restMount,
-            mountedThisRun,
+            failedDownload === null ? mountedThisRun : [...mountedThisRun, failedDownload],
             targetProfileUid,
             guarded,
             removal?.ports ?? null,
             () => !abandoned(),
+            runId,
           );
         } catch {
           // rollbackRestMounts journals best-effort and does not throw; this
@@ -2551,15 +2567,7 @@ export class ProfileApplyManager {
       // the two outcomes: pre-unmount failure → rolled back to the previous
       // profile (nothing lost); post-mount failure → superset left mounted.
       try {
-        await notifyStep(
-          this.restApplyFailureMessage(e, mountsComplete, targetProfileLabel, leftovers) +
-            leftStaging
-              .map(
-                (l) =>
-                  ` This switch's partial download of "${l.path}" stays in "${l.staging}": no sync reads the repository while its mount marker exists, and the next switch removes it.`,
-              )
-              .join(""),
-        );
+        await notifyStep(this.restApplyFailureMessage(e, mountsComplete, targetProfileLabel, leftovers));
       } catch {
         // Abandoned in the meantime: the newer apply speaks for the vault.
       }
@@ -2712,6 +2720,28 @@ export class ProfileApplyManager {
   }
 
   /**
+   * What an unchecked removal copy holds that the repository's watermark does
+   * not; `null` — it cannot be checked (no ports, no watermark, unreadable).
+   */
+  private async copyLosses(
+    copy: { path: string; owner: string; repo: string },
+    ports: RemovalCheckPorts | null,
+  ): Promise<RemovalLoss[] | null> {
+    if (ports === null) return null;
+    try {
+      const wm = await ports.watermarks.get(`${copy.owner}/${copy.repo}#${SYNC_BRANCH}`);
+      if (wm === null) return null;
+      return removalLossesOf(await hashRemovalFolder(ports.folder, ports.sha1, copy.path), {
+        base: wm.files,
+        fileMode: wm.spaceKind === "file",
+        proven: [],
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * The repository's `lastSyncedSha` for the record next to a moved copy:
    * `null` — no watermark; `undefined` — unknown (no ports, unreadable).
    */
@@ -2753,7 +2783,7 @@ export class ProfileApplyManager {
       // The lock is taken only when there is something to look at: an empty
       // vault never waits for it (LOW r3 (c) of PR #4772, plugin side).
       const copies = await restMount.listRemovalCopies();
-      const markers = await this.app.vault.adapter.exists(".exocortex/staging").catch(() => false);
+      const markers = await this.app.vault.adapter.exists(PLUGIN_MOUNTS_ROOT).catch(() => false);
       if (copies.length === 0 && !markers) {
         await restMount.pruneRemovingRoot().catch(() => undefined);
         return notes;
@@ -2761,8 +2791,7 @@ export class ProfileApplyManager {
       await this.ensureExocortexDir();
       if (!(await this.lockMgr.acquireLock("sweep-removals"))) return notes;
       try {
-        notes.push(...(await restMount.recoverInterruptedMounts()));
-        const returnPending = this.hasSyncStarted?.() !== true;
+        notes.push(...(await restMount.settleInterruptedDownloads()));
         const listed = await restMount.listRemovalCopies();
         const ports = listed.some((c) => c.state === "pending") && this.removalCheckPorts !== undefined
           ? await this.removalCheckPorts().catch(() => null)
@@ -2778,24 +2807,30 @@ export class ProfileApplyManager {
               await restMount.deleteRemovalCopy(copy.path);
               notes.push(`removed the rest of an interrupted removal: ${copy.path}`);
             } else if (
-              returnPending &&
               !(await this.app.vault.adapter.exists(mountPath)) &&
               (await this.returnable(copy, listed, ports)) === null
             ) {
               await restMount.restoreRemoval(mountPath, copy.path);
               notes.push(`an interrupted removal was undone: ${copy.path} was moved back to ${mountPath}`);
-            } else if (returnPending && !(await this.app.vault.adapter.exists(mountPath))) {
-              notes.push(
-                `an interrupted removal left ${copy.path} unchecked and it was not moved back: ${await this.returnable(copy, listed, ports)}; move it back to ${mountPath} or delete it by hand (a sync of ${copy.owner}/${copy.repo} is refused until then)`,
-              );
-            } else if (await this.app.vault.adapter.exists(mountPath)) {
-              notes.push(
-                `an interrupted removal left ${copy.path} unchecked while ${mountPath} also exists; both are kept — one of the two may hold work the other does not; resolve by hand (a sync of ${copy.owner}/${copy.repo} is refused until then)`,
-              );
             } else {
-              notes.push(
-                `an interrupted removal left ${copy.path} unchecked — it was moved there before its last check; move it back to ${mountPath} or delete it by hand (a sync of ${copy.owner}/${copy.repo} is refused until then)`,
-              );
+              // Review r2 B4 of PR-2 — not moved back (the mount path is taken,
+              // the watermark moved on, several copies, no record): checked
+              // against the watermark now. Nothing unsent — deleted; anything
+              // unsent, or no check possible — to `.exocortex/kept/`, named.
+              // Either way the copy stops refusing the repository's sync.
+              const why = (await this.app.vault.adapter.exists(mountPath))
+                ? `${mountPath} is there again`
+                : await this.returnable(copy, listed, ports);
+              const losses = await this.copyLosses(copy, ports);
+              if (losses !== null && losses.length === 0) {
+                await restMount.deleteRemovalCopy(copy.path);
+                notes.push(`an interrupted removal left ${copy.path} (${why}); it holds nothing that is not on the remote and was deleted`);
+              } else {
+                const kept = await restMount.keepCopyAside(copy.path);
+                notes.push(
+                  `an interrupted removal left ${copy.path} (${why}); it ${losses === null ? "could not be checked" : `holds ${losses.length} file(s) not on the remote`} and was moved to ${kept} — take what you need from there`,
+                );
+              }
             }
           } catch (err) {
             notes.push(
@@ -2928,6 +2963,7 @@ export class ProfileApplyManager {
     guarded: <T>(op: () => Promise<T>) => Promise<T>,
     ports: RemovalCheckPorts | null = null,
     shouldContinue: () => boolean = () => true,
+    runId?: string,
   ): Promise<RestRollbackLeftovers> {
     const leftInPlace: string[] = [];
     const notRemoved: string[] = [];
@@ -2997,6 +3033,7 @@ export class ProfileApplyManager {
           }),
         );
         if (outcome?.leftCopy) leftCopies.push(outcome.leftCopy);
+        if (runId !== undefined) await restMount.dropMountMarker(target.submodulePath, runId);
       } catch (err) {
         if (err instanceof ApplyAbandonedError) throw err;
         removeError = err;
@@ -3011,6 +3048,7 @@ export class ProfileApplyManager {
             if (keepErr instanceof ApplyAbandonedError) throw keepErr;
           }
           keptEdited.push({ path: target.submodulePath, keptAt, losses: err.losses });
+          if (keptAt !== null && runId !== undefined) await restMount.dropMountMarker(target.submodulePath, runId);
         } else if (await this.app.vault.adapter.exists(target.submodulePath).catch(() => true)) {
           // Review LOW-7 — part of a download stays on the mount path; a re-run
           // would take it for a mounted AssetSpace, so the message names it.

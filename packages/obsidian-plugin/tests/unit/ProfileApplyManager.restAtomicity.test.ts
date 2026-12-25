@@ -198,17 +198,14 @@ class FakeRestMount {
     submodulePath: string,
     ref: string,
     _onProgress?: (step: string) => void,
-    opts?: { onWriteStart?: () => void; throughStaging?: boolean },
+    opts?: { onWriteStart?: () => void },
   ) {
     // The real mount calls `onWriteStart` right before its first write; the
     // apply reads it to know that a failed mount began writing and is its own
     // to roll back (bug 48199d43, review rounds 1–2).
     opts?.onWriteStart?.();
     if (this.failMountOn.has(submodulePath)) {
-      // RFC daa1988f Ч2 — through staging (what the profile apply asks for)
-      // the real mount removes its own partial download: nothing is left on
-      // the mount path.
-      if (this.partialFolderOnFailedMount && opts?.throughStaging !== true) {
+      if (this.partialFolderOnFailedMount) {
         // Partial materialize: files written, folder exists, but the mount
         // threw before the `.gitmodules` append completed.
         this.fsFolders.set(submodulePath, {
@@ -234,6 +231,10 @@ class FakeRestMount {
     return [];
   }
   async pruneRemovingRoot(): Promise<void> {}
+  async dropMountMarker(): Promise<void> {}
+  async settleInterruptedDownloads(): Promise<string[]> {
+    return [];
+  }
   async unmount(submodulePath: string): Promise<void> {
     if (this.failUnmountOn.has(submodulePath)) {
       this.ops.push({ op: "unmount", path: submodulePath });

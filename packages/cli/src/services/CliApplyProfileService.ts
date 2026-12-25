@@ -176,16 +176,16 @@ export function nonGitHubReasonOf(
   return undefined;
 }
 
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 /**
  * RFC daa1988f Ч2 — the switch is refused as a whole, before its first
  * change: an asset space it would remove holds edits that have not reached
  * the remote (or no base shows it holds none), or — offline — an asset space
  * it would mount has no revision in the store.
  */
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
 export class ApplyProfileRefusedError extends Error {
   constructor(readonly reasons: string[]) {
     super(`no asset space changed: ${reasons.join("; ")}`);
@@ -193,16 +193,23 @@ export class ApplyProfileRefusedError extends Error {
   }
 }
 
+/** LOW r3 (a) of PR #4772 — the folder stayed on its mount path. */
+const NOT_REMOVED = "it was not removed, and nothing after it ran";
+
 /**
- * RFC daa1988f Ч2 — the check repeated right before a removal found a file
- * not on the remote that appeared after the first check: that folder is kept
- * and nothing after it runs. `done` lists what the switch had already
- * changed (it is not rolled back — re-running reconciles).
+ * RFC daa1988f Ч2 — a removal of the switch stopped, and nothing after it ran:
+ * the check repeated right before it (or of the moved copy) found a file not
+ * on the remote, or the move to `.exocortex/removing/`, the move back, or the
+ * delete of the checked copy failed (LOW r3 (b) of PR #4772). `reason` says
+ * which and names the paths; `hint` says what became of the folder and what
+ * to do. `done` lists what the switch had already changed (it is not rolled
+ * back — re-running reconciles).
  */
 export class ApplyProfileStoppedError extends Error {
   constructor(
     readonly reason: string,
     readonly done: { destroyed: string[] },
+    readonly hint: string = NOT_REMOVED,
   ) {
     super(`stopped: ${reason}`);
     this.name = "ApplyProfileStoppedError";
@@ -785,22 +792,24 @@ export class CliApplyProfileService {
   private async removeAll(diff: ApplyProfileDiff, destroyed: string[]): Promise<void> {
     for (const target of diff.toDestroy) {
       const { owner, repo } = ownerRepoOf(target.folderName);
-      const stop = (why: string): never => {
-        throw new ApplyProfileStoppedError(why, { destroyed: [...destroyed] });
+      const stop = (why: string, hint: string): never => {
+        throw new ApplyProfileStoppedError(why, { destroyed: [...destroyed] }, hint);
       };
       const check = this.removalChecks.get(target.folderName);
-      if (check === undefined) stop(`${owner}/${repo} was not checked before its removal`);
+      if (check === undefined) stop(`${owner}/${repo} was not checked before its removal`, NOT_REMOVED);
       const before = await this.folderLosses(target.folderName, check as RemovalCheck);
       if (before.length > 0) {
         stop(
           `${owner}/${repo} holds ${before.length} file(s) not on the remote since the first check: ${describeChanges(before)}`,
+          `${NOT_REMOVED}; run the switch again once the files are on the remote`,
         );
       }
       let staged: string | null = null;
       try {
         staged = this.mount.stageRemoval(this.vaultPath, target.folderName);
       } catch (err) {
-        stop(`${owner}/${repo}: ${messageOf(err)}`);
+        // The move failed (EXDEV, a permission): the folder is where it was.
+        stop(`${owner}/${repo}: ${messageOf(err)}`, NOT_REMOVED);
       }
       if (staged === null) {
         this.mount.unmountAssetSpace(this.vaultPath, target.folderName);
@@ -811,14 +820,20 @@ export class CliApplyProfileService {
           try {
             this.mount.restoreRemoval(this.vaultPath, target.folderName, staged);
           } catch (err) {
-            stop(`${lost}; ${messageOf(err)}`);
+            // The message names the copy and what holds the mount path.
+            stop(`${lost}; ${messageOf(err)}`, "nothing after it ran");
           }
-          stop(`${lost}; the folder was moved back`);
+          stop(
+            `${lost}; the folder was moved back`,
+            "nothing after it ran; run the switch again once the files are on the remote",
+          );
         }
         try {
           this.mount.finishRemoval(this.vaultPath, target.folderName, staged);
         } catch (err) {
-          stop(`${owner}/${repo}: ${messageOf(err)}`);
+          // A folder that reappeared, or the delete of the checked copy: the
+          // message says which, and where the copy is.
+          stop(`${owner}/${repo}: ${messageOf(err)}`, "nothing after it ran");
         }
       }
       destroyed.push(target.asUid);

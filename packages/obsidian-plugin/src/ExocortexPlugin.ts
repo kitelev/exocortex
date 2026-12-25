@@ -3573,7 +3573,6 @@ export default class ExocortexPlugin extends Plugin {
       // RFC daa1988f Ч2 (req 9000c1d8) — the removal check, on BOTH platforms:
       // everything it reads goes through `vault.adapter` / `requestUrl`.
       removalCheckPorts: () => buildRemovalCheckPorts({ app: this.app }),
-      hasSyncStarted: () => syncCommands.hasStarted(),
       closeEditorsUnder: (folders) => closeEditorsUnder(this.app, folders),
       confirmGate,
       // RFC daa1988f Ф1 (req 76106713): recovery copies are snapshots in the

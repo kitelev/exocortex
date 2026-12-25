@@ -258,7 +258,13 @@ export async function runApplyProfile(
 
   // RFC daa1988f Ч2 — what an interrupted earlier removal left (only under
   // `.exocortex/removing/`), before anything else changes.
-  for (const note of await service.sweepRemovals()) err(`[apply-profile] ${note}`);
+  // LOW r3 (d) of PR #4772 — a sweep that throws names it and goes on: the
+  // sweep only settles leftovers, the switch below checks every folder anew.
+  try {
+    for (const note of await service.sweepRemovals()) err(`[apply-profile] ${note}`);
+  } catch (e) {
+    err(`[apply-profile] could not sweep .exocortex/removing/: ${e instanceof Error ? e.message : String(e)}`);
+  }
 
   // Idempotent no-op: target already in mount-state ⇒ nothing to mutate.
   // ems__Bug 0057f5c9 — parking (req `d4ccc901`, PR #4033) is a mutation too: it
@@ -285,9 +291,9 @@ export async function runApplyProfile(
     }
     if (e instanceof ApplyProfileStoppedError) {
       err(
-        `[apply-profile] Stopped: ${e.reason}; it was not removed, and nothing after it ran (already removed: ${
+        `[apply-profile] Stopped: ${e.reason}; ${e.hint} (already removed: ${
           e.done.destroyed.length > 0 ? e.done.destroyed.join(", ") : "none"
-        }; run the switch again once the files are on the remote)`,
+        })`,
       );
       return { exitCode: ExitCodes.OPERATION_FAILED, stdout, stderr };
     }

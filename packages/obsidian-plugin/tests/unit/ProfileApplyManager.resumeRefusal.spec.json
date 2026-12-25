@@ -120,8 +120,8 @@
       "expect": ["RR-9"]
     },
     "M13_cold_cache_judged": {
-      "_note": "review rounds 2–3 (MEDIUM): a refusal judged on a metadata cache still parsing (a file not read yet) closes the window for good — worse than base, which resumed on the next reload. RR-13 (round 4): with the probe never consulted, its failure cannot keep the base handling either.",
-      "from": "        if (!(e instanceof NonGitHubProfileError) && this.metadataCacheStillParsing()) throw e;",
+      "_note": "review rounds 2–3 (MEDIUM): a refusal judged on a metadata cache still parsing (a file not read yet) closes the window for good — worse than base, which resumed on the next reload. RR-13 (round 4): with the probe never consulted, its failure cannot keep the base handling either. PR-2 review r1 (25.12): re-anchored — the removal refusal joins the non-GitHub one (MEDIUM-1); its own mutant lives in ProfileApplyManager.removalCheck.spec.json.",
+      "from": "        if (\n          !(e instanceof NonGitHubProfileError || e instanceof RemovalRefusedError) &&\n          this.metadataCacheStillParsing()\n        ) {\n          throw e;\n        }",
       "to": "        void 0;",
       "expect": ["RR-10", "RR-13"]
     },
@@ -138,9 +138,9 @@
       "expect": ["RR-10"]
     },
     "M16_cold_cache_holds_non_github": {
-      "_note": "review round 4 (MEDIUM): the cold-cache hold-back also catches the non-GitHub refusal — a regression of #4734 (v17.53.1 closed it at once; a vault with one never-parsable file would keep the flag forever).",
-      "from": "        if (!(e instanceof NonGitHubProfileError) && this.metadataCacheStillParsing()) throw e;",
-      "to": "        if (this.metadataCacheStillParsing()) throw e;",
+      "_note": "review round 4 (MEDIUM): the cold-cache hold-back also catches the non-GitHub refusal — a regression of #4734 (v17.53.1 closed it at once; a vault with one never-parsable file would keep the flag forever). PR-2 review r1 (25.12): re-anchored — the removal refusal joins the non-GitHub one (MEDIUM-1); its own mutant lives in ProfileApplyManager.removalCheck.spec.json.",
+      "from": "        if (\n          !(e instanceof NonGitHubProfileError || e instanceof RemovalRefusedError) &&\n          this.metadataCacheStillParsing()\n        ) {\n          throw e;\n        }",
+      "to": "        if (\n          this.metadataCacheStillParsing()\n        ) {\n          throw e;\n        }",
       "expect": ["RR-11"]
     },
     "M17_release_failure_hides_notice": {

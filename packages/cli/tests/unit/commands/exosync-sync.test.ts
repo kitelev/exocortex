@@ -347,6 +347,27 @@ describe("nodeMaterializationCheck", () => {
     const r = await nodeMaterializationCheck(vault).check(spec(MOUNT));
     expect(r.fullyMaterialized).toBe(true);
   });
+
+  it("PV3 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 refuses a repository whose download by the Obsidian plugin has not finished", async () => {
+    mkdirSync(path.join(vault, MOUNT), { recursive: true });
+    writeFileSync(path.join(vault, MOUNT, "half.md"), "x");
+    mkdirSync(path.join(vault, ".exocortex/plugin-mounts", OWNER), { recursive: true });
+    writeFileSync(path.join(vault, ".exocortex/plugin-mounts", OWNER, `${REPO}.json`), "");
+    const r = await nodeMaterializationCheck(vault).check(spec(MOUNT));
+    expect(r.fullyMaterialized).toBe(false);
+    expect(r.reason).toBe(
+      `a download of ${OWNER}/${REPO} by the Obsidian plugin has not finished (.exocortex/plugin-mounts/${OWNER}/${REPO}.json) — open the vault in Obsidian to settle it, or move ${MOUNT} away and delete the marker by hand`,
+    );
+  });
+
+  it("PV4 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 another repository's plugin download marker does not refuse it", async () => {
+    mkdirSync(path.join(vault, MOUNT), { recursive: true });
+    writeFileSync(path.join(vault, MOUNT, "a.md"), "x");
+    mkdirSync(path.join(vault, ".exocortex/plugin-mounts", OWNER), { recursive: true });
+    writeFileSync(path.join(vault, ".exocortex/plugin-mounts", OWNER, `${REPO}x.json`), "{}");
+    const r = await nodeMaterializationCheck(vault).check(spec(MOUNT));
+    expect(r.fullyMaterialized).toBe(true);
+  });
 });
 
 /** Build a temp vault with one materialized AssetSpace declaration + mount. */

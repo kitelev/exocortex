@@ -878,6 +878,8 @@ export {
 export {
   REMOVAL_TAIL,
   REMOVING_ROOT,
+  PLUGIN_MOUNTS_ROOT,
+  pluginMountMarkerPath,
   UNSENT_PATHS_SHOWN,
   checkRemoval,
   gitHubRemovalTreeReader,

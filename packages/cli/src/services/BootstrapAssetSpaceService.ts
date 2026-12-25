@@ -34,7 +34,7 @@
  *  - PAT redaction on every error path
  */
 
-import { mkdirSync, writeFileSync, existsSync, renameSync, rmSync, readFileSync, readdirSync, appendFileSync, type Dirent } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, renameSync, rmSync, rmdirSync, readFileSync, readdirSync, appendFileSync, type Dirent } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname, basename, resolve, sep } from "node:path";
@@ -777,6 +777,18 @@ export class BootstrapAssetSpaceService {
           );
         }
       }
+      // LOW r3 (c) of PR #4772 — an owner folder left empty goes.
+      try {
+        rmdirSync(join(root, owner.name));
+      } catch {
+        /* not empty, or gone */
+      }
+    }
+    // …and `.exocortex/removing` itself, so the next run has nothing to sweep.
+    try {
+      rmdirSync(root);
+    } catch {
+      /* not empty, or gone */
     }
     return out;
   }

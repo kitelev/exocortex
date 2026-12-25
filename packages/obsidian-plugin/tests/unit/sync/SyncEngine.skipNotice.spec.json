@@ -1,0 +1,23 @@
+{
+  "_doc": "Revert-verify for RFC daa1988f Ч2 (review r2 of PR-2, decision 7) in the core SyncEngine: a materialization check that marks its skip for the user carries its reason onto the repository result (skipNotice). Axis S4 on the real SyncEngine with the plugin sync gate. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/SyncEngine.ts",
+  "harness": "cd \"$(dirname {subject})/../../../../obsidian-plugin\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/sync/RemovalThroughRemoving.sync.integration.test.ts --verbose 2>&1",
+  "red_re": "› (S\\d+[a-e]?) ",
+  "mutants": {
+    "SE1_skip_reason_not_carried": {
+      "from": "          gate.tellUser === true && gate.reason !== undefined ? { skipNotice: gate.reason } : {},",
+      "to": "          {},",
+      "expect": ["S4"]
+    }
+  }
+}

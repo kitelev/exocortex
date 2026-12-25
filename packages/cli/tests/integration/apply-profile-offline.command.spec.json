@@ -48,6 +48,18 @@
       "to": "",
       "expect": ["U17", "U18", "U28"],
       "_note": "Re-anchored after review r2 (the sweep is awaited). Measured by the driver 24.12 on 05c20f21: U28 too — the copy the sweep cannot delete and the copy of a running removal are the sweep's."
+    },
+    "AP7_sweep_failure_drops_the_command": {
+      "from": "    err(`[apply-profile] could not sweep .exocortex/removing/: ${e instanceof Error ? e.message : String(e)}`);",
+      "to": "    throw e;",
+      "expect": ["U32"],
+      "_note": "LOW r3 of PR #4772, added in PR-2 review r2. Predicted, to be measured by the driver."
+    },
+    "AP8_hint_not_printed": {
+      "from": "`[apply-profile] Stopped: ${e.reason}; ${e.hint} (already removed: ${",
+      "to": "`[apply-profile] Stopped: ${e.reason} (already removed: ${",
+      "expect": ["U16", "U19", "U19b"],
+      "_note": "LOW r3 of PR #4772, added in PR-2 review r2. Predicted, to be measured by the driver."
     }
   }
 }

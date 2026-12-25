@@ -260,16 +260,20 @@ describe("RFC daa1988f Ч2 — the REST switch of the plugin removes only folder
     expect(removingEmpty(h)).toBe(true);
   });
 
-  it("RC9c @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a pending copy older than the watermark is not moved back (review r1 HIGH-2, E2)", async () => {
+  it("RC9c @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a pending copy older than the watermark is not moved back; one holding a file not on the remote goes to .exocortex/kept/ (review r2 B4)", async () => {
     const h = setup({ includes: [], removal: { watermarks: { "exoas-new": await watermarkOf("b".repeat(40), {}) } } });
     await pendingWithRecord(h, "exoas-new", 2, SHA, { "x.md": "old\n" });
 
     const notes = await h.mgr.sweepRemovalLeftovers();
 
-    expect(notes.join("\n")).toContain(
-      `was not moved back: the repository was synced since the move (watermark ${SHA.slice(0, 12)} then, ${"b".repeat(12)} now)`,
+    const text = notes.join("\n");
+    expect(text).toContain(
+      `(the repository was synced since the move (watermark ${SHA.slice(0, 12)} then, ${"b".repeat(12)} now)); it holds 1 file(s) not on the remote and was moved to .exocortex/kept/kitelev/exoas-new-`,
     );
     expect(gone(h.fs, NEW.folder)).toBe(true);
+    expect(gone(h.fs, `${REMOVING}/kitelev/exoas-new.pending-2147483647-2`)).toBe(true);
+    const kept = [...h.fs.files.keys()].filter((k) => k.startsWith(".exocortex/kept/kitelev/exoas-new-"));
+    expect(kept.map((k) => k.slice(k.lastIndexOf("/") + 1))).toEqual(["x.md"]);
   });
 
   it("RC9d @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 two pending copies of one repository: neither is moved back (review r1 HIGH-2, Q7)", async () => {
@@ -302,29 +306,31 @@ describe("RFC daa1988f Ч2 — the REST switch of the plugin removes only folder
     expect(removingEmpty(h)).toBe(true);
   });
 
-  it("RC10 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 after a sync has started a pending copy is named, not moved back, and never deleted", async () => {
-    const h = setup({ includes: [], syncStarted: () => true });
-    await write(h.fs, `${REMOVING}/kitelev/exoas-new.pending-2147483647-2/mine.md`, "unchecked\n");
+  it("RC10 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a pending copy that cannot be moved back but holds nothing beyond the watermark is deleted (review r2 B4)", async () => {
+    const h = setup({ includes: [], removal: { watermarks: { "exoas-new": await watermarkOf("b".repeat(40), { "x.md": "remote\n" }) } } });
+    // No record next to it: whether it is newer than the watermark is unknown.
+    await seed(h as never, `${REMOVING}/kitelev/exoas-new.pending-2147483647-2`, { "x.md": "remote\n" });
 
     const notes = await h.mgr.sweepRemovalLeftovers();
 
-    expect(notes.join("\n")).toContain(
-      `an interrupted removal left ${REMOVING}/kitelev/exoas-new.pending-2147483647-2 unchecked — it was moved there before its last check; move it back to ${NEW.folder} or delete it by hand`,
-    );
+    expect(notes.join("\n")).toContain("it holds nothing that is not on the remote and was deleted");
     expect(gone(h.fs, NEW.folder)).toBe(true);
-    expect(filesUnder(h.fs, `${REMOVING}/kitelev/exoas-new.pending-2147483647-2`)).toEqual({ "mine.md": "unchecked\n" });
+    expect(gone(h.fs, `${REMOVING}/kitelev/exoas-new.pending-2147483647-2`)).toBe(true);
+    expect([...h.fs.files.keys()].filter((k) => k.startsWith(".exocortex/"))).toEqual([]);
   });
 
-  it("RC11 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a pending copy whose mount path is occupied is kept with the occupant, both named", async () => {
+  it("RC11 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a pending copy whose mount path is occupied goes to .exocortex/kept/, the occupant stays, both named (review r2 B4)", async () => {
     const h = setup({ includes: [] });
     await write(h.fs, `${REMOVING}/kitelev/exoas-new.pending-2147483647-2/mine.md`, "unchecked\n");
     await write(h.fs, `${NEW.folder}/o.md`, OCCUPANT);
 
     const notes = await h.mgr.sweepRemovalLeftovers();
 
-    expect(notes.join("\n")).toContain(`while ${NEW.folder} also exists; both are kept`);
+    const text = notes.join("\n");
+    expect(text).toContain(`(${NEW.folder} is there again); it could not be checked and was moved to .exocortex/kept/kitelev/exoas-new-`);
     expect(filesUnder(h.fs, NEW.folder)).toEqual({ "o.md": OCCUPANT });
-    expect(filesUnder(h.fs, `${REMOVING}/kitelev/exoas-new.pending-2147483647-2`)).toEqual({ "mine.md": "unchecked\n" });
+    const kept = [...h.fs.files.entries()].filter(([k]) => k.startsWith(".exocortex/kept/kitelev/exoas-new-"));
+    expect(kept.map(([k, v]) => [k.slice(k.lastIndexOf("/") + 1), v])).toEqual([["mine.md", "unchecked\n"]]);
   });
 
   it("RC12 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a copy of a removal still running in another process is left alone", async () => {
@@ -403,6 +409,30 @@ describe("RFC daa1988f Ч2 — the REST switch of the plugin removes only folder
 
     expect(r.resumed).toBe(false);
     expect(filesUnder(h.fs, NEW.folder)).toEqual({ "o.md": OCCUPANT });
+  });
+
+  it("RC17b @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a folder that a descriptor of the target set needs is not parked for its soft-edge twin (review r3 L1)", async () => {
+    const h = setup({
+      includes: [NEW.uid],
+      descriptors: [...FLOOR, NEW, { uid: "soft-uid", folder: NEW.folder }],
+      remote: { "exoas-new": R_X },
+    });
+    await write(h.fs, `${NEW.folder}/mine.md`, "USER EDIT");
+
+    expect(await h.run()).toBeNull();
+
+    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "mine.md": "USER EDIT" });
+    expect([...h.fs.dirs].some((d) => d.startsWith(".exocortex/parked/"))).toBe(false);
+  });
+
+  it("RC27 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 «Unmount AssetSpace» runs under the switch lock: refused while a switch holds it (review r1 LOW-5)", async () => {
+    const h = setup({ includes: [] });
+    const lock = (h.mgr as unknown as { lockMgr: { acquireLock(p: string): Promise<boolean>; releaseLock(): Promise<void> } }).lockMgr;
+    await write(h.fs, ".exocortex/.keep", "");
+    expect(await lock.acquireLock("a switch")).toBe(true);
+    await expect(h.mgr.withSwitchLock("unmount", async () => "ran")).rejects.toThrow(/a profile switch is running/);
+    await lock.releaseLock();
+    expect(await h.mgr.withSwitchLock("unmount", async () => "ran")).toBe("ran");
   });
 
   it("RC17 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a folder that a descriptor of the target set needs is not removed for its twin (review r3 L1, N10)", async () => {
@@ -545,13 +575,20 @@ describe("RFC daa1988f Ч2 — the REST switch of the plugin removes only folder
 
     expect(err).toMatch(/"assetspaces\/kitelev\/exoas-a" was moved to "\.exocortex\/removing\/kitelev\/exoas-a\.pending-\d+-\d+" but could not be marked checked/);
     expect(h.fs.files.get(".gitmodules")).toBe(stanza);
+    // The copy carries the record of the watermark at the move: the next
+    // sweep moves it back (the watermark is unchanged).
+    h.notes.length = 0;
+    await h.mgr.sweepRemovalLeftovers();
+    expect(filesUnder(h.fs, A.folder)).toEqual(files);
+    expect(h.notes.join("\n")).toContain("an interrupted removal was undone");
   });
 
-  it("RC25 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a pending copy that could not be moved back refuses the removal of its repository (review r1 MEDIUM-4, Q8)", async () => {
+  it("RC25 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a pending copy the sweep could not settle refuses the removal of its repository (review r1 MEDIUM-4, Q8)", async () => {
     const { wm } = await mountedA();
     const h = setup({ includes: [], removal: { watermarks: { "exoas-a": wm } } });
-    await write(h.fs, `${REMOVING}/kitelev/exoas-a.pending-2147483647-2/x.md`, "remote\n");
-    await seed(h as never, A.folder, { "new.md": "a new folder\n" });
+    await write(h.fs, `${REMOVING}/kitelev/exoas-a.pending-2147483647-2/mine.md`, "unsent\n");
+    await seed(h as never, A.folder, { "x.md": "remote\n" });
+    h.fs.failRenameInto.push(".exocortex/kept/");
 
     const err = await h.run();
 
@@ -559,6 +596,39 @@ describe("RFC daa1988f Ч2 — the REST switch of the plugin removes only folder
       `remove-refused: kitelev/exoas-a — an interrupted removal left ${REMOVING}/kitelev/exoas-a.pending-2147483647-2; move it back or delete it by hand first`,
     );
     expect(err).not.toContain("push the edits");
-    expect(filesUnder(h.fs, A.folder)).toEqual({ "new.md": "a new folder\n" });
+    expect(filesUnder(h.fs, A.folder)).toEqual({ "x.md": "remote\n" });
+    expect(filesUnder(h.fs, `${REMOVING}/kitelev/exoas-a.pending-2147483647-2`)).toEqual({ "mine.md": "unsent\n" });
+  });
+
+
+  it("RC28 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a download marks its folder while it writes and removes the mark once complete (review r2, decision 1)", async () => {
+    const h = setup({ includes: [NEW.uid], remote: { "exoas-new": R_X } });
+    let markedWhileWriting = false;
+    wrap(h.fs, "writeBinary", async (real, ...args) => {
+      markedWhileWriting ||= h.fs.files.has(".exocortex/plugin-mounts/kitelev/exoas-new.json");
+      return (real as unknown as (...a: unknown[]) => Promise<unknown>)(...args);
+    });
+
+    expect(await h.run()).toBeNull();
+
+    expect(markedWhileWriting).toBe(true);
+    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "x.md": "remote\n" });
+    expect([...h.fs.dirs, ...h.fs.files.keys()].some((x) => x.startsWith(".exocortex/plugin-mounts"))).toBe(false);
+  });
+
+  it("RC29 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a folder whose download never finished is not a mounted asset space, even when the sweep cannot move it aside (review r2, decision 3)", async () => {
+    const h = setup({ includes: [NEW.uid], remote: { "exoas-new": R_X } });
+    await write(h.fs, `${NEW.folder}/x.md`, "half\n");
+    await write(h.fs, ".exocortex/plugin-mounts/kitelev/exoas-new.json", '{"version":1,"runId":"dead"}');
+    h.fs.failRenameInto.push(".exocortex/kept/");
+
+    const err = await h.run();
+
+    expect(err).toContain(`refusing to mount onto "${NEW.folder}"`);
+    expect(h.notes.join("\n")).toContain(
+      `a download of kitelev/exoas-new stopped before it finished, and its folder ${NEW.folder} could not be moved aside`,
+    );
+    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "x.md": "half\n" });
+    expect(h.fs.files.has(".exocortex/plugin-mounts/kitelev/exoas-new.json")).toBe(true);
   });
 });

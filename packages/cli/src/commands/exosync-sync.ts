@@ -57,6 +57,7 @@ import {
   mountMarkerPath,
   REMOVING_ROOT,
   REMOVAL_TAIL,
+  pluginMountMarkerPath,
   foreignWatermarkHost,
   formatQuota,
   formatRepoTimings,
@@ -550,6 +551,16 @@ export function nodeMaterializationCheck(
         return {
           fullyMaterialized: false,
           reason: `mount of ${spec.owner}/${spec.repo} is in progress or was interrupted (${marker})`,
+        };
+      }
+      // RFC daa1988f Ч2 (review r2 of the plugin PR-2) — a download of the
+      // plugin's profile switch has not finished: the folder may be partial.
+      // The CLI does not settle it (the plugin does, at its next load or switch).
+      const pluginMarker = pluginMountMarkerPath(spec.owner, spec.repo);
+      if (existsSync(path.join(vaultPath, pluginMarker))) {
+        return {
+          fullyMaterialized: false,
+          reason: `a download of ${spec.owner}/${spec.repo} by the Obsidian plugin has not finished (${pluginMarker}) — open the vault in Obsidian to settle it, or move ${spec.localPath} away and delete the marker by hand`,
         };
       }
       // RFC daa1988f Ч2 (review r1 of PR-2, decision A) — an unchecked copy of

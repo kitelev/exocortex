@@ -1,0 +1,214 @@
+{
+  "_doc": "Revert-verify for RFC daa1988f Ч2 (req 9000c1d8, leaf b34d65de) in ProfileApplyManager: the removal check before the confirm card, the recheck right before each removal, the sweep of .exocortex/removing/ and .exocortex/staging/, the rollback that keeps an edited download aside, review r1 of PR-2 (MEDIUM-1/2/3/4, LOW-3/4/5) and review r3 L1 of PR #4774. Axes RC1..RC27 (ProfileApplyManager.removalCheck.test.ts) and RB* (ProfileApplyManager.restRollbackKeepsLocal.test.ts), real RestAssetSpaceMount over an in-memory vault.adapter. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/ProfileApplyManager.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ProfileApplyManager.removalCheck.test.ts tests/unit/ProfileApplyManager.restRollbackKeepsLocal.test.ts --verbose 2>&1",
+  "red_re": "› ((?:RC|RB)\\d+[a-e]?) ",
+  "mutants": {
+    "PM1_no_check": {
+      "from": "    const removal = await this.checkRemovals(toDestroy, infoBySubmodulePath);",
+      "to": "    const removal: RestApplyMutationContext[\"removal\"] = null;",
+      "expect": [
+        "RC1",
+        "RC14",
+        "RC18",
+        "RC18b",
+        "RC19",
+        "RC2",
+        "RC20",
+        "RC21",
+        "RC25",
+        "RC3",
+        "RC4",
+        "RC4b",
+        "RC5",
+        "RC6",
+        "RC7"
+      ]
+    },
+    "PM2_refusal_ignored": {
+      "from": "    if (refusals.length > 0) throw new RemovalRefusedError(refusals);",
+      "to": "    if (refusals.length < 0) throw new RemovalRefusedError(refusals);",
+      "expect": ["RC1", "RC18b", "RC19", "RC2", "RC20", "RC25", "RC4b", "RC5"]
+    },
+    "PM3_unreadable_host_as_github": {
+      "from": "      const host = sourceHostOf(git.replace(/\\.git$/i, \"\"));",
+      "to": "      const host = sourceHostOf(git.replace(/\\.git$/i, \"\")) ?? \"github.com\";",
+      "expect": ["RC5"]
+    },
+    "PM4_no_check_progress": {
+      "from": "      this.emitProgress(progress);\n",
+      "to": "",
+      "expect": ["RC3"]
+    },
+    "PM5_no_recheck": {
+      "from": "              ? { lossesOf: (dir: string) => removalFolderLosses(removal.ports, dir, check) }",
+      "to": "              ? {}",
+      "expect": ["RC6", "RC7"]
+    },
+    "PM6_no_sweep_before_plan": {
+      "from": "    await this.sweepRemovalLeftovers(restMount);\n",
+      "to": "",
+      "expect": ["RB25", "RC13"]
+    },
+    "PM8_live_remover_swept": {
+      "from": "          if (removerAlive(copy.pid)) {",
+      "to": "          if (false) {",
+      "expect": ["RC12"]
+    },
+    "PM9_pending_deleted": {
+      "from": "            if (copy.state === \"checked\") {\n              await restMount.deleteRemovalCopy(copy.path);",
+      "to": "            if (copy.state === \"checked\" || copy.state === \"pending\") {\n              await restMount.deleteRemovalCopy(copy.path);",
+      "expect": ["RC10", "RC11", "RC13", "RC24", "RC9", "RC9c", "RC9d", "RC9e"]
+    },
+    "PM10_rollback_not_checked": {
+      "from": "            ...(ports !== null && written !== undefined",
+      "to": "            ...(false && written !== undefined",
+      "expect": ["RC14"]
+    },
+    "PM11_written_not_recorded": {
+      "from": "          source: \"pull\",\n          ...(sha1 !== undefined ? { written: await writtenBase() } : {}),\n        });",
+      "to": "          source: \"pull\",\n        });",
+      "expect": ["RC14"]
+    },
+    "PM12_edited_download_not_kept_aside": {
+      "from": "            keptAt = await guarded(() => restMount.keepAside(target.submodulePath));",
+      "to": "            keptAt = null;",
+      "expect": ["RC14"]
+    },
+    "PM13_low9_apply_failed_open": {
+      "from": "      const restFailed = e.phase === \"apply-failed\" && !gitMutation;",
+      "to": "      const restFailed = false;",
+      "expect": ["RC16"]
+    },
+    "PM14_L1_destroy_twin": {
+      "from": "          if (!targetFolders.has(info.folderName)) {\n            toDestroy.push",
+      "to": "          if (true) {\n            toDestroy.push",
+      "expect": ["RC17"]
+    },
+    "PM15_L1_park_twin": {
+      "from": "          if (!targetFolders.has(info.folderName)) {\n            toPark.push",
+      "to": "          if (true) {\n            toPark.push",
+      "expect": ["RC17b"]
+    },
+    "PM16_left_copy_not_named": {
+      "from": "          (leftCopies.length > 0",
+      "to": "          (leftCopies.length < 0",
+      "expect": ["RC8"]
+    },
+    "PM17_watermark_moved_on_ignored": {
+      "from": "    if (now !== copy.record.lastSyncedSha) {",
+      "to": "    if (false) {",
+      "expect": ["RC9c"]
+    },
+    "PM18_several_copies_ignored": {
+      "from": "    if (all.filter((c) => c.state === \"pending\" && c.owner === copy.owner && c.repo === copy.repo).length > 1) {",
+      "to": "    if (false) {",
+      "expect": ["RC9d"]
+    },
+    "PM19_no_record_accepted": {
+      "from": "    if (copy.record === null) return \"no record of the repository's watermark at the move was found next to it\";",
+      "to": "    if (copy.record === null) return null;",
+      "expect": ["RC9e"]
+    },
+    "PM20_no_record_written_on_removal": {
+      "from": "            ...(lastSyncedSha !== undefined ? { lastSyncedSha } : {}),",
+      "to": "",
+      "expect": ["RC24"]
+    },
+    "PM21_pending_copy_not_refused": {
+      "from": "      if (pendingCopy !== undefined) {",
+      "to": "      if (false) {",
+      "expect": ["RC25"]
+    },
+    "PM22_cold_cache_holds_removal_refusal": {
+      "from": "          !(e instanceof NonGitHubProfileError || e instanceof RemovalRefusedError) &&",
+      "to": "          !(e instanceof NonGitHubProfileError) &&",
+      "expect": ["RC19"]
+    },
+    "PM23_git_checkout_not_refused": {
+      "from": "      if (await this.app.vault.adapter.exists(`${target.submodulePath}/.git`).catch(() => false)) {",
+      "to": "      if (false) {",
+      "expect": ["RC20"]
+    },
+    "PM24_no_file_count": {
+      "from": "            if (read % 250 === 0) this.emitProgress({ ...progress, fileProcessed: read });\n",
+      "to": "",
+      "expect": ["RC21"]
+    },
+    "PM25_unsaved_editors_ignored": {
+      "from": "        if (unsaved.length > 0) throw new EditorsNotSavedError(unsaved);",
+      "to": "",
+      "expect": ["RC22"]
+    },
+    "PM26_editors_not_closed": {
+      "from": "      if (closeEditors !== undefined && leaving.length > 0) {",
+      "to": "      if (false) {",
+      "expect": ["RC22"]
+    },
+    "PM27_mount_base_tree_not_asked": {
+      "from": "        { mountBaseTreeAsBase: true },",
+      "to": "        {},",
+      "expect": ["RC18", "RC18b"]
+    },
+    "PM29_unmount_lock_not_taken": {
+      "from": "    if (!(await this.lockMgr.acquireLock(purpose))) {",
+      "to": "    if (false) {",
+      "expect": ["RC27"]
+    },
+    "PM33_marker_folder_counted_mounted": {
+      "from": "      if (await this.app.vault.adapter.exists(pluginMountMarkerPath(owner, repo)).catch(() => true)) {\n        currentAsUids.delete(info.uid);",
+      "to": "      if ((false as boolean)) {\n        currentAsUids.delete(info.uid);",
+      "expect": ["RC29"]
+    },
+    "PM34_downloads_not_settled": {
+      "from": "        notes.push(...(await restMount.settleInterruptedDownloads()));",
+      "to": "",
+      "expect": ["RB25", "RC29"]
+    },
+    "PM35_b4_clean_copy_kept": {
+      "from": "              if (losses !== null && losses.length === 0) {",
+      "to": "              if ((false as boolean)) {",
+      "expect": ["RC10"]
+    },
+    "PM36_b4_copy_left_in_place": {
+      "from": "                const kept = await restMount.keepCopyAside(copy.path);",
+      "to": "                const kept = copy.path;",
+      "expect": ["RC11", "RC9c"]
+    },
+    "PM37_unknown_counts_as_clean": {
+      "from": "      if (wm === null) return null;\n      return removalLossesOf(",
+      "to": "      if (wm === null) return [];\n      return removalLossesOf(",
+      "expect": ["RC11"]
+    },
+    "PM38_rollback_keeps_marker": {
+      "from": "        if (runId !== undefined) await restMount.dropMountMarker(target.submodulePath, runId);",
+      "to": "",
+      "expect": ["RB33"]
+    },
+    "PM39_failed_download_not_rolled_back": {
+      "from": "            failedDownload === null ? mountedThisRun : [...mountedThisRun, failedDownload],",
+      "to": "            mountedThisRun,",
+      "expect": ["RB33"]
+    },
+    "PM40_no_run_id": {
+      "from": "              runId,\n              onWriteStart: () => {",
+      "to": "              onWriteStart: () => {",
+      "expect": ["RB15", "RB25", "RC28"]
+    },
+    "PM32_markers_ignored_for_the_lock": {
+      "from": "      if (copies.length === 0 && !markers) {",
+      "to": "      if (copies.length === 0) {",
+      "expect": ["RB25"]
+    }
+  }
+}

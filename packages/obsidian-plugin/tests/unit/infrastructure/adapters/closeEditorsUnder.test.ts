@@ -55,4 +55,20 @@ describe("closeEditorsUnder", () => {
 
     expect(log).toEqual(["save:assetspaces/k/a/x.md"]);
   });
+
+  it("CE3 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a side panel that follows a file under the folder stays open (review r2 LOW-1)", async () => {
+    const detached: string[] = [];
+    const app = {
+      workspace: {
+        iterateAllLeaves: (cb: (leaf: unknown) => void) =>
+          [
+            { view: { file: { path: "assetspaces/k/a/x.md" }, navigation: false }, detach: () => detached.push("outline") },
+            { view: { file: { path: "assetspaces/k/a/x.md" }, navigation: true, save: async () => undefined }, detach: () => detached.push("editor") },
+          ].forEach(cb),
+      },
+    } as unknown as App;
+
+    expect(await closeEditorsUnder(app, ["assetspaces/k/a"])).toEqual([]);
+    expect(detached).toEqual(["editor"]);
+  });
 });

@@ -1,0 +1,23 @@
+{
+  "_doc": "Revert-verify for RFC daa1988f Ч2 (review r2 of PR-2, decision 7): a repository the sync skipped because a profile switch left it unsettled is named to the user in one line of the summary; an ordinary skip stays in the log. Axis HS1. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/SyncCommands.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/sync/SyncCommands.test.ts -t \"HS1 @req\" --verbose 2>&1",
+  "red_re": "› (HS\\d) ",
+  "mutants": {
+    "H1_skip_not_named": {
+      "from": "          if (r.skipNotice !== undefined) skipNotices.push(`${r.repoKey} was not synced: ${r.skipNotice}`);\n",
+      "to": "",
+      "expect": ["HS1"]
+    }
+  }
+}

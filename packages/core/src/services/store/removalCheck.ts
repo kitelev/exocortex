@@ -166,6 +166,18 @@ export function gitHubRemovalTreeReader(opts: {
 export const REMOVING_ROOT = ".exocortex/removing";
 
 /**
+ * RFC daa1988f Ч2 (review r2 of the plugin PR-2) — where the plugin marks a
+ * download in progress: `<root>/<owner>/<repo>.json`. The CLI's mount recovery
+ * never reads it (its markers live under `.exocortex/staging/`); both sync
+ * gates refuse the repository while it exists.
+ */
+export const PLUGIN_MOUNTS_ROOT = ".exocortex/plugin-mounts";
+
+export function pluginMountMarkerPath(owner: string, repo: string): string {
+  return `${PLUGIN_MOUNTS_ROOT}/${owner}/${repo}.json`;
+}
+
+/**
  * The state, pid and time a removal appends to a moved copy's name. Only the
  * TAIL of the name is read: a repository may itself be named `x.checked-y` or
  * `x.pending-y`.

@@ -686,6 +686,9 @@ export class AssetSpaceStore {
       if (raced !== null) {
         // Held incomplete, built complete: the complete tree replaces it. A
         // live lease means a materialisation (or a build) is reading it.
+        // LOW r3 (e) of PR #4772 — the remove below is redundant with the
+        // callers' own catch (putFiles / putDirectory remove the temp tree
+        // too); kept so that commit() never relies on its caller for it.
         if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {
           await this.fs.remove(tmp);
           throw new StoreRevisionBusyError(

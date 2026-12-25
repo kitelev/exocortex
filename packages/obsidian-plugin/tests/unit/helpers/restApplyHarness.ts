@@ -38,6 +38,8 @@ export interface MemFs {
   adapter: Record<string, Fn>;
   /** When set, `rename` into `.exocortex/parked/` throws (the move back fails). */
   failRenameIntoParking: boolean;
+  /** A rename INTO a path with one of these prefixes throws (injected). */
+  failRenameInto: string[];
 }
 
 export function memFs(): MemFs {
@@ -51,7 +53,7 @@ export function memFs(): MemFs {
       c = parent(c);
     }
   };
-  const fs: MemFs = { files, dirs, failRenameIntoParking: false, adapter: {} };
+  const fs: MemFs = { files, dirs, failRenameIntoParking: false, failRenameInto: [], adapter: {} };
   fs.adapter = {
     exists: async (p: string) => files.has(p) || dirs.has(p),
     read: async (p: string) => {
@@ -83,7 +85,10 @@ export function memFs(): MemFs {
       for (const d of [...dirs]) if (d === p || d.startsWith(p + "/")) dirs.delete(d);
     },
     rename: async (a: string, b: string) => {
-      if (fs.failRenameIntoParking && b.startsWith(".exocortex/parked/")) {
+      if (
+        (fs.failRenameIntoParking && b.startsWith(".exocortex/parked/")) ||
+        fs.failRenameInto.some((pre) => b.startsWith(pre))
+      ) {
         throw new Error(`EIO: rename "${a}" -> "${b}" failed (injected)`);
       }
       mkdirs(parent(b));
@@ -215,7 +220,6 @@ export function setup(opts: {
   /** Save-and-close of open editors (RFC daa1988f Ч2, review r1 MEDIUM-3). */
   closeEditorsUnder?: (folders: string[]) => Promise<string[]>;
   /** Whether a sync has started in this session (sweep of `.exocortex/removing/`). */
-  syncStarted?: () => boolean;
 }): Harness {
   const fs = memFs();
   const all: Array<{ uid: string; folder: string; source?: string }> = opts.descriptors ?? [...FLOOR, A, SOFT, NEW];
@@ -352,7 +356,6 @@ export function setup(opts: {
     notify: (m: string) => notes.push(m),
     onProgress: (e: ApplyProgressEvent) => progress.push(e),
     ...(removalCheckPorts !== undefined ? { removalCheckPorts } : {}),
-    ...(opts.syncStarted !== undefined ? { hasSyncStarted: opts.syncStarted } : {}),
     ...(opts.closeEditorsUnder !== undefined ? { closeEditorsUnder: opts.closeEditorsUnder } : {}),
     confirmGate: {
       confirmApply: async () => {

@@ -1,0 +1,128 @@
+{
+  "_doc": "Revert-verify for RFC daa1988f Ч2 (req 9000c1d8) in RestAssetSpaceMount: the removal through .exocortex/removing/ (move with the watermark record, recheck of the moved copy, mark checked, strip the stanza after, delete), the download through .exocortex/staging/ under the CLI mount marker, the settling of interrupted downloads, review r1 of PR-2 (HIGH-1/2, MEDIUM-6/7/8/9). Axes RC* and RB* (real RestAssetSpaceMount under ProfileApplyManager) and S1..S8 (the real SyncEngine). Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/RestAssetSpaceMount.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ProfileApplyManager.removalCheck.test.ts tests/unit/ProfileApplyManager.restRollbackKeepsLocal.test.ts tests/unit/sync/RemovalThroughRemoving.sync.integration.test.ts --verbose 2>&1",
+  "red_re": "› ((?:RC|RB|S)\\d+[a-e]?) ",
+  "mutants": {
+    "R1_rmdir_in_place": {
+      "from": "    goOn();\n    const staged = await this.stageRemoval(",
+      "to": "    goOn();\n    await this.adapter.rmdir(safePath, true);\n    const staged = await this.stageRemoval(",
+      "expect": ["RC7", "RC7b", "RC8", "S1", "S2"]
+    },
+    "R2_moved_copy_not_checked": {
+      "from": "      const moved = await opts.lossesOf(staged);",
+      "to": "      const moved: RemovalLoss[] = [];",
+      "expect": ["RC7"]
+    },
+    "R3_reappeared_not_seen_at_mark": {
+      "from": "    if (await this.adapter.exists(safePath)) throw new RemovalPathReappearedError(safePath, copy);\n    const checked =",
+      "to": "    const checked =",
+      "expect": ["RC7b"]
+    },
+    "R4_restore_over_a_folder": {
+      "from": "    if (await this.adapter.exists(safePath)) throw new RemovalPathReappearedError(safePath, copy);\n    await this.ensureParentDir(safePath);\n    await this.adapter.rename(copy, safePath);",
+      "to": "    await this.ensureParentDir(safePath);\n    await this.adapter.rename(copy, safePath);",
+      "expect": ["S7"]
+    },
+    "R5_no_prune_after_delete": {
+      "from": "    // Cosmetic: an empty owner folder left behind costs nothing and never\n    // turns a done delete into \"a copy was left\".\n    await this.pruneRemovingRoot().catch(() => undefined);",
+      "to": "",
+      "expect": ["RC15", "RC3", "RC9b"]
+    },
+    "R6_no_prune_after_restore": {
+      "from": "    await this.dropRecord(copy);\n    await this.pruneRemovingRoot().catch(() => undefined);\n  }\n\n  /**\n   * RFC daa1988f Ч2 — the copy passed its check",
+      "to": "    await this.dropRecord(copy);\n  }\n\n  /**\n   * RFC daa1988f Ч2 — the copy passed its check",
+      "expect": ["RC7"]
+    },
+    "R7_left_copy_dropped": {
+      "from": "      return { leftCopy: checked };",
+      "to": "      return { leftCopy: null };",
+      "expect": ["RC8"]
+    },
+    "R8_pid_zero": {
+      "from": "pid > 1 ? pid : NO_PROCESS_REMOVER_PID",
+      "to": "pid > 1 ? 0 : NO_PROCESS_REMOVER_PID",
+      "expect": ["RC8", "RC9b"]
+    },
+    "R9_own_pid_alive": {
+      "from": "  if (pid === removerPid() || pid === NO_PROCESS_REMOVER_PID) return false;",
+      "to": "  if (pid === NO_PROCESS_REMOVER_PID) return false;",
+      "expect": ["RC9b"]
+    },
+    "R10_moved_and_threw_is_a_failure": {
+      "from": "      if (movedAnyway) return staged;\n",
+      "to": "",
+      "expect": ["RC23"]
+    },
+    "R12_abandoned_move_not_put_back": {
+      "from": "      await this.restoreRemoval(safePath, staged).catch(() => undefined);\n      throw new MountAbortedError(safePath, 0);",
+      "to": "      throw new MountAbortedError(safePath, 0);",
+      "expect": ["RB21b"]
+    },
+    "R13_stanza_stripped_before_mark": {
+      "from": "    const checked = `${copy.slice(0, tail.index)}.checked-${tail[2]}-${tail[3]}`;\n    try {",
+      "to": "    const checked = `${copy.slice(0, tail.index)}.checked-${tail[2]}-${tail[3]}`;\n    await this.removeGitmodulesEntry(safePath);\n    try {",
+      "expect": ["RC24"]
+    },
+    "R14_mark_failure_not_named": {
+      "from": "      throw new RemovalMarkError(safePath, copy, err);",
+      "to": "      throw err;",
+      "expect": ["RC24"]
+    },
+    "R11_no_record_next_to_the_copy": {
+      "from": "      await this.adapter.write(removalRecordPath(staged), JSON.stringify(record)).catch(() => undefined);",
+      "to": "",
+      "expect": ["RC24"]
+    },
+    "N1_no_marker": {
+      "from": "        if (guard.runId !== undefined) {\n          const { owner, repo } = removalOwnerRepoOf(targetPath);",
+      "to": "        if ((false as boolean)) {\n          const { owner, repo } = removalOwnerRepoOf(targetPath);",
+      "expect": ["RB15", "RB25", "RC28", "S4"]
+    },
+    "N2_cut_marker_kept": {
+      "from": "            await adapter.remove(marker).catch(() => undefined);\n            throw err;",
+      "to": "            throw err;",
+      "expect": ["RB15b"]
+    },
+    "N3_failed_file_kept": {
+      "from": "            if (live && (await adapter.exists(target).catch(() => false))) await adapter.remove(target).catch(() => undefined);",
+      "to": "",
+      "expect": ["RB33"]
+    },
+    "N4_abandoned_run_removes_a_newer_file": {
+      "from": "            const live = guard.shouldContinue === undefined || guard.shouldContinue();",
+      "to": "            const live = true;",
+      "expect": ["RB25"]
+    },
+    "N6_marker_of_another_run_removed": {
+      "from": "      if ((JSON.parse(text) as { runId?: unknown }).runId !== runId) return;\n",
+      "to": "",
+      "expect": ["S8"]
+    },
+    "N7_marker_kept_after_mount": {
+      "from": "    if (opts?.runId !== undefined) await this.dropMountMarker(safePath, opts.runId);",
+      "to": "",
+      "expect": ["RC28"]
+    },
+    "N8_half_folder_not_moved_aside": {
+      "from": "          if (await this.adapter.exists(target)) {\n            const kept = await this.keepAside(target);",
+      "to": "          if ((false as boolean)) {\n            const kept = await this.keepAside(target);",
+      "expect": ["RB25", "S4", "S5", "S6"]
+    },
+    "N9_marker_kept_after_settle": {
+      "from": "          await this.adapter.remove(file);\n        } catch (err) {",
+      "to": "        } catch (err) {",
+      "expect": ["RB25", "S4", "S5", "S6"]
+    }
+  }
+}

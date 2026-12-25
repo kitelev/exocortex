@@ -267,37 +267,36 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     expect(retry).toContain(`a parked copy also exists at "${PARKED}"`);
   });
 
-  it("RB15 a partial download whose staging cannot be deleted never reaches its mount path, and is named (P11)", async () => {
-    // RFC daa1988f Ч2 (review r1 of PR-2) — the download goes to
-    // `.exocortex/staging/` and reaches its mount path by one rename only when
-    // complete: a failed write leaves nothing there. Its staging folder, if
-    // it cannot be deleted, stays under the mount marker (no sync reads the
-    // repository) and is named; the next switch discards it.
+  it("RB15 a partial download the rollback cannot delete is named, and its marker stays (P11)", async () => {
+    // RFC daa1988f Ч2 (review r2 of PR-2) — the files go straight to the mount
+    // path under the run's marker; a folder the rollback cannot delete keeps
+    // the marker (no sync reads it) until the next sweep moves it aside.
     const h = setup({ includes: [NEW.uid], remote: { "exoas-new": TWO_FILES } });
     failSecondWrite(h.fs);
-    wrap(h.fs, "rmdir", async () => {
-      throw new Error("EBUSY (injected)");
-    });
+    h.fs.failRenameInto.push(".exocortex/removing/");
 
     await h.run();
 
-    expect(gone(h.fs, NEW.folder)).toBe(true);
-    expect(h.fs.files.has(".exocortex/staging/kitelev/exoas-new.json")).toBe(true);
-    expect(h.notes.join("\n")).toContain(
-      `This switch's partial download of "${NEW.folder}" stays in ".exocortex/staging/kitelev/exoas-new"`,
-    );
+    expect(h.notes.join("\n")).toContain(`could not be removed and hold part of a download: "${NEW.folder}"`);
+    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "1.md": "one\n" });
+    expect(h.fs.files.has(".exocortex/plugin-mounts/kitelev/exoas-new.json")).toBe(true);
   });
 
-  it("RB15b a download whose final rename fails leaves nothing on its mount path and no staging (P11)", async () => {
+  it("RB15b a download whose marker cannot be written writes nothing and leaves no marker (review r2 B3)", async () => {
     const h = setup({ includes: [NEW.uid], remote: { "exoas-new": TWO_FILES } });
-    wrap(h.fs, "rename", async () => {
-      throw new Error("EBUSY (injected)");
+    wrap(h.fs, "write", async (real, ...args) => {
+      const [path] = args as unknown as [string];
+      if (path.startsWith(".exocortex/plugin-mounts/")) {
+        await (real as unknown as (...a: unknown[]) => Promise<unknown>)(path, '{"version":1,"ru');
+        throw new Error("ENOSPC (injected)");
+      }
+      return (real as unknown as (...a: unknown[]) => Promise<unknown>)(...args);
     });
 
-    expect(await h.run()).toMatch(/EBUSY/);
+    expect(await h.run()).toMatch(/ENOSPC/);
 
     expect(gone(h.fs, NEW.folder)).toBe(true);
-    expect([...h.fs.dirs, ...h.fs.files.keys()].some((p) => p.startsWith(".exocortex/staging"))).toBe(false);
+    expect([...h.fs.dirs, ...h.fs.files.keys()].some((x) => x.startsWith(".exocortex/plugin-mounts/kitelev/"))).toBe(false);
   });
 
   it("RB16 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 a park refused by an existing parked copy names both copies (P13)", async () => {
@@ -437,20 +436,24 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     expect(gone(h.fs, PARKED)).toBe(true);
   });
 
-  it("RB25 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 the half download of an abandoned run never reaches its mount path; the next switch discards it (N5)", async () => {
+  it("RB25 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 the half download of an abandoned run is moved aside whole by the next switch, which downloads it again (N5, review r2)", async () => {
     const h = setup({ includes: [NEW.uid], timeoutMs: 40, remote: { "exoas-new": TWO_FILES } });
     const release = hold(h.fs, "writeBinary", (p) => p.endsWith("2.md"));
     expect(await h.run()).toMatch(/timed out/);
-    expect(gone(h.fs, NEW.folder)).toBe(true);
-    // The next switch settles the interrupted download first, then mounts.
+    // The half download is on its mount path, under the abandoned run's marker.
+    expect(filesUnder(h.fs, NEW.folder)).toEqual({ "1.md": "one\n" });
+    expect(h.fs.files.has(".exocortex/plugin-mounts/kitelev/exoas-new.json")).toBe(true);
+
     expect(await h.run()).toBeNull();
-    expect(h.notes.join("\n")).toContain("an interrupted download of kitelev/exoas-new was discarded");
+    expect(h.notes.join("\n")).toContain(
+      "a download of kitelev/exoas-new stopped before it finished; its folder was moved to .exocortex/kept/kitelev/exoas-new-",
+    );
 
     release(new Error("EIO (injected)"));
     await tick(50);
 
     expect(filesUnder(h.fs, NEW.folder)).toEqual({ "1.md": "one\n", "2.md": "two\n" });
-    expect([...h.fs.dirs, ...h.fs.files.keys()].some((p) => p.startsWith(".exocortex/staging"))).toBe(false);
+    expect([...h.fs.files.keys()].some((x) => x.startsWith(".exocortex/plugin-mounts/"))).toBe(false);
   });
 
   it("RB26 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 an abandoned run whose arrival journal returns late does not unpark what the newer profile leaves parked (N6)", async () => {
@@ -595,5 +598,24 @@ describe("bug 48199d43 — the REST rollback removes only what this run download
     expect(gone(h.fs, A.folder)).toBe(true);
     expect(filesUnder(h.fs, SOFT.folder)).toEqual({ "occupant.md": OCCUPANT });
     expect(filesUnder(h.fs, PARKED)).toEqual({ "edited-while-parked.md": PARKED_EDIT });
+  });
+
+  it("RB33 @req:d4ccc901-83a4-4495-a4bb-43d1305dfd00 the file whose write failed is the download's own: the folder is removed, not kept aside (review r2, decision 3)", async () => {
+    const h = setup({ includes: [NEW.uid], remote: { "exoas-new": TWO_FILES } });
+    let writes = 0;
+    wrap(h.fs, "writeBinary", async (real, ...args) => {
+      if (++writes === 2) {
+        const [p] = args as unknown as [string];
+        await (real as unknown as (...a: unknown[]) => Promise<unknown>)(p, new TextEncoder().encode("tw").buffer);
+        throw new Error("EIO: disk full half way (injected)");
+      }
+      return (real as unknown as (...a: unknown[]) => Promise<unknown>)(...args);
+    });
+
+    expect(await h.run()).toMatch(/disk full half way/);
+
+    expect(gone(h.fs, NEW.folder)).toBe(true);
+    expect([...h.fs.files.keys()].some((x) => x.startsWith(".exocortex/kept/"))).toBe(false);
+    expect([...h.fs.files.keys()].some((x) => x.startsWith(".exocortex/plugin-mounts/"))).toBe(false);
   });
 });

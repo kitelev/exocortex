@@ -46,19 +46,13 @@
     "CA2_offline_preflight_off": {
       "from": "    if (this.offline) {\n      for (const target of diff.toMaterialize) {",
       "to": "    if ((false as boolean)) {\n      for (const target of diff.toMaterialize) {",
-      "expect": [
-        "O12",
-        "O12b",
-        "O3"
-      ],
+      "expect": ["O12", "O12b", "O3"],
       "_note": "Measured by the driver 24.12 on 05c20f21: the offline preflight is the only check that the stored revision is there and whole — O3 (not stored), O12 (its directory gone) and O12b (a file of another size) go red."
     },
     "CA3_unpark_checked_offline": {
       "from": "        if (target.source !== \"pull\") continue;\n",
       "to": "",
-      "expect": [
-        "O9"
-      ]
+      "expect": ["O9"]
     },
     "CA7_execute_skips_preflight": {
       "from": "    await this.preflight(diff);\n",
@@ -111,67 +105,57 @@
     "R4_offline_asks_the_remote": {
       "from": "    this.remoteTrees = this.offline\n      ? null",
       "to": "    this.remoteTrees = (false as boolean)\n      ? null",
-      "expect": [
-        "U13"
-      ]
+      "expect": ["U13"]
     },
     "R10_recheck_before_the_move_removed": {
       "from": "      if (before.length > 0) {\n        stop(",
       "to": "      if ((false as boolean)) {\n        stop(",
-      "expect": [
-        "U15"
-      ]
+      "expect": ["U15"]
     },
     "R13_removal_without_the_move": {
       "from": "        staged = this.mount.stageRemoval(this.vaultPath, target.folderName);",
       "to": "        staged = null;",
-      "expect": [
-        "U17",
-        "U18",
-        "U19",
-        "U19b",
-        "U29"
-      ],
+      "expect": ["U17", "U18", "U19", "U19b", "U29"],
       "_note": "Re-anchored after review r2 (the move sits in a try). Measured by the driver 24.12 on 05c20f21: U29 too — without the move there is no copy whose check a new folder could follow."
     },
     "R14_moved_copy_not_checked": {
       "from": "        const after = await this.folderLosses(staged, check as RemovalCheck);",
       "to": "        const after: FolderLoss[] = [];",
-      "expect": [
-        "U19"
-      ],
+      "expect": ["U19"],
       "_note": "Measured by the driver 24.12 on 05c20f21: U19b stays green since review r2 — with the moved copy unchecked the removal reaches finishRemoval, whose own check (a folder at the mount path stops it and keeps both, axis U29) gives U19b the same outcome. U19b still guards the restore path through R16."
     },
     "R15_not_moved_back": {
       "from": "            this.mount.restoreRemoval(this.vaultPath, target.folderName, staged);",
       "to": "            void staged;",
-      "expect": [
-        "U19",
-        "U19b"
-      ]
+      "expect": ["U19", "U19b"]
     },
     "R27_offline_tree_not_checked": {
       "from": "          if (damage !== null) {",
       "to": "          if ((false as boolean)) {",
-      "expect": [
-        "O12",
-        "O12b"
-      ]
+      "expect": ["O12", "O12b"]
     },
     "R29_damage_by_count_only": {
       "from": "      if (size !== f.size) return",
       "to": "      if ((false as boolean)) return",
-      "expect": [
-        "O12b"
-      ]
+      "expect": ["O12b"]
     },
     "R31_removals_without_the_vault_lock": {
       "from": "        await withVaultLock(\n          this.vaultPath,\n          \"apply-profile (remove)\",\n          () => this.removeAll(diff, destroyed),\n          this.lock,\n        );",
       "to": "        await this.removeAll(diff, destroyed);",
-      "expect": [
-        "U30"
-      ],
+      "expect": ["U30"],
       "_note": "Review r2 MEDIUM-4: the removals run beside a held vault lock (a sync reading the folder)."
+    },
+    "CA20_moved_back_said_not_removed": {
+      "from": "            \"nothing after it ran; run the switch again once the files are on the remote\",",
+      "to": "            NOT_REMOVED,",
+      "expect": ["U19"],
+      "_note": "LOW r3 of PR #4772, added in PR-2 review r2. Predicted, to be measured by the driver."
+    },
+    "CA21_reappeared_said_not_removed": {
+      "from": "            stop(`${lost}; ${messageOf(err)}`, \"nothing after it ran\");",
+      "to": "            stop(`${lost}; ${messageOf(err)}`, NOT_REMOVED);",
+      "expect": ["U19b"],
+      "_note": "LOW r3 of PR #4772, added in PR-2 review r2. Predicted, to be measured by the driver."
     }
   }
 }

@@ -50,179 +50,140 @@
       "_note": "Measured by the driver 24.12 on 05c20f21: U5 and the three axes that reach 'no base' by another path assert the no-base refusal — a watermark of another host (U21), a mount base prefix naming two revisions (U25), a mount base shorter than seven characters (U25b). Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "  if (base === null || baseRev === null) {\n    return {\n      refusal: { name, host, noBase: true,",
       "to": "  if ((false as boolean)) {\n    return {\n      refusal: { name, host, noBase: true,",
-      "expect": [
-        "U21",
-        "U25",
-        "U25b",
-        "U5"
-      ]
+      "expect": ["U21", "U25", "U25b", "U5"]
     },
     "CA6_mount_base_store_base_ignored": {
       "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "    if (hits.length === 1) {\n      base = hits[0].files;",
       "to": "    if ((false as boolean)) {\n      base = hits[0].files;",
-      "expect": [
-        "U4"
-      ]
+      "expect": ["U4"]
     },
     "CA8_remote_proof_not_given": {
-      "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
-      "from": "    proven: stored.filter((m) => m.complete).flatMap((m) => m.files),",
-      "to": "    proven: [],",
-      "expect": [
-        "U9"
-      ]
+      "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged. PR-2 review r1 (25.12): re-anchored on the edited text (a base tree already read is not read again; it joins the proof), same mutation.",
+      "from": "    proven: [...stored.filter((m) => m.complete).flatMap((m) => m.files), ...(baseTree ?? [])],",
+      "to": "    proven: [...(baseTree ?? [])],",
+      "expect": ["U9"]
     },
     "CA9_incomplete_revision_proves": {
       "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "stored.filter((m) => m.complete).flatMap",
       "to": "stored.flatMap",
-      "expect": [
-        "U9b"
-      ]
+      "expect": ["U9b"]
     },
     "R1_remote_tree_proves_without_compare": {
       "_note": "Measured by the driver 24.12 on 05c20f21: U14 too — the base commit's tree now 'proves' every file, the loop stops before the mount base's tree, and U14 asserts both trees are asked. Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "      losses = removalLossesOf(hashed, check);\n    }\n  }",
       "to": "      losses = losses.filter((l) => l.kind !== \"not-synced\");\n    }\n  }",
-      "expect": [
-        "U11",
-        "U14",
-        "U14b",
-        "U14c"
-      ]
+      "expect": ["U11", "U14", "U14b", "U14c"]
     },
     "R2_failed_request_proves": {
       "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "        remoteFailure = `the remote tree of ${rev.sha.slice(0, 12)} could not be read (${redactTokens(err instanceof Error ? err.message : String(err)).slice(0, 200)})`;",
       "to": "        losses = losses.filter((l) => l.kind !== \"not-synced\");",
-      "expect": [
-        "U6",
-        "U9b",
-        "U12",
-        "U12b",
-        "U14b",
-        "U14c"
-      ]
+      "expect": ["U6", "U9b", "U12", "U12b", "U14b", "U14c"]
     },
     "R6_remote_asked_when_the_store_proved": {
-      "_note": "Review r2 MEDIUM-5: both barriers go in one mutant (the outer `unproven()` and the `break` inside the loop) — either alone is masked by the other. Measured by the driver 24.12 on 05c20f21 (review r3 N1 gave the mechanism): every online removal of a GitHub space asks the remote; the axes' remote answers 500 by default, but a failed tree request with no losses still lets a clean folder go (`if (losses.length === 0)` comes before the failure is used), so U3, U4, U8, U26 stay green. Red are the axes that assert no request was made while the GitHub testlib is removed: U9, U15, U22, and the GitLab axes U20, U20b (their run removes testlib too). Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
-      "from": "  if (unproven() && ports.remoteTrees !== null && host === GITHUB_HOST) {\n    const reader = ports.remoteTrees(owner, repo);\n    const revisions: Array<{ sha: string; treeId?: string }> = [];\n    if (baseRev.sha.length >= 7 || (baseRev.treeId ?? \"\").length > 0) revisions.push(baseRev);\n    if (mountBase !== null && !baseRev.sha.toLowerCase().startsWith(mountBase)) {\n      revisions.push({ sha: mountBase });\n    }\n    for (const rev of revisions) {\n      if (!unproven()) break;\n",
-      "to": "  if (ports.remoteTrees !== null && host === GITHUB_HOST) {\n    const reader = ports.remoteTrees(owner, repo);\n    const revisions: Array<{ sha: string; treeId?: string }> = [];\n    if (baseRev.sha.length >= 7 || (baseRev.treeId ?? \"\").length > 0) revisions.push(baseRev);\n    if (mountBase !== null && !baseRev.sha.toLowerCase().startsWith(mountBase)) {\n      revisions.push({ sha: mountBase });\n    }\n    for (const rev of revisions) {\n",
-      "expect": [
-        "U15",
-        "U20",
-        "U20b",
-        "U22",
-        "U9"
-      ]
+      "_note": "Review r2 MEDIUM-5: both barriers go in one mutant (the outer `unproven()` and the `break` inside the loop) — either alone is masked by the other. Measured by the driver 24.12 on 05c20f21 (review r3 N1 gave the mechanism): every online removal of a GitHub space asks the remote; the axes' remote answers 500 by default, but a failed tree request with no losses still lets a clean folder go (`if (losses.length === 0)` comes before the failure is used), so U3, U4, U8, U26 stay green. Red are the axes that assert no request was made while the GitHub testlib is removed: U9, U15, U22, and the GitLab axes U20, U20b (their run removes testlib too). Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged. PR-2 review r1 (25.12): re-anchored on the edited text (a base tree already read is not read again; it joins the proof), same mutation.",
+      "from": "  if (unproven() && ports.remoteTrees !== null && host === GITHUB_HOST) {\n    const reader = ports.remoteTrees(owner, repo);\n    const revisions: Array<{ sha: string; treeId?: string }> = [];\n    // A base tree already read (the mount base's) is not read again.\n    if (baseTree === null && (baseRev.sha.length >= 7 || (baseRev.treeId ?? \"\").length > 0)) revisions.push(baseRev);\n    if (mountBase !== null && !baseRev.sha.toLowerCase().startsWith(mountBase)) {\n      revisions.push({ sha: mountBase });\n    }\n    for (const rev of revisions) {\n      if (!unproven()) break;\n",
+      "to": "  if (ports.remoteTrees !== null && host === GITHUB_HOST) {\n    const reader = ports.remoteTrees(owner, repo);\n    const revisions: Array<{ sha: string; treeId?: string }> = [];\n    // A base tree already read (the mount base's) is not read again.\n    if (baseTree === null && (baseRev.sha.length >= 7 || (baseRev.treeId ?? \"\").length > 0)) revisions.push(baseRev);\n    if (mountBase !== null && !baseRev.sha.toLowerCase().startsWith(mountBase)) {\n      revisions.push({ sha: mountBase });\n    }\n    for (const rev of revisions) {\n",
+      "expect": ["U15", "U20", "U20b", "U22", "U9"]
     },
     "R7_second_tree_not_asked": {
       "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "      revisions.push({ sha: mountBase });",
       "to": "      void mountBase;",
-      "expect": [
-        "U14",
-        "U14b",
-        "U14c"
-      ]
+      "expect": ["U14", "U14b", "U14c"]
     },
     "R11_unreadable_not_counted": {
       "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "  for (const p of hashed.unreadable) changes.push({ path: p, kind: \"unreadable\" });\n",
       "to": "",
-      "expect": [
-        "U16",
-        "U24"
-      ]
+      "expect": ["U16", "U24"]
     },
     "R12_symlink_skipped": {
       "_note": "U16 then names one unreadable file instead of two. Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "      if (e.kind !== \"file\") {\n        unreadable.push(rel(path));\n        continue;\n      }",
       "to": "      if (e.kind !== \"file\") continue;",
-      "expect": [
-        "U16"
-      ]
+      "expect": ["U16"]
     },
     "R19_watermark_of_any_host": {
       "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "  const watermark = wm !== null && (wm.host ?? GITHUB_HOST).toLowerCase() === host ? wm : null;",
       "to": "  const watermark = wm;",
-      "expect": [
-        "U21"
-      ]
+      "expect": ["U21"]
     },
     "R20_remote_proof_on_another_host": {
       "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "  if (unproven() && ports.remoteTrees !== null && host === GITHUB_HOST) {",
       "to": "  if (unproven() && ports.remoteTrees !== null) {",
-      "expect": [
-        "U20b"
-      ]
+      "expect": ["U20b"]
     },
     "R21_stored_revision_of_any_host": {
       "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "    (m) => m.host === host && m.owner === owner.toLowerCase() && m.repo === repo.toLowerCase(),",
       "to": "    (m) => m.owner === owner.toLowerCase() && m.repo === repo.toLowerCase(),",
-      "expect": [
-        "U23b"
-      ]
+      "expect": ["U23b"]
     },
     "R22_stored_revision_of_any_owner": {
       "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "    (m) => m.host === host && m.owner === owner.toLowerCase() && m.repo === repo.toLowerCase(),",
       "to": "    (m) => m.host === host && m.repo === repo.toLowerCase(),",
-      "expect": [
-        "U23"
-      ]
+      "expect": ["U23"]
     },
     "R23_ambiguous_mount_base_taken": {
       "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "    if (hits.length === 1) {\n      base = hits[0].files;",
       "to": "    if (hits.length >= 1) {\n      base = hits[0].files;",
-      "expect": [
-        "U25"
-      ]
+      "expect": ["U25"]
     },
     "R24_short_mount_base_taken": {
       "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "  const mountBase = mb !== null && mb.length >= 7 ? mb.toLowerCase() : null;",
       "to": "  const mountBase = mb !== null && mb.length >= 1 ? mb.toLowerCase() : null;",
-      "expect": [
-        "U25b"
-      ]
+      "expect": ["U25b"]
     },
     "R25_gone_folder_loses_its_base": {
       "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "  if (hashed.missing) return [];\n",
       "to": "",
-      "expect": [
-        "U26"
-      ]
+      "expect": ["U26"]
     },
     "R26_unreadable_directory_skipped": {
       "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "      entries = null;\n      unreadable.push(rel(dir));",
       "to": "      entries = null;",
-      "expect": [
-        "U24"
-      ]
+      "expect": ["U24"]
     },
     "R28_deletion_hint_silent": {
       "_note": "Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "  if (kinds.has(\"deleted\")) {",
       "to": "  if ((false as boolean)) {",
-      "expect": [
-        "U2"
-      ]
+      "expect": ["U2"]
     },
     "R32_another_repository_proves": {
       "_note": "Review r2 MEDIUM-5: a stored revision of another repository of the same owner proves a file. Moved with the removal check from CliApplyProfileService.ts to the core (RFC daa1988f Ч2, part A of leaf b34d65de): the same mutation re-anchored on the core text, expect unchanged.",
       "from": "    (m) => m.host === host && m.owner === owner.toLowerCase() && m.repo === repo.toLowerCase(),",
       "to": "    (m) => m.host === host && m.owner === owner.toLowerCase(),",
-      "expect": [
-        "U31"
-      ]
+      "expect": ["U31"]
+    },
+    "R8_short_sha_not_resolved": {
+      "from": "        if (!/^[0-9a-f]{40}$/.test(full)) {",
+      "to": "        if ((false as boolean)) {",
+      "expect": ["U14b", "U14c"],
+      "_note": "PR-2 review r1 (25.12): moved here from apply-profile-offline.BootstrapAssetSpaceService.spec.json with the reader it flips (now core `gitHubRemovalTreeReader`); same axes."
+    },
+    "R9_resolved_commit_not_checked_against_the_prefix": {
+      "from": "          if (!/^[0-9a-f]{40}$/.test(got) || !got.startsWith(full)) {",
+      "to": "          if (!/^[0-9a-f]{40}$/.test(got)) {",
+      "expect": ["U14c"],
+      "_note": "PR-2 review r1 (25.12): moved here from apply-profile-offline.BootstrapAssetSpaceService.spec.json with the reader it flips (now core `gitHubRemovalTreeReader`); same axes."
+    },
+    "T1_mount_base_tree_option_always_on": {
+      "from": "    opts.mountBaseTreeAsBase === true &&",
+      "to": "    true &&",
+      "_note": "PR-2 review r1 (25.12) (decision D): the CLI does not pass `mountBaseTreeAsBase`; with it forced on, a CLI vault with a mount base and no watermark/stored revision would read the remote tree instead of refusing. Expect measured by the driver.",
+      "expect": [],
+      "_canary": "R8_short_sha_not_resolved"
     }
   }
 }

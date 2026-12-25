@@ -48,6 +48,8 @@ const requestUrlMock = requestUrl as unknown as jest.Mock;
 const OWNER = "test-owner";
 const REPO = "test-repo";
 const MOUNT = `assetspaces/${OWNER}/${REPO}`;
+/** The download marker of the plugin for the test repository. */
+const MARKER = ".exocortex/plugin-mounts/test-owner/test-repo.json";
 const SOURCE = `https://github.com/${OWNER}/${REPO}`;
 const PAT = `ghp_${"x".repeat(36)}`;
 
@@ -198,7 +200,7 @@ describe("RFC daa1988f Ч2 — an interrupted removal never makes a sync delete 
     expect([...h.repo.headFiles().keys()].sort()).toEqual(["a.md", "b.md"]);
   });
 
-  it("S4 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a download that fails half way after a sync leaves nothing on its mount path: the next sync deletes nothing (review r1 HIGH-1, E1)", async () => {
+  it("S4 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a download that fails half way after a sync keeps its marker: no sync reads it, and after the sweep the next sync deletes nothing (review r1 HIGH-1, r2)", async () => {
     const h = await makeHarness();
     expect((await h.sync())[0].status).toBe("synced"); // watermark
     expect((await h.mount.unmount(MOUNT)).leftCopy).toBeNull();
@@ -210,69 +212,90 @@ describe("RFC daa1988f Ч2 — an interrupted removal never makes a sync delete 
       return realWrite(p, d);
     };
     await expect(
-      h.mount.mount(SOURCE, MOUNT, "main", undefined, { intoFreePathOnly: true, throughStaging: true }),
+      h.mount.mount(SOURCE, MOUNT, "main", undefined, { intoFreePathOnly: true, runId: "r1" }),
     ).rejects.toThrow(/ENOSPC/);
     h.adapter.writeBinary = realWrite;
 
+    // One whole file on the mount path, under the marker.
+    expect(await h.adapter.exists(MARKER)).toBe(true);
+    const vetoed = await h.sync();
+    expect(vetoed[0].status).toBe("skipped-not-materialized");
+    expect(vetoed[0].skipNotice).toContain("by a profile switch has not finished");
+    expect([...h.repo.headFiles().keys()].sort()).toEqual(["a.md", "b.md"]);
+
+    const notes = await h.mount.settleInterruptedDownloads();
+    expect(notes.join("\n")).toContain(`a download of ${OWNER}/${REPO} stopped before it finished; its folder was moved to .exocortex/kept/${OWNER}/${REPO}-`);
     expect(await h.adapter.exists(MOUNT)).toBe(false);
-    expect(await h.adapter.exists(".exocortex/staging")).toBe(false);
+    expect(await h.adapter.exists(".exocortex/plugin-mounts")).toBe(false);
     await h.sync();
     expect([...h.repo.headFiles().keys()].sort()).toEqual(["a.md", "b.md"]);
   });
 
-  it("S5 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a mount marker refuses the sync until the sweep settles it; a reached mount path gets its base", async () => {
+  it("S5 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 an edit made in a half-downloaded folder is never synced and never lost: the sweep keeps the folder whole", async () => {
     const h = await makeHarness();
     expect((await h.sync())[0].status).toBe("synced"); // watermark
-    // The final rename happened, the process died before removing its marker;
-    // the folder was edited meanwhile.
-    h.adapter.mkdirAll(".exocortex/staging/test-owner");
-    h.adapter.seedFile(
-      ".exocortex/staging/test-owner/test-repo.json",
-      JSON.stringify({
-        version: 1,
-        host: "github.com",
-        owner: OWNER,
-        repo: REPO,
-        sha: "c".repeat(40),
-        treeId: "",
-        target: MOUNT,
-        repoKey: `${OWNER}/${REPO}#main`,
-        startedAt: "2026-12-25T00:00:00.000Z",
-        pid: 2147483647,
-      }),
-    );
+    // A run died after its marker and part of its files; the folder was edited meanwhile.
+    h.adapter.mkdirAll(".exocortex/plugin-mounts/test-owner");
+    h.adapter.seedFile(MARKER, JSON.stringify({ version: 1, runId: "dead", target: MOUNT, startedAt: "2026-12-25T00:00:00.000Z" }));
     h.adapter.seedFile(`${MOUNT}/a.md`, asset("u1", "one-edited"));
 
     const vetoed = await h.sync();
     expect(vetoed[0].status).not.toBe("synced");
     expect(h.repo.headFiles().get("a.md")).not.toContain("one-edited");
 
-    const notes = await h.mount.recoverInterruptedMounts();
-    expect(notes.join("\n")).toContain(`an interrupted download of ${OWNER}/${REPO} had reached ${MOUNT}; its base was recorded`);
-    expect(h.bases.get(`${OWNER}/${REPO}#main`)).toBe("c".repeat(40));
-    expect(await h.adapter.exists(".exocortex/staging")).toBe(false);
-
-    const after = await h.sync();
-    expect(after[0].status).toBe("synced");
-    expect(h.repo.headFiles().get("a.md")).toContain("one-edited");
+    const notes = await h.mount.settleInterruptedDownloads();
+    const kept = notes.join("\n").match(/moved to (\.exocortex\/kept\/\S+) and/)?.[1];
+    expect(kept).toBeDefined();
+    expect(await h.adapter.read(`${kept}/a.md`)).toContain("one-edited");
+    expect(await h.adapter.exists(MARKER)).toBe(false);
+    await h.sync();
+    expect([...h.repo.headFiles().keys()].sort()).toEqual(["a.md", "b.md"]);
+    expect(h.repo.headFiles().get("a.md")).not.toContain("one-edited");
   });
 
-  it("S6 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 the sweep discards a download that never reached its mount path", async () => {
+  it("S6 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 an unreadable, empty or cut marker counts as unfinished and never locks the repository for good (review r2 B3)", async () => {
+    for (const text of ["", '{"version":1,"ru', "not json"]) {
+      const h = await makeHarness();
+      h.adapter.mkdirAll(".exocortex/plugin-mounts/test-owner");
+      h.adapter.seedFile(MARKER, text);
+
+      const notes = await h.mount.settleInterruptedDownloads();
+
+      expect(notes.join("\n")).toContain(`a download of ${OWNER}/${REPO} stopped before it finished`);
+      expect(await h.adapter.exists(MARKER)).toBe(false);
+      expect(await h.adapter.exists(MOUNT)).toBe(false);
+    }
+  });
+
+  it("S7 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a copy is never moved back over a folder on its mount path", async () => {
     const h = await makeHarness();
-    h.adapter.mkdirAll(".exocortex/staging/test-owner/test-repo");
-    h.adapter.seedFile(".exocortex/staging/test-owner/test-repo/a.md", "half");
-    h.adapter.seedFile(
-      ".exocortex/staging/test-owner/test-repo.json",
-      JSON.stringify({
-        version: 1, host: "github.com", owner: OWNER, repo: REPO, sha: "c".repeat(40), treeId: "",
-        target: MOUNT, repoKey: `${OWNER}/${REPO}#main`, startedAt: "2026-12-25T00:00:00.000Z", pid: 2147483647,
-      }),
-    );
+    const realRename = h.adapter.rename.bind(h.adapter);
+    h.adapter.rename = async (from: string, to: string) => {
+      if (/\.checked-\d+-\d+$/.test(to)) throw new Error("EIO: interrupted (injected)");
+      return realRename(from, to);
+    };
+    await expect(h.mount.unmount(MOUNT)).rejects.toThrow(/interrupted/);
+    h.adapter.rename = realRename;
+    h.adapter.mkdirAll(MOUNT);
+    h.adapter.seedFile(`${MOUNT}/new.md`, "new");
+    const [copy] = await h.mount.listRemovalCopies();
 
-    const notes = await h.mount.recoverInterruptedMounts();
+    await expect(h.mount.restoreRemoval(MOUNT, copy.path)).rejects.toThrow(/a new folder appeared at/);
 
-    expect(notes.join("\n")).toContain(`an interrupted download of ${OWNER}/${REPO} was discarded (it never reached ${MOUNT})`);
-    expect(await h.adapter.exists(".exocortex/staging")).toBe(false);
-    expect(await h.adapter.read(`${MOUNT}/a.md`)).toBe(FILES["a.md"]);
+    expect(await h.adapter.read(`${MOUNT}/new.md`)).toBe("new");
+    expect(await h.adapter.read(`${copy.path}/a.md`)).toBe(FILES["a.md"]);
+  });
+
+  it("S8 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a late run removes only its own marker, never a newer run's (review r2, decision 5)", async () => {
+    const h = await makeHarness();
+    h.adapter.mkdirAll(".exocortex/plugin-mounts/test-owner");
+    h.adapter.seedFile(MARKER, JSON.stringify({ version: 1, runId: "newer", target: MOUNT, startedAt: "2026-12-25T00:00:00.000Z" }));
+
+    await h.mount.dropMountMarker(MOUNT, "older");
+    expect(await h.adapter.exists(MARKER)).toBe(true);
+
+    await h.mount.dropMountMarker(MOUNT, "newer");
+    expect(await h.adapter.exists(MARKER)).toBe(false);
+    expect(await h.adapter.exists(".exocortex/plugin-mounts")).toBe(false);
   });
 });

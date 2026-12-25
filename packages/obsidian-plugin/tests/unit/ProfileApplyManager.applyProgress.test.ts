@@ -169,6 +169,10 @@ class TracingRestMount {
     return [];
   }
   async pruneRemovingRoot(): Promise<void> {}
+  async dropMountMarker(): Promise<void> {}
+  async settleInterruptedDownloads(): Promise<string[]> {
+    return [];
+  }
   async unmount(submodulePath: string): Promise<void> {
     this.trace.push(`unmount:${submodulePath}`);
     this.unmounted.push(submodulePath);
