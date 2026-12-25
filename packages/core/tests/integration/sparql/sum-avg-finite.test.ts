@@ -81,7 +81,8 @@ describe("built-in SUM / AVG skip non-finite values (bug 5e003fec)", () => {
   });
 
   it("S4 — a group without numeric values keeps 0^^xsd:decimal", async () => {
-    await seed(["not-a-number"]);
+    // Object-prototype words are text too (review round 2: a lookup table matched them).
+    await seed(["not-a-number", "toString", "constructor", "__proto__"]);
     for (const fn of ["SUM(?v)", "AVG(?v)"]) {
       const r = await run(fn);
       expect(r.value).toBe("0");

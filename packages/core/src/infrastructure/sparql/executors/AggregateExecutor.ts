@@ -19,7 +19,6 @@ import { BUILT_IN_AGGREGATES } from "../aggregates/BuiltInAggregates";
 const XSD_INTEGER = new IRI("http://www.w3.org/2001/XMLSchema#integer");
 const XSD_DECIMAL = new IRI("http://www.w3.org/2001/XMLSchema#decimal");
 const XSD_DOUBLE = new IRI("http://www.w3.org/2001/XMLSchema#double");
-const XSD_INF: Record<string, number> = { INF: Infinity, "+INF": Infinity, "-INF": -Infinity };
 const XSD_STRING = new IRI("http://www.w3.org/2001/XMLSchema#string");
 
 /**
@@ -486,7 +485,7 @@ export class AggregateExecutor {
       const text = String(v).trim();
       if (text === "") continue;
       // xsd:double spells infinity "INF" / "+INF" / "-INF"; Number() reads those as NaN.
-      take(XSD_INF[text] ?? Number(text));
+      take(text === "INF" || text === "+INF" ? Infinity : text === "-INF" ? -Infinity : Number(text));
     }
     return { nums, dropped };
   }
