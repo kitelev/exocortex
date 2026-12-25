@@ -71,6 +71,23 @@ export interface BacklinksTableBlock extends LayoutBlockBase {
   readonly sortOrder: "asc" | "desc";
   readonly limit: number | null;
   readonly showArchived: boolean;
+  /**
+   * `exo__BacklinksTableBlock_hiddenStatuses` — raw link values of the effort
+   * statuses whose rows the block hides; `null` when absent (the core then
+   * hides Trashed and Cancelled — RFC 40ac205a, req 48009c63). Optional in the
+   * type only so hand-built blocks stay valid; the parser always sets it.
+   */
+  readonly hiddenStatuses?: readonly string[] | null;
+  /**
+   * `exo__BacklinksTableBlock_closedStatuses` — raw link values of the statuses
+   * whose rows go last and are marked closed; `null` when absent (Done).
+   */
+  readonly closedStatuses?: readonly string[] | null;
+  /**
+   * `exo__BacklinksTableBlock_includeSubclasses` — a row matches `rowClass`
+   * through the `exo__Class_superClass` chain too; `false` when absent.
+   */
+  readonly includeSubclasses?: boolean;
 }
 
 /**
@@ -205,6 +222,18 @@ function coerceVisible(value: unknown): boolean | undefined {
     if (lowered === "false") return false;
   }
   return undefined;
+}
+
+/**
+ * A list of status links, or `null` when the property is absent — absent and
+ * empty differ: an empty list hides (or closes) nothing, absent takes the
+ * defaults of the status rule.
+ */
+function statusList(value: unknown): readonly string[] | null {
+  if (value == null) return null;
+  return toStringArray(value)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
 }
 
 function parseInteger(value: unknown): number | null {
@@ -388,6 +417,16 @@ export function createLayoutBlockFromFrontmatter(
       frontmatter["exo__BacklinksTableBlock_showArchived"],
       false,
     );
+    const hiddenStatuses = statusList(
+      frontmatter["exo__BacklinksTableBlock_hiddenStatuses"],
+    );
+    const closedStatuses = statusList(
+      frontmatter["exo__BacklinksTableBlock_closedStatuses"],
+    );
+    const includeSubclasses = parseBoolean(
+      frontmatter["exo__BacklinksTableBlock_includeSubclasses"],
+      false,
+    );
 
     return {
       ...base,
@@ -399,6 +438,9 @@ export function createLayoutBlockFromFrontmatter(
       sortOrder,
       limit,
       showArchived,
+      hiddenStatuses,
+      closedStatuses,
+      includeSubclasses,
     };
   }
 

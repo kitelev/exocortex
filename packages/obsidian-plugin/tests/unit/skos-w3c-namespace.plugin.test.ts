@@ -26,12 +26,15 @@
  * Axis names are `[Ln]` FIRST in the title — the revert-verify driver reads them
  * from jest's `● <suite> › [Ln]` header (integration-test-revert-verify §A104).
  */
-import { InMemoryTripleStore, Triple, IRI, Namespace } from "@kitelev/exocortex-core";
-import type { TFile } from "obsidian";
 import {
-  RelationsRenderer,
-  predicateIriToKey,
-} from "../../src/presentation/renderers/layout/RelationsRenderer";
+  InMemoryTripleStore,
+  Triple,
+  IRI,
+  Namespace,
+  mergeReifiedRelations,
+  type CollectedRelation,
+} from "@kitelev/exocortex-core";
+import { predicateIriToKey } from "../../src/presentation/renderers/layout/RelationsRenderer";
 import { SPARQLQueryService } from "../../src/application/services/SPARQLQueryService";
 import { OntologySchemaService } from "../../src/application/services/OntologySchemaService";
 import { ReferencePropertyField } from "../../src/presentation/components/property-fields/ReferencePropertyField";
@@ -83,6 +86,8 @@ describe("req e750782f — W3C SKOS in the plugin's IRI readers", () => {
     );
   });
 
+  // RFC 40ac205a phase 1 — the merge moved from RelationsRenderer to the core
+  // (`mergeReifiedRelations`); RelationsRenderer reaches it through the port.
   describe("RelationsRenderer.mergeReifiedRelations — a desk mapping", () => {
     const fmByPath = new Map<string, Record<string, unknown>>([
       [A_PATH, { exo__Asset_uid: "uid-a" }],
@@ -106,29 +111,6 @@ describe("req e750782f — W3C SKOS in the plugin's IRI readers", () => {
       await store.add(new Triple(subj, predicate, obj));
     }
 
-    function makeRenderer(store: InMemoryTripleStore): RelationsRenderer {
-      const vaultAdapter = {
-        getAbstractFileByPath: (p: string) =>
-          fmByPath.has(p) ? ({ path: p } as never) : null,
-        getFrontmatter: (f: { path: string } | null) =>
-          (f ? (fmByPath.get(f.path) ?? null) : null) as never,
-      };
-      const metadataService = { getAssetLabel: () => null };
-      return new RelationsRenderer(
-        {} as never,
-        {} as never,
-        {} as never,
-        {} as never,
-        metadataService as never,
-        {} as never,
-        (() => {}) as never,
-        vaultAdapter as never,
-        store,
-        () => true,
-        ((p: string) => iriOf(p)) as never,
-      );
-    }
-
     async function merged(
       seedInline: boolean,
     ): Promise<{ propertyName?: string; provenance?: string }[]> {
@@ -144,11 +126,17 @@ describe("req e750782f — W3C SKOS in the plugin's IRI readers", () => {
             },
           ]
         : [];
-      await (
-        makeRenderer(store) as unknown as {
-          mergeReifiedRelations: (f: TFile, r: unknown[]) => Promise<void>;
-        }
-      ).mergeReifiedRelations({ path: A_PATH } as TFile, relations);
+      await mergeReifiedRelations(
+        { path: A_PATH, basename: A_PATH.split("/").pop()!.replace(/\.md$/, "") },
+        {
+          backlinks: () => [],
+          file: (p: string) => (fmByPath.has(p) ? {} : null),
+          frontmatter: (p: string) => fmByPath.get(p) ?? null,
+          label: () => null,
+        },
+        { store, notePathToIRI: (p: string) => iriOf(p), isReady: () => true },
+        relations as unknown as CollectedRelation[],
+      );
       return relations as { propertyName?: string; provenance?: string }[];
     }
 

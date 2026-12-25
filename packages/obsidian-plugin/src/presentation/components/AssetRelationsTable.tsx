@@ -91,6 +91,8 @@ export interface AssetRelation {
   created: number;
   modified: number;
   isArchived?: boolean;
+  /** Hidden in the default view — archived, Trashed or Cancelled (RFC 40ac205a, req 48009c63). */
+  isHidden?: boolean;
   isBlocked?: boolean;
 
   metadata: Record<string, unknown>;
@@ -996,7 +998,7 @@ export const AssetRelationsTableWithToggle: React.FC<
 
   const filteredRelations = showArchived
     ? props.relations
-    : props.relations.filter(r => !r.isArchived);
+    : props.relations.filter(r => !(r.isHidden ?? r.isArchived));
 
   return (
     <div className="exocortex-relations-wrapper">

@@ -12,6 +12,14 @@ import { FolderRepairService } from "@kitelev/exocortex-core";
 import { CommandResolver, PreconditionEvaluator, GroundingExecutor } from "@kitelev/exocortex-core";
 import type { LayoutSelector, ITripleStore, LazyAssetGraphLoader } from "@kitelev/exocortex-core";
 import { IRI, vaultPathToIRI, WikiLinkHelpers } from "@kitelev/exocortex-core";
+import {
+  computeRelationsRemainder,
+  layoutRemainderExclusions,
+  type Layout,
+  type LayoutBlock,
+  type RelationRowContext,
+} from "@kitelev/exocortex-core";
+import { ObsidianQueryBodyResolver } from "@plugin/infrastructure/ObsidianQueryBodyResolver";
 import type { ExoLayoutRepository } from "@plugin/infrastructure/repositories";
 import { ExoLayoutRenderer, type ExoLayoutRendererDeps } from "./ExoLayoutRenderer";
 import type { QueryTableProvider } from "./layout/QueryTableProvider";
@@ -24,6 +32,7 @@ import { DailyTasksRenderer } from "./DailyTasksRenderer";
 
 import { AreaTreeRenderer } from "./layout/AreaTreeRenderer";
 import { RelationsRenderer, UniversalLayoutConfig } from "./layout/RelationsRenderer";
+import { createRelationRowContext } from "./layout/relationRowContext";
 import { AssetMetadataService } from "./layout/helpers/AssetMetadataService";
 import { LayoutSection, PropertyDependencyResolver } from '@plugin/application/services/PropertyDependencyResolver';
 import { FrontmatterDeltaDetector } from '@plugin/application/services/FrontmatterDeltaDetector';
@@ -89,6 +98,10 @@ export class UniversalLayoutRenderer {
   // When omitted the renderer assumes "ready" → no skeleton (back-compat).
   private isStoreReady?: () => boolean;
   private exoLayoutRenderer!: ExoLayoutRenderer;
+  /** RFC 40ac205a phase 1 — class reading of the core relation rules. */
+  private relationContext!: RelationRowContext;
+  /** RFC 40ac205a phase 1 — the SPARQL text of a query-table block's query. */
+  private queryBody!: (queryUid: string) => Promise<string | null>;
 
   private dependencyResolver: PropertyDependencyResolver;
   private deltaDetector: FrontmatterDeltaDetector;
@@ -172,6 +185,13 @@ export class UniversalLayoutRenderer {
        */
       queryTableProvider?: QueryTableProvider;
       indexStability?: ExoLayoutRendererDeps["indexStability"];
+      /**
+       * RFC 40ac205a phase 1 (req 48009c63) — the SPARQL text of a named
+       * query, for the remainder of a `coexistsWithDefault` Layout (the groups
+       * a query-table block binds to `$currentAsset`). Absent ⇒ read through
+       * an own {@link ObsidianQueryBodyResolver}.
+       */
+      queryBody?: (queryUid: string) => Promise<string | null>;
     },
   ) {
     this.app = app;
@@ -219,6 +239,14 @@ export class UniversalLayoutRenderer {
     this.deltaDetector = new FrontmatterDeltaDetector();
 
     const exoLayoutRepo = this.exoLayoutRepository;
+    this.relationContext = createRelationRowContext(this.app);
+    const injectedQueryBody = rfc009Services?.queryBody;
+    if (injectedQueryBody !== undefined) {
+      this.queryBody = injectedQueryBody;
+    } else {
+      const ownQueryBodies = new ObsidianQueryBodyResolver(this.app);
+      this.queryBody = (queryUid) => ownQueryBodies.resolveSparql(queryUid);
+    }
     this.exoLayoutRenderer = new ExoLayoutRenderer({
       app: this.app,
       reactRenderer: this.reactRenderer,
@@ -237,6 +265,9 @@ export class UniversalLayoutRenderer {
         collectDayEfforts(file, this.vaultAdapter, this.metadataExtractor),
       queryTableProvider: rfc009Services?.queryTableProvider,
       indexStability: rfc009Services?.indexStability,
+      // RFC 40ac205a phase 1 (req 48009c63) — class reading for the core rules
+      // of backlinks-table blocks (UUID → label, super classes).
+      relationContext: this.relationContext,
     });
   }
 
@@ -519,8 +550,17 @@ export class UniversalLayoutRenderer {
         }
       }
 
+      // RFC 40ac205a phase 1 (req 48009c63) — below a coexisting Layout the
+      // Relations table shows the remainder: without the assets its
+      // backlinks blocks matched and the groups its query blocks show. The
+      // AreaTree keeps every relation (it is a tree of the area, not a table).
+      const defaultRelations =
+        layoutActive && layout !== null
+          ? await this.relationsRemainder(layout, relations)
+          : relations;
+
       await this.areaTreeRenderer.render(el, currentFile, relations, renderHeader, this.sectionStateManager.isCollapsed("area-tree"));
-      await this.relationsRenderer.render(el, relations, config, renderHeader, this.sectionStateManager.isCollapsed("relations"), currentFile);
+      await this.relationsRenderer.render(el, defaultRelations, config, renderHeader, this.sectionStateManager.isCollapsed("relations"), currentFile);
 
       this.currentFilePath = currentFile.path;
       this.currentClaimedDailyPartitions = claimedDailyPartitions;
@@ -533,6 +573,37 @@ export class UniversalLayoutRenderer {
       this.logger.error("Failed to render UniversalLayout", { error });
       el.createDiv({ text: `Error: ${error instanceof Error ? error.message : String(error)}`, cls: "exocortex-error-message" });
     }
+  }
+
+  /**
+   * The relations the default Relations table shows below `layout`: all of
+   * them minus what the Layout's blocks show (core `layoutRemainderExclusions`
+   * + `computeRelationsRemainder`). A failure to read a query leaves its
+   * groups in — the table never loses rows because of it.
+   */
+  private async relationsRemainder<R extends { path: string; metadata: Record<string, unknown>; propertyName?: string }>(
+    layout: Layout,
+    relations: R[],
+  ): Promise<R[]> {
+    const snapshot = this.exoLayoutRepository?.getSnapshot();
+    if (snapshot === undefined) return relations;
+    const resolveBlock = (rawRef: string): LayoutBlock | null => {
+      const normalized = WikiLinkHelpers.normalize(rawRef);
+      if (!normalized) return null;
+      return (
+        snapshot.blocksByUid.get(normalized) ??
+        snapshot.blocksByLabel.get(normalized) ??
+        null
+      );
+    };
+    const exclusions = await layoutRemainderExclusions(
+      layout,
+      resolveBlock,
+      relations,
+      this.relationContext,
+      this.queryBody,
+    );
+    return computeRelationsRemainder(relations, exclusions, this.relationContext);
   }
 
   private resolveLayoutForFile(
