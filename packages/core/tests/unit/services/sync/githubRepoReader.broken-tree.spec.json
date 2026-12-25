@@ -1,0 +1,52 @@
+{
+  "_doc": "Revert-verify for ems__Bug d14bb852 / ff2a15b7 — a recursive tree listing broken in transit is re-read per directory; HTTP statuses, truncated, malformed and corrupt-cache answers stay loud. Axes R1-R7. R1 has no mutant of its own: it is the control for the unchanged single-request path (G2 reddens it).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/sync/githubRepoReader.ts",
+  "harness": "cd \"$(dirname {subject})/../../../\" && CI=true npx jest tests/unit/services/sync/githubRepoReader.broken-tree.test.ts --bail=0 --verbose 2>&1",
+  "red_re": "● .*› (R\\d+) ",
+  "mutants": {
+    "G1_no_reread": {
+      "_note": "The base behaviour: the failure is rethrown.",
+      "from": "    if (!isTransportFailure(err)) throw err;\n",
+      "to": "    if (err !== undefined) throw err;\n",
+      "expect": ["R2", "R3", "R4", "R6", "R7"]
+    },
+    "G2_always_plain_first": {
+      "_note": "The healthy path stops being one recursive request. Every axis reddens by construction: each of them keys its answers or its request log on `root?recursive=1`; R1 is reddened by this mutant only.",
+      "from": "`${url}?recursive=1`, treeSha);",
+      "to": "url, treeSha);",
+      "expect": ["R1", "R2", "R3", "R4", "R5", "R6", "R7"]
+    },
+    "G3_any_error_rereads": {
+      "_note": "HTTP statuses, truncated, malformed and corrupt-cache answers are re-read.",
+      "from": "    if (!isTransportFailure(err)) throw err;\n",
+      "to": "",
+      "expect": ["R5", "R6"]
+    },
+    "G4_prefix_anywhere": {
+      "_note": "An HTTP error whose body quotes the prefix is taken for a transport failure.",
+      "from": "err.message.startsWith(\"GitHub request failed: \")",
+      "to": "err.message.includes(\"GitHub request failed: \")",
+      "expect": ["R5"]
+    },
+    "G5_directory_prefix_lost": {
+      "_note": "Files of a directory are listed at the root.",
+      "from": "path: `${dir}/${e.path}` });",
+      "to": "path: e.path });",
+      "expect": ["R2", "R3"]
+    },
+    "G6_unreadable_directory_skipped": {
+      "_note": "A directory without a sha is dropped: a partial tree reads as remote deletions.",
+      "from": "      if (!dir || !dirSha) {\n        throw new Error(`ExoSync: malformed tree response for ${treeSha}`);\n      }\n",
+      "to": "      if (!dir || !dirSha) continue;\n",
+      "expect": ["R7"]
+    }
+  }
+}
