@@ -17,8 +17,24 @@
     "SM1_compare_without_resolveSymbolic": {
       "from": "  return WikiLinkHelpers.resolveSymbolic(value, resolveUid);\n",
       "to": "  return WikiLinkHelpers.normalize(value);\n",
-      "expect": ["P1", "R1", "R12", "R2", "R3", "R4", "R5", "R8a", "R8b"],
-      "_note": "Without resolveSymbolic a block's referencingProperty written [[uid]] (the uid after normalizeRef) never equals the frontmatter key ems__Effort_parent of a relation, so every block of the default fixture (referencingProperty = the property uid) is empty: R2, R3, R4 and R8 lose their rows along with R1, R5 (status label) and P1."
+      "expect": [
+        "P1",
+        "P8",
+        "R1",
+        "R12",
+        "R14a",
+        "R14b",
+        "R14c",
+        "R2",
+        "R2b",
+        "R3",
+        "R3b",
+        "R4",
+        "R5",
+        "R8a",
+        "R8b"
+      ],
+      "_note": "Without resolveSymbolic a block's referencingProperty written [[uid]] (the uid after normalizeRef) never equals the frontmatter key ems__Effort_parent of a relation, so every block of the fixtures whose referencingProperty is the property uid is empty: R2, R2b, R3, R3b, R4, R8a/b, R12, R14a-c (core) and P8 (plugin includeSubclasses block, referencingProperty = PARENT_PROP uid) lose their rows along with R1, R5 (status label) and P1."
     },
     "SM3_no_uid_key": {
       "from": "  if (target) keys.add(target);\n",

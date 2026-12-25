@@ -17,12 +17,14 @@
     "PM3_block_rows_not_from_core": {
       "from": "        rows: selection.rows.map((row) => row.item),\n",
       "to": "        rows: [...relations],\n",
-      "expect": ["P1"]
+      "expect": ["P1", "P8"],
+      "_note": "The block shows every relation instead of the core's selection: P1 (the plugin rows differ from the core's) and P8 (the includeSubclasses block too)."
     },
     "PM4_block_without_context": {
       "from": "      this.deps.relationContext ?? {},\n",
       "to": "      {},\n",
-      "expect": ["P1"]
+      "expect": ["P1", "P8"],
+      "_note": "Without the row context the block has no resolveUid (a referencingProperty written as uid never equals the frontmatter key) and no superClassesOf: P1 and P8 lose their rows."
     }
   }
 }

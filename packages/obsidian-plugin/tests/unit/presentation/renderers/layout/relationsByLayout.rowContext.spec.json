@@ -17,7 +17,8 @@
     "PM5_context_without_uid_labels": {
       "from": "    resolveUid: createMetadataClassResolver(app),\n",
       "to": "    resolveUid: () => null,\n",
-      "expect": ["P1"]
+      "expect": ["P1", "P8"],
+      "_note": "A resolveUid that knows nothing leaves a uid-form referencingProperty unequal to the frontmatter key ems__Effort_parent: the uid blocks of P1 and the includeSubclasses block of P8 (referencingProperty = PARENT_PROP uid) are empty."
     },
     "PM8_no_superclasses": {
       "from": "      const target = linkTarget(classRef);\n",

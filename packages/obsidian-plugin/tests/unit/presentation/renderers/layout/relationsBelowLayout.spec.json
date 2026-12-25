@@ -27,7 +27,8 @@
     "RB2_no_remainder": {
       "from": "  const remainder = computeRelationsRemainder(relations, exclusions, context);\n",
       "to": "  const remainder = [...relations];\n",
-      "expect": ["P4", "P5", "P6a", "P6b", "P7"]
+      "expect": ["P4", "P5", "P6a", "P6b", "P7", "P9"],
+      "_note": "Below the Layout the Relations table shows every relation: every page axis whose Layout claims assets — P4, P5, P6a, P6b, P7 and P9."
     }
   }
 }
