@@ -15,13 +15,13 @@ work from both the CLI (`exocortex-cli query`) and `sparql` / `exoql` code block
 
 ## Single-column
 
-| Aggregate | Returns |
-|---|---|
-| `agg:median(?x)` | median (same as `agg:percentile50`) |
-| `agg:variance(?x)` | population variance |
-| `agg:stddev(?x)` | population standard deviation (√variance) |
-| `agg:mode(?x)` | most frequent value |
-| `agg:percentile25` `50` `75` `90` `95` `99` | that percentile |
+| Aggregate                                   | Returns                                   |
+| ------------------------------------------- | ----------------------------------------- |
+| `agg:median(?x)`                            | median (same as `agg:percentile50`)       |
+| `agg:variance(?x)`                          | population variance                       |
+| `agg:stddev(?x)`                            | population standard deviation (√variance) |
+| `agg:mode(?x)`                              | most frequent value                       |
+| `agg:percentile25` `50` `75` `90` `95` `99` | that percentile                           |
 
 ```sparql
 PREFIX exo: <https://exocortex.my/ontology/exo#>
@@ -29,6 +29,7 @@ PREFIX agg: <https://exocortex.my/ontology/agg#>
 SELECT (agg:median(?n) AS ?med) (agg:stddev(?n) AS ?sd) (agg:percentile90(?n) AS ?p90)
 WHERE { ?s exo:Asset_label ?l . BIND(STRLEN(?l) AS ?n) }
 ```
+
 ```
 med = 33      sd = 40.359      p90 = 74
 ```
@@ -44,14 +45,16 @@ The error lists what IS registered, so a typo (`agg:medain`) is self-correcting.
 
 ## Two-column
 
-| Aggregate | Returns |
-|---|---|
-| `agg:corr(?x, ?y)` | Pearson correlation r |
-| `agg:slope(?x, ?y)` | least-squares slope b in `y = a + b·x` |
-| `agg:intercept(?x, ?y)` | least-squares intercept a |
+| Aggregate               | Returns                                |
+| ----------------------- | -------------------------------------- |
+| `agg:corr(?x, ?y)`      | Pearson correlation r                  |
+| `agg:slope(?x, ?y)`     | least-squares slope b in `y = a + b·x` |
+| `agg:intercept(?x, ?y)` | least-squares intercept a              |
 
-Accumulation is single-pass and O(1) in group size — six running sums
-(n, Σx, Σy, Σx², Σy², Σxy). No pair is retained, unlike `agg:median`.
+Accumulation is single-pass and O(1) in group size — running means and centred
+co-moments (Welford), so data far from zero (hours, epoch seconds) keeps full
+precision and a constant column yields exactly zero variance. No pair is retained,
+unlike `agg:median`.
 
 ```sparql
 SELECT (agg:corr(?x, ?y) AS ?r) (agg:slope(?x, ?y) AS ?b) (agg:intercept(?x, ?y) AS ?a)
@@ -68,8 +71,8 @@ return `NaN`^^`xsd:double`.
 
 This is deliberate and **differs from the single-column aggregates**, which return `0`
 on empty input. For a median `0` is merely arbitrary; for a correlation it is a
-specific, wrong finding a reader would act on — *"measured, no correlation"* is a
-different claim from *"the question has no answer"*. Check for `NaN` before treating a
+specific, wrong finding a reader would act on — _"measured, no correlation"_ is a
+different claim from _"the question has no answer"_. Check for `NaN` before treating a
 correlation as a result.
 
 ## Arity is checked
@@ -95,6 +98,7 @@ SELECT ?st (COUNT(?t) AS ?n) (agg:median(?len) AS ?med)
 WHERE { ?t ems:Effort_status ?st . ?t exo:Asset_label ?l . BIND(STRLEN(?l) AS ?len) }
 GROUP BY ?st ORDER BY DESC(?n)
 ```
+
 ```
 ems#EffortStatusDone      n = 724   med = 70
 ems#EffortStatusBacklog   n = 231   med = 64

@@ -143,5 +143,6 @@ describe("bivariate aggregates: corr / slope / intercept (#3994)", () => {
     const r = num((await run(q("agg:corr(?x, ?y)")))[0].get("r"));
     expect(Number.isNaN(r)).toBe(false);
     expect(r).toBeCloseTo(1, 4);
+    expect(r).toBeLessThanOrEqual(1); // rounding must not push |r| past 1
   });
 });

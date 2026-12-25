@@ -376,7 +376,8 @@ export function createPercentileAggregate(percentile: number): CustomAggregate {
 /**
  * Accumulator shared by the three two-column statistics.
  *
- * One pass, six running sums — no pair is retained, so memory is O(1) in the group
+ * One pass over centred moments (Welford: n, x̄, ȳ, Σ(x−x̄)², Σ(y−ȳ)², Σ(x−x̄)(y−ȳ))
+ * plus each column's extremes — no pair is retained, so memory is O(1) in the group
  * size (unlike `median`, which must keep every value). A pair is counted ONLY when
  * both columns are numeric: an unbound or non-numeric ?y must not silently shift the
  * ?x-only statistics, which is precisely how a partially-bound join would corrupt a
@@ -454,7 +455,8 @@ function bivariateStep(state: AggregateState, value: Term, value2?: Term): void 
  * earlier raw sums this was FALSE for values not exactly representable in binary (bug
  * fa99d5b4: r ≈ −2.5e-9 at n = 24). The extremes guard and the `m2 <= 0` checks below
  * are defensive — removing both keeps axes 8–10 green; reverting the state to raw sums
- * turns all three red.
+ * AND dropping the extremes guard turns all three red (raw sums with the guard kept
+ * leave axes 8–9 held by the guard and only axis 10 red).
  */
 export const corrAggregate: CustomAggregate = {
   arity: 2,
@@ -465,7 +467,10 @@ export const corrAggregate: CustomAggregate = {
     if (n < 2) return new Literal("NaN", XSD_DOUBLE);
     if (isConstant(minX, maxX) || isConstant(minY, maxY)) return new Literal("NaN", XSD_DOUBLE);
     if (m2x <= 0 || m2y <= 0) return new Literal("NaN", XSD_DOUBLE);
-    return new Literal(String(cxy / Math.sqrt(m2x * m2y)), XSD_DECIMAL);
+    // Rounding can put |r| a hair above 1 (1.0000000003 on axis 10); a reader taking
+    // acos(r) or √(1−r²) would get NaN, so clamp to the mathematical range.
+    const r = cxy / Math.sqrt(m2x * m2y);
+    return new Literal(String(Math.max(-1, Math.min(1, r))), XSD_DECIMAL);
   },
 };
 
