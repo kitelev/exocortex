@@ -145,4 +145,14 @@ describe("bivariate aggregates: corr / slope / intercept (#3994)", () => {
     expect(r).toBeCloseTo(1, 4);
     expect(r).toBeLessThanOrEqual(1); // rounding must not push |r| past 1
   });
+
+  it("axis 11 — the mirror: a NEARLY constant column falling with y stays at r >= -1", async () => {
+    for (let i = 0; i < 24; i++) {
+      const x = 24.216666666666665 + (i % 2) * 1e-6;
+      await store.addAll(dpair(i, x, -(i % 2)));
+    }
+    const r = num((await run(q("agg:corr(?x, ?y)")))[0].get("r"));
+    expect(r).toBeCloseTo(-1, 4);
+    expect(r).toBeGreaterThanOrEqual(-1);
+  });
 });

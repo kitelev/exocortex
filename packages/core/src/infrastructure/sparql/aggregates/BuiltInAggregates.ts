@@ -469,7 +469,8 @@ export const corrAggregate: CustomAggregate = {
     if (m2x <= 0 || m2y <= 0) return new Literal("NaN", XSD_DOUBLE);
     // Rounding can put |r| a hair above 1 (1.0000000003 on axis 10); a reader taking
     // acos(r) or √(1−r²) would get NaN, so clamp to the mathematical range.
-    const r = cxy / Math.sqrt(m2x * m2y);
+    // √m2x·√m2y, not √(m2x·m2y): the product under- or overflows on tiny or huge spreads.
+    const r = cxy / (Math.sqrt(m2x) * Math.sqrt(m2y));
     return new Literal(String(Math.max(-1, Math.min(1, r))), XSD_DECIMAL);
   },
 };
