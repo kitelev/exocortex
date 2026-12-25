@@ -54,6 +54,9 @@ The error lists what IS registered, so a typo (`agg:medain`) is self-correcting.
 | `agg:spearman(?x, ?y)`  | Spearman's ρ — Pearson over ranks, ties get the average rank |
 | `agg:spearmanP(?x, ?y)` | two-sided p-value of Spearman's ρ (same t-approximation as `scipy.stats.spearmanr`) |
 
+p-values need n ≥ 3 (n = 2 ⇒ `NaN`). At n = 3 a p below ≈ 6e-7 is reported as 0, and with
+values near epoch seconds p is accurate to ~1e-5; from n = 5 both effects are below 1e-12.
+
 Accumulation is single-pass and O(1) in group size — running means and centred
 co-moments (Welford), so data far from zero (hours, epoch seconds) keeps full
 precision and a constant column yields exactly zero variance. No pair is retained,

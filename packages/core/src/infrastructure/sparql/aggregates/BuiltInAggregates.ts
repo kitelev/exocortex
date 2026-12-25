@@ -576,6 +576,11 @@ export function regularizedIncompleteBeta(a: number, b: number, x: number): numb
  * Two-sided p-value of a correlation coefficient r over n pairs under H0 ρ = 0, by
  * Student's t with df = n − 2: t² = r²·df/(1−r²), p = I_{df/(df+t²)}(df/2, 1/2).
  * This is what `scipy.stats.pearsonr` and `spearmanr` report. |r| = 1 ⇒ p = 0.
+ *
+ * ⚠ Limits (measured against mpmath, review of PR #4780): the perfect-line cut-off
+ * 1 − r² ≤ 1e-12 also zeroes a genuine p below ≈ 6e-7 when df = 1 (n = 3); with data
+ * near epoch seconds (~1.7e9) and n = 3, r carries ~1e-9 rounding and p is accurate to
+ * ~1e-5 absolute. For n ≥ 5 both effects are below 1e-12. n = 2 ⇒ NaN (df = 0).
  */
 function correlationPValue(r: number, n: number): Literal {
   if (n < 3 || Number.isNaN(r)) return new Literal("NaN", XSD_DOUBLE);
