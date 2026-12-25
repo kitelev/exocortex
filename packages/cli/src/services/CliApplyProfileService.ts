@@ -40,16 +40,19 @@ import {
   GITHUB_HOST,
   readSpacePlatform,
   sourceHostOf,
-  SYNC_BRANCH,
-  unsentLocalChanges,
-  gitBlobSha,
-  redactTokens,
   RepositoryAudienceError,
   RepositoryAudiencesUnreadableError,
+  checkRemoval,
+  describeRemovalLosses,
+  formatRemovalRefusal,
+  removalFolderLosses,
   type AssetSpaceStore,
+  type RemovalCheck,
+  type RemovalCheckPorts,
+  type RemovalFolderPort,
+  type RemovalLoss,
   type MountBaseStorePort,
   type MountState,
-  type UnsentLocalChange,
   type WatermarkStorePort,
 } from "@kitelev/exocortex-core";
 
@@ -190,45 +193,57 @@ export class ApplyProfileRefusedError extends Error {
   }
 }
 
+/** LOW r3 (a) of PR #4772 — the folder stayed on its mount path. */
+const NOT_REMOVED = "it was not removed, and nothing after it ran";
+
 /**
- * RFC daa1988f Ч2 — the check repeated right before a removal found a file
- * not on the remote that appeared after the first check: that folder is kept
- * and nothing after it runs. `done` lists what the switch had already
- * changed (it is not rolled back — re-running reconciles).
+ * RFC daa1988f Ч2 — a removal of the switch stopped, and nothing after it ran:
+ * the check repeated right before it (or of the moved copy) found a file not
+ * on the remote, or the move to `.exocortex/removing/`, the move back, or the
+ * delete of the checked copy failed (LOW r3 (b) of PR #4772). `reason` says
+ * which and names the paths; `hint` says what became of the folder and what
+ * to do. `done` lists what the switch had already changed (it is not rolled
+ * back — re-running reconciles).
  */
 export class ApplyProfileStoppedError extends Error {
   constructor(
     readonly reason: string,
     readonly done: { destroyed: string[] },
+    readonly hint: string = NOT_REMOVED,
   ) {
     super(`stopped: ${reason}`);
     this.name = "ApplyProfileStoppedError";
   }
 }
 
-/** A file of a mount folder a removal would lose. */
-interface FolderLoss {
-  path: string;
-  kind: UnsentLocalChange["kind"] | "unreadable";
-}
+/** A file of a mount folder a removal would lose (the core's removal check). */
+type FolderLoss = RemovalLoss;
 
-/** A folder read for the removal check. */
-interface HashedFolder {
-  files: Array<{ path: string; blobSha: string }>;
-  unreadable: string[];
-  missing: boolean;
+/**
+ * RFC daa1988f Ч2 — a vault folder as the core removal check reads it, over
+ * node fs: `null` for a folder that does not exist, a symbolic link or a
+ * special file as `other`.
+ */
+function nodeRemovalFolder(vaultPath: string): RemovalFolderPort {
+  return {
+    async list(dir) {
+      try {
+        const entries = await fsp.readdir(join(vaultPath, dir), { withFileTypes: true });
+        return entries.map((e) => ({
+          name: e.name,
+          kind: e.isDirectory() ? ("dir" as const) : e.isFile() ? ("file" as const) : ("other" as const),
+        }));
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw err;
+      }
+    },
+    async readBytes(file) {
+      const b = await fsp.readFile(join(vaultPath, file));
+      return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+    },
+  };
 }
-
-/** What the first removal check established, reused right before the removal. */
-interface RemovalCheck {
-  base: ReadonlyArray<{ path: string; blobSha: string }>;
-  fileMode: boolean;
-  /** Files shown to be on the remote: complete stored revisions + remote trees read. */
-  proven: Array<{ path: string; blobSha: string }>;
-}
-
-/** Paths named in a refusal for unsent edits; the count names the rest. */
-const UNSENT_PATHS_SHOWN = 5;
 
 /** A single AssetSpace scheduled for tear-down. */
 export interface TearDownTarget {
@@ -777,22 +792,24 @@ export class CliApplyProfileService {
   private async removeAll(diff: ApplyProfileDiff, destroyed: string[]): Promise<void> {
     for (const target of diff.toDestroy) {
       const { owner, repo } = ownerRepoOf(target.folderName);
-      const stop = (why: string): never => {
-        throw new ApplyProfileStoppedError(why, { destroyed: [...destroyed] });
+      const stop = (why: string, hint: string): never => {
+        throw new ApplyProfileStoppedError(why, { destroyed: [...destroyed] }, hint);
       };
       const check = this.removalChecks.get(target.folderName);
-      if (check === undefined) stop(`${owner}/${repo} was not checked before its removal`);
+      if (check === undefined) stop(`${owner}/${repo} was not checked before its removal`, NOT_REMOVED);
       const before = await this.folderLosses(target.folderName, check as RemovalCheck);
       if (before.length > 0) {
         stop(
           `${owner}/${repo} holds ${before.length} file(s) not on the remote since the first check: ${describeChanges(before)}`,
+          `${NOT_REMOVED}; run the switch again once the files are on the remote`,
         );
       }
       let staged: string | null = null;
       try {
         staged = this.mount.stageRemoval(this.vaultPath, target.folderName);
       } catch (err) {
-        stop(`${owner}/${repo}: ${messageOf(err)}`);
+        // The move failed (EXDEV, a permission): the folder is where it was.
+        stop(`${owner}/${repo}: ${messageOf(err)}`, NOT_REMOVED);
       }
       if (staged === null) {
         this.mount.unmountAssetSpace(this.vaultPath, target.folderName);
@@ -803,14 +820,20 @@ export class CliApplyProfileService {
           try {
             this.mount.restoreRemoval(this.vaultPath, target.folderName, staged);
           } catch (err) {
-            stop(`${lost}; ${messageOf(err)}`);
+            // The message names the copy and what holds the mount path.
+            stop(`${lost}; ${messageOf(err)}`, "nothing after it ran");
           }
-          stop(`${lost}; the folder was moved back`);
+          stop(
+            `${lost}; the folder was moved back`,
+            "nothing after it ran; run the switch again once the files are on the remote",
+          );
         }
         try {
           this.mount.finishRemoval(this.vaultPath, target.folderName, staged);
         } catch (err) {
-          stop(`${owner}/${repo}: ${messageOf(err)}`);
+          // A folder that reappeared, or the delete of the checked copy: the
+          // message says which, and where the copy is.
+          stop(`${owner}/${repo}: ${messageOf(err)}`, "nothing after it ran");
         }
       }
       destroyed.push(target.asUid);
@@ -918,132 +941,49 @@ export class CliApplyProfileService {
 
   /**
    * Why `folderName` may not be removed (`reason`), or the check that allows
-   * it (`check`, kept for the recheck right before the removal). Every file
-   * of the folder is looked at:
-   *
-   *   - a synced file against the base — the vault's watermark of the
-   *     repository, else the stored revision its mount base records — with no
-   *     request; no base ⇒ refused;
-   *   - a file sync never sends (not operating-system litter) must be shown to
-   *     be on the remote as it is: by a complete stored revision; else, online
-   *     only, by the remote tree of the base's commit, then — for paths still
-   *     unproven — of the mount base's commit (at most two trees; a failed
-   *     request or a truncated listing proves nothing); offline ⇒ refused with
-   *     a hint to store the revision;
-   *   - a file that cannot be read and a symbolic link are never proven.
+   * it (`check`, kept for the recheck right before the removal) — the core
+   * removal check ({@link checkRemoval}) over this vault's stores and folder,
+   * worded with the CLI's commands.
    */
   private async removalRefusal(
     folderName: string,
     host: string,
   ): Promise<{ reason: string | null; check: RemovalCheck | null }> {
-    const { owner, repo } = ownerRepoOf(folderName);
-    const name = `${owner}/${repo}`;
-    const repoKey = `${owner}/${repo}#${SYNC_BRANCH}`;
-    const wm = await this.watermarkStore.get(repoKey);
-    // A watermark without a host is a GitHub one (the label is absent for
-    // github.com); a watermark of another host is not this repository's base.
-    const watermark =
-      wm !== null && (wm.host ?? GITHUB_HOST).toLowerCase() === host ? wm : null;
-    const fileMode = watermark?.spaceKind === "file";
-    // Stored revisions of the repository: the base without a watermark, and —
-    // the complete ones — the proof that a file sync never sends is on the
-    // remote as it is.
-    const stored =
-      this.store === null
-        ? []
-        : (await this.store.listManifests()).filter(
-            (m) =>
-              m.host === host &&
-              m.owner === owner.toLowerCase() &&
-              m.repo === repo.toLowerCase(),
-          );
-    const mb = await this.mountBaseStore.get(repoKey).catch(() => null);
-    const mountBase = mb !== null && mb.length >= 7 ? mb.toLowerCase() : null;
-    let base: ReadonlyArray<{ path: string; blobSha: string }> | null = null;
-    let baseRev: { sha: string; treeId?: string } | null = null;
-    if (watermark !== null) {
-      base = watermark.files;
-      baseRev = {
-        sha: watermark.lastSyncedSha,
-        ...(watermark.rootTreeSha ? { treeId: watermark.rootTreeSha } : {}),
-      };
-    } else if (mountBase !== null) {
-      // The mount base names one stored revision, or none (an ambiguous
-      // prefix is no base).
-      const hits = stored.filter((m) => m.sha.startsWith(mountBase));
-      if (hits.length === 1) {
-        base = hits[0].files;
-        baseRev = { sha: hits[0].sha, ...(hits[0].treeId ? { treeId: hits[0].treeId } : {}) };
-      }
-    }
-    if (base === null || baseRev === null) {
-      return {
-        reason: `remove-refused: ${name} — no watermark and no stored revision of its mount base, so nothing shows it holds no unsent edits; sync it first (\`exocortex-cli exosync sync\`)`,
-        check: null,
-      };
-    }
-    const check: RemovalCheck = {
-      base,
-      fileMode,
-      proven: stored.filter((m) => m.complete).flatMap((m) => m.files),
-    };
-    const hashed = await this.hashFolder(folderName);
-    let losses = this.lossesOf(hashed, check);
-    let remoteFailure: string | null = null;
-    // Online and on GitHub only, the remote proves what the store did not —
-    // lazily, at most two trees: the base's commit, then the mount base's.
-    const unproven = (): boolean => losses.some((l) => l.kind === "not-synced");
-    if (unproven() && this.remoteTrees !== null && host === GITHUB_HOST) {
-      const reader = this.remoteTrees(owner, repo);
-      const revisions: Array<{ sha: string; treeId?: string }> = [];
-      if (baseRev.sha.length >= 7 || (baseRev.treeId ?? "").length > 0) revisions.push(baseRev);
-      if (mountBase !== null && !baseRev.sha.toLowerCase().startsWith(mountBase)) {
-        revisions.push({ sha: mountBase });
-      }
-      for (const rev of revisions) {
-        if (!unproven()) break;
-        try {
-          check.proven.push(...(await reader.treeOf(rev.sha, rev.treeId)));
-        } catch (err) {
-          remoteFailure = `the remote tree of ${rev.sha.slice(0, 12)} could not be read (${redactTokens(err instanceof Error ? err.message : String(err)).slice(0, 200)})`;
-          break;
-        }
-        losses = this.lossesOf(hashed, check);
-      }
-    }
-    if (losses.length === 0) return { reason: null, check };
-    const kinds = new Set(losses.map((l) => l.kind));
-    const hints: string[] = [];
-    if (kinds.has("edited") || kinds.has("added")) {
-      hints.push("push the edits first (`exocortex-cli exosync sync`)");
-    }
-    if (kinds.has("deleted")) {
-      const gone = losses.filter((l) => l.kind === "deleted").map((l) => l.path);
-      hints.push(
-        `a sync of the vault would DELETE ${gone.length === 1 ? gone[0] : `these ${gone.length} files`} on the remote too — restore ${gone.length === 1 ? "it" : "them"} first unless the deletion is meant`,
-      );
-    }
-    if (kinds.has("not-synced")) {
-      hints.push("move away the files sync never sends, or store a complete revision that holds them");
-      const fetchArg =
-        host === GITHUB_HOST ? name : `https://${host}/${name} --platform gitlab`;
-      if (this.offline) {
-        hints.push(
-          `offline, only a complete stored revision shows such a file is on the remote (\`exocortex-cli store fetch ${fetchArg} --vault ${this.vaultPath}\`, or run the switch online)`,
-        );
-      } else if (host !== GITHUB_HOST) {
-        hints.push(
-          `on ${host} only a complete stored revision shows such a file is on the remote — the remote tree is read on ${GITHUB_HOST} only (\`exocortex-cli store fetch ${fetchArg} --vault ${this.vaultPath}\`)`,
-        );
-      }
-    }
-    if (kinds.has("unreadable")) {
-      hints.push("a file that cannot be read or a symbolic link is never shown to be on the remote");
-    }
-    if (remoteFailure !== null) hints.push(remoteFailure);
+    const { refusal, check } = await checkRemoval(this.removalPorts(), { folderName, host });
+    if (refusal === null) return { reason: null, check };
     return {
-      reason: `remove-refused: ${name} holds ${losses.length} file(s) not on the remote: ${describeChanges(losses)}; ${hints.join("; ")}`,
+      reason: formatRemovalRefusal(refusal, {
+        syncFirst: "sync it first (`exocortex-cli exosync sync`)",
+        pushFirst: "push the edits first (`exocortex-cli exosync sync`)",
+        notSynced: "move away the files sync never sends, or store a complete revision that holds them",
+        notSyncedExtra: (h, name) => {
+          const fetchArg = h === GITHUB_HOST ? name : `https://${h}/${name} --platform gitlab`;
+          if (this.offline) {
+            return [
+              `offline, only a complete stored revision shows such a file is on the remote (\`exocortex-cli store fetch ${fetchArg} --vault ${this.vaultPath}\`, or run the switch online)`,
+            ];
+          }
+          if (h !== GITHUB_HOST) {
+            return [
+              `on ${h} only a complete stored revision shows such a file is on the remote — the remote tree is read on ${GITHUB_HOST} only (\`exocortex-cli store fetch ${fetchArg} --vault ${this.vaultPath}\`)`,
+            ];
+          }
+          return [];
+        },
+      }),
       check: null,
+    };
+  }
+
+  /** What the core removal check reads in this vault. */
+  private removalPorts(): RemovalCheckPorts {
+    return {
+      watermarks: this.watermarkStore,
+      mountBases: this.mountBaseStore,
+      storedManifests: async () => (this.store === null ? [] : await this.store.listManifests()),
+      folder: nodeRemovalFolder(this.vaultPath),
+      sha1: nodeStoreSha1,
+      remoteTrees: this.remoteTrees,
     };
   }
 
@@ -1053,71 +993,7 @@ export class CliApplyProfileService {
    * is gone holds nothing to lose.
    */
   private async folderLosses(folder: string, check: RemovalCheck): Promise<FolderLoss[]> {
-    return this.lossesOf(await this.hashFolder(folder), check);
-  }
-
-  private lossesOf(hashed: HashedFolder, check: RemovalCheck): FolderLoss[] {
-    if (hashed.missing) return [];
-    const changes: FolderLoss[] = unsentLocalChanges({
-      files: hashed.files,
-      base: check.base,
-      remoteFiles: check.proven,
-      fileMode: check.fileMode,
-    });
-    for (const p of hashed.unreadable) changes.push({ path: p, kind: "unreadable" });
-    changes.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
-    return changes;
-  }
-
-  /**
-   * Every file of a vault-relative folder with its git blob sha — read and
-   * hashed one at a time, never the folder in memory — and the paths that
-   * could not be read: a symbolic link, a special file, an unreadable file or
-   * directory. `missing` — the folder itself is gone.
-   */
-  private async hashFolder(folder: string): Promise<HashedFolder> {
-    const root = join(this.vaultPath, folder);
-    const files: Array<{ path: string; blobSha: string }> = [];
-    const unreadable: string[] = [];
-    const rel = (abs: string): string => relative(root, abs).split(sep).join("/");
-    const stack = [root];
-    for (;;) {
-      const dir = stack.pop();
-      if (dir === undefined) return { files, unreadable, missing: false };
-      let entries: import("node:fs").Dirent[];
-      try {
-        entries = await fsp.readdir(dir, { withFileTypes: true });
-      } catch (err) {
-        if (dir === root && (err as NodeJS.ErrnoException).code === "ENOENT") {
-          return { files: [], unreadable: [], missing: true };
-        }
-        unreadable.push(dir === root ? "." : rel(dir));
-        continue;
-      }
-      for (const e of entries) {
-        const abs = join(dir, e.name);
-        if (e.isDirectory()) {
-          stack.push(abs);
-          continue;
-        }
-        if (!e.isFile()) {
-          unreadable.push(rel(abs));
-          continue;
-        }
-        try {
-          const b = await fsp.readFile(abs);
-          files.push({
-            path: rel(abs),
-            blobSha: await gitBlobSha(
-              new Uint8Array(b.buffer, b.byteOffset, b.byteLength),
-              nodeStoreSha1,
-            ),
-          });
-        } catch {
-          unreadable.push(rel(abs));
-        }
-      }
-    }
+    return removalFolderLosses(this.removalPorts(), folder, check);
   }
 
   /**
@@ -1235,15 +1111,8 @@ function ownerRepoOf(folderName: string): { owner: string; repo: string } {
   return { owner: parts[parts.length - 2] ?? "", repo: parts[parts.length - 1] ?? "" };
 }
 
-/** Up to {@link UNSENT_PATHS_SHOWN} changes, then the count of the rest. */
-function describeChanges(changes: ReadonlyArray<FolderLoss>): string {
-  const shown = changes
-    .slice(0, UNSENT_PATHS_SHOWN)
-    .map((c) => `${c.path} (${c.kind})`)
-    .join(", ");
-  const rest = changes.length - UNSENT_PATHS_SHOWN;
-  return rest > 0 ? `${shown} and ${rest} more` : shown;
-}
+/** Up to five changes, then the count of the rest (the core's wording). */
+const describeChanges = describeRemovalLosses;
 
 /** Last `/`-segment of a vault-relative folder (used as a label fallback). */
 function lastSegment(folder: string): string {

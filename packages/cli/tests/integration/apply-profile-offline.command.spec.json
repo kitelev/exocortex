@@ -40,14 +40,26 @@
     "AP5_stop_not_reported": {
       "from": "    if (e instanceof ApplyProfileStoppedError) {",
       "to": "    if ((false as boolean)) {",
-      "expect": ["U15", "U15b", "U19"],
-      "_note": "Measured by the driver 24.12 on 05c20f21: no stop is reported — U15 (an edit after the check), U15b (asserts the stop text before no later removal) and U19 (a file not on the remote in the moved copy)."
+      "expect": ["U15", "U15b", "U19", "U19b"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: no stop is reported — U15 (an edit after the check), U15b (asserts the stop text before no later removal) and U19 (a file not on the remote in the moved copy). Matrix 25.12 (b1886363, driver, load ≤31 and single-thread at load ~10): U19b also reds — it asserts the stop report (\"; nothing after it ran (already removed: none)\"), which the disabled branch no longer prints."
     },
     "AP6_sweep_not_run": {
       "from": "  for (const note of await service.sweepRemovals()) err(`[apply-profile] ${note}`);\n",
       "to": "",
-      "expect": ["U17", "U18", "U28"],
-      "_note": "Re-anchored after review r2 (the sweep is awaited). Measured by the driver 24.12 on 05c20f21: U28 too — the copy the sweep cannot delete and the copy of a running removal are the sweep's."
+      "expect": ["U17", "U18", "U28", "U32"],
+      "_note": "Re-anchored after review r2 (the sweep is awaited). Measured by the driver 24.12 on 05c20f21: U28 too — the copy the sweep cannot delete and the copy of a running removal are the sweep's. Matrix 25.12 (b1886363, driver, load ≤31 and single-thread at load ~10): U32 (added in review r3 of PR #4772, after this expect) asserts \"[apply-profile] could not sweep .exocortex/removing/: …\", printed only by the sweep the mutant drops."
+    },
+    "AP7_sweep_failure_drops_the_command": {
+      "from": "    err(`[apply-profile] could not sweep .exocortex/removing/: ${e instanceof Error ? e.message : String(e)}`);",
+      "to": "    throw e;",
+      "expect": ["U32"],
+      "_note": "LOW r3 of PR #4772, added in PR-2 review r2. Predicted, to be measured by the driver."
+    },
+    "AP8_hint_not_printed": {
+      "from": "`[apply-profile] Stopped: ${e.reason}; ${e.hint} (already removed: ${",
+      "to": "`[apply-profile] Stopped: ${e.reason} (already removed: ${",
+      "expect": ["U15", "U19", "U19b"],
+      "_note": "LOW r3 of PR #4772, added in PR-2 review r2. Predicted, to be measured by the driver. Matrix 25.12 (b1886363, driver, load ≤31 and single-thread at load ~10): the predicted U16 does not red (it checks proofs of links and unreadable files, no stop text); U15 does — it asserts the whole stop message, hint \"run the switch again once the files are on the remote\" included."
     }
   }
 }

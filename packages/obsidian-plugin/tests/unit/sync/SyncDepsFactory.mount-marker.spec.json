@@ -16,8 +16,8 @@
     "MP1_marker_not_checked": {
       "from": "        if (await opts.adapter.exists(mountMarkerPath(spec.owner, spec.repo))) {",
       "to": "        if ((false as boolean) && (await opts.adapter.exists(mountMarkerPath(spec.owner, spec.repo)))) {",
-      "expect": ["P1", "P2"],
-      "_note": "No marker check at all: P1 finds the repository passed; P2 injects its failure into that very check, so the failure it expects never happens."
+      "expect": ["P1"],
+      "_note": "No marker check at all: P1 finds the repository passed; P2 injects its failure into that very check, so the failure it expects never happens. Matrix 25.12 (PR-2 of RFC daa1988f, b1886363; origin/main 6595ccf still gives ['P1', 'P2']): P2 makes every exists under .exocortex/ throw, and PR-2 added a second check there (the plugin download marker), which fails closed with \"could not be checked\" on the same injected failure — so with the CLI marker check gone the verdict P2 asserts still comes. P2 stays pinned to the CLI marker check by MP2."
     },
     "MP2_marker_check_fails_open": {
       "from": "      } catch {\n        // Fail closed: an unanswerable marker check must not let a delete be",
