@@ -1,37 +1,53 @@
 /**
  * The process of a profile generation runs under `sandbox-exec` (requirement
- * d8949e7d). The profile is an allow-list on the file system: nothing may be
- * read or written unless allowed — the system trees and the node and CLI
- * installation may be read, the generation directory read and written. The
- * server's sensitive paths (the copies directory, every source, the auth
- * state, the legacy vault, the store) are denied again after the installation,
- * so an installation inside one of them cannot reopen it; outbound network
- * (unix sockets included — the sockets of other generations) and executing any
- * binary but node are denied. In `sandbox-exec` profiles the last matching rule
- * wins, so each allow follows the deny it narrows.
+ * d8949e7d). The profile denies by default — every operation it does not name
+ * (file, network, signal, Mach service, process inspection, code mapping) is
+ * refused — and imports the system base (`system.sb`: system libraries, the
+ * standard devices, the system agents a process needs). On top of it the
+ * process may read the node executable and the CLI installation, read and write
+ * its generation directory, bind and accept its own socket there, run node and
+ * nothing else, and signal itself and its children. The server's sensitive
+ * paths (the copies directory, every source, the auth state, the legacy vault,
+ * the store, the profiles file) are denied again after the installation, so an
+ * installation inside one of them cannot reopen it. In `sandbox-exec` profiles
+ * the last matching rule wins, so each allow follows the deny it narrows.
  */
 import { spawn, type ChildProcess } from "child_process";
 import { existsSync, realpathSync } from "fs";
-import { dirname } from "path";
+import { dirname, join } from "path";
+import { userInfo } from "os";
 import { checkSandboxPath, within } from "./profileConfig.js";
 
 /** The `sandbox-exec` binary of macOS. */
 export const SANDBOX_EXEC = "/usr/bin/sandbox-exec";
 
 /**
- * System trees a profile process may read: libraries, the dyld cache, `/etc`,
- * time zones, devices. User data lives in none of them.
+ * The data volume seen through the `/System` firmlink: `system.sb` allows
+ * reading `/System`, and the user's files are reachable under this prefix too.
  */
-export const SYSTEM_READ_TREES: readonly string[] = ["/System", "/usr", "/bin", "/sbin", "/private/etc", "/private/var/db/timezone", "/dev"];
-/** Symbolic links at the root a path lookup reads (`/etc` → `/private/etc`, …). */
-const ROOT_LINKS: readonly string[] = ["/etc", "/var", "/tmp"];
-/** Devices a process writes to without user data. */
-const WRITABLE_DEVICES: readonly string[] = ["/dev/null", "/dev/zero", "/dev/dtracehelper", "/dev/random", "/dev/urandom"];
+export const FIRMLINKED_DATA = "/System/Volumes/Data";
+
+/** The layout of a generation directory: what the process may write, and its socket. */
+export interface GenerationLayout {
+  vault: string;
+  home: string;
+  tmp: string;
+  socket: string;
+}
+
+/**
+ * The generation directory itself is read-only for its process: it writes only
+ * into the copy, its home and its temporary directory, and binds its socket —
+ * so it cannot replace the socket by a link the router would follow.
+ */
+export function generationLayout(generation: string): GenerationLayout {
+  return { vault: join(generation, "vault"), home: join(generation, "home"), tmp: join(generation, "tmp"), socket: join(generation, "s.sock") };
+}
 
 export interface SandboxPaths {
   /** The generation directory: the copy, its home, temporary directory and socket. */
   generation: string;
-  /** Read-only trees: the node and CLI installation. */
+  /** Read-only paths: the node executable and the CLI installation. */
   readOnly: string[];
   /** Server paths denied after the installation: copies, sources, auth state, legacy vault, store, profiles file. */
   denied: string[];
@@ -61,27 +77,32 @@ export function sandboxProfile(paths: SandboxPaths): string {
   for (const path of [paths.generation, ...paths.readOnly]) for (const ancestor of ancestors(path)) metadata.add(ancestor);
   const subpaths = (list: readonly string[]): string => list.map((p) => `(subpath ${literal(p)})`).join(" ");
   const literals = (list: Iterable<string>): string => [...list].map((p) => `(literal ${literal(p)})`).join(" ");
+  const layout = generationLayout(paths.generation);
   const lines = [
     "(version 1)",
-    "(allow default)",
-    // Nothing on the file system unless allowed below.
-    "(deny file-read* file-write*)",
-    `(allow file-read* (literal "/") ${subpaths(SYSTEM_READ_TREES)} ${literals(ROOT_LINKS)})`,
-    // Path lookups stat the ancestors of what is allowed; their listing stays denied.
-    `(allow file-read-metadata ${literals(metadata)})`,
+    "(deny default)",
+    '(import "system.sb")',
+    // system.sb allows /System; the user's files must not be read through the firmlink to the data volume.
+    `(deny file-read* file-write* (subpath ${literal(FIRMLINKED_DATA)}))`,
     `(allow file-read* ${subpaths(paths.readOnly)})`,
   ];
   if (paths.denied.length > 0) lines.push(`(deny file-read* file-write* ${subpaths(paths.denied)})`);
   lines.push(
-    `(allow file-read* file-write* (subpath ${literal(paths.generation)}))`,
-    `(allow file-write* ${literals(WRITABLE_DEVICES)})`,
-    // Nothing written into the generation is loaded as code.
-    `(deny file-map-executable (subpath ${literal(paths.generation)}))`,
-    // No outbound connection at all: other generations' sockets, TCP, launchd's sockets.
-    "(deny network-outbound)",
-    "(deny process-exec*)",
+    // Path lookups (realpath of its own vault) stat every ancestor of what is allowed, the copies directory among
+    // them: without this line they fail with EPERM. Measured: it works before or after the deny above alike —
+    // its place is not what makes it work. Their listing stays denied.
+    `(allow file-read-metadata ${literals(metadata)})`,
+    // The generation directory read-only (its cwd); written: only the copy, its home and temporary directory.
+    `(allow file-read* (literal ${literal(paths.generation)}))`,
+    `(allow file-read* file-write* ${subpaths([layout.vault, layout.home, layout.tmp])})`,
+    // Its own socket, bound by path: the path may only ever hold a socket node (never a link the router would
+    // follow), and it is neither removed nor renamed; no outbound connection of any kind.
+    `(allow network-bind network-inbound file-read-metadata (literal ${literal(layout.socket)}))`,
+    `(allow file-write-create (require-all (literal ${literal(layout.socket)}) (vnode-type SOCKET)))`,
+    "(allow process-fork)",
     `(allow process-exec (literal ${literal(paths.node)}))`,
-    "(deny process-info* (target others))",
+    "(allow signal (target self))",
+    "(allow signal (target children))",
   );
   return lines.join("\n");
 }
@@ -133,11 +154,6 @@ export function cliPackageDir(entry: string): string {
   return dirname(dirname(realpathSync.native(entry)));
 }
 
-/** The real path of the node installation (`<prefix>/bin/node` → `<prefix>`). */
-export function nodePrefix(execPath: string = process.execPath): string {
-  return dirname(dirname(realpathSync.native(execPath)));
-}
-
 /** The server paths a profile process must not reach, and the server's home. */
 export interface SandboxGuard {
   denied: string[];
@@ -150,8 +166,10 @@ export function sandboxLauncher(entry: string, callTimeoutSeconds: number, guard
     throw new Error(`--profiles needs ${SANDBOX_EXEC} (macOS): a profile process never runs without the sandbox`);
   }
   const node = realpathSync.native(execPath);
-  const readOnly = [nodePrefix(execPath), cliPackageDir(entry)];
+  const readOnly = [node, cliPackageDir(entry)];
   checkReadOnly(readOnly, guard.denied, guard.home);
+  // The account's home too, when the server runs with another HOME (a service home inside or beside it).
+  checkReadOnly(readOnly, guard.denied, realpathSync.native(userInfo().homedir));
   return {
     sandboxed: true,
     launch(spec) {

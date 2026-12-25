@@ -16,10 +16,12 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   statSync,
+  writeFileSync,
 } from "fs";
-import { isAbsolute, join, sep } from "path";
+import { dirname, isAbsolute, join, sep } from "path";
 import { POLICY_NAME, isPlainObject, repeatedKey } from "../oauth/accessPolicy.js";
 
 /** The only version of the format. */
@@ -144,6 +146,9 @@ export function readProfilesConfig(file: string): ProfilesConfig {
   return parseProfilesConfig(text);
 }
 
+/** The file that marks a directory as the copies directory of this server: a directory without it is never swept. */
+export const COPIES_MARKER = ".exocortex-profile-copies";
+
 /** Whether `inner` is `outer` or lies inside it (both real paths). */
 export function within(inner: string, outer: string): boolean {
   return inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
@@ -154,7 +159,10 @@ export function within(inner: string, outer: string): boolean {
  * (its real path, with no quote, backslash or control character), the copies
  * directory created owner-only when missing, refused when it is reached through
  * a symbolic link, open to group or others or of another user, and neither
- * inside a source nor holding one. Returns the real paths.
+ * inside a source nor holding one. The copies directory carries a marker file;
+ * an existing directory that holds entries but no marker is refused — it is
+ * not one this server made, and the start would remove what it holds. Returns
+ * the real paths.
  */
 export function prepareCopies(config: ProfilesConfig): { copies: string; sources: Map<string, string> } {
   const sources = new Map<string, string>();
@@ -175,6 +183,17 @@ export function prepareCopies(config: ProfilesConfig): { copies: string; sources
     stats = lstatSync(config.copies);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    // Nothing is created through a link: the nearest existing ancestor must be its own real path.
+    let ancestor = dirname(config.copies);
+    for (;;) {
+      try {
+        if (realpathSync.native(ancestor) !== ancestor) throw new ProfilesConfigError(`copies ${config.copies} is not its own real path: a symbolic link or another case on its path (${ancestor})`);
+        break;
+      } catch (inner) {
+        if ((inner as NodeJS.ErrnoException).code !== "ENOENT") throw inner;
+        ancestor = dirname(ancestor);
+      }
+    }
     mkdirSync(config.copies, { recursive: true, mode: 0o700 });
     chmodSync(config.copies, 0o700);
     stats = lstatSync(config.copies);
@@ -195,6 +214,19 @@ export function prepareCopies(config: ProfilesConfig): { copies: string; sources
   for (const [name, source] of sources) {
     if (within(copies, source)) throw new ProfilesConfigError(`copies ${copies} lies inside the source of profile "${name}"`);
     if (within(source, copies)) throw new ProfilesConfigError(`the source of profile "${name}" lies inside copies ${copies}`);
+  }
+  const marker = join(copies, COPIES_MARKER);
+  let marked = true;
+  try {
+    lstatSync(marker);
+  } catch {
+    marked = false;
+  }
+  if (!marked) {
+    if (readdirSync(copies).length > 0) {
+      throw new ProfilesConfigError(`copies ${copies} holds entries but no ${COPIES_MARKER}: it is not a copies directory of this server, and its start would remove them`);
+    }
+    writeFileSync(marker, "the copies directory of exocortex mcp --profiles: the generations in it are removed at start\n", { mode: 0o600, flag: "wx" });
   }
   return { copies, sources };
 }

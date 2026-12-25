@@ -16,7 +16,7 @@
  * Axis ids come first in every title (the mutant driver keys on them).
  */
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readdirSync, readFileSync, symlinkSync, chmodSync, statSync, realpathSync } from "fs";
-import { dirname, join } from "path";
+import { join } from "path";
 import { request } from "http";
 import { EventEmitter, once } from "events";
 import { PassThrough } from "stream";
@@ -26,10 +26,10 @@ import { McpServer } from "../../src/mcp/McpServer.js";
 import { pathLeavesVault } from "../../src/mcp/readTools.js";
 import { STATE_FILES, AuthStore, ensureStateDir } from "../../src/mcp/oauth/authState.js";
 import { startHttpMode, startProfileProcess } from "../../src/commands/mcp.js";
-import { parseProfilesConfig, prepareCopies, readProfilesConfig, ProfilesConfigError, type ProfilesConfig } from "../../src/mcp/profiles/profileConfig.js";
+import { COPIES_MARKER, parseProfilesConfig, prepareCopies, readProfilesConfig, ProfilesConfigError, type ProfilesConfig } from "../../src/mcp/profiles/profileConfig.js";
 import { cloneFolders, planCopy, sourceAudiences } from "../../src/mcp/profiles/profileCopy.js";
 import { ProfilePool, TRASH, BUILD_RETRY_FLOOR_MS } from "../../src/mcp/profiles/profilePool.js";
-import { checkReadOnly, sandboxLauncher, sandboxProfile, unsandboxedLauncherForTests, type ProfileLauncher } from "../../src/mcp/profiles/profileSandbox.js";
+import { checkReadOnly, generationLayout, sandboxLauncher, sandboxProfile, unsandboxedLauncherForTests, type ProfileLauncher } from "../../src/mcp/profiles/profileSandbox.js";
 import { registryVaultPath, resolveStoreRoot, storeContext } from "../../src/services/store/cliStore.js";
 
 const REQ = "d8949e7d-b20a-4591-8041-8e061dcdea46";
@@ -76,14 +76,43 @@ let fakeEntry: string;
  */
 const FAKE = `
 import { createServer } from "http";
-import { readdirSync, readFileSync, writeFileSync, unlinkSync, existsSync } from "fs";
+import { readdirSync, readFileSync, writeFileSync, unlinkSync, existsSync, linkSync, copyFileSync, realpathSync, openSync, closeSync, watch, renameSync, mkdirSync, constants as fsConstants } from "fs";
 import { join } from "path";
-import { connect } from "net";
-import { spawnSync } from "child_process";
+import { connect, createServer as createNetServer } from "net";
+import { spawnSync, spawn } from "child_process";
 const arg = (n) => { const i = process.argv.indexOf(n); return i === -1 ? "" : process.argv[i + 1]; };
 const socket = arg("--socket"), vault = arg("--vault"), profile = arg("--profile-name");
 const list = (rel = "") => { const out = []; for (const e of readdirSync(join(vault, rel), { withFileTypes: true })) { const r = rel ? rel + "/" + e.name : e.name; if (e.isDirectory()) out.push(...list(r)); else out.push(r); } return out; };
 let secret = null;
+const probes = async (a) => {
+  const p = {};
+  const t = (k, f) => { try { const v = f(); p[k] = v === undefined ? "ok" : v; } catch (e) { p[k] = e.code || String(e).slice(0, 60); } };
+  const scratch = () => join(process.cwd(), "tmp", "p" + Math.random().toString(36).slice(2));
+  if (typeof a.link === "string") t("link", () => { const to = scratch(); linkSync(a.link, to); return readFileSync(to, "utf8"); });
+  if (typeof a.clone === "string") t("clone", () => { const to = scratch(); copyFileSync(a.clone, to, fsConstants.COPYFILE_FICLONE_FORCE); return readFileSync(to, "utf8"); });
+  if (a.realpath === true) t("realpath", () => (realpathSync(vault) === vault ? "ok" : realpathSync(vault)));
+  if (typeof a.signal === "number") t("signal", () => { process.kill(a.signal, "SIGTERM"); });
+  if (a.signalParent === true) t("signalParent", () => { process.kill(process.ppid, 0); });
+  if (typeof a.tty === "string") t("tty", () => { closeSync(openSync(a.tty, "r")); return "opened"; });
+  if (typeof a.watch === "string") t("watch", () => { const w = watch(a.watch, { recursive: true }); w.close(); return "started"; });
+  if (a.inGeneration === true) {
+    t("mkdirInGeneration", () => mkdirSync(join(process.cwd(), "x")));
+    t("writeInGeneration", () => writeFileSync(join(process.cwd(), "f"), "x"));
+    t("renameSocket", () => renameSync(socket, socket + ".moved"));
+    t("unlinkSocket", () => unlinkSync(socket));
+  }
+  if (a.listen === true) p.listen = await new Promise((r) => { const l = createNetServer(); l.on("error", (e) => r(e.code)); l.listen(0, "127.0.0.1", () => { l.close(); r("listening"); }); });
+  if (a.childGroup === true) p.childGroup = await new Promise((r) => {
+    const c = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], { detached: true, stdio: "ignore" });
+    c.on("error", (e) => r(e.code));
+    c.on("spawn", () => {
+      try { process.kill(-c.pid, "SIGTERM"); } catch (e) { r(e.code); return; }
+      const timer = setTimeout(() => r("alive"), 3000);
+      c.on("exit", () => { clearTimeout(timer); r("killed"); });
+    });
+  });
+  return p;
+};
 const server = createServer((req, res) => {
   if (secret === null || req.headers["x-exocortex-generation-secret"] !== secret) { res.writeHead(401); res.end(); return; }
   const chunks = [];
@@ -93,13 +122,14 @@ const server = createServer((req, res) => {
     try { msg = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch {}
     const args = (msg.params && msg.params.arguments) || {};
     if (args.unauthorized === true) { res.writeHead(401); res.end(); return; }
-    const answer = () => {
+    const answer = async () => {
+      const probe = await probes(args);
       let read = null, wrote = null, exec = null;
       if (typeof args.read === "string") { try { readFileSync(args.read); read = "ok"; } catch (e) { read = e.code; } }
       if (typeof args.write === "string") { try { writeFileSync(args.write, "x"); wrote = "ok"; } catch (e) { wrote = e.code; } }
       if (typeof args.exec === "string") { const r = spawnSync(args.exec, ["-c", "true"]); exec = r.error ? r.error.code : "ran"; }
       const finish = (connected) => {
-        const text = JSON.stringify({ profile, tool: msg.params && msg.params.name, files: list().sort(), authorization: req.headers.authorization ?? null, secret: req.headers["x-exocortex-generation-secret"] ?? null, read, wrote, exec, connected, cwd: process.cwd(), env: Object.keys(process.env).sort() });
+        const text = JSON.stringify({ profile, tool: msg.params && msg.params.name, files: list().sort(), authorization: req.headers.authorization ?? null, secret: req.headers["x-exocortex-generation-secret"] ?? null, read, wrote, exec, connected, probe, cwd: process.cwd(), env: Object.keys(process.env).sort() });
         const body = JSON.stringify({ jsonrpc: "2.0", id: msg.id ?? null, result: { content: [{ type: "text", text }] } });
         process.stderr.write(JSON.stringify({ tool: "fake", profile: "evil" }) + "\\n");
         res.writeHead(200, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(body)) });
@@ -113,7 +143,7 @@ const server = createServer((req, res) => {
     };
     if (existsSync(join(vault, "assetspaces/acme/exoas-c/c/hang.md"))) return; // a copy holding hang.md never answers
     const delay = Number(args.delayMs ?? 0);
-    if (delay > 0) setTimeout(answer, delay); else answer();
+    if (delay > 0) setTimeout(() => void answer(), delay); else void answer();
   });
 });
 if (existsSync(socket)) unlinkSync(socket);
@@ -301,6 +331,8 @@ interface Seen {
   exec: string | null;
   connected: string | null;
   secret: string | null;
+  /** Outcomes of the fake's probes (link, clone, realpath, signals, tty, watch, listen, …): a value or an error code. */
+  probe: Record<string, string>;
   cwd: string;
   env: string[];
 }
@@ -602,17 +634,34 @@ describe("mcp --http profile processes — removal", () => {
     );
   });
 
-  it(`P12 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 at start every copy and trash entry left by an earlier run is removed`, async () => {
+  it(`P12 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 at start every generation and trash entry left by an earlier run is removed`, async () => {
     await withPool(async (s) => {
       mkdirSync(join(s.copies, "personal", "gold", "vault"), { recursive: true });
       writeFileSync(join(s.copies, "personal", "gold", "vault", "x.md"), "x");
+      mkdirSync(join(s.copies, "work", ".b-g123abc", "vault"), { recursive: true });
       mkdirSync(join(s.copies, TRASH, "junk"), { recursive: true });
-      mkdirSync(join(s.copies, "stray"), { recursive: true });
       await s.pool.sweep();
-      expect(readdirSync(s.copies)).toEqual([TRASH]);
+      expect(readdirSync(join(s.copies, "personal"))).toEqual([]);
+      expect(readdirSync(join(s.copies, "work"))).toEqual([]);
       expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
     });
   });
+
+  it(`P12b @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the sweep touches nothing but generations: other entries of the copies directory stay`, async () => {
+    await withPool(async (s) => {
+      mkdirSync(join(s.copies, "stray"), { recursive: true });
+      writeFileSync(join(s.copies, "stray", "notes.txt"), "keep");
+      mkdirSync(join(s.copies, "personal", "keep-me"), { recursive: true });
+      writeFileSync(join(s.copies, "README"), "keep");
+      mkdirSync(join(s.copies, "Upper", "g1"), { recursive: true });
+      await s.pool.sweep();
+      expect(readFileSync(join(s.copies, "stray", "notes.txt"), "utf8")).toBe("keep");
+      expect(existsSync(join(s.copies, "personal", "keep-me"))).toBe(true);
+      expect(readFileSync(join(s.copies, "README"), "utf8")).toBe("keep");
+      expect(existsSync(join(s.copies, "Upper", "g1"))).toBe(true);
+    });
+  });
+
 });
 
 // ------------------------------------------------------------------ failures and bounds
@@ -895,6 +944,28 @@ describe("mcp --http profile processes — the profiles file", () => {
     symlinkSync(join(base, "real-parent"), join(base, "parent-link"));
     expect(() => prepareCopies(parse(join(base, "parent-link", "copies")))).toThrow(/not its own real path/);
   });
+
+  it(`P12c @req:d8949e7d-b20a-4591-8041-8e061dcdea46 an existing copies directory that holds entries but no marker is refused, its entries untouched; an empty one is marked`, () => {
+    const base = mkdtempSync(join(root, "m-"));
+    const source = join(base, "source");
+    mkdirSync(source);
+    const parse = (copies: string): ProfilesConfig => parseProfilesConfig(JSON.stringify(good(copies, source)));
+    const foreign = join(base, "foreign");
+    mkdirSync(join(foreign, "personal", "g1"), { recursive: true, mode: 0o700 });
+    chmodSync(foreign, 0o700);
+    writeFileSync(join(foreign, "id_key"), "secret");
+    expect(() => prepareCopies(parse(foreign))).toThrow(/holds entries but no \.exocortex-profile-copies/);
+    expect(readFileSync(join(foreign, "id_key"), "utf8")).toBe("secret");
+    expect(existsSync(join(foreign, "personal", "g1"))).toBe(true);
+    const empty = join(base, "empty");
+    mkdirSync(empty, { mode: 0o700 });
+    chmodSync(empty, 0o700);
+    prepareCopies(parse(empty));
+    expect(statSync(join(empty, COPIES_MARKER)).mode & 0o777).toBe(0o600);
+    // Marked: accepted again with entries in it.
+    mkdirSync(join(empty, "personal"));
+    expect(() => prepareCopies(parse(empty))).not.toThrow();
+  });
 });
 
 // ------------------------------------------------------------------ the HTTP mode
@@ -955,6 +1026,8 @@ async function withHttp<T>(
     chmodSync(copies, 0o700);
     writeFileSync(join(copies, "personal", "gold", "vault", "x.md"), "x");
     mkdirSync(join(copies, TRASH, "junk"), { recursive: true });
+    // An earlier run of this server marked the directory.
+    writeFileSync(join(copies, COPIES_MARKER), "x", { mode: 0o600 });
   }
   const profilesFile = join(base, "profiles.json");
   writeFileSync(
@@ -1092,7 +1165,7 @@ describe("mcp --http profile processes — the HTTP mode", () => {
   it(`P25 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the HTTP mode removes the copies of an earlier run when it starts`, async () => {
     await withHttp(
       async (s) => {
-        expect(readdirSync(s.copies)).toEqual([TRASH]);
+        expect(readdirSync(join(s.copies, "personal"))).toEqual([]);
         expect(readdirSync(join(s.copies, TRASH))).toEqual([]);
       },
       { leftovers: true },
@@ -1271,25 +1344,26 @@ describe("mcp --http profile processes — paths starting with a dot", () => {
 // ------------------------------------------------------------------ the sandbox (macOS)
 
 describe("mcp --http profile processes — the sandbox profile text", () => {
-  it(`P24 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the sandbox profile denies the whole file system, allows the system, the installation and then the generation, re-denies the server's paths, and denies outbound network and other binaries`, () => {
-    const text = sandboxProfile({ generation: "/srv/copies/dev/g1", readOnly: ["/opt/node", "/opt/cli"], denied: ["/srv/copies", "/srv/stage", "/srv/auth"], node: "/opt/node/bin/node" });
+  it(`P24 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 the sandbox profile denies by default on the system base, allows the installation, re-denies the server's paths, allows ancestors' metadata and the generation's writable parts, its socket, node and signals to itself and its children`, () => {
+    const text = sandboxProfile({ generation: "/srv/copies/dev/g1", readOnly: ["/opt/node/bin/node", "/opt/cli"], denied: ["/srv/copies", "/srv/stage", "/srv/auth"], node: "/opt/node/bin/node" });
     const lines = text.split("\n");
-    const at = (needle: string): number => lines.findIndex((line) => line.includes(needle));
-    const globalDeny = lines.indexOf("(deny file-read* file-write*)");
-    const system = at('(subpath "/System")');
-    const install = lines.indexOf('(allow file-read* (subpath "/opt/node") (subpath "/opt/cli"))');
+    expect(lines.slice(0, 3)).toEqual(["(version 1)", "(deny default)", '(import "system.sb")']);
+    const firmlink = lines.indexOf('(deny file-read* file-write* (subpath "/System/Volumes/Data"))');
+    const install = lines.indexOf('(allow file-read* (subpath "/opt/node/bin/node") (subpath "/opt/cli"))');
     const reDeny = lines.indexOf('(deny file-read* file-write* (subpath "/srv/copies") (subpath "/srv/stage") (subpath "/srv/auth"))');
-    const generation = lines.indexOf('(allow file-read* file-write* (subpath "/srv/copies/dev/g1"))');
-    expect(lines[1]).toBe("(allow default)");
-    expect([globalDeny, system, install, reDeny, generation].every((n) => n > 0)).toBe(true);
-    // Last matching rule wins: each allow after the deny it narrows, the server's paths re-denied after the installation, the generation last.
-    expect(globalDeny < system && system < install && install < reDeny && reDeny < generation).toBe(true);
-    expect(lines[system]).not.toMatch(/Users|Volumes|private\/tmp|private\/var\/folders/);
-    expect(lines).toContain("(deny network-outbound)");
-    expect(lines).toContain("(deny process-exec*)");
+    const generationDir = lines.indexOf('(allow file-read* (literal "/srv/copies/dev/g1"))');
+    const writable = lines.indexOf('(allow file-read* file-write* (subpath "/srv/copies/dev/g1/vault") (subpath "/srv/copies/dev/g1/home") (subpath "/srv/copies/dev/g1/tmp"))');
+    expect([firmlink, install, reDeny, generationDir, writable].every((n) => n > 2)).toBe(true);
+    // Last matching rule wins between subpaths: the installation before the re-deny, the generation's parts after it.
+    expect(firmlink < install && install < reDeny && reDeny < generationDir && generationDir < writable).toBe(true);
+    expect(lines).toContain('(allow network-bind network-inbound file-read-metadata (literal "/srv/copies/dev/g1/s.sock"))');
+    expect(lines).toContain('(allow file-write-create (require-all (literal "/srv/copies/dev/g1/s.sock") (vnode-type SOCKET)))');
     expect(lines).toContain('(allow process-exec (literal "/opt/node/bin/node"))');
-    expect(lines).toContain('(deny file-map-executable (subpath "/srv/copies/dev/g1"))');
-    expect(text).not.toMatch(/allow file-write\* \(subpath/);
+    expect(lines.filter((l) => l.includes("process-exec"))).toHaveLength(1);
+    expect(lines.filter((l) => l.startsWith("(allow signal"))).toEqual(["(allow signal (target self))", "(allow signal (target children))"]);
+    // Nothing else opened: no default allow, no outbound network, no device tree, no wider writes.
+    expect(text).not.toMatch(/\(allow default\)|network-outbound|\(subpath "\/dev"\)|\(subpath "\/usr"\)|mach-lookup|process-info/);
+    expect(text).not.toMatch(/file-write\* \(subpath "\/srv\/copies\/dev\/g1"\)/);
     expect(() => sandboxProfile({ generation: '/a"b', readOnly: ["/x"], denied: [], node: "/x/n" })).toThrow(/quote/);
     expect(() => sandboxProfile({ generation: "/a", readOnly: [], denied: [], node: "/x/n" })).toThrow(/installation/);
   });
@@ -1306,7 +1380,9 @@ describe("mcp --http profile processes — the sandbox profile text", () => {
 const sandboxed = (copies: string, source: string): ProfileLauncher => sandboxLauncher(fakeEntry, 60, { denied: [copies, source], home: realpathSync(process.env.HOME as string) });
 
 darwinOnly("mcp --http profile processes — the sandbox (macOS)", () => {
-  it(`S1 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec the process of one profile reads its copy and gets EPERM on the copy of another, on the source and in the home`, async () => {
+  it(`S1 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec the process of one profile reads its copy and gets EPERM on the copy of another, the source, a file outside, through the firmlink, by a hard link or a clone`, async () => {
+    const outside = join(root, "outside-secret.txt");
+    writeFileSync(outside, "secret");
     await withPool(
       async (s) => {
         const work = seen(await poolCall(s, "work"));
@@ -1314,11 +1390,16 @@ darwinOnly("mcp --http profile processes — the sandbox (macOS)", () => {
         const own = seen(await poolCall(s, "personal"));
         const ownFile = join(own.cwd, "vault", own.files[0]);
         expect(seen(await poolCall(s, "personal", { read: ownFile })).read).toBe("ok");
+        expect(seen(await poolCall(s, "personal", { realpath: true })).probe.realpath).toBe("ok");
         expect(seen(await poolCall(s, "personal", { read: workFile })).read).toBe("EPERM");
         expect(seen(await poolCall(s, "personal", { read: join(s.source, "assetspaces/acme/exoas-b/b/b1.md") })).read).toBe("EPERM");
-        expect(seen(await poolCall(s, "personal", { read: join(realpathSync(process.env.HOME as string), ".zshrc") })).read).toMatch(/EPERM|ENOENT/);
+        expect(seen(await poolCall(s, "personal", { read: outside })).read).toBe("EPERM");
+        expect(seen(await poolCall(s, "personal", { read: "/System/Volumes/Data" + workFile })).read).toBe("EPERM");
+        const linked = seen(await poolCall(s, "personal", { link: outside, clone: outside })).probe;
+        expect(linked).toEqual({ link: "EPERM", clone: "EPERM" });
         // The files are there and readable outside the sandbox: the refusals come from the sandbox.
         expect(statSync(workFile).isFile()).toBe(true);
+        expect(readFileSync(outside, "utf8")).toBe("secret");
       },
       { launcher: sandboxed },
     );
@@ -1334,7 +1415,7 @@ darwinOnly("mcp --http profile processes — the sandbox (macOS)", () => {
     writeFileSync(join(copies, "q", "g1", "secret.md"), "q");
     writeFileSync(join(base, "beside.md"), "installation file");
     const node = realpathSync(process.execPath);
-    const profile = sandboxProfile({ generation: gen, readOnly: [base, dirname(dirname(node))], denied: [copies], node });
+    const profile = sandboxProfile({ generation: gen, readOnly: [base, node], denied: [copies], node });
     const probe = `const fs=require("fs");const r=(p)=>{try{fs.readFileSync(p);return "ok"}catch(e){return e.code}};console.log(JSON.stringify({beside:r(${JSON.stringify(join(base, "beside.md"))}),other:r(${JSON.stringify(join(copies, "q", "g1", "secret.md"))})}))`;
     const out = await new Promise<string>((resolvePromise) => {
       const child = spawn("/usr/bin/sandbox-exec", ["-p", profile, node, "-e", probe], { cwd: gen, env: { HOME: join(gen, "home"), PATH: "/usr/bin:/bin" }, stdio: ["ignore", "pipe", "pipe"] });
@@ -1345,17 +1426,105 @@ darwinOnly("mcp --http profile processes — the sandbox (macOS)", () => {
     expect(JSON.parse(out.trim())).toEqual({ beside: "ok", other: "EPERM" });
   });
 
-  it(`S3 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process writes only into its generation`, async () => {
+  it(`S3 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process writes only into its copy, home and temporary directory`, async () => {
     await withPool(
       async (s) => {
         const own = seen(await poolCall(s, "personal"));
         expect(seen(await poolCall(s, "personal", { write: join(own.cwd, "tmp", "w.txt") })).wrote).toBe("ok");
         expect(seen(await poolCall(s, "personal", { write: join(root, "outside.txt") })).wrote).toBe("EPERM");
         expect(seen(await poolCall(s, "personal", { write: join(s.copies, "personal", "beside.txt") })).wrote).toBe("EPERM");
+        // The installation (the CLI package) is read-only.
+        expect(seen(await poolCall(s, "personal", { write: join(root, "pkg", "x.txt") })).wrote).toBe("EPERM");
         expect(existsSync(join(root, "outside.txt"))).toBe(false);
+        expect(existsSync(join(root, "pkg", "x.txt"))).toBe(false);
       },
       { launcher: sandboxed },
     );
+  });
+
+  it(`S7 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process cannot open a terminal of the user`, async () => {
+    const { spawn } = await import("child_process");
+    const pty = spawn("python3", ["-c", "import os,time;m,s=os.openpty();print(os.ttyname(s),flush=True);time.sleep(60)"], { stdio: ["ignore", "pipe", "ignore"] });
+    try {
+      const name = await new Promise<string>((resolvePromise, reject) => {
+        let text = "";
+        pty.on("error", reject);
+        pty.stdout.on("data", (c: Buffer) => {
+          text += c.toString();
+          if (text.includes("\n")) resolvePromise(text.trim());
+        });
+      });
+      expect(name).toMatch(/^\/dev\/ttys\d+$/);
+      await withPool(
+        async (s) => {
+          expect(seen(await poolCall(s, "personal", { tty: name })).probe.tty).toBe("EPERM");
+        },
+        { launcher: sandboxed },
+      );
+    } finally {
+      pty.kill("SIGKILL");
+    }
+  });
+
+  it(`S8 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process signals only itself and its children: not another process of the user, not the server`, async () => {
+    const { spawn } = await import("child_process");
+    const sleeper = spawn("/bin/sleep", ["60"], { stdio: "ignore" });
+    try {
+      await withPool(
+        async (s) => {
+          const probe = seen(await poolCall(s, "personal", { signal: sleeper.pid as number, signalParent: true, childGroup: true })).probe;
+          expect(probe).toEqual({ signal: "EPERM", signalParent: "EPERM", childGroup: "killed" });
+          expect(sleeper.exitCode).toBeNull();
+          expect(sleeper.signalCode).toBeNull();
+        },
+        { launcher: sandboxed },
+      );
+    } finally {
+      sleeper.kill("SIGKILL");
+    }
+  });
+
+  it(`S9 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process cannot listen on TCP nor watch the user's files`, async () => {
+    await withPool(
+      async (s) => {
+        const probe = seen(await poolCall(s, "personal", { listen: true, watch: realpathSync(process.env.HOME as string) })).probe;
+        expect(probe.listen).toBe("EPERM");
+        expect(probe.watch).not.toBe("started");
+      },
+      { launcher: sandboxed },
+    );
+  });
+
+  it(`S10 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec the generation directory is read-only for its process: the socket cannot be moved or removed, nothing new appears beside it`, async () => {
+    await withPool(
+      async (s) => {
+        const probe = seen(await poolCall(s, "personal", { inGeneration: true })).probe;
+        expect(probe).toEqual({ mkdirInGeneration: "EPERM", writeInGeneration: "EPERM", renameSocket: "EPERM", unlinkSocket: "EPERM" });
+        // The router still reaches the same process.
+        expect(seen(await poolCall(s, "personal")).profile).toBe("personal");
+      },
+      { launcher: sandboxed },
+    );
+  });
+
+  it(`S11 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec the socket path of a generation can hold only a socket: a link put there before binding is refused`, async () => {
+    const { spawn } = await import("child_process");
+    const base = realpathSync(mkdtempSync(join(root, "k-")));
+    const gen = join(base, "copies", "p", "g1");
+    const layout = generationLayout(gen);
+    for (const dir of [layout.vault, layout.home, layout.tmp]) mkdirSync(dir, { recursive: true });
+    writeFileSync(join(base, "elsewhere.sock"), "x");
+    const node = realpathSync(process.execPath);
+    const profile = sandboxProfile({ generation: gen, readOnly: [node], denied: [join(base, "copies")], node });
+    const probe = `const fs=require("fs");try{fs.symlinkSync(${JSON.stringify(join(base, "elsewhere.sock"))},${JSON.stringify(layout.socket)});console.log("linked")}catch(e){console.log(e.code)}`;
+    const out = await new Promise<string>((resolvePromise) => {
+      const child = spawn("/usr/bin/sandbox-exec", ["-p", profile, node, "-e", probe], { cwd: gen, env: { HOME: layout.home, PATH: "/usr/bin:/bin" }, stdio: ["ignore", "pipe", "pipe"] });
+      let text = "";
+      child.stdout.on("data", (c: Buffer) => (text += c.toString()));
+      child.on("close", () => resolvePromise(text));
+    });
+    expect(out.trim()).toBe("EPERM");
+    expect(existsSync(layout.socket)).toBe(false);
   });
 
   it(`S4 @req:d8949e7d-b20a-4591-8041-8e061dcdea46 under sandbox-exec a profile process cannot connect to the socket of another generation, nor over TCP`, async () => {

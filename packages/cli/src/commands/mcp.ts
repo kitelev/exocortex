@@ -355,14 +355,18 @@ export async function startHttpMode(
     await sourceAudiences(prepared.sources, env);
     const vaultReal = realpathSync.native(settings.vault);
     const authReal = realpathSync.native(store.dir);
-    for (const [what, path] of [["--vault", vaultReal], ["--auth-state", authReal]] as const) {
-      // A copies directory inside the legacy vault would be served to legacy tokens; inside the auth state it would mix with its files.
+    const profilesReal = realpathSync.native(settings.profiles);
+    const storeRoot = resolveStoreRoot(undefined, env);
+    const overlapping: Array<[string, string]> = [["--vault", vaultReal], ["--auth-state", authReal], ["the profiles file", profilesReal]];
+    if (existsSync(storeRoot)) overlapping.push(["the store", realpathSync.native(storeRoot)]);
+    for (const [what, path] of overlapping) {
+      // A copies directory inside the legacy vault would be served to legacy tokens; inside the auth state or the store
+      // it would mix with their files, and its start removes generations it finds.
       if (within(prepared.copies, path) || within(path, prepared.copies)) {
         throw new ProfilesConfigError(`copies ${prepared.copies} and ${what} ${path} overlap`);
       }
     }
-    const storeRoot = resolveStoreRoot(undefined, env);
-    const denied = [prepared.copies, ...prepared.sources.values(), authReal, vaultReal, realpathSync.native(settings.profiles)];
+    const denied = [prepared.copies, ...prepared.sources.values(), authReal, vaultReal, profilesReal];
     if (existsSync(storeRoot)) denied.push(realpathSync.native(storeRoot));
     const launcher = deps.makeProfileLauncher({ denied: [...new Set(denied)], home: realpathSync.native(env.HOME !== undefined && env.HOME !== "" ? env.HOME : homedir()) });
     const log = (line: string): void => void deps.proc.stderr.write(line + "\n");
@@ -416,7 +420,8 @@ export async function startHttpMode(
   // included: no run outlives the server (only SIGKILL cannot be caught).
   // The lock is not released here: the system closes its socket when the process dies, and the next start takes it over.
   deps.proc.once("exit", () => killRunningGroups(running));
-  if (pool !== undefined) deps.proc.once("exit", () => void pool.close());
+  // The exit cannot wait: every profile process is killed synchronously, whatever it ignores.
+  if (pool !== undefined) deps.proc.once("exit", () => pool.killAll());
   deps.proc.stderr.write(`exocortex mcp: read-only HTTP on ${settings.socket}, vault ${settings.vault}, resource ${oauth.resource}\n`);
   if (policy.explicit && policy.legacy !== null) {
     deps.proc.stderr.write(

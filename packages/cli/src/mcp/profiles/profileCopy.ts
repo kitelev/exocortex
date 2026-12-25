@@ -102,14 +102,19 @@ const COPY_CONCURRENCY = 16;
  * Copy `folders` of `source` into the vault `dest`: directories 0700, regular
  * files 0600 (an APFS clone where the file system offers one), entries whose
  * name starts with `.` skipped, other kinds of entries skipped; a symbolic link
- * anywhere refuses the copy. Returns the number of files copied.
+ * anywhere refuses the copy; an aborted signal stops it between files. Returns
+ * the number of files copied.
  */
-export async function cloneFolders(source: string, folders: string[], dest: string): Promise<number> {
+export async function cloneFolders(source: string, folders: string[], dest: string, signal?: AbortSignal): Promise<number> {
+  const stopIfAborted = (): void => {
+    if (signal?.aborted === true) throw new ProfileBuildError("the copy was stopped: it took longer than its deadline");
+  };
   await fsp.mkdir(dest, { recursive: true, mode: 0o700 });
   const files: Array<[string, string]> = [];
   const walk = async (from: string, to: string): Promise<void> => {
     await fsp.mkdir(to, { recursive: true, mode: 0o700 });
     for (const entry of await fsp.readdir(from, { withFileTypes: true })) {
+      stopIfAborted();
       if (entry.name.startsWith(".")) continue;
       const src = join(from, entry.name);
       if (entry.isSymbolicLink()) throw new ProfileBuildError(`the source holds a symbolic link: ${src.slice(source.length + 1)}`);
@@ -127,6 +132,7 @@ export async function cloneFolders(source: string, folders: string[], dest: stri
   let next = 0;
   const worker = async (): Promise<void> => {
     while (next < files.length) {
+      stopIfAborted();
       const [src, to] = files[next++];
       // copyFile follows a link that replaced the file after the walk (a local writer of the source only): a known limit of req d8949e7d.
       await fsp.copyFile(src, to, fsConstants.COPYFILE_FICLONE);

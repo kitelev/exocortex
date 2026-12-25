@@ -22,9 +22,10 @@ import { request, type IncomingMessage, type ServerResponse } from "http";
 import { join } from "path";
 import type { ChildProcess } from "child_process";
 import type { McpRequestHandler } from "../oauth/authServer.js";
+import { POLICY_NAME } from "../oauth/accessPolicy.js";
 import type { ProfilesConfig, ServedProfile } from "./profileConfig.js";
 import { ProfileBuildError, cloneFolders, planCopy, type CopyPlan } from "./profileCopy.js";
-import type { LaunchSpec, ProfileLauncher } from "./profileSandbox.js";
+import { generationLayout, type LaunchSpec, type ProfileLauncher } from "./profileSandbox.js";
 
 /** A failed build is not retried sooner than this; calls in between get 503 at once. */
 export const BUILD_RETRY_FLOOR_MS = 60_000;
@@ -32,6 +33,8 @@ export const BUILD_RETRY_FLOOR_MS = 60_000;
 export const READY_TIMEOUT_MS = 30_000;
 /** Time a stopped profile process gets before it is killed. */
 export const STOP_GRACE_MS = 5_000;
+/** Planning and copying a generation together: past it the build fails (the copy stops between files). */
+export const COPY_TIMEOUT_MS = 15 * 60_000;
 /** Default time the warm-up call of a new copy may take (it builds the copy's graph cache). */
 export const WARM_UP_TIMEOUT_MS = 15 * 60_000;
 /** Default bound of calls waiting for builds across all profiles: the rest of the server's connections stay free. */
@@ -44,6 +47,8 @@ const MAX_RELAYED_LINE = 8 * 1024;
 export const MAX_FORWARDED_BODY_BYTES = 256 * 1024;
 /** Name of the trash directory inside the copies directory. */
 export const TRASH = ".trash";
+/** A generation directory (`g…`) or one still being built (`.b-g…`): the only entries a sweep removes. */
+const GENERATION_ENTRY = /^(?:\.b-)?g[0-9a-z]+$/;
 
 /** Headers of a client request a profile process receives; everything else (Authorization above all) stays behind. */
 const FORWARDED_REQUEST_HEADERS = ["content-type", "accept", "mcp-protocol-version"];
@@ -93,6 +98,8 @@ export interface ProfilePoolOptions {
   warmUpTimeoutMs?: number;
   /** Bound of calls waiting for builds ({@link MAX_WAITING_CALLS} by default). */
   maxWaitingCalls?: number;
+  /** Bound of planning and copying a generation ({@link COPY_TIMEOUT_MS} by default). */
+  copyTimeoutMs?: number;
   /** Called when a generation's directory has been deleted (test seam). */
   onRemoved?: (profile: string, generation: string) => void;
 }
@@ -155,6 +162,8 @@ export class ProfilePool {
   private chain: Promise<unknown> = Promise.resolve();
   private closed = false;
   private readonly removals = new Set<Promise<void>>();
+  /** Every profile process not yet exited: the server's exit kills them synchronously ({@link killAll}). */
+  private readonly children = new Set<ChildProcess>();
   /** Builds in the order they started (diagnostics and tests). */
   readonly buildLog: Array<{ profile: string; generation: string; startedAt: number }> = [];
 
@@ -177,16 +186,22 @@ export class ProfilePool {
   }
 
   /**
-   * Remove everything an earlier run left in the copies directory: each entry
-   * is renamed into the trash at once, then the trash is emptied. Resolves when
-   * nothing is left.
+   * Remove what an earlier run left in the copies directory: in every
+   * directory named like a profile, each entry shaped like a generation
+   * (`g…`, or `.b-g…` while it was being built) is renamed into the trash at
+   * once, then the trash is emptied. Nothing else is touched. Resolves when the
+   * trash is empty.
    */
   async sweep(): Promise<void> {
     const trash = join(this.options.copies, TRASH);
     mkdirSync(trash, { recursive: true, mode: 0o700 });
-    for (const entry of readdirSync(this.options.copies)) {
-      if (entry === TRASH) continue;
-      renameSync(join(this.options.copies, entry), join(trash, `${entry}-${this.now()}-${randomBytes(3).toString("hex")}`));
+    for (const entry of readdirSync(this.options.copies, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !POLICY_NAME.test(entry.name)) continue;
+      const dir = join(this.options.copies, entry.name);
+      for (const generation of readdirSync(dir)) {
+        if (!GENERATION_ENTRY.test(generation)) continue;
+        renameSync(join(dir, generation), join(trash, `${entry.name}-${generation}-${this.now()}-${randomBytes(3).toString("hex")}`));
+      }
     }
     await Promise.all(readdirSync(trash).map((entry) => fsp.rm(join(trash, entry), { recursive: true, force: true })));
   }
@@ -220,6 +235,21 @@ export class ProfilePool {
     }
     for (const generation of this.generations) this.dispose(generation);
     await Promise.all([...this.removals]);
+  }
+
+  /**
+   * Kill every profile process at once (SIGKILL), synchronously: the server's
+   * `exit` cannot wait for {@link close}, and a process that ignores SIGTERM and
+   * the end of its stdin must not outlive the server.
+   */
+  killAll(): void {
+    for (const child of this.children) {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
   }
 
   /** Resolves when every removal started so far has finished (tests). */
@@ -263,16 +293,28 @@ export class ProfilePool {
         sendJson(res, 503, { error: "profile_busy", error_description: "too many calls wait for profile copies; retry later" }, { "Retry-After": "30" });
         return;
       }
+      // The slot is freed when the build ends or the caller goes away, whichever comes first.
       this.waiting++;
+      let released = false;
+      const release = (): void => {
+        if (released) return;
+        released = true;
+        this.waiting--;
+      };
+      res.once("close", release);
       try {
         generation = await this.generationFor(state);
       } catch {
         if (!gone && !res.headersSent) {
-          sendJson(res, 503, { error: "profile_unavailable", error_description: "the copy of this profile could not be built" });
+          const headers: Record<string, string> = {};
+          if (state.failedAt !== null) {
+            headers["Retry-After"] = String(Math.max(1, Math.ceil((BUILD_RETRY_FLOOR_MS - (this.now() - state.failedAt)) / 1000)));
+          }
+          sendJson(res, 503, { error: "profile_unavailable", error_description: "the copy of this profile could not be built" }, headers);
         }
         return;
       } finally {
-        this.waiting--;
+        release();
       }
     }
     // A caller that went away while the build ran gets nothing; the build stays.
@@ -340,25 +382,38 @@ export class ProfilePool {
     const dir = join(profileDir, id);
     let child: ChildProcess | undefined;
     try {
-      const plan = await this.plan(state.source, state.served.exoProfile);
-      this.options.log(`exocortex mcp: profile ${name}: effective set (${plan.effective.length}): ${plan.effective.join(", ")}`);
-      await fsp.mkdir(profileDir, { recursive: true, mode: 0o700 });
-      await fsp.mkdir(building, { mode: 0o700 });
-      const files = await cloneFolders(state.source, plan.folders, join(building, "vault"));
+      const copyTimeoutMs = this.options.copyTimeoutMs ?? COPY_TIMEOUT_MS;
+      const stop = new AbortController();
+      const deadline = setTimeout(() => stop.abort(), copyTimeoutMs);
+      deadline.unref?.();
+      const timedOut = new Promise<never>((_, reject) => {
+        stop.signal.addEventListener("abort", () => reject(new ProfileBuildError(`planning and copying took longer than ${copyTimeoutMs} ms`)), { once: true });
+      });
+      timedOut.catch(() => undefined);
+      let files: number;
+      try {
+        const plan = await Promise.race([this.plan(state.source, state.served.exoProfile), timedOut]);
+        this.options.log(`exocortex mcp: profile ${name}: effective set (${plan.effective.length}): ${plan.effective.join(", ")}`);
+        await fsp.mkdir(profileDir, { recursive: true, mode: 0o700 });
+        await fsp.mkdir(building, { mode: 0o700 });
+        files = await Promise.race([cloneFolders(state.source, plan.folders, join(building, "vault"), stop.signal), timedOut]);
+      } finally {
+        clearTimeout(deadline);
+        stop.abort();
+      }
       await fsp.mkdir(join(building, "home"), { mode: 0o700 });
       await fsp.mkdir(join(building, "tmp"), { mode: 0o700 });
       await fsp.rename(building, dir);
-      const spec: LaunchSpec = {
-        profile: name,
-        generation: dir,
-        vault: join(dir, "vault"),
-        socket: join(dir, "s.sock"),
-        home: join(dir, "home"),
-        tmp: join(dir, "tmp"),
-      };
+      const spec: LaunchSpec = { profile: name, generation: dir, ...generationLayout(dir) };
       const secret = randomBytes(32).toString("hex");
       if (this.closed) throw new ProfileBuildError("the server is stopping");
       child = this.options.launcher.launch(spec);
+      const launched = child;
+      this.children.add(launched);
+      launched.once("exit", () => this.children.delete(launched));
+      launched.once("error", () => {
+        if (launched.pid === undefined) this.children.delete(launched);
+      });
       // A failed spawn (EAGAIN, ENOENT…) and a broken pipe are events, not throws: with no listener they would end the server.
       child.on("error", (error) => this.options.log(`exocortex mcp: profile ${name}: the process of generation ${id} failed: ${error.message}`));
       child.stdin?.on("error", () => undefined);
