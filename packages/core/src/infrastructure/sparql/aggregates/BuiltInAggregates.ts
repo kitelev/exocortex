@@ -415,7 +415,9 @@ function bivariateStep(state: AggregateState, value: Term, value2?: Term): void 
   const st = state as BivariateState;
   const x = getNumericValue(value);
   const y = getNumericValue(value2 as Term);
-  if (isNaN(x) || isNaN(y)) return;
+  // ⛔ isFinite, not isNaN: parseFloat("Infinity") passes isNaN and turns the moments into
+  // NaN, which the m2 <= 0 guard lets through as "NaN"^^xsd:decimal (bug 38793ea7).
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
   // ⛔ Centred updates, not raw sums: n·Σx² − (Σx)² cancels catastrophically when the
   // values sit far from zero (hours ≈ 24, epoch seconds ≈ 1.7e9) — a column varying by
   // 1e-6 around 24.2 gave r = 0.70 instead of 1 (found by axis 10, bug fa99d5b4).
@@ -629,7 +631,9 @@ function pairsStep(state: AggregateState, value: Term, value2?: Term): void {
   const st = state as PairsState;
   const x = getNumericValue(value);
   const y = getNumericValue(value2 as Term);
-  if (isNaN(x) || isNaN(y)) return;
+  // ⛔ isFinite, not isNaN: parseFloat("Infinity") passes isNaN and turns the moments into
+  // NaN, which the m2 <= 0 guard lets through as "NaN"^^xsd:decimal (bug 38793ea7).
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
   st.xs.push(x);
   st.ys.push(y);
 }

@@ -146,6 +146,15 @@ describe("bivariate aggregates: corr / slope / intercept (#3994)", () => {
     expect(r).toBeLessThanOrEqual(1); // rounding must not push |r| past 1
   });
 
+  it("axis 12 — an infinite value is skipped like a non-numeric one, not turned into NaN^^xsd:decimal (bug 38793ea7)", async () => {
+    for (let i = 0; i < 5; i++) await store.addAll(dpair(i, i + 1, 2 * (i + 1) + 1));
+    await store.addAll(dpair(9, Infinity, 7));
+    await store.addAll(dpair(10, 4, -Infinity));
+    expect(num((await run(q("agg:corr(?x, ?y)")))[0].get("r"))).toBeCloseTo(1, 9);
+    expect(num((await run(q("agg:slope(?x, ?y)")))[0].get("r"))).toBeCloseTo(2, 9);
+    expect(num((await run(q("agg:intercept(?x, ?y)")))[0].get("r"))).toBeCloseTo(1, 9);
+  });
+
   it("axis 11 — the mirror: a NEARLY constant column falling with y stays at r >= -1", async () => {
     for (let i = 0; i < 24; i++) {
       const x = 24.216666666666665 + (i % 2) * 1e-6;
