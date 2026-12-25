@@ -1,0 +1,152 @@
+{
+  "_doc": "Revert-verify mutants for req 48009c63-78fa-402b-80f2-c7782b4994ee (RFC 40ac205a phase 1): relations of an asset by its Layout computed in the core and drawn by the plugin. Axes R1-R16 (core, layoutRelations.test.ts), P1-P3 (plugin parity, relationsByLayout.parity.test.ts) and P4-P10 (the Relations table below a coexisting Layout, UniversalLayoutRenderer.relationsRemainder.test.ts).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/application/relations/layoutRelations.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/application/relations/layoutRelations.test.ts --verbose 2>&1; cd packages/obsidian-plugin && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/presentation/renderers/layout/relationsByLayout.parity.test.ts tests/unit/presentation/renderers/UniversalLayoutRenderer.relationsRemainder.test.ts --verbose 2>&1",
+  "mutants": {
+    "LM1_no_superclass_walk": {
+      "from": "  if (!includeSubclasses || context.superClassesOf === undefined) return false;\n",
+      "to": "  if (includeSubclasses || context.superClassesOf === undefined) return false;\n",
+      "expect": ["P1", "P8", "R2", "R2b"],
+      "_note": "The flipped guard walks superclasses only when includeSubclasses is OFF: R2 and the plugin's P8 / core R2b (includeSubclasses on) lose the subclass rows, and P1 (blocks without includeSubclasses) gains T4, whose class demo__SubSubTask reaches ems__Task through the walk."
+    },
+    "LM2_no_dedup_backlinks": {
+      "from": "    if (matchedKeys.has(key)) continue; // one row per asset — the first stays\n",
+      "to": "",
+      "expect": ["R4"]
+    },
+    "LM3_hidden_not_claimed": {
+      "from": "    matchedKeys.add(key);\n    if (!block.showArchived && r.isArchived) continue;\n    const verdict = classifyRelationStatus(r.metadata, policy, resolveUid);\n    if (verdict.hidden) continue;\n",
+      "to": "    if (!block.showArchived && r.isArchived) continue;\n    const verdict = classifyRelationStatus(r.metadata, policy, resolveUid);\n    if (verdict.hidden) continue;\n    matchedKeys.add(key);\n",
+      "expect": ["R8b"]
+    },
+    "LM4_block_status_ignored": {
+      "from": "    const verdict = classifyRelationStatus(r.metadata, policy, resolveUid);\n    if (verdict.hidden) continue;\n",
+      "to": "    const verdict = classifyRelationStatus(r.metadata, policy, resolveUid);\n",
+      "expect": ["P1", "P8", "R3", "R3b"],
+      "_note": "Hidden rows stay in the block: R3 and R3b (block hiddenStatuses), and in the plugin fixture the Trashed task T3 (class ems__Task) shows up in every ems__Task block — P1 and the includeSubclasses block of P8."
+    },
+    "LM5_closed_not_last": {
+      "from": "  const ordered = openFirst(sorted);\n",
+      "to": "  const ordered = sorted;\n",
+      "expect": ["R14c", "R3"],
+      "_note": "Without openFirst a closed row is not moved to the end: R3 sees it before the open one, and R14c's limit keeps the closed row instead of the open one."
+    },
+    "LM6_no_dedup_query": {
+      "from": "    if (seen.has(key)) continue; // one row per asset — the first stays\n",
+      "to": "",
+      "expect": ["R4", "P3"]
+    },
+    "LM7_query_status_ignored": {
+      "from": "    const verdict = classifyRelationStatus(described.metadata, policy, context.resolveUid);\n    if (verdict.hidden) continue;\n",
+      "to": "    const verdict = classifyRelationStatus(described.metadata, policy, context.resolveUid);\n",
+      "expect": ["R5", "P3"]
+    },
+    "LM8_first_value_lost": {
+      "from": "  const first = variables[0];\n",
+      "to": "  const first = variables[variables.length];\n",
+      "expect": ["P3", "R11", "R6a", "R6b"],
+      "_note": "variables[variables.length] is undefined, so no row has an asset: R6a/R6b/P3 lose their rows, and R11 (rows only assets, total counts every kept row) gets no core rows where it expects the asset row."
+    },
+    "LM9_query_bindings_not_read": {
+      "from": "        for (const p of lastHops(triple.predicate)) out.add(p);\n",
+      "to": "",
+      "expect": ["P9", "R9a", "R9b", "R10a", "R10b", "R10c", "R10d", "R10e"],
+      "_note": "No property is read as bound to $currentAsset: the core axes R9a/R9b/R10a-d and the plugin page axis P9 (the contribution group of the query block stays in the remainder)."
+    },
+    "LM10_remainder_keeps_claimed": {
+      "from": "    if (exclusions.claimedKeys.has(relationRowKey(r))) return false;\n",
+      "to": "",
+      "expect": ["P4", "P5", "P6a", "P6b", "P7", "P9", "R8a", "R8b"],
+      "_note": "The remainder keeps the assets the backlinks blocks show: R8a/R8b in the core and every plugin page axis whose Layout has the Tasks backlinks block — P4, P5, P6a, P6b, P7 and P9 (the task stays next to the note)."
+    },
+    "LM11_remainder_keeps_query_groups": {
+      "from": "      exclusions.excludedProperties.has(\n",
+      "to": "      false && exclusions.excludedProperties.has(\n",
+      "expect": ["P9", "R9b"],
+      "_note": "The group a query block binds to $currentAsset stays in the remainder: R9b in the core and P9 on the plugin page (the contribution stays next to the note)."
+    },
+    "LM12_default_view_shows_hidden": {
+      "from": "      : rows.filter((r) => !isHiddenInDefaultView(r, context.resolveUid));\n",
+      "to": "      : [...rows];\n",
+      "expect": ["R7", "P2"]
+    },
+    "LM13_minus_counted_as_binding": {
+      "from": "  if (node.type === \"minus\") return;\n",
+      "to": "",
+      "expect": ["R10a"]
+    },
+    "LM14_not_exists_counted_as_binding": {
+      "from": "  if (node.type === \"operation\" && node.operator === \"notexists\") return;\n",
+      "to": "",
+      "expect": ["R10b"]
+    },
+    "LM18_negated_exists_counted_as_binding": {
+      "from": "  if (node.type === \"operation\" && node.operator === \"!\") return;\n",
+      "to": "",
+      "expect": ["R10e"]
+    },
+    "LM19_inverse_path_not_a_binding": {
+      "from": "        triple.predicate.pathType === \"^\" &&\n",
+      "to": "        triple.predicate.pathType === \"|\" &&\n",
+      "expect": ["R10d", "R10f"],
+      "_note": "Type-preserving: the inverse-path branch checks another path type, so `$currentAsset ^p ?x` binds nothing (R10d). An earlier form (`false &&`) narrowed triple.predicate to never and broke type-checking under ts-jest (BROKEN), hence this form."
+    },
+    "LM20_depth_cap_removed": {
+      "from": "  for (let depth = 0; depth < MAX_SUPERCLASS_DEPTH && frontier.length > 0; depth++) {\n",
+      "to": "  for (let depth = 0; frontier.length > 0; depth++) {\n",
+      "expect": ["R2b"]
+    },
+    "LM21_archived_shown": {
+      "from": "    if (!block.showArchived && r.isArchived) continue;\n    const verdict = classifyRelationStatus(r.metadata, policy, resolveUid);\n    if (verdict.hidden) continue;\n    kept",
+      "to": "    const verdict = classifyRelationStatus(r.metadata, policy, resolveUid);\n    if (verdict.hidden) continue;\n    kept",
+      "expect": ["R14a"]
+    },
+    "LM22_desc_ignored": {
+      "from": "  const dir = block.sortOrder === \"desc\" ? -1 : 1;\n",
+      "to": "  const dir = 1;\n",
+      "expect": ["R14b"]
+    },
+    "LM23_limit_before_closed": {
+      "from": "? ordered.slice(0, block.limit) : ordered;",
+      "to": "? openFirst(sorted.slice(0, block.limit)) : ordered;",
+      "expect": ["R14c"]
+    },
+    "LM15_variable_named_like_asset": {
+      "from": "    isObject(term) && term.termType === \"NamedNode\" && term.value === CURRENT_ASSET_MARK\n",
+      "to": "    isObject(term) && term.termType === \"Variable\" && term.value === \"currentAsset\"\n",
+      "expect": [
+        "P9",
+        "R9a",
+        "R9b",
+        "R10a",
+        "R10b",
+        "R10c",
+        "R10d",
+        "R10e",
+        "R10f"
+      ],
+      "_note": "Only a variable named currentAsset counts as the asset, and the marker the core substitutes for $currentAsset is not one: no binding is read — R9a/R9b/R10a-d and the plugin page axis P9."
+    },
+    "LM16_total_without_text_rows": {
+      "from": "  return { ...base, rows, total: selection.rows.length };\n",
+      "to": "  return { ...base, rows, total: rows.length };\n",
+      "expect": ["R11"]
+    },
+    "LM17_no_tie_breaker": {
+      "from": "    return a.item.path < b.item.path ? -1 : a.item.path > b.item.path ? 1 : 0;\n",
+      "to": "    return 0;\n",
+      "expect": ["R12"]
+    }
+  }
+}
