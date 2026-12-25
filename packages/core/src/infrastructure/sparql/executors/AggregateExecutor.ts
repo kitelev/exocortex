@@ -311,8 +311,10 @@ export class AggregateExecutor {
     const state = aggregate.init();
 
     // DISTINCT: each value (each pair, for a two-argument aggregate) reaches step once,
-    // keyed by its text as COUNT(DISTINCT) does. Aggregates get no distinct flag, so they
-    // cannot honour it themselves (ems__Bug c53550cd).
+    // keyed by String(value) — the lexical text for a variable, the N-Triples form for a
+    // term an expression yields; an unbound value gets its own key, so it cannot collide
+    // with the literal "null". Aggregates get no distinct flag, so they cannot honour it
+    // themselves (ems__Bug c53550cd).
     const seen = expr.distinct ? new Set<string>() : null;
 
     // Extract and process values
@@ -339,7 +341,8 @@ export class AggregateExecutor {
       }
 
       if (seen) {
-        const key = expr.expression2 ? JSON.stringify([String(value), String(value2)]) : String(value);
+        const keyOf = (v: unknown): string => (v === null || v === undefined ? "\u0000unbound" : String(v));
+        const key = expr.expression2 ? JSON.stringify([keyOf(value), keyOf(value2)]) : keyOf(value);
         if (seen.has(key)) continue;
         seen.add(key);
       }

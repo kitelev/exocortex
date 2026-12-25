@@ -5,6 +5,7 @@ import { InMemoryTripleStore } from "../../../src/infrastructure/rdf/InMemoryTri
 import { Triple } from "../../../src/domain/models/rdf/Triple";
 import { IRI } from "../../../src/domain/models/rdf/IRI";
 import { Literal } from "../../../src/domain/models/rdf/Literal";
+import { CustomAggregateRegistry } from "../../../src/infrastructure/sparql/aggregates/CustomAggregateRegistry";
 
 const EX = "http://example.org/";
 const AGG = "https://exocortex.my/ontology/agg#";
@@ -52,6 +53,36 @@ describe("agg: aggregates honour DISTINCT (bug c53550cd)", () => {
     expect(await run("agg:slope(DISTINCT ?x, ?y)")).toBeCloseTo(0, 12);
     // Without DISTINCT the duplicate (1,1) counts: slope ≠ 0.
     expect(await run("agg:slope(?x, ?y)")).not.toBeCloseTo(0, 6);
+  });
+
+  it("C4 — an unbound value and the literal \"null\" are distinct (review of PR #4787)", async () => {
+    const SPY = "http://example.org/spy";
+    const seenBySpy: unknown[] = [];
+    CustomAggregateRegistry.getInstance().register(SPY, {
+      init: () => ({}),
+      step: (_state, value) => {
+        seenBySpy.push(value);
+      },
+      finalize: () => new Literal(String(seenBySpy.length)),
+    });
+    try {
+      const store = new InMemoryTripleStore();
+      executor = new QueryExecutor(store);
+      await store.addAll([
+        new Triple(new IRI(`${EX}a`), new IRI(`${EX}k`), new Literal("1")),
+        new Triple(new IRI(`${EX}b`), new IRI(`${EX}k`), new Literal("2")),
+        new Triple(new IRI(`${EX}b`), new IRI(`${EX}v`), new Literal("null")),
+      ]);
+      const q = new AlgebraTranslator().translate(
+        new SPARQLParser().parse(
+          `PREFIX ex: <${EX}> SELECT (<${SPY}>(DISTINCT ?v) AS ?r) WHERE { ?s ex:k ?k OPTIONAL { ?s ex:v ?v } } ORDER BY ?k`,
+        ),
+      );
+      await executor.executeAll(q);
+      expect(seenBySpy).toHaveLength(2);
+    } finally {
+      CustomAggregateRegistry.getInstance().unregister(SPY);
+    }
   });
 
   it("C3 — without DISTINCT duplicates still count", async () => {
