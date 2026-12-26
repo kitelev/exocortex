@@ -20,9 +20,14 @@ describe("xsd:decimal cast (ems__Bug 8e8f7662)", () => {
   it("D1 text that is not a whole numeric lexical form is a cast error", () => {
     for (const t of [
       "12кг", "12 кг", "7abc", "1.5abc", "12,5", "1 000", "0x10", "0b101", "0o7", "1_000",
-      "Infinity", "-Infinity", "INF", "-INF", "NaN", "1e400", "-1e400",
       "", "   ", "+", "-", ".", "e3", "1e", "1e+", "true", "false", "http://example.org/s",
     ]) {
+      expect(() => RDFTermFunctions.xsdDecimal(t)).toThrow("xsd:decimal: cannot convert");
+    }
+  });
+
+  it("D1b a value that is not finite is a cast error — xsd:decimal has no INF, NaN or overflow", () => {
+    for (const t of ["Infinity", "-Infinity", "INF", "-INF", "NaN", "1e400", "-1e400"]) {
       expect(() => RDFTermFunctions.xsdDecimal(t)).toThrow("xsd:decimal: cannot convert");
     }
   });
@@ -91,17 +96,19 @@ describe("xsd:decimal cast (ems__Bug 8e8f7662)", () => {
     });
   });
 
-  it("D6 every text the cast accepts, parseFloat accepted with the same value — the fix only rejects", () => {
-    // Deterministic LCG, so a failure reproduces.
+  it("D6 every text the cast accepts, the base accepted with the same output — the fix only rejects", () => {
+    // Deterministic LCG, so a failure reproduces; its HIGH bits are drawn — the low bits of a
+    // power-of-two LCG repeat with a short period and would never compose some strings.
     let seed = 0x8e8f7662;
-    const next = () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0);
-    const alphabet = ["0", "1", "5", "9", "+", "-", ".", "e", "E", " ", "x", "к", ",", "_", "I", "N"];
+    const next = () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 16;
+    const alphabet = ["0", "1", "5", "9", "+", "-", ".", "e", "E", " ", "x", "b", "o", "к", ",", "_", "I", "N"];
+    const fixed = ["0x10", "0b101", "0o7", "  0x1f ", "Infinity", "1e400", "12кг", "", "-0", ".5", "5."];
     let accepted = 0;
     let rejected = 0;
-    for (let i = 0; i < 20000; i++) {
-      const len = next() % 7;
+    for (let i = 0; i < 40000 + fixed.length; i++) {
       let s = "";
-      for (let j = 0; j < len; j++) s += alphabet[next() % alphabet.length];
+      if (i < fixed.length) s = fixed[i];
+      else for (let j = 0, len = next() % 7; j < len; j++) s += alphabet[next() % alphabet.length];
       let out: string | undefined;
       try {
         out = RDFTermFunctions.xsdDecimal(s).value;
@@ -111,7 +118,8 @@ describe("xsd:decimal cast (ems__Bug 8e8f7662)", () => {
       }
       accepted++;
       const base = parseFloat(s);
-      expect([s, Number.isFinite(base), Number(out)]).toEqual([s, true, base]);
+      // Same lexical output as the base produced (String(parseFloat(s))), "-0" → "0" included.
+      expect([s, Number.isFinite(base), out]).toEqual([s, true, String(base)]);
     }
     // Canary: both outcomes were exercised.
     expect(accepted).toBeGreaterThan(100);
