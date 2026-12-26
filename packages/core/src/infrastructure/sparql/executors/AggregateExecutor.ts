@@ -81,8 +81,15 @@ export class AggregateExecutor {
    * `__aggN` is not counted again. `resetAggregateSkips` starts a new query.
    */
   private readonly skips = new Map<string, { entry: AggregateSkip; runs: Set<string> }>();
-  /** The SUM / AVG bindings of the group step being executed that count, with their record. */
-  private counting: Map<AggregateBinding, { entry: AggregateSkip; runs: Set<string> }> | null = null;
+  /**
+   * The SUM / AVG bindings of the group step being executed, with their record and whether
+   * this run counts (undecided until the binding first skips — the run key is computed only
+   * then, so a query that skips nothing never serialises its operation).
+   */
+  private counting: Map<AggregateBinding, { record: { entry: AggregateSkip; runs: Set<string> }; counts?: boolean }> | null =
+    null;
+  private runOperation: GroupOperation | null = null;
+  private runKey: string | null = null;
 
   constructor() {
     this.filterExecutor = new FilterExecutor();
@@ -111,6 +118,8 @@ export class AggregateExecutor {
    */
   private beginSkipRun(operation: GroupOperation): void {
     const sumAvg = operation.aggregates.filter((aggregate) => AggregateExecutor.structureKey(aggregate) !== null);
+    this.runOperation = operation;
+    this.runKey = null;
     if (sumAvg.length === 0) {
       this.counting = null;
       return;
@@ -118,8 +127,7 @@ export class AggregateExecutor {
     const named = new Set(
       sumAvg.filter((a) => !a.variable.startsWith("__agg")).map((a) => AggregateExecutor.structureKey(a)),
     );
-    const run = AggregateExecutor.hash(JSON.stringify(operation));
-    const counting = new Map<AggregateBinding, { entry: AggregateSkip; runs: Set<string> }>();
+    const counting = new Map<AggregateBinding, { record: { entry: AggregateSkip; runs: Set<string> }; counts?: boolean }>();
     for (const binding of sumAvg) {
       const structure = AggregateExecutor.structureKey(binding) as string;
       const internal = binding.variable.startsWith("__agg");
@@ -144,17 +152,22 @@ export class AggregateExecutor {
         };
         this.skips.set(key, record);
       }
-      if (record.runs.has(run)) continue;
-      record.runs.add(run);
-      counting.set(binding, record);
+      counting.set(binding, { record });
     }
     this.counting = counting;
   }
 
   private recordSkips(binding: AggregateBinding | undefined, skipped: number): void {
     if (binding === undefined || skipped === 0) return;
-    const record = this.counting?.get(binding);
-    if (record !== undefined) record.entry.skipped += skipped;
+    const slot = this.counting?.get(binding);
+    if (slot === undefined) return;
+    if (slot.counts === undefined) {
+      // A run seen before (the same substituted operation) adds nothing.
+      if (this.runKey === null) this.runKey = AggregateExecutor.hash(JSON.stringify(this.runOperation));
+      slot.counts = !slot.record.runs.has(this.runKey);
+      slot.record.runs.add(this.runKey);
+    }
+    if (slot.counts) slot.record.entry.skipped += skipped;
   }
 
   /** cyrb53 — a 53-bit string hash; the run set keeps it instead of the operation's JSON. */

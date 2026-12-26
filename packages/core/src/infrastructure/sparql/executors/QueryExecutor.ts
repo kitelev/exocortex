@@ -223,7 +223,7 @@ export class ExoQLQueryExecutor {
   }
 
   /**
-   * The SUM / AVG of the last query this executor ran (executeAll / executeConstruct) that
+   * The SUM / AVG of the last query this executor ran (executeAll / executeConstruct / executeAsk) that
    * skipped at least one value — not a number, infinite, or a failed argument — with how
    * many (req a38c0b2f). The CLI names them on stderr; an empty list means nothing was
    * skipped. One query at a time per executor: a concurrent second query resets it.

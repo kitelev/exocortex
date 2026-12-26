@@ -95,14 +95,14 @@
     },
     "M7_runs_not_deduped": {
       "_note": "A run seen before is counted again: an uncorrelated EXISTS clone adds its skips once per outer row.",
-      "from": "      if (record.runs.has(run)) continue;\n",
-      "to": "",
+      "from": "      slot.counts = !slot.record.runs.has(this.runKey);",
+      "to": "      slot.counts = true;",
       "expect": ["K17"]
     },
     "M7b_one_run_per_record": {
       "_note": "Every run of a group step has the same key: a correlated clone (bind join) counts only its first outer row.",
-      "from": "    const run = AggregateExecutor.hash(JSON.stringify(operation));",
-      "to": "    const run = \"0\";",
+      "from": "      if (this.runKey === null) this.runKey = AggregateExecutor.hash(JSON.stringify(this.runOperation));",
+      "to": "      if (this.runKey === null) this.runKey = \"0\";",
       "expect": ["K24"]
     },
     "M7c_dedup_by_text": {
@@ -125,7 +125,7 @@
     },
     "M11_no_count_at_all": {
       "_note": "recordSkips adds nothing (the record of the previous code). Extra reds: every axis that expects a non-empty record.",
-      "from": "    if (record !== undefined) record.entry.skipped += skipped;",
+      "from": "    if (slot.counts) slot.record.entry.skipped += skipped;",
       "to": "",
       "expect": [
         "K1",
@@ -158,6 +158,12 @@
       "from": "    for (const binding of sumAvg) {",
       "to": "    for (const binding of [...sumAvg].reverse()) {",
       "expect": ["K1", "K10", "K18"]
+    },
+    "M7d_run_key_not_reset": {
+      "_note": "The lazy run key is not reset when a group step starts: the next step reuses the previous one's key, so a correlated clone looks like a run seen before.",
+      "from": "    this.runOperation = operation;\n    this.runKey = null;\n",
+      "to": "    this.runOperation = operation;\n",
+      "expect": ["K24"]
     }
   }
 }
