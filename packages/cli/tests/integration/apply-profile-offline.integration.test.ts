@@ -539,6 +539,67 @@ describe("apply-profile --offline (RFC daa1988f Ч2)", () => {
   });
 });
 
+describe("apply-profile --offline under a failing watermark or mount base file (review r2 of PR #4798)", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it("CL1 @req:afc17753-8fc2-49c0-adb5-70a06d458bc7 a watermark file that cannot be read refuses the offline mount", async () => {
+    const v = await newVault("v", { register: true });
+    await storeRevision(HEAD);
+    await heldBefore(v, W_SHA); // a record of a commit the store does not hold
+    await nodeMountBaseStore(v).set(REPO_KEY, HEAD);
+    const file = path.join(v, ".obsidian", "plugins", "exocortex", "exosync-watermarks.local.json");
+    fs.chmodSync(file, 0o000);
+    try {
+      const r = await apply(v, P_NOTES, [], true);
+      expect(r.exitCode).not.toBe(ExitCodes.SUCCESS);
+      expect(r.errText).toMatch(/watermark file .* cannot be read/);
+      expect(fs.existsSync(path.join(v, MOUNT_NOTES))).toBe(false);
+    } finally {
+      fs.chmodSync(file, 0o600);
+    }
+    expect((await nodeWatermarkStore(v).get(REPO_KEY))?.lastSyncedSha).toBe(W_SHA); // the record is untouched
+  });
+
+  it("CL2 @req:afc17753-8fc2-49c0-adb5-70a06d458bc7 one failed read of the watermark under the lock is read again, the record is replaced", async () => {
+    const v = await newVault("v", { register: true });
+    await storeRevision(HEAD);
+    await heldBefore(v, W_SHA);
+    const proto = Object.getPrototypeOf(nodeWatermarkStore(v)) as { get: (k: string) => Promise<unknown> };
+    const real = proto.get;
+    let failed = false;
+    jest.spyOn(proto, "get").mockImplementation(async function (this: unknown, k: string) {
+      const stack = new Error().stack ?? "";
+      // the read of `previous` inside the lock, not the choice of the revision
+      if (!failed && stack.includes("withVaultLock") && !stack.includes("chooseOfflineRevision")) {
+        failed = true;
+        return null; // the store answers null for a failed read
+      }
+      return real.call(this, k);
+    });
+    const r = await apply(v, P_NOTES, [], true);
+    expect(failed).toBe(true);
+    expect(r.exitCode).toBe(ExitCodes.SUCCESS);
+    expect((await nodeWatermarkStore(v).get(REPO_KEY))?.lastSyncedSha).toBe(HEAD);
+  });
+
+  it("CL3 @req:afc17753-8fc2-49c0-adb5-70a06d458bc7 no watermark, the mount base write fails: the offline mount reports the failure", async () => {
+    const v = await newVault("v", { register: true });
+    await storeRevision(HEAD);
+    await nodeMountBaseStore(v).set(REPO_KEY, W_SHA); // a base the store does not hold
+    const proto = Object.getPrototypeOf(nodeMountBaseStore(v)) as { set: (k: string, sha: string) => Promise<void> };
+    let thrown = false;
+    jest.spyOn(proto, "set").mockImplementation(async () => {
+      thrown = true;
+      throw new Error("EIO mount base");
+    });
+    const r = await apply(v, P_NOTES, [], true);
+    expect(thrown).toBe(true);
+    expect(r.exitCode).not.toBe(ExitCodes.SUCCESS);
+  });
+});
+
 describe("apply-profile under the repository audience rule (req f4d7a278)", () => {
   jest.setTimeout(30_000);
   const declare = (audiences: string[]): Promise<unknown> =>

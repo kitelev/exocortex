@@ -47,6 +47,8 @@ export interface MountMarker {
   /** Watermark key of the repository (`owner/repo#branch`). */
   repoKey: string;
   startedAt: string;
+  /** The mount took a stored revision: its mount base must be recorded (it may be older than the recorded one). */
+  offline?: boolean;
   pid: number;
   /**
    * The watermark the mount records last, planned from the STAGED tree

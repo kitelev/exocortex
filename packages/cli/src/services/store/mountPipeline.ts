@@ -77,6 +77,11 @@ export interface MountPipelineContext {
   vaultPath: string;
   /** The vault's device-local ExoSync watermark store. */
   watermarkStore: WatermarkStorePort;
+  /**
+   * Throws when the watermark file exists and cannot be read: the store
+   * answers `null` for a failed read, as for a vault with no record.
+   */
+  assertWatermarksReadable?: () => Promise<void>;
   /** The store of the vault's audience; `null` — the vault is outside the store. */
   store: AssetSpaceStore | null;
   /**
@@ -174,7 +179,7 @@ async function pruneEmptyParents(dir: string, stop: string): Promise<void> {
  */
 async function recordMountedRevision(
   ctx: MountPipelineContext,
-  marker: Pick<MountMarker, "sha" | "repoKey" | "watermark">,
+  marker: Pick<MountMarker, "sha" | "repoKey" | "watermark" | "offline">,
 ): Promise<boolean> {
   let replaced = false;
   if (marker.watermark !== undefined) {
@@ -184,7 +189,10 @@ async function recordMountedRevision(
   if (ctx.mountBaseStore !== undefined) {
     try {
       await ctx.mountBaseStore.set(marker.repoKey, marker.sha);
-    } catch {
+    } catch (err) {
+      // Offline the folder may be OLDER than the recorded base: a first sync
+      // against it would send old versions. The marker stays, sync skips.
+      if (marker.offline === true) throw err;
       /* best-effort, as at every mount: first-sync falls back to full-conflict */
     }
   }
@@ -343,7 +351,11 @@ export async function mountThroughStaging(
       // A declaration made while this mount waited for the lock applies to
       // it too (reads only; still before any request).
       await gate.check(req.host, req.owner, req.repo); // again, under the lock
-      const previous = await ctx.watermarkStore.get(repoKey);
+      let previous = await ctx.watermarkStore.get(repoKey);
+      if (previous === null && req.offline === true) {
+        await ctx.assertWatermarksReadable?.();
+        previous = await ctx.watermarkStore.get(repoKey);
+      }
 
       // Step 4 — the files (nothing is written into the vault yet).
       let resolved: ResolvedRevision | null = null;
@@ -434,6 +446,7 @@ export async function mountThroughStaging(
         target: targetRel,
         repoKey,
         startedAt: new Date().toISOString(),
+        ...(req.offline === true ? { offline: true } : {}),
         pid: process.pid,
       };
       await fsp.mkdir(dirname(markerAbs), { recursive: true });
@@ -481,6 +494,9 @@ export async function mountThroughStaging(
         if (existsSync(req.targetDir)) await fsp.rmdir(req.targetDir);
         await fsp.rename(stagingAbs, req.targetDir);
       } catch (err) {
+        // The rename took effect and still reported a failure: the marker
+        // stays, and the recovery records the revision.
+        if (!existsSync(stagingAbs) && nonEmptyDir(req.targetDir)) throw err;
         // Nothing reached the mount folder: roll the staging back and drop
         // the marker — the watermark was never touched.
         await fsp.rm(stagingAbs, { recursive: true, force: true });
