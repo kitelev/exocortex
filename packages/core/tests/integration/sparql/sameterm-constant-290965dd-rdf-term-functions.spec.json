@@ -38,8 +38,8 @@
       "expect": ["T8"]
     },
     "R5_empty_string_literal": {
-      "_note": "No guard for the empty string: the engine's Literal throws, the comparison becomes an error. Red: `!sameTerm(?l, \"\")` becomes an evaluation error (the engine's Literal throws on \"\") — the row is dropped instead of kept.",
-      "from": "      return value.length > 0 ? new Literal(value) : undefined;",
+      "_note": "Re-anchored for ems__Bug 91bed780 (the guard now answers Literal.emptyString(), not undefined); the mutation is the same. No guard for the empty string: the engine's Literal throws, the comparison becomes an error. Red: `!sameTerm(?l, \"\")` becomes an evaluation error (the engine's Literal throws on \"\") — the row is dropped instead of kept.",
+      "from": "      return value.length > 0 ? new Literal(value) : Literal.emptyString();",
       "to": "      return new Literal(value);",
       "expect": ["T13"]
     },
