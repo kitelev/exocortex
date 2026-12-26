@@ -14,10 +14,10 @@
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/sparql-query.ts",
   "mutants": {
     "N1_notice_on_stdout": {
-      "_note": "The notice goes to stdout: the answer document changes.",
+      "_note": "The notice goes to stdout: the answer document changes. Not Q6: that axis reads only the cache entry file (entry.notices, entry.result) and no output, and the stored notice is the same whichever channel prints it; Q6 is held by N2, N4 and N12 (cache spec). Q6 was listed from the topic, not from a run (bug a65c4532; the driver gave Q1 Q2 Q4 at #4800 already).",
       "from": "          if (skipNotice !== null) console.error(skipNotice);",
       "to": "          if (skipNotice !== null) console.log(skipNotice);",
-      "expect": ["Q1", "Q2", "Q4", "Q6"]
+      "expect": ["Q1", "Q2", "Q4"]
     },
     "N2_cache_not_storing": {
       "_note": "The cached answer is stored without its notice.",
