@@ -198,14 +198,18 @@ describe("the empty string is a real literal in the engine (ems__Bug 91bed780)",
   });
 
   it("E15 the model — emptyString is one term with and without xsd:string; new Literal(\"\") still throws; another datatype is refused", () => {
-    const plain = Literal.emptyString();
-    const typed = Literal.emptyString(new IRI(XSD_STRING));
+    // Reached through a cast so that on a revision without the factory only this axis fails.
+    const emptyString = (Literal as unknown as { emptyString?: (dt?: IRI) => Literal }).emptyString;
+    expect(typeof emptyString).toBe("function");
+    const make = (dt?: IRI) => (emptyString as (dt?: IRI) => Literal).call(Literal, dt);
+    const plain = make();
+    const typed = make(new IRI(XSD_STRING));
     expect(plain.value).toBe("");
     expect(plain.datatype).toBeUndefined();
     expect(plain.equals(typed)).toBe(true);
     expect(plain.equals(new Literal("x"))).toBe(false);
     expect(() => new Literal("")).toThrow("Literal value cannot be empty");
-    expect(() => Literal.emptyString(new IRI("http://www.w3.org/2001/XMLSchema#integer"))).toThrow(/xsd:string/);
+    expect(() => make(new IRI("http://www.w3.org/2001/XMLSchema#integer"))).toThrow(/xsd:string/);
     // The factory does not leave the constructor open after it returns.
     expect(() => new Literal("", new IRI(XSD_STRING))).toThrow("Literal value cannot be empty");
   });
