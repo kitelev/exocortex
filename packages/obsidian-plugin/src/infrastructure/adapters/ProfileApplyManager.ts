@@ -2890,7 +2890,12 @@ export class ProfileApplyManager {
         // revision makes the next sync send deletions and old versions.
         const previous = await source.watermarks.get(repoKey);
         if (previous === null) {
-          if (choice.watermarkSha === null) return; // the mount base is the base
+          if (choice.watermarkSha === null) {
+            // Review r2 A6 — an absent record, not a file that fails to read.
+            const problem = (await source.watermarkFileProblem?.()) ?? null;
+            if (problem !== null) throw new Error(`offline: the watermark file of this vault ${problem}`);
+            return; // the mount base is the base
+          }
           throw new Error(`offline: the watermark of ${choice.owner}/${choice.repo} could not be read again`);
         }
         if (previous.host !== undefined && previous.host.toLowerCase() !== choice.host.toLowerCase()) return;

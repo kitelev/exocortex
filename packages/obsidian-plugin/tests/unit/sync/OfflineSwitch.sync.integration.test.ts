@@ -148,6 +148,7 @@ async function makeHarness() {
     sha1,
     vaultPath: VAULT,
     watermarks,
+    watermarkIO: vaultWatermarkFileIO(app.vault.adapter, wmPath),
     mountBases: { get: async (k: string) => bases.get(k) ?? null, set: async () => undefined } as never,
     pid: process.pid,
   });
@@ -341,6 +342,29 @@ describe("RFC daa1988f Ч2 AC7 — the sync after an offline switch", () => {
     h.bases.set(key, c2);
     h.faults.baseSet = true;
     await expect(h.placeOffline()).rejects.toThrow(/EIO base/);
+    await retriedClean(h, c2);
+  });
+
+  it("OF15e @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 the watermark file fails every read of the switch: refused at the plan, the remote stays whole", async () => {
+    const h = await makeHarness();
+    const c2 = await olderStored(h);
+    h.bases.set(key, c1Of(h));
+    h.faults.reads = 0;
+    h.faults.failReads = Array.from({ length: 50 }, (_, i) => i + 1);
+    await expect(h.placeOffline()).rejects.toThrow(/the watermark file of this vault cannot be read/);
+    expect(await h.adapter.exists(`${MOUNT}/a.md`)).toBe(false); // refused before any write
+    await retriedClean(h, c2);
+  });
+
+  it("OF15f @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 no record at the plan, the watermark file fails to read after the files: the pack is refused", async () => {
+    const h = await makeHarness();
+    const c2 = await olderStored(h);
+    await h.dropWatermark();
+    h.bases.set(key, c2);
+    h.faults.reads = 0;
+    // the plan reads three times (the choice, the source, the file check of an absent record), then every read fails
+    h.faults.failReads = Array.from({ length: 47 }, (_, i) => i + 4);
+    await expect(h.placeOffline()).rejects.toThrow(/the watermark file of this vault cannot be read/);
     await retriedClean(h, c2);
   });
 });

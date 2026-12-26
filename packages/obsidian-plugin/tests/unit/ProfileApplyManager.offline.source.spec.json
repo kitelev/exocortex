@@ -37,6 +37,14 @@
         "OF8f"
       ],
       "_note": "A revision with no tree id replaces the watermark. Measured by the driver 2026-12-26: as predicted."
+    },
+    "OS4_unreadable_watermark_file_allowed": {
+      "from": "        if (problem !== null) throw new OfflineMountError(name, `the watermark file of this vault ${problem}`);",
+      "to": "",
+      "expect": [
+        "OF15e"
+      ],
+      "_note": "Review r2 A6: a watermark file that cannot be read reads as «no record» at the plan. Measured by the driver 2026-12-26: as predicted."
     }
   }
 }

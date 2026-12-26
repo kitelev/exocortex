@@ -34,6 +34,7 @@ import {
   type RevisionManifest,
   type StoreFsPort,
   type StoreSha1,
+  type WatermarkFileIO,
   type WatermarkStorePort,
 } from "@kitelev/exocortex-core";
 import type { App } from "obsidian";
@@ -68,6 +69,31 @@ export interface OfflineSwitchSource {
   watermarks: WatermarkStorePort;
   /** SHA-1 over raw bytes (the blob shas of a replaced watermark). */
   sha1: StoreSha1;
+  /**
+   * Review r2 A6 — why the watermark file cannot be read, or `null` when it is
+   * absent or readable: the store answers `null` for a failed read too.
+   */
+  watermarkFileProblem?(): Promise<string | null>;
+}
+
+/** Absent or a readable record ⇒ `null`; a read or parse failure ⇒ the reason. */
+export async function watermarkFileProblemOf(io: WatermarkFileIO): Promise<string | null> {
+  let raw: string | null;
+  try {
+    raw = await io.read();
+  } catch (err) {
+    return `cannot be read (${err instanceof Error ? err.message : String(err)})`;
+  }
+  if (raw === null) return null;
+  try {
+    const parsed = JSON.parse(raw) as { repos?: unknown } | null;
+    if (parsed !== null && typeof parsed === "object" && typeof parsed.repos === "object" && parsed.repos !== null) {
+      return null;
+    }
+  } catch {
+    /* falls through */
+  }
+  return "is not a watermark file";
 }
 
 /** The offline source over a store at `root` read through `fs`. */
@@ -80,7 +106,11 @@ export function storeOfflineSource(opts: {
   watermarks: WatermarkStorePort;
   mountBases: MountBaseStorePort;
   pid: number;
+  /** The file under `watermarks`, to tell an absent record from a failed read. */
+  watermarkIO?: WatermarkFileIO;
 }): OfflineSwitchSource {
+  const watermarkFileProblem = async (): Promise<string | null> =>
+    opts.watermarkIO === undefined ? null : watermarkFileProblemOf(opts.watermarkIO);
   const registry = new StoreRegistry(opts.root, opts.fs);
   let opened: Promise<{ store: AssetSpaceStore | null; audience: string | null; problem: string | undefined }> | null =
     null;
@@ -111,6 +141,7 @@ export function storeOfflineSource(opts: {
   return {
     watermarks: opts.watermarks,
     sha1: opts.sha1,
+    watermarkFileProblem,
     async choose(r) {
       const name = `${r.host}/${r.owner}/${r.repo}`;
       const { store, audience, problem } = await open();
@@ -146,6 +177,10 @@ export function storeOfflineSource(opts: {
         }
       }
       const wm = await opts.watermarks.get(`${r.owner}/${r.repo}#${SYNC_BRANCH}`);
+      if (wm === null) {
+        const problem = await watermarkFileProblem();
+        if (problem !== null) throw new OfflineMountError(name, `the watermark file of this vault ${problem}`);
+      }
       const watermarkSha =
         wm !== null && (wm.host === undefined || lc(wm.host) === lc(r.host)) ? lc(wm.lastSyncedSha) : null;
       // Review r1 (2) — a revision that is not the watermark's replaces the
@@ -154,7 +189,7 @@ export function storeOfflineSource(opts: {
       if (watermarkSha !== null && watermarkSha !== lc(chosen.sha) && chosen.treeId.length === 0) {
         throw new OfflineMountError(
           name,
-          `the stored revision ${chosen.sha.slice(0, 7)} records no tree id, so it cannot replace the watermark of ${watermarkSha.slice(0, 7)}; refresh the store with the network ("exocortex-cli exosync sync") first`,
+          `the stored revision ${chosen.sha.slice(0, 7)} records no tree id, so it cannot replace the watermark of ${watermarkSha.slice(0, 7)}; switch this profile with the network instead ("Exocortex: Apply profile")`,
         );
       }
       return {
@@ -227,6 +262,7 @@ export function desktopOfflineSource(app: App, vaultRootPath: string): OfflineSw
     sha1: webCryptoSha1,
     vaultPath,
     watermarks: new FileWatermarkStore(vaultWatermarkFileIO(adapter, `${dir}/${WATERMARK_STORE_FILENAME}`)),
+    watermarkIO: vaultWatermarkFileIO(adapter, `${dir}/${WATERMARK_STORE_FILENAME}`),
     mountBases: new FileMountBaseStore(vaultWatermarkFileIO(adapter, `${dir}/${MOUNT_BASE_STORE_FILENAME}`)),
     pid: typeof process !== "undefined" ? process.pid : 0,
   });

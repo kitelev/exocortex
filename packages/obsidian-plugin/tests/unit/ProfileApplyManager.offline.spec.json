@@ -146,6 +146,14 @@
         "OF15c"
       ],
       "_note": "Review r1 H1: a failed probe of the parked copy reads as «a copy is there». Measured by the driver 2026-12-26: as predicted."
+    },
+    "OM15_unreadable_watermark_file_after_base": {
+      "from": "            if (problem !== null) throw new Error(`offline: the watermark file of this vault ${problem}`);",
+      "to": "",
+      "expect": [
+        "OF15f"
+      ],
+      "_note": "Review r2 A6: a watermark file that fails to read after the files reads as «no record». Measured by the driver 2026-12-26: as predicted."
     }
   }
 }
