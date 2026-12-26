@@ -1,5 +1,5 @@
 {
-  "_doc": "Mutants on the empty-string literal of the SPARQL engine (ems__Bug 91bed780); harness = the axes E0–E17b of empty-string-literal-91bed780.test.ts.",
+  "_doc": "Mutants on the empty-string literal of the SPARQL engine (ems__Bug 91bed780); harness = the axes E0–E20b of empty-string-literal-91bed780.test.ts.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -24,7 +24,9 @@
         "E9b",
         "E10a",
         "E11",
-        "E13"
+        "E13",
+        "E18c",
+        "E19"
       ]
     }
   }

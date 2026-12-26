@@ -928,7 +928,11 @@ export class ExoQLQueryExecutor {
    * primitive (a literal node carries its JS value). ems__Bug 37c80e59.
    */
   private isBindPrimitive(value: unknown): boolean {
-    return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return true;
+    // A computed "" is bound as the plain empty literal (SolutionMapping.set) — it is still the
+    // value a BIND computed, so the bind join keeps it out of the right operand as before
+    // (ems__Bug 91bed780). GROUP_CONCAT's empty result is ""^^xsd:string, a term, as its " " was.
+    return value instanceof Literal && value.value === "" && !value.datatype && !value.language;
   }
 
   private primitiveToExpressionNode(value: unknown): Record<string, unknown> | null {

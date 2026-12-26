@@ -250,6 +250,55 @@ describe("the empty string is a real literal in the engine (ems__Bug 91bed780)",
     await expect(converter.convertNote(file)).rejects.toThrow("Literal value cannot be empty");
   });
 
+  // E18–E20: forms the code review of the first edition found worse than base — the bound
+  // empty literal is an object, so the paths that skipped the JS "" no longer skipped it.
+  it('E18a a bound "" before a pattern is not a failure — BIND("" AS ?x) ?s ex:l ?x gives no row', async () => {
+    for (const optimise of [false, true]) {
+      const rows = await run('SELECT ?s WHERE { BIND("" AS ?x) ?s ex:l ?x }', optimise);
+      expect(rows).toHaveLength(0);
+    }
+  });
+
+  it('E18b a bound "" substituted into NOT EXISTS keeps the rows', async () => {
+    const rows = await run('SELECT ?o WHERE { ?s ex:l ?o BIND("" AS ?x) FILTER NOT EXISTS { ?t ex:l ?x } }');
+    expect(rows).toHaveLength(3);
+  });
+
+  it('E18c a bound "" substituted into LATERAL matches nothing instead of failing', async () => {
+    const rows = await run('SELECT ?s WHERE { BIND("" AS ?x) LATERAL { SELECT ?s WHERE { ?s ex:l ?x } } }');
+    expect(rows).toHaveLength(0);
+  });
+
+  it('E18d the empty GROUP_CONCAT of a subquery substituted into NOT EXISTS keeps the rows', async () => {
+    const rows = await run(
+      "SELECT ?o WHERE { { SELECT (GROUP_CONCAT(?nope) AS ?x) WHERE { ?z ex:z ?nope } } ?s ex:l ?o FILTER NOT EXISTS { ?t ex:l ?x } }",
+    );
+    expect(rows).toHaveLength(3);
+  });
+
+  it('E19 the right operand of a join does not see a "" bound on the left (ems__Bug 37c80e59)', async () => {
+    const rows = await run('SELECT ?x ?y WHERE { { BIND("" AS ?x) } { BIND(CONCAT(?x, "!") AS ?y) } }');
+    expect(rows.map((r) => [term(r.get("x")), term(r.get("y"))])).toEqual([[EMPTY, "unbound"]]);
+    const triples = await construct('CONSTRUCT { ex:s ex:p ?y } WHERE { { BIND("" AS ?x) } { BIND(CONCAT(?x, "!") AS ?y) } }');
+    expect(triples).toHaveLength(0);
+  });
+
+  it('E20a ! of a bound "" is true — FILTER(!?x) keeps the row, BIND(!?x) is true', async () => {
+    const kept = await run('SELECT ?l WHERE { ex:a ex:l ?l BIND(SUBSTR(?l, 5) AS ?x) FILTER(!?x) } ORDER BY ?l');
+    expect(kept.map((r) => text(r.get("l")))).toEqual(["x", "y"]);
+    const b = await run('SELECT ?b WHERE { BIND(SUBSTR("abc", 5) AS ?x) BIND(!?x AS ?b) }');
+    expect(text(b[0].get("b"))).toBe("true");
+    const control = await run('SELECT ?l WHERE { ex:a ex:l ?l FILTER(!?l) }');
+    expect(control).toHaveLength(0);
+  });
+
+  it('E20b ! of a bound "" is true when its operand holds EXISTS (the asynchronous path)', async () => {
+    const kept = await run(
+      'SELECT ?l WHERE { ex:a ex:l ?l BIND(SUBSTR(?l, 5) AS ?x) FILTER(!IF(EXISTS { ex:a ex:l ?l }, ?x, "z")) } ORDER BY ?l',
+    );
+    expect(kept.map((r) => text(r.get("l")))).toEqual(["x", "y"]);
+  });
+
   // E17a / E17b are boundary axes: a language-tagged constant reaches VALUES and CONSTRUCT with
   // datatype rdf:langString, so the datatype check, the language check and the factory's own
   // xsd:string check each keep it away from the empty literal — no single-point mutant opens it.

@@ -671,6 +671,12 @@ export class BGPExecutor {
       case "iri":
         return new IRI(element.value);
       case "literal":
+        // A bound "" substituted into a pattern (EXISTS, LATERAL, a bind join) is the empty
+        // literal; `new Literal("")` refuses it and failed the query (ems__Bug 91bed780).
+        if (element.value === "" && !element.language
+          && (!element.datatype || element.datatype === "http://www.w3.org/2001/XMLSchema#string")) {
+          return Literal.emptyString(element.datatype ? new IRI(element.datatype) : undefined);
+        }
         return new Literal(
           element.value,
           element.datatype ? new IRI(element.datatype) : undefined,
