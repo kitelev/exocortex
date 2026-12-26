@@ -70,6 +70,12 @@ describe("the empty string is a real literal in the engine (ems__Bug 91bed780)",
   const construct = (q: string, optimise = false) =>
     executor.executeConstruct(algebraOf(q, optimise) as Parameters<QueryExecutor["executeConstruct"]>[0]);
 
+  // First in the file: before any test has called the factory. Separates "the constructor
+  // accepts \"\"" (red here) from "the factory leaves the constructor open" (green here, red in E15).
+  it('E0 new Literal("") throws before the factory is ever used', () => {
+    expect(() => new Literal("")).toThrow("Literal value cannot be empty");
+  });
+
   it("E1 GROUP_CONCAT of a group without values is the empty string (both paths)", async () => {
     for (const optimise of [false, true]) {
       const rows = await run(
@@ -147,18 +153,26 @@ describe("the empty string is a real literal in the engine (ems__Bug 91bed780)",
     expect((await run(q("DESC"))).map((r) => text(r.get("x")))).toEqual(["b", "a", ""]);
   });
 
-  it('E9 a join on "" keeps the row — two BINDs, and a BIND with VALUES', async () => {
+  it('E9a a join on "" keeps the row — two BINDs', async () => {
     for (const optimise of [false, true]) {
       const both = await run('SELECT ?x WHERE { { BIND(SUBSTR("abc", 5) AS ?x) } { BIND("" AS ?x) } }', optimise);
       expect(both).toHaveLength(1);
+    }
+  });
+
+  it('E9b a join on "" keeps the row — a BIND with VALUES', async () => {
+    for (const optimise of [false, true]) {
       const values = await run('SELECT ?x WHERE { { BIND(SUBSTR("abc", 5) AS ?x) } VALUES ?x { "" } }', optimise);
       expect(values).toHaveLength(1);
     }
   });
 
-  it('E10 CONSTRUCT keeps the triple — a bound "" and a "" in the template', async () => {
+  it('E10a CONSTRUCT keeps the triple of a bound ""', async () => {
     const bound = await construct('CONSTRUCT { ?s ex:out ?x } WHERE { ?s ex:l "x" BIND(SUBSTR("abc", 5) AS ?x) }');
     expect(bound.map((t) => term(t.object))).toEqual([EMPTY]);
+  });
+
+  it('E10b CONSTRUCT keeps the triple of a "" in the template', async () => {
     const constant = await construct('CONSTRUCT { ?s ex:out "" } WHERE { ?s ex:l "x" }');
     expect(constant.map((t) => term(t.object))).toEqual([EMPTY]);
   });
@@ -192,8 +206,11 @@ describe("the empty string is a real literal in the engine (ems__Bug 91bed780)",
     expect(text(counted[0].get("c"))).toBe("3");
   });
 
-  it('E14 NORMALIZE("") and FOLD("") give the empty string instead of throwing', () => {
+  it('E14a NORMALIZE("") gives the empty string instead of throwing', () => {
     expect(term(BuiltInFunctions.normalize(""))).toEqual(EMPTY);
+  });
+
+  it('E14b FOLD("") gives the empty string instead of throwing', () => {
     expect(term(BuiltInFunctions.fold(""))).toEqual(EMPTY);
   });
 
@@ -234,8 +251,14 @@ describe("the empty string is a real literal in the engine (ems__Bug 91bed780)",
     await expect(converter.convertNote(file)).rejects.toThrow("Literal value cannot be empty");
   });
 
-  it('E17 a language-tagged ""@en is still refused, not silently bound as a plain ""', async () => {
-    await expect(run('SELECT ?x WHERE { VALUES ?x { ""@en } }')).rejects.toThrow("Literal value cannot be empty");
+  // E17a / E17b are boundary axes: a language-tagged constant reaches VALUES and CONSTRUCT with
+  // datatype rdf:langString, so the datatype check, the language check and the factory's own
+  // xsd:string check each keep it away from the empty literal — no single-point mutant opens it.
+  it('E17a VALUES ?x { ""@en } is still refused, not silently bound as a plain ""', async () => {
+    await expect(run('SELECT ?x WHERE { VALUES ?x { ""@en } }')).rejects.toThrow();
+  });
+
+  it('E17b a ""@en in a CONSTRUCT template still gives no triple, not a plain ""', async () => {
     const triples = await construct('CONSTRUCT { ?s ex:out ""@en } WHERE { ?s ex:l "x" }');
     expect(triples).toHaveLength(0);
   });

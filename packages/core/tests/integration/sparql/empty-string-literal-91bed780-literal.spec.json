@@ -1,0 +1,67 @@
+{
+  "_doc": "Mutants on the empty-string literal of the SPARQL engine (ems__Bug 91bed780); harness = the axes E0–E17b of empty-string-literal-91bed780.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/empty-string-literal-91bed780.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/domain/models/rdf/Literal.ts",
+  "mutants": {
+    "L1_factory_refused": {
+      "_note": "The constructor refuses \"\" even for the factory: every engine path that builds the empty literal throws again.",
+      "from": "if (value.length === 0 && !buildingEmptyString) {",
+      "to": "if (value.length === 0 && !false) {",
+      "expect": [
+        "E1",
+        "E2",
+        "E5",
+        "E6",
+        "E7",
+        "E8",
+        "E9a",
+        "E9b",
+        "E10a",
+        "E10b",
+        "E11",
+        "E12",
+        "E13",
+        "E14a",
+        "E14b",
+        "E15"
+      ]
+    },
+    "L2_constructor_accepts_empty": {
+      "_note": "The ban is gone: new Literal(\"\") succeeds — the loader starts emitting a frontmatter \"\" (E16) and \"\"@en is bound (E17a/b).",
+      "from": "if (value.length === 0 && !buildingEmptyString) {",
+      "to": "if (value.length === 0 && !true) {",
+      "expect": [
+        "E0",
+        "E15",
+        "E16"
+      ]
+    },
+    "L3_flag_left_open": {
+      "_note": "The factory leaves the constructor open after its first call: E0 still passes (it runs first), every later new Literal(\"\") succeeds.",
+      "from": "    } finally {\n      buildingEmptyString = false;\n    }",
+      "to": "    } finally {\n      // left open\n    }",
+      "expect": [
+        "E15",
+        "E16"
+      ]
+    },
+    "L4_any_datatype": {
+      "_note": "The factory accepts any datatype (\"\"^^xsd:integer).",
+      "from": "if (datatype && datatype.value !== XSD_STRING) {",
+      "to": "if (datatype && datatype.value !== datatype.value) {",
+      "expect": [
+        "E15"
+      ]
+    }
+  }
+}

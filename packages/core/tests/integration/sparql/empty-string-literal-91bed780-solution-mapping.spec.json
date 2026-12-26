@@ -1,0 +1,31 @@
+{
+  "_doc": "Mutants on the empty-string literal of the SPARQL engine (ems__Bug 91bed780); harness = the axes E0–E17b of empty-string-literal-91bed780.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/empty-string-literal-91bed780.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/SolutionMapping.ts",
+  "mutants": {
+    "S1_binding_keeps_js_empty": {
+      "_note": "A computed \"\" stays the JS string in the binding, as before the fix.",
+      "from": "(value as unknown) === \"\" ? Literal.emptyString() : value",
+      "to": "false && (value as unknown) === \"\" ? Literal.emptyString() : value",
+      "expect": [
+        "E7",
+        "E8",
+        "E9a",
+        "E9b",
+        "E10a",
+        "E11",
+        "E13"
+      ]
+    }
+  }
+}
