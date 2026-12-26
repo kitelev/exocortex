@@ -30,6 +30,7 @@ import {
   isFullSha,
   parseRevisionManifest,
   StoreMissError,
+  StoreCorruptError,
   StoreRevisionBusyError,
   StoreWriteError,
   type ManifestFile,
@@ -73,6 +74,13 @@ export interface MaterializeResult {
 }
 
 /** One revision's verification. */
+/** The files of a stored revision, as {@link AssetSpaceStore.readRevision} read them. */
+export interface ReadRevisionResult {
+  manifest: RevisionManifest;
+  /** Every file of the manifest, in its order, with the stored bytes. */
+  files: Array<{ path: string; content: Uint8Array }>;
+}
+
 export interface VerifyReport {
   key: string;
   ok: boolean;
@@ -497,6 +505,94 @@ export class AssetSpaceStore {
     } finally {
       await this.fs.remove(lease).catch(() => undefined);
     }
+  }
+
+  /**
+   * RFC daa1988f Ч2 (requirement 41822a31) — the files of the stored tree of
+   * `key` as bytes, for a writer that is not this file system (the plugin
+   * writes through `vault.adapter`). Under the same lease as
+   * {@link materialize}; every file is checked against the manifest — blob sha
+   * and size — and the tree must hold exactly the manifest's files and nothing
+   * that is not a regular file or a directory (a link refuses).
+   *
+   * @throws {StoreMissError} when the store does not hold `key`.
+   * @throws {StoreCorruptError} when the tree does not match the manifest.
+   */
+  async readRevision(input: RevisionKey): Promise<ReadRevisionResult> {
+    const key = canonicalKey(input);
+    const name = formatRevisionKey(key);
+    const miss = (): StoreMissError =>
+      new StoreMissError(`store: ${name} is not in the "${this.audience}" store`);
+    const corrupt = (what: string): StoreCorruptError =>
+      new StoreCorruptError(
+        `store: ${name} does not match its manifest (${what}) — run "exocortex-cli store verify"`,
+      );
+    if ((await this.readManifest(key)) === null) throw miss();
+    const lease = this.leasePath(key);
+    await this.fs.writeTextAtomic(lease, this.now().toISOString());
+    try {
+      const manifest = await this.readManifest(key);
+      if (manifest === null) throw miss();
+      const dir = this.treeDir(key);
+      const problem = await this.treeShapeProblem(dir, manifest);
+      if (problem !== null) throw corrupt(problem);
+      const files: ReadRevisionResult["files"] = [];
+      for (const f of manifest.files) {
+        const content = await this.fs.readBytes(this.fs.join(dir, f.path));
+        if (
+          content.byteLength !== f.size ||
+          (await gitBlobSha(content, this.sha1)) !== f.blobSha
+        ) {
+          throw corrupt(`file "${f.path}" differs`);
+        }
+        files.push({ path: f.path, content });
+      }
+      return { manifest, files };
+    } finally {
+      await this.fs.remove(lease).catch(() => undefined);
+    }
+  }
+
+  /**
+   * RFC daa1988f Ч2 (requirement 41822a31) — the shape of the stored tree of
+   * `key` against its manifest, with no file read: exactly the manifest's
+   * files, each of its size, and nothing that is not a regular file or a
+   * directory (a link). The offline switch asks it before its confirm card;
+   * {@link readRevision} checks the bytes when the folder is written.
+   *
+   * @throws {StoreMissError} when the store does not hold `key`.
+   * @throws {StoreCorruptError} when the tree does not match the manifest.
+   */
+  async checkRevisionTree(input: RevisionKey): Promise<void> {
+    const key = canonicalKey(input);
+    const name = formatRevisionKey(key);
+    const manifest = await this.readManifest(key);
+    if (manifest === null) {
+      throw new StoreMissError(`store: ${name} is not in the "${this.audience}" store`);
+    }
+    const problem = await this.treeShapeProblem(this.treeDir(key), manifest);
+    if (problem !== null) {
+      throw new StoreCorruptError(
+        `store: ${name} does not match its manifest (${problem}) — run "exocortex-cli store verify"`,
+      );
+    }
+  }
+
+  /** What makes `dir` differ in shape from `manifest`, or `null`. */
+  private async treeShapeProblem(dir: string, manifest: RevisionManifest): Promise<string | null> {
+    const walked = await this.walkEntries(dir);
+    if (walked.special.length > 0) {
+      return `"${walked.special.sort()[0]}" is not a regular file`;
+    }
+    const listed = new Set(manifest.files.map((f) => f.path));
+    const extra = [...walked.sizes.keys()].filter((p) => !listed.has(p)).sort();
+    if (extra.length > 0) return `extra file "${extra[0]}"`;
+    for (const f of manifest.files) {
+      const size = walked.sizes.get(f.path);
+      if (size === undefined) return `missing file "${f.path}"`;
+      if (size !== f.size) return `file "${f.path}" differs`;
+    }
+    return null;
   }
 
   /** Re-hash a stored revision against its manifest. */

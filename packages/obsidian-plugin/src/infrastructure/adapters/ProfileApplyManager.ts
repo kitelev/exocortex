@@ -28,7 +28,10 @@ import {
   sourceHostOf,
   SYNC_BRANCH,
   PLUGIN_MOUNTS_ROOT,
+  OfflineMountError,
   pluginMountMarkerPath,
+  watermarkForMountedTree,
+  type MountFile,
   type RemovalCheck,
   type RemovalCheckPorts,
   type RemovalLoss,
@@ -56,6 +59,7 @@ import {
   removerAlive,
 } from "./RestAssetSpaceMount";
 import type { UncommittedChangesGuard } from "./UncommittedChangesGuard";
+import type { OfflineChoice, OfflineSwitchSource } from "./OfflineStoreSource";
 import type { PluginLocalDataStore } from "./PluginLocalDataStore";
 
 /**
@@ -213,6 +217,13 @@ export interface SwitchJournalEntry {
     | "recovery-completed";
   targetUid: string;
   ts: string; // ISO
+  /**
+   * RFC daa1988f Ч2 AC7 (requirement 41822a31) — on `apply-starting`: the
+   * switch takes its downloads from the device store ("Apply profile
+   * offline"), so its resume does too. Absent — the network (every journal
+   * written before this command).
+   */
+  source?: "offline";
   /** Per-AS UID for phase2-destroy-cached / phase2-materialized etc. */
   as?: string;
   elapsedMs?: number;
@@ -373,6 +384,12 @@ export interface ProfileApplyManagerOptions {
    */
   removalCheckPorts?: () => Promise<RemovalCheckPorts>;
   /**
+   * RFC daa1988f Ч2 AC7 (requirement 41822a31) — the device store as the
+   * source of "Apply profile offline". `null` (or absent) — this device has
+   * no store (the iPhone): an offline switch that needs a download refuses.
+   */
+  offlineSource?: () => Promise<OfflineSwitchSource | null>;
+  /**
    * RFC daa1988f Ч2 (review r1 MEDIUM-3 of PR-2) — save and close the open
    * editors of files under the given folders; returns the files whose save
    * failed. Called after the confirm card, before the first folder is moved.
@@ -489,6 +506,12 @@ interface RestApplyMutationContext {
    * removal). `null` — not wired: nothing is checked.
    */
   removal: { ports: RemovalCheckPorts; checks: ReadonlyMap<string, RemovalCheck> } | null;
+  /**
+   * RFC daa1988f Ч2 AC7 (requirement 41822a31) — the offline switch: the
+   * downloads come from the store, per mount folder the revision chosen before
+   * the confirm card. `null` — the network, as before.
+   */
+  offline: { source: OfflineSwitchSource | null; choices: ReadonlyMap<string, OfflineChoice> } | null;
 }
 
 /**
@@ -502,6 +525,18 @@ export const PLUGIN_REMOVAL_WORDING: RemovalWording = {
   notSynced: "move away the files sync never sends",
   notSyncedExtra: () => [],
 };
+
+/**
+ * RFC daa1988f Ч2 AC7 (requirement 41822a31) — "Apply profile offline"
+ * refused before the confirm card and any change: a folder to download cannot
+ * be served from the store of this device.
+ */
+export class OfflineSwitchRefusedError extends Error {
+  constructor(readonly refusals: string[]) {
+    super(`Apply refused — no asset space changed: ${refusals.join("; ")}`);
+    this.name = "OfflineSwitchRefusedError";
+  }
+}
 
 /**
  * RFC daa1988f Ч2 (req 9000c1d8) — a REST switch refused before the confirm
@@ -699,6 +734,7 @@ export class ProfileApplyManager {
   private readonly vaultRootPath?: string;
   private readonly isSyncBusy?: () => boolean;
   private readonly removalCheckPorts?: () => Promise<RemovalCheckPorts>;
+  private readonly offlineSource?: () => Promise<OfflineSwitchSource | null>;
   private readonly closeEditorsUnder?: (folders: string[]) => Promise<string[]>;
   private readonly applyTimeoutMs: number;
   /**
@@ -742,6 +778,7 @@ export class ProfileApplyManager {
     this.vaultRootPath = options.vaultRootPath;
     this.isSyncBusy = options.isSyncBusy;
     this.removalCheckPorts = options.removalCheckPorts;
+    this.offlineSource = options.offlineSource;
     this.closeEditorsUnder = options.closeEditorsUnder;
     // Negative is meaningless — clamp to 0 (disabled). `0` keeps the unbounded
     // behaviour (tests that assert pre-watchdog semantics).
@@ -897,6 +934,8 @@ export class ProfileApplyManager {
   private async classifyInterruptedSwitch(): Promise<{
     kind: "none" | "reindex" | "rest-apply" | "git-apply";
     targetUid: string | null;
+    /** RFC daa1988f Ч2 AC7 — a `rest-apply` the offline command started. */
+    offline?: boolean;
     destroyed: Set<string>;
     materialized: Set<string>;
     parked: Set<string>;
@@ -925,6 +964,7 @@ export class ProfileApplyManager {
     let restMutation = false;
     let gitMutation = false;
     let targetUid: string | null = null;
+    let offline = false;
     const destroyed = new Set<string>();
     const materialized = new Set<string>();
     const parked = new Set<string>();
@@ -937,7 +977,7 @@ export class ProfileApplyManager {
       const restFailed = e.phase === "apply-failed" && !gitMutation;
       if (e.phase === "apply-completed" || e.phase === "recovery-completed" || restFailed) {
         // Terminal — anything before was a finished/recovered switch; reset.
-        applyStarted = reindexStarted = restMutation = gitMutation = false;
+        applyStarted = reindexStarted = restMutation = gitMutation = offline = false;
         targetUid = null;
         destroyed.clear();
         materialized.clear();
@@ -954,6 +994,8 @@ export class ProfileApplyManager {
       switch (e.phase) {
         case "apply-starting":
           applyStarted = true;
+          // RFC daa1988f Ч2 AC7 — the latest start says where downloads come from.
+          offline = e.source === "offline";
           if (typeof e.targetUid === "string") targetUid = e.targetUid;
           break;
         case "starting":
@@ -994,7 +1036,7 @@ export class ProfileApplyManager {
     // production routing since #3567). `restMutation` covers the case where the
     // first mount already landed; `applyStarted` covers a crash before it.
     if ((applyStarted || restMutation) && this.restWired()) {
-      return { kind: "rest-apply", targetUid, destroyed, materialized, parked };
+      return { kind: "rest-apply", targetUid, destroyed, materialized, parked, offline };
     }
     if (applyStarted || restMutation) {
       // Apply interrupted but REST not wired — legacy desktop-git fallback.
@@ -1117,10 +1159,11 @@ export class ProfileApplyManager {
    * @throws UncommittedChangesAbortError if dirty files in any to-destroy AS.
    * @throws ApplyAbortedByUser if confirmGate declines.
    */
-  async applyProfile(targetProfileUid: string): Promise<void> {
+  async applyProfile(targetProfileUid: string, opts?: { offline?: boolean }): Promise<void> {
     if (typeof targetProfileUid !== "string" || targetProfileUid.length === 0) {
       throw new Error("applyProfile: targetProfileUid is required");
     }
+    const offline = opts?.offline === true;
     // req 6171f443 — an apply is precisely the operation that invalidates the
     // memoized per-AssetSpace file counts (it changes what is mounted), so drop
     // them here: the next picker open re-walks instead of pricing a stale set.
@@ -1160,7 +1203,13 @@ export class ProfileApplyManager {
     // #3410 — only the prior `Platform.isMobile &&` gate kept desktop on git.
     // The git path remains a tested fallback for legacy wiring that omits restMount.
     if (this.restMount !== undefined || this.restMountFactory !== undefined) {
-      return this.applyProfileViaRest(targetProfileUid);
+      return offline
+        ? this.applyProfileViaRest(targetProfileUid, { offline: true })
+        : this.applyProfileViaRest(targetProfileUid);
+    }
+    // RFC daa1988f Ч2 AC7 — the offline switch exists on the REST path only.
+    if (offline) {
+      throw new Error("Apply profile offline needs the git-free mount of this plugin; it is not wired here");
     }
     const deps = this.assertApplyDepsWired();
     // #3557 — rebuild the puller from the CURRENTLY stored PAT so a PAT
@@ -1837,7 +1886,12 @@ export class ProfileApplyManager {
    */
   async applyProfileViaRest(
     targetProfileUid: string,
-    opts?: { skipConfirm?: boolean; onMutationGate?: () => void },
+    opts?: {
+      skipConfirm?: boolean;
+      onMutationGate?: () => void;
+      /** RFC daa1988f Ч2 AC7 — downloads from the device store, no request. */
+      offline?: boolean;
+    },
   ): Promise<void> {
     if (typeof targetProfileUid !== "string" || targetProfileUid.length === 0) {
       throw new Error("applyProfileViaRest: targetProfileUid is required");
@@ -2016,7 +2070,18 @@ export class ProfileApplyManager {
     // card and before any change; one that does refuses the whole switch.
     // Desktop and iPhone alike (the ports read `vault.adapter`): the guard
     // above sees only uncommitted git edits, and canonical vaults have no git.
-    const removal = await this.checkRemovals(toDestroy, infoBySubmodulePath);
+    // RFC daa1988f Ч2 AC7 (requirement 41822a31) — offline: the store is the
+    // only proof besides the watermark, and no remote tree is asked.
+    const offlineSource = opts?.offline === true ? ((await this.offlineSource?.()) ?? null) : null;
+    const removal = await this.checkRemovals(
+      toDestroy,
+      infoBySubmodulePath,
+      opts?.offline === true ? { source: offlineSource } : null,
+    );
+    const offline =
+      opts?.offline === true
+        ? { source: offlineSource, choices: await this.chooseOfflineRevisions(toMaterialize, offlineSource) }
+        : null;
 
     // 3. Build plan + ConfirmGate (destructive — unmount removes folders).
     const filesToDestroyMap = new Map<string, string[]>();
@@ -2059,6 +2124,7 @@ export class ProfileApplyManager {
       assetSpacesBeingUnparked: toMaterialize
         .filter((t) => t.source === "unpark")
         .map((t) => ({ asUid: t.asUid, asLabel: t.label })),
+      ...(offline !== null ? await this.offlinePlanLines(offline, toMaterialize, toDestroy) : {}),
     };
     // #1d1bcde0 — the onload crash-recovery resume passes `skipConfirm` because
     // the user ALREADY approved this apply before the reload; re-prompting on a
@@ -2110,6 +2176,7 @@ export class ProfileApplyManager {
           restMount,
           localDataStore,
           removal,
+          offline,
           activeFolders: new Set(
             allInfos.filter((i) => currentAsUids.has(i.uid)).map((i) => i.folderName),
           ),
@@ -2154,6 +2221,7 @@ export class ProfileApplyManager {
       localDataStore,
       activeFolders,
       removal,
+      offline,
     } = ctx;
     // Review round 3 B1 — the generation is read BEFORE the first await. A run
     // the watchdog gave up on while it waited for `.exocortex/` or for the lock
@@ -2235,6 +2303,7 @@ export class ProfileApplyManager {
         phase: "apply-starting",
         targetUid: targetProfileUid,
         ts: new Date(startedAt).toISOString(),
+        ...(offline !== null ? { source: "offline" as const } : {}),
       });
       const localState = localDataStore.snapshot();
       await guarded(() => localDataStore.save({
@@ -2339,8 +2408,36 @@ export class ProfileApplyManager {
           // Finer within-AS progress (#al-activitylog-progress) — the mount core
           // reports fetch → extract → materialize so a slow mount shows its
           // current phase beyond the single "Mounting X (N of M)" marker above.
+          // RFC daa1988f Ч2 AC7 — offline: the stored revision chosen before
+          // the card, written through the same guard as the download.
+          const offlineChoice = offline?.choices.get(target.submodulePath);
+          const writeGuard = {
+            intoFreePathOnly: true,
+            // Review round 2 — asked before the first write and before
+            // every file: an abandoned run writes nothing more.
+            shouldContinue: () => !abandoned(),
+            // RFC daa1988f Ч2 (review r2 of PR-2) — the files go straight to
+            // the mount path (Obsidian sees them as before) under this run's
+            // marker: no sync reads the repository until the download is
+            // complete; one that stops is moved aside by the next sweep.
+            runId,
+            onWriteStart: () => {
+              startedWriting = true;
+            },
+            ...(sha1 !== undefined
+              ? {
+                  onFileWritten: (relPath: string, content: Uint8Array) => {
+                    hashing.push(gitBlobSha(content, sha1).then((blobSha) => ({ path: relPath, blobSha })));
+                  },
+                }
+              : {}),
+          };
           await guarded(() =>
-            restMount.mount(
+            offline !== null
+              ? this.mountOfflineRevision(restMount, offline.source, offlineChoice, target.submodulePath, writeGuard).then(() => {
+                  mountReturned = true;
+                })
+              : restMount.mount(
             target.gitUrl,
             target.submodulePath,
             target.ref,
@@ -2358,27 +2455,7 @@ export class ProfileApplyManager {
                 fileTotal: progress?.total,
               });
             },
-            {
-              intoFreePathOnly: true,
-              // Review round 2 — asked before the first write and before
-              // every file: an abandoned run writes nothing more.
-              shouldContinue: () => !abandoned(),
-              // RFC daa1988f Ч2 (review r2 of PR-2) — the files go straight to
-              // the mount path (Obsidian sees them as before) under this run's
-              // marker: no sync reads the repository until the download is
-              // complete; one that stops is moved aside by the next sweep.
-              runId,
-              onWriteStart: () => {
-                startedWriting = true;
-              },
-              ...(sha1 !== undefined
-                ? {
-                    onFileWritten: (relPath: string, content: Uint8Array) => {
-                      hashing.push(gitBlobSha(content, sha1).then((blobSha) => ({ path: relPath, blobSha })));
-                    },
-                  }
-                : {}),
-            },
+            writeGuard,
             ).then(() => {
               mountReturned = true;
             }),
@@ -2614,9 +2691,21 @@ export class ProfileApplyManager {
   private async checkRemovals(
     toDestroy: ReadonlyArray<{ asUid: string; submodulePath: string; label: string }>,
     infoBySubmodulePath: ReadonlyMap<string, AssetSpaceInfo>,
+    offline: { source: OfflineSwitchSource | null } | null = null,
   ): Promise<RestApplyMutationContext["removal"]> {
     if (this.removalCheckPorts === undefined) return null;
-    const base = await this.removalCheckPorts();
+    const wired = await this.removalCheckPorts();
+    // RFC daa1988f Ч2 AC7 (requirement 41822a31) — offline: the stored
+    // revisions prove files sync never sends; no remote tree is asked.
+    const source = offline?.source ?? null;
+    const base: RemovalCheckPorts =
+      offline === null
+        ? wired
+        : {
+            ...wired,
+            storedManifests: source === null ? async () => [] : () => source.storedManifests(),
+            remoteTrees: null,
+          };
     const pending = (await (this.restMountFactory !== undefined ? await this.restMountFactory() : this.restMount)?.listRemovalCopies()) ?? [];
     const checks = new Map<string, RemovalCheck>();
     const refusals: string[] = [];
@@ -2682,6 +2771,120 @@ export class ProfileApplyManager {
     }
     if (refusals.length > 0) throw new RemovalRefusedError(refusals);
     return { ports: base, checks };
+  }
+
+  /**
+   * RFC daa1988f Ч2 AC7 (requirement 41822a31) — the stored revision of every
+   * folder "Apply profile offline" downloads, chosen before the confirm card:
+   * a folder the store cannot serve — no store on this device, a vault outside
+   * the store, a revision it does not hold, another audience, a tree that does
+   * not match its manifest — refuses the whole switch before any change.
+   */
+  private async chooseOfflineRevisions(
+    toMaterialize: ReadonlyArray<{ submodulePath: string; gitUrl: string; source: "pull" | "unpark" }>,
+    source: OfflineSwitchSource | null,
+  ): Promise<Map<string, OfflineChoice>> {
+    const choices = new Map<string, OfflineChoice>();
+    const pulls = toMaterialize.filter((t) => t.source === "pull");
+    if (pulls.length === 0) return choices;
+    const names = pulls.map((t) => {
+      const { owner, repo } = removalOwnerRepoOf(t.submodulePath);
+      return `${owner}/${repo}`;
+    });
+    if (source === null) {
+      throw new OfflineSwitchRefusedError([
+        `offline: this device has no store of revisions, so nothing can be downloaded without the network: ${names.join(", ")}`,
+      ]);
+    }
+    const refusals: string[] = [];
+    for (const t of pulls) {
+      const { owner, repo } = removalOwnerRepoOf(t.submodulePath);
+      const host = (sourceHostOf(t.gitUrl.replace(/\.git$/i, "")) ?? "github.com").toLowerCase();
+      try {
+        choices.set(t.submodulePath, await source.choose({ host, owner, repo }));
+      } catch (err) {
+        if (!(err instanceof OfflineMountError)) throw err;
+        refusals.push(err.message);
+      }
+    }
+    if (refusals.length > 0) throw new OfflineSwitchRefusedError(refusals);
+    return choices;
+  }
+
+  /**
+   * RFC daa1988f Ч2 AC7 — what the confirm card says of an offline switch:
+   * the stored revision of every download, and which removed folders the
+   * store cannot bring back.
+   */
+  private async offlinePlanLines(
+    offline: NonNullable<RestApplyMutationContext["offline"]>,
+    toMaterialize: ReadonlyArray<{ asUid: string; submodulePath: string; label: string }>,
+    toDestroy: ReadonlyArray<{ asUid: string; submodulePath: string; label: string; }>,
+  ): Promise<Pick<ApplyPlan, "offlineRevisions" | "offlineUnrecoverable">> {
+    const offlineRevisions: Array<NonNullable<ApplyPlan["offlineRevisions"]>[number]> = [];
+    for (const t of toMaterialize) {
+      const c = offline.choices.get(t.submodulePath);
+      if (c === undefined) continue;
+      offlineRevisions.push({
+        asUid: t.asUid,
+        asLabel: t.label,
+        sha: c.sha,
+        storedAt: c.storedAt,
+        olderThanSync: c.watermarkSha !== null && c.watermarkSha !== c.sha.toLowerCase(),
+      });
+    }
+    const offlineUnrecoverable: Array<NonNullable<ApplyPlan["offlineUnrecoverable"]>[number]> = [];
+    for (const t of toDestroy) {
+      const { owner, repo } = removalOwnerRepoOf(t.submodulePath);
+      const held =
+        offline.source !== null &&
+        (await offline.source.hasComplete({ host: "github.com", owner, repo }).catch(() => false));
+      if (!held) offlineUnrecoverable.push({ asUid: t.asUid, asLabel: t.label });
+    }
+    return { offlineRevisions, offlineUnrecoverable };
+  }
+
+  /**
+   * RFC daa1988f Ч2 AC7 (requirement 41822a31) — write the stored revision
+   * `choice` into `submodulePath` through the guard of the download. When it
+   * is not the revision the vault's watermark records, the watermark is
+   * replaced by it after the last file and the mount base and before this
+   * run's marker goes (the marker keeps every sync away until then), so the
+   * next sync reads the folder against the revision it holds — as the CLI's
+   * offline mount does. Not when a parked copy of the repository holds its
+   * own base.
+   */
+  private async mountOfflineRevision(
+    restMount: RestAssetSpaceMount,
+    source: OfflineSwitchSource | null,
+    choice: OfflineChoice | undefined,
+    submodulePath: string,
+    guard: Parameters<RestAssetSpaceMount["mountRevision"]>[4],
+  ): Promise<void> {
+    if (source === null || choice === undefined) {
+      throw new Error(`offline: no stored revision was chosen for ${submodulePath} before the confirm card`);
+    }
+    const revision: { commitSha: string; treeId: string; files: MountFile[] } = await source.read(choice);
+    await restMount.mountRevision(choice.owner, choice.repo, submodulePath, revision, {
+      ...guard,
+      afterBase: async () => {
+        if (choice.watermarkSha === null || choice.watermarkSha === choice.sha.toLowerCase()) return;
+        if (await this.app.vault.adapter.exists(parkedPathFor(submodulePath)).catch(() => true)) return;
+        const repoKey = `${choice.owner}/${choice.repo}#${SYNC_BRANCH}`;
+        const previous = await source.watermarks.get(repoKey);
+        if (previous === null) return;
+        await source.watermarks.set(
+          repoKey,
+          await watermarkForMountedTree({
+            sha: choice.sha,
+            treeId: choice.treeId,
+            files: revision.files.map((f) => ({ path: f.relPath, content: f.content })),
+            previous,
+            sha1: source.sha1,
+          }),
+        );
+      },
+    });
   }
 
   /**
@@ -3262,6 +3465,8 @@ export class ProfileApplyManager {
       try {
         await this.applyProfileViaRest(interrupted.targetUid, {
           skipConfirm: true,
+          // RFC daa1988f Ч2 AC7 — an offline switch resumes from the store.
+          ...(interrupted.offline === true ? { offline: true } : {}),
           onMutationGate: () => {
             mutationGateReached = true;
           },
