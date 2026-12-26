@@ -6,6 +6,8 @@
  * client serving real gzipped tarballs, and a `ProfileApplyManager` wired as
  * production wires it.
  */
+import type { ApplyPlan } from "@kitelev/exocortex-core";
+import type { OfflineSwitchSource } from "../../../src/infrastructure/adapters/OfflineStoreSource";
 import { createHash } from "node:crypto";
 import { createTar } from "nanotar";
 import type { App } from "obsidian";
@@ -181,7 +183,11 @@ export interface Harness {
   /** Remote trees asked by the removal check (`owner/repo@sha`). */
   treeRequests: string[];
   journal: () => Array<Record<string, unknown>>;
-  run: (profileUid?: string) => Promise<string | null>;
+  run: (profileUid?: string, runOpts?: { offline?: boolean }) => Promise<string | null>;
+  /** Every plan the confirm card was shown (RFC daa1988f Ч2 AC7). */
+  plans: ApplyPlan[];
+  /** Mark the switch in progress, as a crash leaves it (resume axes). */
+  setInProgress: (target: string) => void;
   /** The active profile and the in-progress flag as the plugin stored them. */
   state: () => { active: string | null; inProgress: boolean };
   /** Rejects the request left hanging by a `hangOnce` remote. */
@@ -220,6 +226,8 @@ export function setup(opts: {
   /** Save-and-close of open editors (RFC daa1988f Ч2, review r1 MEDIUM-3). */
   closeEditorsUnder?: (folders: string[]) => Promise<string[]>;
   /** Whether a sync has started in this session (sweep of `.exocortex/removing/`). */
+  /** RFC daa1988f Ч2 AC7 — the device store of "Apply profile offline". */
+  offlineSource?: () => Promise<OfflineSwitchSource | null>;
 }): Harness {
   const fs = memFs();
   const all: Array<{ uid: string; folder: string; source?: string }> = opts.descriptors ?? [...FLOOR, A, SOFT, NEW];
@@ -290,7 +298,24 @@ export function setup(opts: {
       return tarball(repo, r.files);
     },
   };
-  const restMount = new RestAssetSpaceMount({ app, client: client as never });
+  // RFC daa1988f Ч2 AC7 — the mount base a download records, kept in
+  // `removal.mountBases` (by repository name) so the removal check reads it.
+  const removalBases = opts.removal;
+  const restMount = new RestAssetSpaceMount({
+    app,
+    client: client as never,
+    ...(removalBases !== undefined
+      ? {
+          mountBaseStore: {
+            get: async (k: string) => removalBases.mountBases?.[k.replace(/^[^/]+\//, "").replace(/#.*$/, "")] ?? null,
+            set: async (k: string, v: string) => {
+              removalBases.mountBases ??= {};
+              removalBases.mountBases[k.replace(/^[^/]+\//, "").replace(/#.*$/, "")] = v;
+            },
+          },
+        }
+      : {}),
+  } as never);
   let active: string | null = "source";
   let inProgress = false;
   const lds = {
@@ -307,6 +332,7 @@ export function setup(opts: {
   const progress: ApplyProgressEvent[] = [];
   const treeRequests: string[] = [];
   let confirms = 0;
+  const plans: ApplyPlan[] = [];
   const removal = opts.removal;
   const removalCheckPorts =
     removal === undefined
@@ -357,9 +383,11 @@ export function setup(opts: {
     onProgress: (e: ApplyProgressEvent) => progress.push(e),
     ...(removalCheckPorts !== undefined ? { removalCheckPorts } : {}),
     ...(opts.closeEditorsUnder !== undefined ? { closeEditorsUnder: opts.closeEditorsUnder } : {}),
+    ...(opts.offlineSource !== undefined ? { offlineSource: opts.offlineSource } : {}),
     confirmGate: {
-      confirmApply: async () => {
+      confirmApply: async (plan: ApplyPlan) => {
         confirms += 1;
+        plans.push(plan);
         for (const w of opts.duringConfirm ?? []) await write(fs, w.path, w.content);
         if (opts.duringConfirmDo !== undefined) await opts.duringConfirmDo(fs);
         return true;
@@ -373,9 +401,10 @@ export function setup(opts: {
       .split("\n")
       .filter((l) => l.trim().length > 0)
       .map((l) => JSON.parse(l) as Record<string, unknown>);
-  const run = async (profileUid = "target"): Promise<string | null> => {
+  const run = async (profileUid = "target", runOpts?: { offline?: boolean }): Promise<string | null> => {
     try {
-      await mgr.applyProfileViaRest(profileUid);
+      if (runOpts?.offline === true) await mgr.applyProfileViaRest(profileUid, { offline: true });
+      else await mgr.applyProfileViaRest(profileUid);
       return null;
     } catch (e) {
       return (e as Error).message;
@@ -392,6 +421,10 @@ export function setup(opts: {
     journal,
     run,
     state: () => ({ active, inProgress }),
+    plans,
+    setInProgress: () => {
+      inProgress = true;
+    },
     releaseHang: (e) => releaseHang(e),
   };
 }

@@ -884,6 +884,7 @@ export {
   type PutRevisionMeta,
   type PutRevisionResult,
   type MaterializeResult,
+  type ReadRevisionResult,
   type VerifyReport,
   type StoreStats,
   type GcRoot,
@@ -923,6 +924,7 @@ export {
   StoreMissError,
   StoreWriteError,
   StoreRevisionBusyError,
+  StoreCorruptError,
   DEFAULT_STORE_HOST,
   isFullSha,
   assertAudience,
@@ -938,6 +940,12 @@ export {
   type StoreFsPort,
   type StoreSha1,
 } from "./services/store/storeTypes";
+// RFC daa1988f Ч2 — the revision an offline mount places (CLI and plugin).
+export {
+  OfflineMountError,
+  chooseOfflineRevision,
+  type OfflineRevision,
+} from "./services/store/offlineRevision";
 // RFC daa1988f Ф1 (req 5822b8f4) — mounting through a staging folder: the
 // vault-relative staging / in-progress marker paths both sync gates read, and
 // the watermark a mount records last.

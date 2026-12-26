@@ -164,12 +164,25 @@ class ApplyConfirmModal extends Modal {
       const unparkedUids = new Set(
         this.plan.assetSpacesBeingUnparked.map((as) => as.asUid),
       );
+      // RFC daa1988f Ч2 AC7 — an offline switch names the stored revision.
+      const stored = new Map((this.plan.offlineRevisions ?? []).map((r) => [r.asUid, r]));
       const matList = matSection.createEl("ul");
       for (const as of this.plan.assetSpacesBeingMaterialized) {
         matList.createEl("li", {
           text: unparkedUids.has(as.asUid)
             ? `${as.asLabel} (unpark — restored from this device, no download)`
-            : as.asLabel,
+            : offlineRevisionLine(as.asLabel, stored.get(as.asUid)),
+        });
+      }
+    }
+    const unrecoverable = this.plan.offlineUnrecoverable ?? [];
+    if (unrecoverable.length > 0) {
+      const lost = contentEl.createEl("div", { cls: "apply-confirm-offline-unrecoverable" });
+      lost.createEl("h3", { text: "Cannot be brought back without the network" });
+      const list = lost.createEl("ul");
+      for (const as of unrecoverable) {
+        list.createEl("li", {
+          text: `${as.asLabel} — the device store holds no complete revision of it, so without the network it cannot be brought back`,
         });
       }
     }
@@ -226,4 +239,21 @@ class ApplyConfirmModal extends Modal {
       this.contentEl.empty();
     }
   }
+}
+
+/**
+ * RFC daa1988f Ч2 AC7 (requirement 41822a31) — the card line of a download:
+ * the bare label online; offline, the stored revision and when it was stored,
+ * and a revision that is not the one of the last sync marked so.
+ */
+export function offlineRevisionLine(
+  label: string,
+  revision: { sha: string; storedAt: string; olderThanSync: boolean } | undefined,
+): string {
+  if (revision === undefined) return label;
+  const when = revision.storedAt.length > 0 ? `, stored ${revision.storedAt}` : "";
+  const older = revision.olderThanSync
+    ? " — not the revision of the last sync; the next sync brings it up to date"
+    : "";
+  return `${label} (from the device store: revision ${revision.sha.slice(0, 7)}${when})${older}`;
 }

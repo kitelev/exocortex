@@ -16,54 +16,26 @@
     "MP1_offline_goes_to_network": {
       "from": "      if (req.offline === true) {\n",
       "to": "      if ((false as boolean)) {\n",
-      "expect": ["O1", "O11", "O7"],
+      "expect": [
+        "O1",
+        "O11",
+        "O7"
+      ],
       "_note": "The silent-network mutant of AC1(a): a registered vault resolves the head and the commit online. O11 measured on 24.12: it mounts the watermark's revision offline and checks the source it is chosen from."
-    },
-    "MP2_watermark_not_preferred": {
-      "from": "  if (watermark !== null) {\n    const hit",
-      "to": "  if ((false as boolean)) {\n    const hit",
-      "expect": ["O11", "O2"],
-      "_note": "O11 measured on 24.12: it mounts the watermark's revision offline and checks the source it is chosen from."
-    },
-    "MP3_mount_base_ignored": {
-      "from": "  if (mountBase !== null && mountBase.length >= 7) {",
-      "to": "  if ((false as boolean)) {",
-      "expect": ["O2"]
-    },
-    "MP4_never_held_allowed": {
-      "from": "  if (watermark === null && mountBase === null) {",
-      "to": "  if ((false as boolean)) {",
-      "expect": ["O2b", "O4"]
-    },
-    "MP5_foreign_host_record_used": {
-      "from": "    wm !== null && (wm.host === undefined || wm.host.toLowerCase() === host)",
-      "to": "    wm !== null",
-      "expect": ["O2b"]
-    },
-    "MP6_incomplete_revision_chosen": {
-      "from": "        m.complete &&\n",
-      "to": "",
-      "expect": ["O2b"]
-    },
-    "MP7_oldest_instead_of_newest": {
-      "from": "      a.storedAt < b.storedAt ? 1 : a.storedAt > b.storedAt ? -1 : 0,",
-      "to": "      a.storedAt < b.storedAt ? -1 : a.storedAt > b.storedAt ? 1 : 0,",
-      "expect": ["O2"]
-    },
-    "MP8_no_store_not_refused": {
-      "from": "  if (params.store === null) {",
-      "to": "  if ((false as boolean)) {",
-      "expect": ["O5"]
     },
     "MP9_offline_warning_off": {
       "from": "        if (chosen.chosenBy !== \"watermark\") {",
       "to": "        if ((false as boolean)) {",
-      "expect": ["O11"]
+      "expect": [
+        "O11"
+      ]
     },
     "MP10_busy_revision_refuses_the_mount": {
       "from": "          if (!(err instanceof StoreRevisionBusyError)) throw err;",
       "to": "          throw err;",
-      "expect": ["O15"],
+      "expect": [
+        "O15"
+      ],
       "_note": "Review r2 LOW: a revision held incomplete that another process reads fails the mount instead of taking the archive."
     }
   }

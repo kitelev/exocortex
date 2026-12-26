@@ -99,6 +99,25 @@ export interface ApplyPlan {
     asUid: string;
     asLabel: string;
   }>;
+  /**
+   * RFC daa1988f Ч2 AC7 (requirement 41822a31) — "Apply profile offline"
+   * only: the stored revision each download takes, when it was stored, and
+   * whether it is not the revision of the vault's last sync (newer changes
+   * arrive with the next sync).
+   */
+  offlineRevisions?: ReadonlyArray<{
+    asUid: string;
+    asLabel: string;
+    sha: string;
+    storedAt: string;
+    olderThanSync: boolean;
+  }>;
+  /**
+   * RFC daa1988f Ч2 AC7 — "Apply profile offline" only: removed assetspaces
+   * whose repository has no complete revision in the device store, so they
+   * cannot be brought back without the network.
+   */
+  offlineUnrecoverable?: ReadonlyArray<{ asUid: string; asLabel: string }>;
 }
 
 /**
