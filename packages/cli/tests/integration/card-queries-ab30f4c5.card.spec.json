@@ -1,0 +1,172 @@
+{
+  "_doc": "Revert-verify mutants for req ab30f4c5-b384-4648-abcf-83cbe3ed5820 (CLI `card --query`, RFC 71e8ef4a phase 1), SUBJECT packages/cli/src/commands/card.ts. Harness: the suite of axes Q1-Q10. `tree`/`subject` are placeholders: run on a copy with them set to your checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/card.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "● .*› @req:\\S+ (Q\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/cli/jest.config.js packages/cli/tests/integration/card-queries-ab30f4c5.integration.test.ts 2>&1",
+  "mutants": {
+    "M1_no_queries_key": {
+      "_note": "the key is never added.",
+      "from": "      ...(queryUids.length > 0\n",
+      "to": "      ...(queryUids.length > 9999\n",
+      "expect": ["Q1", "Q10", "Q1f", "Q2", "Q3", "Q4", "Q4e", "Q6", "Q8", "Q9"]
+    },
+    "M2_key_without_flag": {
+      "_note": "the key is there without the flag too.",
+      "from": "      ...(queryUids.length > 0\n",
+      "to": "      ...(queryUids.length >= 0\n",
+      "expect": ["Q2"]
+    },
+    "M3_uid_not_checked": {
+      "_note": "a malformed uid reaches the runner.",
+      "from": "    if (!UUID_ARG_RE.test(uid)) {\n      throw new InvalidOptionValueError(`Invalid --query",
+      "to": "    if (uid === \"\") {\n      throw new InvalidOptionValueError(`Invalid --query",
+      "expect": ["Q5"]
+    },
+    "M4_unset_token_runs": {
+      "_note": "an unset $parameter is evaluated as an unbound variable.",
+      "from": "        { currentAsset: vaultPathToIRI(input.vaultRelative) },\n        { refuseUnsetTokens: true },",
+      "to": "        { currentAsset: vaultPathToIRI(input.vaultRelative) },\n        { refuseUnsetTokens: false },",
+      "expect": ["Q4"]
+    },
+    "M5_failure_fails_card": {
+      "_note": "an evaluation error is thrown, the card is not printed.",
+      "from": "      outcomes.push({ uid, problem: error instanceof Error ? error.message : String(error) });",
+      "to": "      throw error;",
+      "expect": ["Q4"]
+    },
+    "M6_unknown_as_empty": {
+      "_note": "an unknown uid reads as an empty answer.",
+      "from": "    if (result === null) return refused(\"query not found\");",
+      "to": "    if (result === null) return { uid: outcome.uid, columns: [], rows: [] };",
+      "expect": ["Q4", "Q8"]
+    },
+    "M7_no_symbolic": {
+      "_note": "an asset named by a symbolic IRI is not found.",
+      "from": "iriToVaultPath(term.value) ?? ctx.symbolicPaths.get(term.value) ?? null",
+      "to": "iriToVaultPath(term.value) ?? null",
+      "expect": ["Q1", "Q1f", "Q4"]
+    },
+    "M10_unbound_missing": {
+      "_note": "an unbound column is an empty text, not null.",
+      "from": "  if (term === undefined || term === null) return null;",
+      "to": "  if (term === undefined || term === null) return { kind: \"text\", text: \"\", uid: null, path: null };",
+      "expect": ["Q1", "Q4"]
+    },
+    "M12_columns_by_binding": {
+      "_note": "columns in binding order, not in declared order.",
+      "from": "    const columns = [...result.variables];",
+      "to": "    const columns = [...new Set(result.rows.flatMap((row) => row.variables()))];",
+      "expect": ["Q1", "Q10", "Q4", "Q4e", "Q8"]
+    },
+    "M13_skip_notice_lost": {
+      "_note": "values SUM left out are not named.",
+      "from": "        if (notice !== null) input.log?.(notice);",
+      "to": "        void notice;",
+      "expect": ["Q9"]
+    },
+    "M14_inferred_layer": {
+      "_note": "the queries read the inferred layer too.",
+      "from": "const explicitTriples = loaded.triples.slice(0, loaded.explicitCount);",
+      "to": "const explicitTriples = loaded.triples;",
+      "expect": ["Q10"]
+    },
+    "M16_text_output_silent": {
+      "_note": "the text output does not list the queries.",
+      "from": "  for (const q of card.queries ?? []) {",
+      "to": "  for (const q of ([] as CardQuery[])) {",
+      "expect": ["Q8"]
+    },
+    "M17_no_current_asset": {
+      "_note": "$currentAsset is not set: every query refuses.",
+      "from": "        { currentAsset: vaultPathToIRI(input.vaultRelative) },\n        { refuseUnsetTokens",
+      "to": "        {},\n        { refuseUnsetTokens",
+      "expect": ["Q1", "Q10", "Q1f", "Q3", "Q4", "Q4e", "Q6", "Q8", "Q9"]
+    },
+    "M8_label_last_path": {
+      "_note": "of two assets with one label the last path wins.",
+      "from": "  if (!paths.has(iri)) paths.set(iri, path);",
+      "to": "  paths.set(iri, path);",
+      "expect": ["Q1f"]
+    },
+    "M9_graph_date": {
+      "_note": "the date keeps the form of the graph.",
+      "from": "ctx.writtenDates.get(held) ?? held",
+      "to": "held",
+      "expect": ["Q1", "Q1f", "Q4"]
+    },
+    "M15_date_by_moment": {
+      "_note": "the date is looked up by moment: a quoted date-time is read in the local zone. Q1f: the computed text 2026-12-26 is, as a moment, the planned start.",
+      "from": "ctx.writtenDates.get(held) ?? held",
+      "to": "(ISO_DATE_TEXT_RE.test(held) ? ctx.writtenDates.get(new Date(held).toISOString()) : undefined) ?? held",
+      "expect": ["Q1", "Q1f", "Q4"]
+    },
+    "M18_two_writings": {
+      "_note": "a moment written in two ways takes the first text.",
+      "from": ".filter(([, t]) => t.size === 1)",
+      "to": "",
+      "expect": ["Q1f"]
+    },
+    "M19_list_dates": {
+      "_note": "dates inside a list keep the form of the graph.",
+      "from": "    if (!Array.isArray(typed)) return [[typed, written]];",
+      "to": "    if (typeof typed !== \"undefined\") return [[typed, written]];",
+      "expect": ["Q1f"]
+    },
+    "M20_own_links_ignored": {
+      "_note": "the target's own link does not decide between two assets with one label.",
+      "from": "    ...linked.flatMap(",
+      "to": "    ...linked.slice(0, 0).flatMap(",
+      "expect": ["Q1f"]
+    },
+    "M21_file_names_ignored": {
+      "_note": "an asset known by its file name is absent.",
+      "from": "    ...inPathOrder(files.filter((f) => f.path.endsWith(\".md\"))",
+      "to": "    ...inPathOrder(files.filter(() => false)",
+      "expect": ["Q1f"]
+    },
+    "M22_foreign_iri_link": {
+      "_note": "any IRI is a link.",
+      "from": "    return { kind: name === null ? \"text\" : \"link\", text: name ?? term.value",
+      "to": "    return { kind: \"link\", text: name ?? term.value",
+      "expect": ["Q1f"]
+    },
+    "M23_falsy_is_unbound": {
+      "_note": "a computed 0 or false is unbound.",
+      "from": "  if (term === undefined || term === null) return null;",
+      "to": "  if (!term) return null;",
+      "expect": ["Q1f"]
+    },
+    "M24_link_text_as_text": {
+      "_note": "a link the graph keeps as text is text.",
+      "from": "  return cardValue(text, text, ctx);",
+      "to": "  return { kind: ISO_DATE_TEXT_RE.test(text) ? \"date\" : \"text\", text, uid: null, path: null };",
+      "expect": ["Q1f"]
+    },
+    "M25_uid_from_file_name": {
+      "_note": "the uid is taken from the file name.",
+      "from": "return { kind: \"link\", text: asset.displayName, uid: asset.uid, path };",
+      "to": "return { kind: \"link\", text: asset.displayName, uid: iriLinkText(path), path };",
+      "expect": ["Q1f"]
+    },
+    "M26_raw_path": {
+      "_note": "$currentAsset is the raw path.",
+      "from": "        { currentAsset: vaultPathToIRI(input.vaultRelative) },\n        { refuseUnsetTokens",
+      "to": "        { currentAsset: `obsidian://vault/${input.vaultRelative}` },\n        { refuseUnsetTokens",
+      "expect": ["Q1", "Q10", "Q1f", "Q3", "Q4", "Q4e", "Q6", "Q8", "Q9"]
+    },
+    "M27_ghost_path": {
+      "_note": "a link to an absent asset carries a path.",
+      "from": "text: name ?? term.value, uid: null, path: null };",
+      "to": "text: name ?? term.value, uid: null, path };",
+      "expect": ["Q1", "Q4"]
+    }
+  }
+}
