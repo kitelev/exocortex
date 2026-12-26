@@ -125,6 +125,11 @@ export class PropertiesLinkPatch {
     this.disable();
   }
 
+  /** Redraw after the display-name rules changed without a "changed" event for the drawn files. */
+  refresh(): void {
+    this.patchAllPropertiesBlocks();
+  }
+
   /**
    * Patch all Properties blocks in visible views
    */

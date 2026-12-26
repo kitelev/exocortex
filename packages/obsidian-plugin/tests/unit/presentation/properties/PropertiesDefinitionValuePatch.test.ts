@@ -272,7 +272,7 @@ describe("PropertiesDefinitionValuePatch — rescan on a burst of 'resolved' (em
     const resolved = (app.metadataCache.on as jest.Mock).mock.calls.find((c) => c[0] === "resolved")![1] as () => void;
     const scans = app.vault.getMarkdownFiles as jest.Mock;
     scans.mockClear();
-    return { patch, resolved, scans, valueEl };
+    return { app, patch, resolved, scans, valueEl };
   }
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => {
@@ -289,6 +289,17 @@ describe("PropertiesDefinitionValuePatch — rescan on a burst of 'resolved' (em
     jest.advanceTimersByTime(RESOLVED_RESCAN_INTERVAL_MS);
     expect(scans).toHaveBeenCalledTimes(2);
     expect(valueEl.textContent).toBe("quarterly OKR");
+    patch.disable();
+  });
+
+  it("DB4 a template changed during the burst reaches a row that is already drawn", () => {
+    const { app, patch, resolved, valueEl } = setup();
+    resolved();
+    expect(valueEl.textContent).toBe("quarterly OKR");
+    app.metadataCache.getFileCache(mkFile("part-literal.md"))!.frontmatter!.exo__PrintedLiteral_literal = "-";
+    resolved();
+    jest.advanceTimersByTime(RESOLVED_RESCAN_INTERVAL_MS);
+    expect(valueEl.textContent).toBe("quarterly-OKR");
     patch.disable();
   });
 

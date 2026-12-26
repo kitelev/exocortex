@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for ems__Bug 351f95fe: Obsidian fires metadataCache 'resolved' after almost every written file, so the full-vault rescans done on it are throttled. Axes DB1..DB3. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "_doc": "Revert-verify for ems__Bug 351f95fe: Obsidian fires metadataCache 'resolved' after almost every written file, so the full-vault rescans done on it are throttled. Axes DB1..DB4. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -42,7 +42,24 @@
       "from": "      this.restoreAll();\n      this.patchAllPropertiesBlocks();\n    }, RESOLVED",
       "to": "      this.restoreAll();\n    }, RESOLVED",
       "expect": [
-        "DB1"
+        "DB1",
+        "DB4"
+      ]
+    },
+    "D5_drawn_rows_not_restored": {
+      "from": "      this.specService.refresh();\n      this.restoreAll();\n",
+      "to": "      this.specService.refresh();\n",
+      "expect": [
+        "DB4"
+      ]
+    },
+    "D6_template_not_rescanned": {
+      "from": "      this.specService.refresh();\n      this.restoreAll();\n",
+      "to": "      this.restoreAll();\n",
+      "expect": [
+        "DB1",
+        "DB2",
+        "DB4"
       ]
     }
   }

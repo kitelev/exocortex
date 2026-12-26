@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for ems__Bug 351f95fe: Obsidian fires metadataCache 'resolved' after almost every written file, so the full-vault rescans done on it are throttled. Axes BT1..BT6. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "_doc": "Revert-verify for ems__Bug 351f95fe: Obsidian fires metadataCache 'resolved' after almost every written file, so the full-vault rescans done on it are throttled. Axes BT1..BT9. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -15,12 +15,14 @@
   "red_re": "› (BT\\d) ",
   "mutants": {
     "T1_no_throttle": {
-      "from": "    if (this.timer !== null) {\n      this.pending = true;\n      return;\n    }\n    this.start();",
-      "to": "    this.run();",
+      "from": "    if (this.timer !== null) {\n      this.pending = true;\n      return;\n    }\n    this.start(false);",
+      "to": "    this.run(false);",
       "expect": [
         "BT2",
         "BT5",
-        "BT6"
+        "BT6",
+        "BT7",
+        "BT8"
       ],
       "_note": "The pre-fix behaviour: one run per signal."
     },
@@ -29,7 +31,8 @@
       "to": "      this.pending = false;",
       "expect": [
         "BT2",
-        "BT4"
+        "BT4",
+        "BT8"
       ]
     },
     "T3_ticks_without_signals": {
@@ -43,15 +46,17 @@
       "_note": "BT3 stays green: the idle tick makes the second run it expects. T4 pins BT3."
     },
     "T4_plain_debounce": {
-      "from": "    if (this.timer !== null) {\n      this.pending = true;\n      return;\n    }\n    this.start();",
-      "to": "    this.cancel();\n    this.timer = setTimeout(() => { this.timer = null; this.run(); }, this.intervalMs);",
+      "from": "    if (this.timer !== null) {\n      this.pending = true;\n      return;\n    }\n    this.start(false);",
+      "to": "    this.cancel();\n    this.timer = setTimeout(() => { this.timer = null; this.run(false); }, this.intervalMs);",
       "expect": [
         "BT1",
         "BT2",
         "BT3",
         "BT4",
         "BT5",
-        "BT6"
+        "BT6",
+        "BT7",
+        "BT8"
       ],
       "_note": "The rejected alternative: a lone signal late, a long burst never served."
     },
@@ -67,14 +72,50 @@
       "to": "",
       "expect": [
         "BT4",
-        "BT5"
+        "BT5",
+        "BT7"
       ]
     },
     "T7_armed_after_the_step": {
-      "from": "    this.timer = setTimeout(() => {\n      this.timer = null;\n      if (!this.pending) return;\n      this.pending = false;\n      this.start();\n    }, this.intervalMs);\n    this.run();\n",
-      "to": "    this.run();\n    this.timer = setTimeout(() => {\n      this.timer = null;\n      if (!this.pending) return;\n      this.pending = false;\n      this.start();\n    }, this.intervalMs);\n",
+      "from": "    this.timer = setTimeout(() => {\n      this.timer = null;\n      if (!this.pending) return;\n      this.pending = false;\n      this.start(true);\n    }, this.intervalMs);\n    this.run(waited);\n",
+      "to": "    this.run(waited);\n    this.timer = setTimeout(() => {\n      this.timer = null;\n      if (!this.pending) return;\n      this.pending = false;\n      this.start(true);\n    }, this.intervalMs);\n",
       "expect": [
         "BT6"
+      ]
+    },
+    "T8_old_timer_survives_cancel": {
+      "from": "    if (this.timer !== null) clearTimeout(this.timer);\n",
+      "to": "",
+      "expect": [
+        "BT7"
+      ]
+    },
+    "T9_waited_not_told_by_timer": {
+      "from": "      this.pending = false;\n      this.start(true);",
+      "to": "      this.pending = false;\n      this.start(false);",
+      "expect": [
+        "BT8"
+      ]
+    },
+    "T10_waited_not_told_by_flush": {
+      "from": "    this.cancel();\n    this.start(true);",
+      "to": "    this.cancel();\n    this.start(false);",
+      "expect": [
+        "BT8"
+      ]
+    },
+    "T11_other_interval": {
+      "from": "RESOLVED_RESCAN_INTERVAL_MS = 2000",
+      "to": "RESOLVED_RESCAN_INTERVAL_MS = 60000",
+      "expect": [
+        "BT9"
+      ]
+    },
+    "T12_pending_survives_the_run": {
+      "from": "      this.pending = false;\n      this.start(true);",
+      "to": "      this.start(true);",
+      "expect": [
+        "BT2"
       ]
     }
   }

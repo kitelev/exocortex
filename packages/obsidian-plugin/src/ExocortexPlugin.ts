@@ -1327,9 +1327,18 @@ export default class ExocortexPlugin extends Plugin {
       // a full reindex. The one-shot flag keeps this to a single refresh per
       // plugin load; per-file mutations still go through `vault.on("modify")`.
       let postResolveReindexDone = false;
-      this.resolvedRescan = new BurstThrottle(() => {
-        this.exoLayoutRepository?.rebuildNow();
-        this.printNameRuleService.refresh();
+      this.resolvedRescan = new BurstThrottle((waited) => {
+        // Caught here: the rescan also runs from a timer and right before a
+        // render, and its failure must not cancel that render.
+        try {
+          this.exoLayoutRepository?.rebuildNow();
+          this.printNameRuleService.refresh();
+        } catch (err) {
+          this.logger.error("Failed to rescan layouts and display-name rules", err as Error);
+        }
+        // What was drawn while the rescan waited used the older rules, and no
+        // later event redraws it.
+        if (waited) this.redrawAfterRescan();
       }, RESOLVED_RESCAN_INTERVAL_MS);
       this.registerEvent(
         this.app.metadataCache.on("resolved", () => {
@@ -1550,13 +1559,12 @@ export default class ExocortexPlugin extends Plugin {
       this.registerEvent(
         this.app.workspace.on("file-open", (file) => {
           if (file) {
+            // Synchronously: the title and link patches read the display-name
+            // rules in their own handlers of the same events, after this one.
+            this.resolvedRescan?.flush();
             this.timerManager.setTimeout(
               "auto-layout-file-open",
-              () => {
-                // A note opened during a burst shows the current layouts.
-                this.resolvedRescan?.flush();
-                this.autoRenderLayout();
-              },
+              () => this.autoRenderLayout(),
               150,
             );
           }
@@ -1565,6 +1573,7 @@ export default class ExocortexPlugin extends Plugin {
 
       this.registerEvent(
         this.app.workspace.on("active-leaf-change", () => {
+          this.resolvedRescan?.flush();
           this.timerManager.setTimeout(
             "auto-layout-leaf-change",
             () => this.autoRenderLayout(),
@@ -1575,6 +1584,7 @@ export default class ExocortexPlugin extends Plugin {
 
       this.registerEvent(
         this.app.workspace.on("layout-change", () => {
+          this.resolvedRescan?.flush();
           this.timerManager.setTimeout(
             "auto-layout-change",
             () => this.autoRenderLayout(),
@@ -2619,6 +2629,15 @@ export default class ExocortexPlugin extends Plugin {
       this.graphViewPatch.disable();
       this.graphViewPatch.enable();
     }
+  }
+
+  /** ems__Bug 351f95fe — redraw what a waiting rescan may have left on older rules. */
+  private redrawAfterRescan(): void {
+    this.tabTitlePatch?.refresh();
+    this.inlineTitlePatch?.refresh();
+    this.propertiesLinkPatch?.refresh();
+    this.bodyLinkPatch?.refresh();
+    this.timerManager.setTimeout("auto-layout-rescan", () => this.autoRenderLayout(), 150);
   }
 
   private autoRenderLayout(): void {

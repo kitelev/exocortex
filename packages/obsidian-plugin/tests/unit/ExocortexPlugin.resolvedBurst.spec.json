@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for ems__Bug 351f95fe: Obsidian fires metadataCache 'resolved' after almost every written file, so the full-vault rescans done on it are throttled. Axes RB1..RB5. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "_doc": "Revert-verify for ems__Bug 351f95fe: Obsidian fires metadataCache 'resolved' after almost every written file, so the full-vault rescans done on it are throttled. Axes RB1..RB7. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -22,41 +22,40 @@
         "RB2",
         "RB3",
         "RB4",
-        "RB5"
+        "RB5",
+        "RB6",
+        "RB7"
       ],
       "_note": "The two lines this fix replaced."
     },
     "R2_layouts_not_rescanned": {
-      "from": "        this.exoLayoutRepository?.rebuildNow();\n",
-      "to": "",
+      "from": "        try {\n          this.exoLayoutRepository?.rebuildNow();\n",
+      "to": "        try {\n",
       "expect": [
         "RB1",
         "RB2",
         "RB3",
-        "RB4"
+        "RB4",
+        "RB7"
       ]
     },
     "R3_names_not_rescanned": {
-      "from": "        this.exoLayoutRepository?.rebuildNow();\n        this.printNameRuleService.refresh();\n",
-      "to": "        this.exoLayoutRepository?.rebuildNow();\n",
+      "from": "          this.printNameRuleService.refresh();\n        } catch",
+      "to": "        } catch",
       "expect": [
         "RB1",
         "RB2",
-        "RB5"
+        "RB4",
+        "RB5",
+        "RB6"
       ]
     },
     "R4_no_flush_before_first_render": {
       "from": "              // for its turn; the render below resolves layouts via the snapshot.\n              this.resolvedRescan?.flush();\n",
       "to": "",
       "expect": [
-        "RB3"
-      ]
-    },
-    "R5_no_flush_on_file_open": {
-      "from": "                // A note opened during a burst shows the current layouts.\n                this.resolvedRescan?.flush();\n",
-      "to": "",
-      "expect": [
-        "RB4"
+        "RB3",
+        "RB7"
       ]
     },
     "R6_not_cancelled_on_unload": {
@@ -64,6 +63,83 @@
       "to": "",
       "expect": [
         "RB5"
+      ]
+    },
+    "R5a_no_flush_on_file_open": {
+      "from": "this.app.workspace.on(\"file-open\", (file) => {\n          if (file) {\n            // Synchronously: the title and link patches read the display-name\n            // rules in their own handlers of the same events, after this one.\n            this.resolvedRescan?.flush();\n",
+      "to": "this.app.workspace.on(\"file-open\", (file) => {\n          if (file) {\n            // Synchronously: the title and link patches read the display-name\n            // rules in their own handlers of the same events, after this one.\n            \n",
+      "expect": [
+        "RB4"
+      ]
+    },
+    "R5b_no_flush_on_active_leaf_change": {
+      "from": "this.app.workspace.on(\"active-leaf-change\", () => {\n          this.resolvedRescan?.flush();\n",
+      "to": "this.app.workspace.on(\"active-leaf-change\", () => {\n          \n",
+      "expect": [
+        "RB4"
+      ]
+    },
+    "R5c_no_flush_on_layout_change": {
+      "from": "this.app.workspace.on(\"layout-change\", () => {\n          this.resolvedRescan?.flush();\n",
+      "to": "this.app.workspace.on(\"layout-change\", () => {\n          \n",
+      "expect": [
+        "RB4"
+      ]
+    },
+    "R7_no_redraw": {
+      "from": "        if (waited) this.redrawAfterRescan();\n",
+      "to": "",
+      "expect": [
+        "RB6"
+      ]
+    },
+    "R8_redraw_on_lone_event": {
+      "from": "        if (waited) this.redrawAfterRescan();\n",
+      "to": "        this.redrawAfterRescan();\n",
+      "expect": [
+        "RB6"
+      ]
+    },
+    "R9_failure_escapes": {
+      "from": "          this.logger.error(\"Failed to rescan layouts and display-name rules\", err as Error);\n",
+      "to": "          throw err;\n",
+      "expect": [
+        "RB7"
+      ]
+    },
+    "R10_tabTitlePatch_not_redrawn": {
+      "from": "    this.tabTitlePatch?.refresh();\n",
+      "to": "",
+      "expect": [
+        "RB6"
+      ]
+    },
+    "R10_inlineTitlePatch_not_redrawn": {
+      "from": "    this.inlineTitlePatch?.refresh();\n",
+      "to": "",
+      "expect": [
+        "RB6"
+      ]
+    },
+    "R10_propertiesLinkPatch_not_redrawn": {
+      "from": "    this.propertiesLinkPatch?.refresh();\n",
+      "to": "",
+      "expect": [
+        "RB6"
+      ]
+    },
+    "R10_bodyLinkPatch_not_redrawn": {
+      "from": "    this.bodyLinkPatch?.refresh();\n",
+      "to": "",
+      "expect": [
+        "RB6"
+      ]
+    },
+    "R11_layout_not_redrawn": {
+      "from": "    this.timerManager.setTimeout(\"auto-layout-rescan\", () => this.autoRenderLayout(), 150);\n",
+      "to": "",
+      "expect": [
+        "RB6"
       ]
     }
   }

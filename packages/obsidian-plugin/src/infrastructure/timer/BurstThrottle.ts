@@ -19,7 +19,8 @@ export class BurstThrottle {
   private pending = false;
 
   constructor(
-    private readonly run: () => void,
+    /** `waited`: the signal was remembered first, so readers may have used stale state. */
+    private readonly run: (waited: boolean) => void,
     private readonly intervalMs: number,
   ) {}
 
@@ -29,14 +30,14 @@ export class BurstThrottle {
       this.pending = true;
       return;
     }
-    this.start();
+    this.start(false);
   }
 
   /** Run a remembered signal now — for a reader that must not see stale state. */
   flush(): void {
     if (!this.pending) return;
     this.cancel();
-    this.start();
+    this.start(true);
   }
 
   /** Forget the remembered signal and stop the timer. */
@@ -46,16 +47,16 @@ export class BurstThrottle {
     this.pending = false;
   }
 
-  private start(): void {
+  private start(waited: boolean): void {
     // Armed BEFORE the step, so a throwing step cannot turn the next signals of
     // the burst back into one scan each.
     this.timer = setTimeout(() => {
       this.timer = null;
       if (!this.pending) return;
       this.pending = false;
-      this.start();
+      this.start(true);
     }, this.intervalMs);
-    this.run();
+    this.run(waited);
   }
 }
 

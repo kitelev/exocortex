@@ -1,4 +1,4 @@
-import { BurstThrottle } from "@plugin/infrastructure/timer";
+import { BurstThrottle, RESOLVED_RESCAN_INTERVAL_MS } from "@plugin/infrastructure/timer";
 
 // ems__Bug 351f95fe — the step runs on the first signal, at most once per
 // interval while signals keep coming, and once after the last one.
@@ -73,5 +73,32 @@ describe("BurstThrottle (ems__Bug 351f95fe)", () => {
     throttle.trigger();
     expect(run).toHaveBeenCalledTimes(1);
     throttle.cancel();
+  });
+
+  it("BT7 after a flush the interval is counted from the flush, not from the first signal", () => {
+    const run = jest.fn();
+    const throttle = new BurstThrottle(run, INTERVAL);
+    throttle.trigger();
+    jest.advanceTimersByTime(INTERVAL / 2);
+    throttle.trigger();
+    throttle.flush();
+    jest.advanceTimersByTime(INTERVAL * 0.75); // past the first signal's interval
+    throttle.trigger();
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("BT8 the step is told whether its signal waited", () => {
+    const run = jest.fn();
+    const throttle = new BurstThrottle(run, INTERVAL);
+    throttle.trigger();
+    throttle.trigger();
+    jest.advanceTimersByTime(INTERVAL);
+    throttle.trigger();
+    throttle.flush();
+    expect(run.mock.calls).toEqual([[false], [true], [true]]);
+  });
+
+  it("BT9 the state shown during a burst is at most 2 s old", () => {
+    expect(RESOLVED_RESCAN_INTERVAL_MS).toBe(2000);
   });
 });

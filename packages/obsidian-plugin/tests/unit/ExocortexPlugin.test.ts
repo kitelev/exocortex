@@ -2317,19 +2317,57 @@ describe("ExocortexPlugin", () => {
         expect(layouts.mock.invocationCallOrder[1]).toBeLessThan(render.mock.invocationCallOrder.at(-1)!);
       });
 
-      it("RB4 a note opened during a burst renders after the waiting rescan", async () => {
-        const { layouts } = await loaded();
+      it.each(["file-open", "active-leaf-change", "layout-change"])(
+        "RB4 %s during a burst rescans synchronously, before the title and link patches read the rules",
+        async (event) => {
+          const { both } = await loaded();
+          resolvedHandler!();
+          await flushPromises();
+          const handler = mockWorkspace.on.mock.calls.find((c: unknown[]) => c[0] === event)![1];
+          jest.useFakeTimers();
+          handler({ path: "note.md" });
+          expect(both()).toEqual([1, 1]); // nothing waits — nothing to rescan
+          resolvedHandler!();
+          expect(both()).toEqual([1, 1]);
+          handler({ path: "note.md" });
+          expect(both()).toEqual([2, 2]);
+        },
+      );
+
+      it("RB6 what was drawn while the rescan waited is redrawn after it; a lone event redraws nothing", async () => {
+        const { names } = await loaded();
+        const p = plugin as unknown as Record<string, { refresh(): void }>;
+        const redraws = ["tabTitlePatch", "inlineTitlePatch", "propertiesLinkPatch", "bodyLinkPatch"].map((k) =>
+          jest.spyOn(p[k], "refresh"),
+        );
         resolvedHandler!();
         await flushPromises();
-        const opened = mockWorkspace.on.mock.calls.find((c: unknown[]) => c[0] === "file-open")![1];
         const render = jest.spyOn(plugin as unknown as { autoRenderLayout(): void }, "autoRenderLayout");
+        for (const r of redraws) expect(r).not.toHaveBeenCalled();
         jest.useFakeTimers();
         resolvedHandler!();
-        expect(layouts).toHaveBeenCalledTimes(1);
-        opened({ path: "note.md" });
+        // The throttle's own timer started before the fake clock: serve the waiting event by hand.
+        (plugin as unknown as { resolvedRescan: BurstThrottle }).resolvedRescan.flush();
+        for (const r of redraws) {
+          expect(r).toHaveBeenCalledTimes(1);
+          expect(r.mock.invocationCallOrder[0]).toBeGreaterThan(names.mock.invocationCallOrder[1]);
+        }
+        expect(render).not.toHaveBeenCalled();
         jest.advanceTimersByTime(150);
+        expect(render).toHaveBeenCalledTimes(1);
+      });
+
+      it("RB7 a failing rescan does not cancel the first layout render", async () => {
+        const { layouts } = await loaded();
+        layouts.mockImplementationOnce(() => undefined).mockImplementationOnce(() => {
+          throw new Error("scan failed");
+        });
+        const render = jest.spyOn(plugin as unknown as { autoRenderLayout(): void }, "autoRenderLayout");
+        resolvedHandler!();
+        resolvedHandler!();
+        await flushPromises();
         expect(layouts).toHaveBeenCalledTimes(2);
-        expect(layouts.mock.invocationCallOrder[1]).toBeLessThan(render.mock.invocationCallOrder.at(-1)!);
+        expect(render).toHaveBeenCalled();
       });
 
       it("RB5 unloading drops the waiting rescan", async () => {
