@@ -249,6 +249,12 @@ export class ExoQLAlgebraTranslator {
         return;
       }
       if (!expr) return;
+      // SPARQL 1.1 §11.2: a GROUP BY key is evaluated per solution, before grouping, so an
+      // aggregate cannot occur in it. Say so instead of the parser-level "Unsupported
+      // expression structure" (ems__Bug a7a6dd0a).
+      if (containsAggregate(expr)) {
+        throw new AlgebraTranslatorError("GROUP BY: an aggregate is not allowed in a grouping key");
+      }
       const name = (g as { variable?: { value: string } }).variable?.value ?? `__group${index}`;
       const keyExpression = this.expressionTranslator.translateExpression(expr);
       operation = { type: "extend", variable: name, expression: keyExpression, input: operation };
@@ -403,3 +409,13 @@ export class ExoQLAlgebraTranslator {
 
 /** @deprecated Use ExoQLAlgebraTranslator instead. Will be removed in a future release. */
 export { ExoQLAlgebraTranslator as AlgebraTranslator };
+
+/** True when the sparqljs expression holds an aggregate anywhere (IN lists and call arguments included). */
+function containsAggregate(node: unknown): boolean {
+  if (Array.isArray(node)) return node.some(containsAggregate);
+  if (!node || typeof node !== "object") return false;
+  const n = node as { type?: string; args?: unknown; expression?: unknown; patterns?: unknown };
+  if (n.type === "aggregate") return true;
+  if (n.patterns !== undefined) return false;
+  return containsAggregate(n.args) || (n.type !== undefined && containsAggregate(n.expression));
+}
