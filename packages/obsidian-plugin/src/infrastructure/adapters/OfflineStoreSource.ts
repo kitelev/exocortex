@@ -146,6 +146,17 @@ export function storeOfflineSource(opts: {
         }
       }
       const wm = await opts.watermarks.get(`${r.owner}/${r.repo}#${SYNC_BRANCH}`);
+      const watermarkSha =
+        wm !== null && (wm.host === undefined || lc(wm.host) === lc(r.host)) ? lc(wm.lastSyncedSha) : null;
+      // Review r1 (2) — a revision that is not the watermark's replaces the
+      // watermark, whose root tree is the manifest's tree id: an empty one
+      // makes every later sync of the repository a full conflict.
+      if (watermarkSha !== null && watermarkSha !== lc(chosen.sha) && chosen.treeId.length === 0) {
+        throw new OfflineMountError(
+          name,
+          `the stored revision ${chosen.sha.slice(0, 7)} records no tree id, so it cannot replace the watermark of ${watermarkSha.slice(0, 7)}; refresh the store with the network ("exocortex-cli exosync sync") first`,
+        );
+      }
       return {
         host: r.host,
         owner: r.owner,
@@ -154,8 +165,7 @@ export function storeOfflineSource(opts: {
         treeId: chosen.treeId,
         chosenBy: chosen.chosenBy,
         storedAt: manifest?.storedAt ?? "",
-        watermarkSha:
-          wm !== null && (wm.host === undefined || lc(wm.host) === lc(r.host)) ? lc(wm.lastSyncedSha) : null,
+        watermarkSha,
       };
     },
     async read(c) {
@@ -174,6 +184,9 @@ export function storeOfflineSource(opts: {
       return store === null ? [] : store.listManifests();
     },
     async hasComplete(r) {
+      const { audience } = await open();
+      const allowed = await registry.repositoryAudiences(r.host, r.owner, r.repo).catch(() => null);
+      if (allowed !== null && (audience === null || !allowed.includes(audience))) return false;
       return (await completeOf(r)).length > 0;
     },
   };

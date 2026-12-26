@@ -102,7 +102,7 @@ interface StoreSetup {
 
 /** A store of audience `personal` in a temporary directory, `VAULT` bound to it unless told not to. */
 async function makeStore(opts: {
-  revisions?: Array<{ repo: string; sha: string; files: Record<string, string>; complete?: boolean }>;
+  revisions?: Array<{ repo: string; sha: string; files: Record<string, string>; complete?: boolean; treeId?: string }>;
   bind?: boolean;
   declare?: Array<{ repo: string; audiences: string[] }>;
 }): Promise<StoreSetup> {
@@ -123,7 +123,7 @@ async function makeStore(opts: {
     await store.putFiles(
       { host: "github.com", owner: "kitelev", repo: r.repo, sha: r.sha },
       Object.entries(r.files).map(([path, text]) => ({ path, content: enc(text) })),
-      { treeId: "", complete: r.complete ?? true, source: "archive" },
+      { treeId: r.treeId ?? "f".repeat(40), complete: r.complete ?? true, source: "archive" },
     );
   }
   const registry = new StoreRegistry(root, fs, () => new Date(), { pid: process.pid });
@@ -330,6 +330,11 @@ describe("RFC daa1988f Ч2 AC7 — Apply profile offline", () => {
       await refused(st, { watermarks: {}, mountBases: {} }, "neither a watermark nor a mount base");
     });
 
+    it("OF8f @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 a revision that would replace the watermark but records no tree id", async () => {
+      const st = await makeStore({ revisions: [{ repo: "exoas-new", sha: S1, files: NEW_FILES, treeId: "" }] });
+      await refused(st, { watermarks: { "exoas-new": await watermarkOf(S2, NEW_FILES) }, mountBases: {} }, "records no tree id");
+    });
+
     it("OF8e @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 a link in the stored tree", async () => {
       const st = await makeStore({ revisions: [{ repo: "exoas-new", sha: S1, files: NEW_FILES }] });
       const dir = st.store.treeDir({ host: "github.com", owner: "kitelev", repo: "exoas-new", sha: S1 });
@@ -511,7 +516,7 @@ describe("RFC daa1988f Ч2 AC7 — Apply profile offline", () => {
       "exoas-new (from the device store: revision 1111111, stored 2026-12-24T10:00:00.000Z)",
     );
     expect(offlineRevisionLine("exoas-new", { sha: S1, storedAt: "2026-12-24T10:00:00.000Z", olderThanSync: true })).toBe(
-      "exoas-new (from the device store: revision 1111111, stored 2026-12-24T10:00:00.000Z) — older than the last sync, newer changes arrive with the next sync",
+      "exoas-new (from the device store: revision 1111111, stored 2026-12-24T10:00:00.000Z) — not the revision of the last sync; the next sync brings it up to date",
     );
   });
 });

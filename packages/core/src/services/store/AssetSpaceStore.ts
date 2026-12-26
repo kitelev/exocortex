@@ -23,6 +23,7 @@
  */
 
 import { gitBlobSha } from "../sync/gitBlobSha";
+import { REMOVAL_IGNORED_NAMES } from "./mountStaging";
 import {
   assertAudience,
   assertRevisionKey,
@@ -585,7 +586,9 @@ export class AssetSpaceStore {
       return `"${walked.special.sort()[0]}" is not a regular file`;
     }
     const listed = new Set(manifest.files.map((f) => f.path));
-    const extra = [...walked.sizes.keys()].filter((p) => !listed.has(p)).sort();
+    const extra = [...walked.sizes.keys()]
+      .filter((p) => !listed.has(p) && !REMOVAL_IGNORED_NAMES.has(p.slice(p.lastIndexOf("/") + 1)))
+      .sort();
     if (extra.length > 0) return `extra file "${extra[0]}"`;
     for (const f of manifest.files) {
       const size = walked.sizes.get(f.path);

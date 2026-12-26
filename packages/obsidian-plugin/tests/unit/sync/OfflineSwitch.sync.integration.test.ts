@@ -10,6 +10,11 @@
  *          the older stored revision is placed and replaces the watermark;
  *          the sync sends nothing, deletes nothing on the remote, and brings
  *          what the remote has since.
+ *  - OF7c  between the stored revision and the remote head a file changed,
+ *          one was deleted, one renamed: nothing sent, the deletion reaches the
+ *          folder, the deleted file does not come back on the remote.
+ *  - OF7d  the same, with a local edit of the changed file right after the
+ *          offline switch: only that edit is sent.
  *
  * Drives the REAL composition (`collectSyncRepoSpecs` → `buildSyncEngine` →
  * `SyncEngine`, the real `GitHubRestClient` over a mocked `requestUrl`), the
@@ -43,6 +48,7 @@ import {
   StoreRegistry,
   WATERMARK_STORE_FILENAME,
   createNodeStoreFs,
+  parkedPathFor,
 } from "@kitelev/exocortex-core";
 import { FakeGitHubRepo, sha1Hex } from "../../../../core/tests/unit/services/sync/fakeGitHub";
 import { buildSyncEngine, collectSyncRepoSpecs, vaultWatermarkFileIO } from "../../../src/infrastructure/adapters/SyncDepsFactory";
@@ -96,10 +102,31 @@ async function makeHarness() {
     return engine.syncAll(collection.specs);
   };
   const bases = new Map<string, string>();
+  /** Review r1 — one armed failure each: the watermark read, the parked-copy probe, the base write. */
+  const faults = { failReads: [] as number[], reads: 0, parkedExists: false, baseSet: false, afterBase: false };
+  const wmPath = `.obsidian/plugins/exocortex/${WATERMARK_STORE_FILENAME}`;
+  const read0 = adapter.read.bind(adapter);
+  adapter.read = async (path: string) => {
+    if (path === wmPath && faults.failReads.includes(++faults.reads)) throw new Error("EIO watermark");
+    return read0(path);
+  };
+  const exists0 = adapter.exists.bind(adapter);
+  adapter.exists = async (path: string) => {
+    // armed by the mount base write: only the probe inside afterBase, not the earlier ones
+    if (faults.parkedExists && faults.afterBase && path === parkedPathFor(MOUNT)) throw new Error("EIO exists");
+    return exists0(path);
+  };
   const mount = new RestAssetSpaceMount({
     app,
     client: { ensureRateLimit: async () => undefined, fetchTarballBuffer: async () => { throw new Error("no download offline"); } } as never,
-    mountBaseStore: { get: async (k: string) => bases.get(k) ?? null, set: async (k: string, v: string) => void bases.set(k, v) },
+    mountBaseStore: {
+      get: async (k: string) => bases.get(k) ?? null,
+      set: async (k: string, v: string) => {
+        if (faults.baseSet) throw new Error("EIO base");
+        bases.set(k, v);
+        faults.afterBase = true;
+      },
+    },
   } as never);
   const root = fsNode.mkdtempSync(pathNode.join(os.tmpdir(), "of-sync-"));
   roots.push(root);
@@ -144,7 +171,12 @@ async function makeHarness() {
     for (const k of [...adapter.files.keys()]) if (k.startsWith(`${MOUNT}/`)) adapter.files.delete(k);
     for (const d of [...adapter.dirs]) if (d === MOUNT || d.startsWith(`${MOUNT}/`)) adapter.dirs.delete(d);
   };
-  return { repo, adapter, sync, watermarks, storeHead, placeOffline, removeFolder };
+  const dropWatermark = async (): Promise<void> => {
+    const data = JSON.parse(await read0(wmPath)) as { repos: Record<string, unknown> };
+    delete data.repos[key];
+    await adapter.write(wmPath, JSON.stringify(data));
+  };
+  return { repo, adapter, sync, watermarks, storeHead, placeOffline, removeFolder, faults, bases, dropWatermark };
 }
 
 const key = `${OWNER}/${REPO}#main`;
@@ -189,5 +221,126 @@ describe("RFC daa1988f Ч2 AC7 — the sync after an offline switch", () => {
     expect([...h.repo.headFiles().keys()].sort()).toEqual(["a.md", "b.md", "c.md", "d.md"]);
     expect(await h.adapter.read(`${MOUNT}/c.md`)).toBe(asset("u3", "three"));
     expect(await h.adapter.read(`${MOUNT}/d.md`)).toBe(asset("u4", "four"));
+  });
+
+  const edited = (label: string, body: string): string =>
+    `---\nexo__Asset_uid: u1\nexo__Asset_label: ${label}\n---\n\n${body}\n`;
+
+  /** C1b stored (a, b, e); the remote then changes a, deletes b, renames e → f. */
+  async function movedOn(h: Awaited<ReturnType<typeof makeHarness>>): Promise<void> {
+    expect((await h.sync())[0].status).toBe("synced");
+    h.repo.commitDirect("main", { "e.md": asset("u5", "five") }, "add e");
+    expect((await h.sync())[0].status).toBe("synced");
+    await h.storeHead(); // the store holds a, b, e
+    h.repo.commitDirect("main", { "a.md": edited("one-remote", "body"), "f.md": asset("u5", "five") }, "change a, delete b, rename e", [
+      "b.md",
+      "e.md",
+    ]);
+    expect((await h.sync())[0].status).toBe("synced"); // the watermark is the head now
+    h.removeFolder();
+    await h.placeOffline();
+    expect(await h.adapter.exists(`${MOUNT}/b.md`)).toBe(true); // the older revision placed
+  }
+
+  it("OF7c @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 a change, a deletion and a rename on the remote since the stored revision: nothing sent, nothing resurrected", async () => {
+    const h = await makeHarness();
+    await movedOn(h);
+    const head = h.repo.headSha();
+
+    const after = await h.sync();
+
+    expect(after[0].status).toBe("synced");
+    expect(after[0].pushedCount ?? 0).toBe(0);
+    expect(h.repo.headSha()).toBe(head);
+    expect([...h.repo.headFiles().keys()].sort()).toEqual(["a.md", "f.md"]);
+    expect(await h.adapter.read(`${MOUNT}/a.md`)).toBe(edited("one-remote", "body"));
+    expect(await h.adapter.exists(`${MOUNT}/b.md`)).toBe(false);
+    expect(await h.adapter.exists(`${MOUNT}/e.md`)).toBe(false);
+    expect(await h.adapter.read(`${MOUNT}/f.md`)).toBe(asset("u5", "five"));
+  });
+
+  it("OF7d @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 a local edit of the changed file right after the offline switch: only that edit is sent", async () => {
+    const h = await makeHarness();
+    await movedOn(h);
+    await h.adapter.write(`${MOUNT}/a.md`, edited("one", "body edited locally"));
+
+    const after = await h.sync();
+
+    expect([...h.repo.headFiles().keys()].sort()).toEqual(["a.md", "f.md"]);
+    expect(await h.adapter.exists(`${MOUNT}/b.md`)).toBe(false);
+    expect(await h.adapter.exists(`${MOUNT}/e.md`)).toBe(false);
+    const remoteA = h.repo.headFiles().get("a.md") ?? "";
+    expect(remoteA).toContain("body edited locally");
+    expect(remoteA).toContain("one-remote");
+    expect(after[0].status).toBe("synced");
+  });
+
+  /** C1 stored, the remote at C2 and the watermark C2; the folder removed for the switch. */
+  const c1s = new WeakMap<object, string>();
+  const c1Of = (h: object): string => c1s.get(h) ?? "";
+  async function olderStored(h: Awaited<ReturnType<typeof makeHarness>>): Promise<string> {
+    expect((await h.sync())[0].status).toBe("synced");
+    c1s.set(h, h.repo.headSha());
+    await h.storeHead();
+    h.repo.commitDirect("main", { "c.md": asset("u3", "three") }, "remote moves on");
+    expect((await h.sync())[0].status).toBe("synced");
+    h.removeFolder();
+    return h.repo.headSha();
+  }
+
+  /** The pack is rolled back; the retry without the failure leaves the remote whole. */
+  async function retriedClean(h: Awaited<ReturnType<typeof makeHarness>>, c2: string): Promise<void> {
+    h.faults.failReads = [];
+    h.faults.parkedExists = false;
+    h.faults.baseSet = false;
+    h.faults.afterBase = false;
+    h.removeFolder(); // the rollback of the pack
+    await h.placeOffline();
+    const after = await h.sync();
+    expect(after[0].pushedCount ?? 0).toBe(0);
+    expect(h.repo.headSha()).toBe(c2);
+    expect([...h.repo.headFiles().keys()].sort()).toEqual(["a.md", "b.md", "c.md"]);
+    expect(await h.adapter.read(`${MOUNT}/c.md`)).toBe(asset("u3", "three"));
+  }
+
+  it("OF15a @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 the watermark read fails at the plan: decided by the read again, the remote stays whole", async () => {
+    const h = await makeHarness();
+    const c2 = await olderStored(h);
+    h.bases.set(key, c1Of(h)); // the folder was mounted at C1 once
+    h.faults.reads = 0;
+    h.faults.failReads = [1, 2]; // both reads of the plan (the choice, the source)
+    await h.placeOffline();
+    const after = await h.sync();
+    expect(after[0].pushedCount ?? 0).toBe(0);
+    expect(h.repo.headSha()).toBe(c2);
+    expect([...h.repo.headFiles().keys()].sort()).toEqual(["a.md", "b.md", "c.md"]);
+    expect(await h.adapter.read(`${MOUNT}/c.md`)).toBe(asset("u3", "three"));
+  });
+
+  it("OF15b @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 the watermark read fails right before the replacement: the pack is refused, the remote stays whole", async () => {
+    const h = await makeHarness();
+    const c2 = await olderStored(h);
+    h.faults.reads = 0;
+    h.faults.failReads = [3]; // the plan reads twice (choice, source), the replacement third
+    await expect(h.placeOffline()).rejects.toThrow(/could not be read again/);
+    await retriedClean(h, c2);
+  });
+
+  it("OF15c @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 the parked-copy probe fails: the pack is refused, the remote stays whole", async () => {
+    const h = await makeHarness();
+    const c2 = await olderStored(h);
+    h.faults.parkedExists = true;
+    await expect(h.placeOffline()).rejects.toThrow(/EIO exists/);
+    await retriedClean(h, c2);
+  });
+
+  it("OF15d @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 no watermark, the mount base write fails: the pack is refused, the remote stays whole", async () => {
+    const h = await makeHarness();
+    const c2 = await olderStored(h);
+    await h.dropWatermark();
+    h.bases.set(key, c2);
+    h.faults.baseSet = true;
+    await expect(h.placeOffline()).rejects.toThrow(/EIO base/);
+    await retriedClean(h, c2);
   });
 });

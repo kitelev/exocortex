@@ -244,7 +244,7 @@ class ApplyConfirmModal extends Modal {
 /**
  * RFC daa1988f Ч2 AC7 (requirement 41822a31) — the card line of a download:
  * the bare label online; offline, the stored revision and when it was stored,
- * and a revision that is not the one of the last sync marked as older.
+ * and a revision that is not the one of the last sync marked so.
  */
 export function offlineRevisionLine(
   label: string,
@@ -253,7 +253,7 @@ export function offlineRevisionLine(
   if (revision === undefined) return label;
   const when = revision.storedAt.length > 0 ? `, stored ${revision.storedAt}` : "";
   const older = revision.olderThanSync
-    ? " — older than the last sync, newer changes arrive with the next sync"
+    ? " — not the revision of the last sync; the next sync brings it up to date"
     : "";
   return `${label} (from the device store: revision ${revision.sha.slice(0, 7)}${when})${older}`;
 }

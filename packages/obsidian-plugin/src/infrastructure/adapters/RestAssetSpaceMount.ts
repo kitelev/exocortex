@@ -296,7 +296,10 @@ export class RestAssetSpaceMount {
     if (this.mountBaseStore !== undefined) {
       try {
         await this.mountBaseStore.set(`${owner}/${repo}#${SYNC_BRANCH}`, result.sha);
-      } catch {
+      } catch (err) {
+        // An offline mount may place an OLDER revision than the recorded base:
+        // the stale record would make the first sync send it over newer files.
+        if (opts?.afterBase !== undefined) throw err;
         /* non-fatal — first-sync falls back to full-conflict, never a loss */
       }
     }

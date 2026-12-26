@@ -1463,6 +1463,16 @@ describe("AssetSpaceStore.readRevision / checkRevisionTree (req 41822a31)", () =
     await expect(store.readRevision(key(SHA_A))).rejects.toThrow(/missing file "ns\/b\.md"/);
   });
 
+  it("SR5 @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 a name a removal ignores (.DS_Store) is not an extra file", async () => {
+    const store = makeStore();
+    await store.putFiles(key(SHA_A), FILES_A, META);
+    const dir = treeOf(SHA_A);
+    fs.chmodSync(dir, 0o755);
+    fs.writeFileSync(path.join(dir, ".DS_Store"), "x");
+    await expect(store.checkRevisionTree(key(SHA_A))).resolves.toBeUndefined();
+    expect((await store.readRevision(key(SHA_A))).files.map((f) => f.path)).not.toContain(".DS_Store");
+  });
+
   it("SR4 @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 a revision the store does not hold is a miss", async () => {
     const store = makeStore();
     await expect(store.readRevision(key(SHA_B))).rejects.toThrow(/is not in the "personal" store/);

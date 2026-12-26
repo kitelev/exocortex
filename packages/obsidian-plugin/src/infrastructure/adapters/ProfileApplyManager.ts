@@ -2845,7 +2845,7 @@ export class ProfileApplyManager {
         asLabel: t.label,
         sha: c.sha,
         storedAt: c.storedAt,
-        olderThanSync: c.watermarkSha !== null && c.watermarkSha !== c.sha.toLowerCase(),
+        olderThanSync: c.watermarkSha !== null ? c.watermarkSha !== c.sha.toLowerCase() : c.chosenBy !== "mount-base",
       });
     }
     const offlineUnrecoverable: Array<NonNullable<ApplyPlan["offlineUnrecoverable"]>[number]> = [];
@@ -2884,11 +2884,20 @@ export class ProfileApplyManager {
     await restMount.mountRevision(choice.owner, choice.repo, submodulePath, revision, {
       ...guard,
       afterBase: async () => {
-        if (choice.watermarkSha === null || choice.watermarkSha === choice.sha.toLowerCase()) return;
-        if (await this.app.vault.adapter.exists(parkedPathFor(submodulePath)).catch(() => true)) return;
         const repoKey = `${choice.owner}/${choice.repo}#${SYNC_BRANCH}`;
+        // Read again, not taken from the plan: the store answers `null` for a
+        // failed read too, and a folder left beside a record of another
+        // revision makes the next sync send deletions and old versions.
         const previous = await source.watermarks.get(repoKey);
-        if (previous === null) return;
+        if (previous === null) {
+          if (choice.watermarkSha === null) return; // the mount base is the base
+          throw new Error(`offline: the watermark of ${choice.owner}/${choice.repo} could not be read again`);
+        }
+        if (previous.host !== undefined && previous.host.toLowerCase() !== choice.host.toLowerCase()) return;
+        if (previous.lastSyncedSha.toLowerCase() === choice.sha.toLowerCase()) return;
+        if (await this.app.vault.adapter.exists(parkedPathFor(submodulePath))) {
+          throw new Error(`offline: a parked copy of ${choice.owner}/${choice.repo} appeared during the switch`);
+        }
         const record = await watermarkForMountedTree({
           sha: choice.sha,
           treeId: choice.treeId,
@@ -3169,6 +3178,11 @@ export class ProfileApplyManager {
       head =
         `Apply failed — there is no parked copy at "${e.parkedPath}" to bring back to "${e.mountPath}"; nothing was moved. ` +
         `The rest of the vault was rolled back to the previous profile.`;
+    } else if (/^store: |^offline: /.test(e instanceof Error ? e.message : "")) {
+      // RFC daa1988f Ч2 AC7 (review r1 LOW) — the device store failed, not the network.
+      head =
+        `Apply failed — vault rolled back to the previous profile (no changes applied). ` +
+        `The device store could not serve a folder; check it ("exocortex-cli store verify") and re-run Apply.`;
     } else {
       head =
         `Apply failed — vault rolled back to the previous profile (no changes applied). ` +
