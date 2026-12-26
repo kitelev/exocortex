@@ -232,8 +232,12 @@ export class AggregateExecutor {
       }
 
       case "group_concat": {
-        const concat = this.computeGroupConcat(values, expr.separator || " ", expr.distinct);
-        return new Literal(concat || " ", XSD_STRING);
+        // SPARQL 1.1 §18.5.1.7: the separator defaults to one space only when it is absent —
+        // SEPARATOR="" joins with nothing — and an empty multiset gives the empty string. It
+        // used to answer a lone space, the stand-in for a Literal that could not be empty
+        // (ems__Bug 91bed780).
+        const concat = this.computeGroupConcat(values, expr.separator ?? " ", expr.distinct);
+        return concat.length > 0 ? new Literal(concat, XSD_STRING) : Literal.emptyString(XSD_STRING);
       }
 
       default: {
@@ -298,8 +302,9 @@ export class AggregateExecutor {
    * result of a division — ROUND(?marked * 1000 / ?days) / 10, xsd:decimal by SPARQL —
    * would turn xsd:integer in stored queries that answer right today. The price: sameTerm
    * applies the JS-kind rule, so HAVING (sameTerm(MAX(?n + 1), 43)) is false, as before.
-   * The empty string is a value the engine keeps as the JS string "" (Literal("") throws;
-   * BIND("") holds it the same way), so it answers "" — it used to fail the whole query.
+   * The empty string answers as the JS string "" — the form an expression yields it in;
+   * bound, it becomes the empty literal (SolutionMapping.set, ems__Bug 91bed780). It used
+   * to fail the whole query.
    */
   private groupValueTerm(term: unknown): RDFObject | string | undefined {
     if (term instanceof Literal || term instanceof IRI || term instanceof BlankNode || term instanceof QuotedTriple) {

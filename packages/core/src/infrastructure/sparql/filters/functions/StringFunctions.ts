@@ -432,7 +432,8 @@ export class StringFunctions {
     // Apply Unicode normalization
     const normalized = strValue.normalize(normForm as "NFC" | "NFD" | "NFKC" | "NFKD");
 
-    return new Literal(normalized, new IRI("http://www.w3.org/2001/XMLSchema#string"));
+    // NORMALIZE("") is "" (ems__Bug 91bed780: it threw «Literal value cannot be empty»).
+    return normalized.length > 0 ? new Literal(normalized, new IRI("http://www.w3.org/2001/XMLSchema#string")) : Literal.emptyString(new IRI("http://www.w3.org/2001/XMLSchema#string"));
   }
 
   // =========================================================================
@@ -543,7 +544,8 @@ export class StringFunctions {
     // Apply Unicode case folding
     const folded = StringFunctions.unicodeCaseFold(strValue);
 
-    return new Literal(folded, new IRI("http://www.w3.org/2001/XMLSchema#string"));
+    // FOLD("") is "" (ems__Bug 91bed780: it threw «Literal value cannot be empty»).
+    return folded.length > 0 ? new Literal(folded, new IRI("http://www.w3.org/2001/XMLSchema#string")) : Literal.emptyString(new IRI("http://www.w3.org/2001/XMLSchema#string"));
   }
 
   /**

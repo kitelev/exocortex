@@ -13,6 +13,8 @@ import type {
   QuotedTriple as AlgebraQuotedTriple,
 } from "../algebra/AlgebraOperation";
 
+const XSD_STRING = "http://www.w3.org/2001/XMLSchema#string";
+
 export class ConstructExecutor {
   async execute(template: AlgebraTriple[], solutions: SolutionMapping[]): Promise<Triple[]> {
     const resultTriples: Triple[] = [];
@@ -35,6 +37,17 @@ export class ConstructExecutor {
     }
 
     return resultTriples;
+  }
+
+  /**
+   * A literal of the template. `""` is the empty string: `new Literal("")` refuses it, so
+   * CONSTRUCT { ?s ex:p "" } dropped the triple (ems__Bug 91bed780). `""@en` is refused still.
+   */
+  private templateLiteral(value: string, datatype: string | undefined, language: string | undefined): Literal {
+    if (value === "" && !language && (!datatype || datatype === XSD_STRING)) {
+      return Literal.emptyString(datatype ? new IRI(datatype) : undefined);
+    }
+    return new Literal(value, datatype ? new IRI(datatype) : undefined, language);
   }
 
   private instantiateTriple(pattern: AlgebraTriple, solution: SolutionMapping): Triple {
@@ -68,11 +81,7 @@ export class ConstructExecutor {
     }
 
     if (element.type === "literal") {
-      return new Literal(
-        element.value,
-        element.datatype ? new IRI(element.datatype) : undefined,
-        element.language
-      );
+      return this.templateLiteral(element.value, element.datatype, element.language);
     }
 
     if (element.type === "blank") {
@@ -206,11 +215,7 @@ export class ConstructExecutor {
     }
 
     if (element.type === "literal") {
-      return new Literal(
-        element.value,
-        element.datatype ? new IRI(element.datatype) : undefined,
-        element.language
-      );
+      return this.templateLiteral(element.value, element.datatype, element.language);
     }
 
     if (element.type === "quoted") {

@@ -914,7 +914,15 @@ export class ExoQLQueryExecutor {
     if (element && element.type === 'variable') {
       // In TRIPLE position the variable name lives in `.value`; in EXPRESSION
       // position it lives in `.name` (see substituteInExpression).
-      const asTerm = this.termToAlgebraNode(bindings.get(element.value as string));
+      const bound = bindings.get(element.value as string);
+      // A BIND value is no RDF term in a pattern: the JS primitive never was substituted
+      // here, and the plain empty literal a computed "" is bound as keeps that — a LATERAL
+      // subquery that does not project ?x keeps its own ?x, a subject-position ?x under
+      // EXISTS raises no literal guard (ems__Bug 91bed780).
+      if (this.isBindPrimitive(bound)) {
+        return element;
+      }
+      const asTerm = this.termToAlgebraNode(bound);
       if (asTerm !== null) {
         return asTerm;
       }
@@ -928,7 +936,11 @@ export class ExoQLQueryExecutor {
    * primitive (a literal node carries its JS value). ems__Bug 37c80e59.
    */
   private isBindPrimitive(value: unknown): boolean {
-    return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return true;
+    // A computed "" is bound as the plain empty literal (SolutionMapping.set) — it is still the
+    // value a BIND computed, so the bind join keeps it out of the right operand as before
+    // (ems__Bug 91bed780). GROUP_CONCAT's empty result is ""^^xsd:string, a term, as its " " was.
+    return value instanceof Literal && value.value === "" && !value.datatype && !value.language;
   }
 
   private primitiveToExpressionNode(value: unknown): Record<string, unknown> | null {

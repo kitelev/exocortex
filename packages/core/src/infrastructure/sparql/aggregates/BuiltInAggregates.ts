@@ -322,8 +322,9 @@ export const modeAggregate: CustomAggregate = {
     const modeState = state as ModeState;
 
     if (modeState.counts.size === 0) {
-      // Return space for empty group (Literal cannot be empty)
-      return new Literal(" ", new IRI("http://www.w3.org/2001/XMLSchema#string"));
+      // An empty group gives the empty string; it was a lone space, the stand-in for a
+      // Literal that could not be empty (ems__Bug 91bed780).
+      return Literal.emptyString(new IRI("http://www.w3.org/2001/XMLSchema#string"));
     }
 
     // Find the key with highest count

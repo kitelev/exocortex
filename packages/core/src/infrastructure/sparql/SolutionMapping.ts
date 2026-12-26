@@ -22,10 +22,15 @@ export class SolutionMapping {
   }
 
   /**
-   * Set a variable binding
+   * Set a variable binding.
+   *
+   * A value an expression computed is a JS primitive; the empty string `""` is bound as the
+   * empty literal instead (ems__Bug 91bed780). As the JS `""` it is falsy, and the engine
+   * read it as "no value": ORDER BY put it after "a", a join on it lost the row, CONSTRUCT
+   * dropped the triple, DATATYPE and isLiteral answered as for an unbound variable.
    */
   set(variable: string, value: Subject | Predicate | RDFObject): void {
-    this.bindings.set(variable, value);
+    this.bindings.set(variable, (value as unknown) === "" ? Literal.emptyString() : value);
   }
 
   /**

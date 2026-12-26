@@ -15,6 +15,12 @@ export interface ParsedLanguageTag {
   direction?: BaseDirection;
 }
 
+/**
+ * Set only inside {@link Literal.emptyString} for the one `new Literal("")` it makes.
+ * The constructor keeps refusing an empty value for every other caller (ems__Bug 91bed780).
+ */
+let buildingEmptyString = false;
+
 export class Literal {
   private readonly _value: string;
   private readonly _datatype?: IRI;
@@ -27,7 +33,7 @@ export class Literal {
     language?: string,
     direction?: BaseDirection
   ) {
-    if (value.length === 0) {
+    if (value.length === 0 && !buildingEmptyString) {
       throw new Error("Literal value cannot be empty");
     }
 
@@ -47,6 +53,30 @@ export class Literal {
     this._datatype = datatype;
     this._language = language ? language.toLowerCase() : undefined;
     this._direction = direction;
+  }
+
+  /**
+   * The empty string `""` — a simple literal, or `""^^xsd:string` when `datatype` is given
+   * (RDF 1.1: the same term). It is a value, not a missing one: STRLEN is 0, DATATYPE is
+   * xsd:string, it sorts before "a", joins and groups with another "" (SPARQL 1.1
+   * §18.5.1.7 GROUP_CONCAT of an empty group, §17.4.3.3 SUBSTR past the end).
+   *
+   * ⛔ Only this factory makes one: `new Literal("")` still throws. The vault loader reads a
+   * frontmatter value through the constructor, so a file with `key: ""` is still skipped
+   * as before — the engine gets the empty string, the loader's emission does not change
+   * (ems__Bug 91bed780; loader decision #4274). Another datatype (`""^^xsd:integer`) or a
+   * language tag is refused: no engine path makes one.
+   */
+  static emptyString(datatype?: IRI): Literal {
+    if (datatype && datatype.value !== XSD_STRING) {
+      throw new Error(`Literal.emptyString: datatype must be xsd:string, got ${datatype.value}`);
+    }
+    buildingEmptyString = true;
+    try {
+      return new Literal("", datatype);
+    } finally {
+      buildingEmptyString = false;
+    }
   }
 
   get value(): string {

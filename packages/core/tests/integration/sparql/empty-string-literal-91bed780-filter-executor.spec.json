@@ -1,0 +1,40 @@
+{
+  "_doc": "Mutants on the empty-string literal of the SPARQL engine (ems__Bug 91bed780); harness = the axes E0–E20b of empty-string-literal-91bed780.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/empty-string-literal-91bed780.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/executors/FilterExecutor.ts",
+  "mutants": {
+    "K1_not_sync_object": {
+      "_note": "! negates the empty literal object again on the synchronous path: !?x is false for ?x = \"\".",
+      "from": "const operand = this.evaluateExpression(expr.operands[0], solution);\n      return BuiltInFunctions.logicalNot(FilterExecutor.emptyLiteralAsString(operand) as boolean);",
+      "to": "const operand = this.evaluateExpression(expr.operands[0], solution);\n      return BuiltInFunctions.logicalNot(operand as boolean);",
+      "expect": [
+        "E20a"
+      ]
+    },
+    "K2_not_async_object": {
+      "_note": "The same on the asynchronous path (a FILTER that also holds EXISTS).",
+      "from": "const operand = await this.evaluateExpressionAsync(expr.operands[0], solution);\n      return BuiltInFunctions.logicalNot(FilterExecutor.emptyLiteralAsString(operand) as boolean);",
+      "to": "const operand = await this.evaluateExpressionAsync(expr.operands[0], solution);\n      return BuiltInFunctions.logicalNot(operand as boolean);",
+      "expect": [
+        "E20b"
+      ]
+    },
+    "K3_not_lang_dropped": {
+      "_note": "Defensive, declared zero: the engine has no language-tagged empty literal (the factory refuses a language), so the !language conjunct never decides. Canary K1 proves the mutation reaches the harness.",
+      "from": "value.value === \"\" && !value.language ? \"\" : value;",
+      "to": "value.value === \"\" ? \"\" : value;",
+      "expect": [],
+      "_canary": "K1_not_sync_object"
+    }
+  }
+}

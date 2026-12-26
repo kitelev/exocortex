@@ -316,7 +316,7 @@ export class FilterExecutor {
   private async evaluateLogicalAsync(expr: import("../algebra/AlgebraOperation").LogicalExpression, solution: SolutionMapping): Promise<boolean> {
     if (expr.operator === "!") {
       const operand = await this.evaluateExpressionAsync(expr.operands[0], solution);
-      return BuiltInFunctions.logicalNot(operand as boolean);
+      return BuiltInFunctions.logicalNot(FilterExecutor.emptyLiteralAsString(operand) as boolean);
     }
 
     const results: boolean[] = [];
@@ -448,10 +448,18 @@ export class FilterExecutor {
     return BuiltInFunctions.compare(left as CompareOperand, right as CompareOperand, expr.operator);
   }
 
+  /**
+   * `!` negates its operand as JS truthiness. A bound "" is the empty literal now — an object,
+   * truthy — so it is read as the "" it stands for, as before (ems__Bug 91bed780).
+   */
+  private static emptyLiteralAsString(value: unknown): unknown {
+    return value instanceof Literal && value.value === "" && !value.language ? "" : value;
+  }
+
   private evaluateLogical(expr: import("../algebra/AlgebraOperation").LogicalExpression, solution: SolutionMapping): boolean {
     if (expr.operator === "!") {
       const operand = this.evaluateExpression(expr.operands[0], solution);
-      return BuiltInFunctions.logicalNot(operand as boolean);
+      return BuiltInFunctions.logicalNot(FilterExecutor.emptyLiteralAsString(operand) as boolean);
     }
 
     const results: boolean[] = [];
