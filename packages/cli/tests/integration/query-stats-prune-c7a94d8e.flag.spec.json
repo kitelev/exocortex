@@ -44,8 +44,8 @@
       "_note": "the UPDATE block prints no line."
     },
     "W4_select_not_recorded": {
-      "from": "              bindings,\n            };\n            const queryResultCache = new QueryResultCache();\n            await queryResultCache.set(cacheKeyQuery, cacheableResult, cacheTtlSeconds, vaultSignature, pruneStats?.recorded);",
-      "to": "              bindings,\n            };\n            const queryResultCache = new QueryResultCache();\n            await queryResultCache.set(cacheKeyQuery, cacheableResult, cacheTtlSeconds, vaultSignature);",
+      "from": "              pruneStats?.recorded,\n              skipNotice === null ? undefined : [skipNotice],",
+      "to": "              undefined,\n              skipNotice === null ? undefined : [skipNotice],",
       "expect": [
         "S12a",
         "S12b",
@@ -59,7 +59,7 @@
         "S5a",
         "S5b"
       ],
-      "_note": "a SELECT answer is cached without its line: its hit says «not recorded» (S5a/S5b), and the damaged-record axes find no recorded line to damage. S12f–S12i (bug 685d5ffe) redden too: like S12a–e they first assert that the fresh run recorded the line."
+      "_note": "a SELECT answer is cached without its line: its hit says «not recorded» (S5a/S5b), and the damaged-record axes find no recorded line to damage. S12f–S12i (bug 685d5ffe) redden too: like S12a–e they first assert that the fresh run recorded the line. Re-anchored for req a38c0b2f: the SELECT path's set() call now also stores the skipped-values notice and spans several lines."
     },
     "W5_construct_not_recorded": {
       "from": "              triples: JSON.parse(triplesFormatter.formatJson(resultTriples)),\n            };\n            const queryResultCache = new QueryResultCache();\n            await queryResultCache.set(cacheKeyQuery, cacheableResult, cacheTtlSeconds, vaultSignature, pruneStats?.recorded);",

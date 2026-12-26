@@ -20,22 +20,34 @@
       "expect": ["K8"]
     },
     "F2_no_entry_name": {
-      "_note": "The batch form loses the entry name.",
+      "_note": "The batch form loses the entry name. Extra reds: K22 compares the batch form with formatAggregateSkipNotice(…, name).",
       "from": "const who = entryName === undefined ? \"\" : `${JSON.stringify(entryName)}: `;",
       "to": "const who = \"\";",
-      "expect": ["K15"]
-    },
-    "F3_total_counts_aggregates": {
-      "_note": "The total counts the listed aggregates instead of the skipped values.",
-      "from": "const total = counted.reduce((acc, skip) => acc + skip.skipped, 0);",
-      "to": "const total = counted.length;",
-      "expect": ["K10"]
+      "expect": ["K15", "K22"]
     },
     "F4_empty_record_prints": {
       "_note": "An empty record still yields a line (with 0) instead of null.",
       "from": "if (counted.length === 0) return null;",
       "to": "if (skips === undefined) return null;",
       "expect": ["K9"]
+    },
+    "F3_no_per_aggregate_count": {
+      "_note": "The per-aggregate count is dropped from the notice. Extra reds: every axis comparing the exact notice text carries the count.",
+      "from": "    return `${call}${as} — ${skip.skipped}`;",
+      "to": "    return `${call}${as}`;",
+      "expect": ["K8", "K10", "K15"]
+    },
+    "F5_entry_name_never_added": {
+      "_note": "The batch form of a stored notice never carries the entry name.",
+      "from": "  return notice.startsWith(prefix) ? `⚠️ ${JSON.stringify(entryName)}: ${notice.slice(\"⚠️ \".length)}` : notice;",
+      "to": "  return notice;",
+      "expect": ["K22"]
+    },
+    "F6_any_line_named": {
+      "_note": "Every line gets the entry name, not only a SUM / AVG notice.",
+      "from": "  return notice.startsWith(prefix) ? `⚠️ ${JSON.stringify(entryName)}: ${notice.slice(\"⚠️ \".length)}` : notice;",
+      "to": "  return `⚠️ ${JSON.stringify(entryName)}: ${notice.slice(\"⚠️ \".length)}`;",
+      "expect": ["K22"]
     }
   }
 }

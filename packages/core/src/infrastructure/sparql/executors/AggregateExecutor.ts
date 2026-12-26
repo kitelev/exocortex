@@ -27,7 +27,7 @@ const XSD_INTEGER_FAMILY = new Set(
 );
 const XSD_STRING = new IRI("http://www.w3.org/2001/XMLSchema#string");
 /** Hex / binary / octal: numbers to Number(), not to XSD (req a38c0b2f). */
-const JS_ONLY_NUMBER_PREFIX = /^[+-]?0[xXbBoO]/;
+const JS_ONLY_NUMBER_PREFIX = /^0[xXbBoO]/; // Number() rejects a signed hex / binary / octal itself
 
 /**
  * Type guard to check if an aggregation is a custom aggregation.
@@ -70,11 +70,19 @@ export class AggregateExecutorError extends Error {
 export class AggregateExecutor {
   private readonly filterExecutor: FilterExecutor;
   /**
-   * Skipped-value counts per SUM / AVG binding, in the order they were first computed
-   * (req a38c0b2f). Keyed by the binding object, not its variable name: a subquery may
-   * reuse `__agg0`. Lives as long as the executor — one executor answers one query.
+   * Skipped values per SUM / AVG of the query (req a38c0b2f), in the order the SELECTs give
+   * them. A record is keyed by the aggregate's structure (function, DISTINCT, argument) and
+   * its SELECT name, not by its binding object: the engine clones a subquery per outer
+   * solution (EXISTS, a bind join, LATERAL). The unit is a RUN of a group step — its
+   * operation after substitution, hashed: an uncorrelated clone repeats the same run and
+   * adds nothing, a correlated clone is a run of its own (independent review, two rounds:
+   * counting per solution undercounted rows with equal bindings). Within a run every
+   * skipped value counts. HAVING / ORDER BY repeating a SELECT aggregate under an internal
+   * `__aggN` is not counted again. `resetAggregateSkips` starts a new query.
    */
-  private readonly skips = new Map<AggregateBinding, AggregateSkip>();
+  private readonly skips = new Map<string, { entry: AggregateSkip; runs: Set<string> }>();
+  /** The SUM / AVG bindings of the group step being executed that count, with their record. */
+  private counting: Map<AggregateBinding, { entry: AggregateSkip; runs: Set<string> }> | null = null;
 
   constructor() {
     this.filterExecutor = new FilterExecutor();
@@ -82,34 +90,94 @@ export class AggregateExecutor {
 
   /** The SUM / AVG of the executed query that skipped at least one value (req a38c0b2f). */
   aggregateSkips(): AggregateSkip[] {
-    return [...this.skips.values()].map((skip) => ({ ...skip }));
+    return [...this.skips.values()].filter(({ entry }) => entry.skipped > 0).map(({ entry }) => ({ ...entry }));
+  }
+
+  /** Forget the record of the previous query (req a38c0b2f). */
+  resetAggregateSkips(): void {
+    this.skips.clear();
+  }
+
+  private static structureKey(binding: AggregateBinding): string | null {
+    const expr = binding.expression;
+    if (expr.aggregation !== "sum" && expr.aggregation !== "avg") return null;
+    return JSON.stringify([expr.aggregation, expr.distinct === true, expr.expression ?? null]);
+  }
+
+  /**
+   * Register the SUM / AVG of a group step in SELECT order and pick the bindings that count
+   * in this run: none when the same run (same substituted operation) was counted before, and
+   * never an internal `__aggN` that repeats a SELECT aggregate of the same step.
+   */
+  private beginSkipRun(operation: GroupOperation): void {
+    const sumAvg = operation.aggregates.filter((aggregate) => AggregateExecutor.structureKey(aggregate) !== null);
+    if (sumAvg.length === 0) {
+      this.counting = null;
+      return;
+    }
+    const named = new Set(
+      sumAvg.filter((a) => !a.variable.startsWith("__agg")).map((a) => AggregateExecutor.structureKey(a)),
+    );
+    const run = AggregateExecutor.hash(JSON.stringify(operation));
+    const counting = new Map<AggregateBinding, { entry: AggregateSkip; runs: Set<string> }>();
+    for (const binding of sumAvg) {
+      const structure = AggregateExecutor.structureKey(binding) as string;
+      const internal = binding.variable.startsWith("__agg");
+      if (internal && named.has(structure)) continue;
+      const key = JSON.stringify([structure, internal ? null : binding.variable]);
+      let record = this.skips.get(key);
+      if (record === undefined) {
+        const expr = binding.expression;
+        const argExpr = expr.expression;
+        const arg =
+          argExpr?.type === "variable"
+            ? `?${(argExpr as import("../algebra/AlgebraOperation").VariableExpression).name}`
+            : "expression";
+        record = {
+          entry: {
+            aggregation: expr.aggregation as "sum" | "avg",
+            variable: binding.variable,
+            argument: expr.distinct ? `DISTINCT ${arg}` : arg,
+            skipped: 0,
+          },
+          runs: new Set<string>(),
+        };
+        this.skips.set(key, record);
+      }
+      if (record.runs.has(run)) continue;
+      record.runs.add(run);
+      counting.set(binding, record);
+    }
+    this.counting = counting;
   }
 
   private recordSkips(binding: AggregateBinding | undefined, skipped: number): void {
     if (binding === undefined || skipped === 0) return;
-    const aggregation = binding.expression.aggregation;
-    if (aggregation !== "sum" && aggregation !== "avg") return;
-    const known = this.skips.get(binding);
-    if (known) {
-      known.skipped += skipped;
-      return;
-    }
-    const argExpr = binding.expression.expression;
-    const arg =
-      argExpr?.type === "variable"
-        ? `?${(argExpr as import("../algebra/AlgebraOperation").VariableExpression).name}`
-        : "expression";
-    this.skips.set(binding, {
-      aggregation,
-      variable: binding.variable,
-      argument: binding.expression.distinct ? `DISTINCT ${arg}` : arg,
-      skipped,
-    });
+    const record = this.counting?.get(binding);
+    if (record !== undefined) record.entry.skipped += skipped;
   }
+
+  /** cyrb53 — a 53-bit string hash; the run set keeps it instead of the operation's JSON. */
+  private static hash(text: string): string {
+    let h1 = 0xdeadbeef;
+    let h2 = 0x41c6ce57;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+  }
+
   execute(
     operation: GroupOperation,
     inputSolutions: SolutionMapping[]
   ): SolutionMapping[] {
+    // req a38c0b2f — the record lists SUM / AVG in their SELECT order, whichever skips first.
+    this.beginSkipRun(operation);
+
     // SPARQL 1.1 §18.2.4.1: GROUP BY over an empty input has no group, so no row;
     // only the implicit group of an aggregate without GROUP BY exists over an
     // empty input (COUNT(*) = 0). With a GROUP BY variable `groupSolutions` finds
@@ -288,9 +356,11 @@ export class AggregateExecutor {
     solutions: SolutionMapping[],
     binding: AggregateBinding | undefined,
   ): RDFObject {
-    const { values, failed } = this.extractNumericArgument(expr, solutions);
-    const { nums, dropped, nonNumeric } = this.numericValues(expr.distinct ? this.distinctValues(values) : values);
-    this.recordSkips(binding, failed + dropped + nonNumeric);
+    const { items, failed } = this.extractNumericArgument(expr, solutions);
+    // DISTINCT: the same key COUNT(DISTINCT) dedups by (the value's text), first kept.
+    const kept = expr.distinct ? this.distinctItems(items) : items;
+    const { nums, dropped, skipped } = this.numericValues(kept);
+    this.recordSkips(binding, failed.length + skipped.length);
 
     if (aggregation === "sum") {
       if (nums.length === 0 && dropped > 0) return new Literal("NaN", XSD_DOUBLE);
@@ -327,24 +397,38 @@ export class AggregateExecutor {
   private extractNumericArgument(
     expr: AggregateExpression,
     solutions: SolutionMapping[],
-  ): { values: unknown[]; failed: number } {
+  ): { items: Array<{ value: unknown; solution: SolutionMapping }>; failed: SolutionMapping[] } {
     const argument = expr.expression;
-    if (!argument) return { values: solutions.map(() => 1), failed: 0 };
+    if (!argument) return { items: solutions.map((solution) => ({ value: 1, solution })), failed: [] };
     const isVariable = argument.type === "variable";
-    const values: unknown[] = [];
-    let failed = 0;
+    const items: Array<{ value: unknown; solution: SolutionMapping }> = [];
+    const failed: SolutionMapping[] = [];
     for (const solution of solutions) {
       let value = this.evaluateExpression(argument, solution);
       if (value !== null && typeof value === "object" && "value" in value) {
         value = (value as { value: unknown }).value;
       }
       if (value === undefined || value === null) {
-        if (!isVariable) failed++;
+        if (!isVariable) failed.push(solution);
         continue;
       }
-      values.push(value);
+      items.push({ value, solution });
     }
-    return { values, failed };
+    return { items, failed };
+  }
+
+  /**
+   * SUM(DISTINCT) / AVG(DISTINCT): the key COUNT(DISTINCT) dedups by (the value's text), first
+   * occurrence kept. Before, sum/avg ignored DISTINCT (ems__Bug fca69faa).
+   */
+  private distinctItems<T extends { value: unknown }>(items: T[]): T[] {
+    const seen = new Set<string>();
+    return items.filter((item) => {
+      const key = String(item.value);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }
 
   /**
@@ -637,20 +721,6 @@ export class AggregateExecutor {
     }
   }
 
-  /**
-   * SUM(DISTINCT) / AVG(DISTINCT): the same key COUNT(DISTINCT) dedups by (the value's text),
-   * first occurrence kept. Before, sum/avg ignored DISTINCT (ems__Bug fca69faa).
-   */
-  private distinctValues(values: unknown[]): unknown[] {
-    const seen = new Set<string>();
-    return values.filter((v) => {
-      const key = String(v);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-  }
-
   private computeCount(values: unknown[], distinct: boolean): number {
     if (distinct) {
       return new Set(values.map((v) => String(v))).size;
@@ -664,38 +734,42 @@ export class AggregateExecutor {
    * than no number (review of ems__Bug 2da02a2a; the same rule asAllNumeric applies to
    * MIN/MAX). A non-numeric value is skipped, an empty string is not a zero.
    *
-   * req a38c0b2f: every skipped value is counted — `dropped` (infinite) as before, and
-   * `nonNumeric`: a text that is not wholly a number («12кг», a date, "true", "", "NaN"),
+   * req a38c0b2f: every skipped item is returned (`skipped`) — infinite ones (`dropped`, as
+   * before) and the non-numbers: a text that is not wholly a number («12кг», a date, "true", "", "NaN"),
    * a JS NaN, and the JS-only prefixed forms 0x…/0b…/0o… — Number() reads "0x1F" as 31,
    * but it is no numeric lexical form of XSD, so it is not a number here.
    */
-  private numericValues(values: unknown[]): { nums: number[]; dropped: number; nonNumeric: number } {
+  private numericValues<T extends { value: unknown }>(items: T[]): { nums: number[]; dropped: number; skipped: T[] } {
     // ⛔ Finite only (bug 5e003fec): "Infinity" and "1e309" passed the isNaN filter and
     // SUM/AVG answered "Infinity"^^xsd:decimal, which is no valid decimal. An infinite
     // value is skipped like a non-numeric one and counted, so a group of only infinite
     // values answers NaN^^xsd:double rather than the empty-group 0.
     const nums: number[] = [];
     let dropped = 0;
-    let nonNumeric = 0;
-    const take = (n: number) => {
-      if (Number.isFinite(n)) nums.push(n);
-      else if (Number.isNaN(n)) nonNumeric++;
-      else dropped++;
+    const skipped: T[] = [];
+    const take = (item: T, n: number) => {
+      if (Number.isFinite(n)) {
+        nums.push(n);
+        return;
+      }
+      if (!Number.isNaN(n)) dropped++;
+      skipped.push(item);
     };
-    for (const v of values) {
+    for (const item of items) {
+      const v = item.value;
       if (typeof v === "number") {
-        take(v);
+        take(item, v);
         continue;
       }
       const text = String(v).trim();
       if (text === "" || JS_ONLY_NUMBER_PREFIX.test(text)) {
-        nonNumeric++;
+        skipped.push(item);
         continue;
       }
       // xsd:double spells infinity "INF" / "+INF" / "-INF"; Number() reads those as NaN.
-      take(text === "INF" || text === "+INF" ? Infinity : text === "-INF" ? -Infinity : Number(text));
+      take(item, text === "INF" || text === "+INF" ? Infinity : text === "-INF" ? -Infinity : Number(text));
     }
-    return { nums, dropped, nonNumeric };
+    return { nums, dropped, skipped };
   }
 
   /** A decimal result, or NaN^^xsd:double when it overflowed (finite input, e.g. 1e308 + 1e308). */

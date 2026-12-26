@@ -42,6 +42,7 @@ import {
   type AggregateSkip,
   type Triple,
   formatAggregateSkipNotice,
+  aggregateSkipNoticeForEntry,
 } from "@kitelev/exocortex-core";
 import { TriplesFormatter } from "../formatters/TriplesFormatter.js";
 import { ErrorHandler } from "../utils/ErrorHandler.js";
@@ -451,7 +452,7 @@ export async function runSparqlBatch(
             : { type: "result", name: entry.name, ok: true, kind: "select", count: hit.bindings?.length ?? 0, bindings: hit.bindings ?? [] };
         record.queryResultCacheHit = true;
         cacheHits += 1;
-        for (const line of cachedLines[i]) sink.progress(line);
+        for (const line of cachedLines[i]) sink.progress(aggregateSkipNoticeForEntry(line, entry.name));
       } else {
         const queryString = injectExocortexPrefixes(transformShorthandNotation(entry.sparql));
         const parser = new ExoQLParser();
@@ -478,8 +479,10 @@ export async function runSparqlBatch(
           const bindings = executed.results.map((r) => r.toJSON());
           record = { type: "result", name: entry.name, ok: true, kind: "select", count: bindings.length, bindings };
           // req a38c0b2f — skipped SUM / AVG values: stderr, named by the entry; NDJSON unchanged.
-          const skipNotice = formatAggregateSkipNotice(executed.aggregateSkips, entry.name);
-          if (skipNotice !== null) sink.progress(skipNotice);
+          // Stored WITHOUT the name: the cache key is the query text, shared by `query` and
+          // every entry with that text.
+          const skipNotice = formatAggregateSkipNotice(executed.aggregateSkips);
+          if (skipNotice !== null) sink.progress(aggregateSkipNoticeForEntry(skipNotice, entry.name));
           await remember(entry, { type: "select", count: bindings.length, bindings }, skipNotice === null ? undefined : [skipNotice]);
         }
         record.queryResultCacheHit = false;

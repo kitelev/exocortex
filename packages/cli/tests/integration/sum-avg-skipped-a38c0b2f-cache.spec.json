@@ -14,16 +14,16 @@
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/cache/QueryResultCache.ts",
   "mutants": {
     "N11_entry_drops_notices": {
-      "_note": "getEntry hands no notices back: neither hit path can repeat the line.",
+      "_note": "getEntry hands no notices back: neither hit path can repeat the line. Extra reds: every axis that reads a stored notice back.",
       "from": "        ...(cached.notices === undefined ? {} : { notices: cached.notices }),",
       "to": "",
-      "expect": ["Q4", "B2"]
+      "expect": ["Q4", "B2", "B3", "B5"]
     },
     "N12_set_drops_notices": {
-      "_note": "set does not store the notices.",
+      "_note": "set does not store the notices. Extra reds: every axis that reads a stored notice back.",
       "from": "      ...(notices === undefined || notices.length === 0 ? {} : { notices }),",
       "to": "",
-      "expect": ["Q4", "B2"]
+      "expect": ["Q4", "Q6", "B2", "B3", "B5"]
     }
   }
 }

@@ -482,7 +482,7 @@ export { ConstructExecutor } from "./infrastructure/sparql/executors/ConstructEx
 export { DescribeExecutor, type DescribeExecutorOptions } from "./infrastructure/sparql/executors/DescribeExecutor";
 export { ExoQLQueryExecutor, QueryExecutor } from "./infrastructure/sparql/executors/QueryExecutor";
 export type { AggregateSkip } from "./infrastructure/sparql/executors/AggregateExecutor";
-export { formatAggregateSkipNotice } from "./infrastructure/sparql/executors/aggregateSkipNotice";
+export { formatAggregateSkipNotice, aggregateSkipNoticeForEntry } from "./infrastructure/sparql/executors/aggregateSkipNotice";
 export { UpdateExecutor, UpdateExecutorError, type UpdateResult } from "./infrastructure/sparql/executors/UpdateExecutor";
 export { SolutionMapping } from "./infrastructure/sparql/SolutionMapping";
 export { BuiltInFunctions } from "./infrastructure/sparql/filters/BuiltInFunctions";

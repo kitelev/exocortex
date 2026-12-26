@@ -13,11 +13,16 @@
  *   Q2  `query --output json` and `--format json|csv|table`: stdout is the document of a run
  *       that skipped nothing.
  *   Q3  nothing skipped: no notice.
- *   Q4  a result-cache hit repeats the notice; the entry stores it outside `result`.
- *   Q5  a cache entry with no stored notice (an older CLI, a clean answer) prints none, and a
- *       malformed stored value prints none either.
- *   B1  `query --batch`: the notice led by the entry name, on stderr; NDJSON unchanged.
- *   B2  `query --batch` cache hit repeats the named notice.
+ *   Q4  a result-cache hit repeats the notice.
+ *   Q5  a cache entry with no stored notice (an older CLI, a clean answer) prints nothing on
+ *       stderr, and a malformed stored value prints nothing either (nor fails the hit).
+ *   Q6  the cache entry stores the notice outside `result`.
+ *   B1  `query --batch`: one notice for the entry that skipped, on stderr; NDJSON unchanged.
+ *   B4  … and it is led by the entry name.
+ *   B2  `query --batch` cache hit repeats the notice.
+ *   B3  the cache stores the notice without the entry name: a `query` hit after a batch
+ *       prints it unnamed.
+ *   B5  a batch hit names the notice by its own entry, not by the one that stored it.
  *   R1  `run-query <uid>`: the notice on stderr; stdout unchanged.
  *   R2  `run-query --batch`: the notice led by the entry name; NDJSON unchanged.
  */
@@ -36,7 +41,7 @@ const NQ = "a38c0b2f-0000-4000-8000-0000000000a1";
 const Q_SUM = "PREFIX test: <https://exocortex.my/ontology/test#>\nSELECT (SUM(?v) AS ?s) (AVG(?v) AS ?a) WHERE { ?x test:Item_v ?v }";
 const Q_CLEAN = "PREFIX test: <https://exocortex.my/ontology/test#>\nSELECT (SUM(?v) AS ?s) WHERE { ?x test:Item_v ?v FILTER(isNumeric(?v)) }";
 const NOTICE =
-  "⚠️ SUM/AVG skipped 2 value(s) that are not numbers or failed to evaluate; the answers are computed over the remaining values: SUM(?v) AS ?s — 1, AVG(?v) AS ?a — 1";
+  "⚠️ SUM/AVG skipped values that are not numbers or failed to evaluate; the answers are computed over the remaining values: SUM(?v) AS ?s — 1, AVG(?v) AS ?a — 1";
 
 class ExitSignal extends Error {
   constructor(public readonly code: number | undefined) {
@@ -152,7 +157,7 @@ describe("SUM / AVG skipped values are named on stderr (req a38c0b2f)", () => {
     return p;
   }
 
-  it(`Q1 ${REQ} query: one notice on stderr, after the answer; the answer is 12`, async () => {
+  it(`Q1 ${REQ} query: one notice on stderr; the answer is 12`, async () => {
     await query([Q_SUM, "--no-cache", "--format", "json"]);
     expect(notices()).toEqual([NOTICE]);
     const doc = JSON.parse(consoleOut.find((l) => l.startsWith("[")) as string) as Array<Record<string, string>>;
@@ -174,13 +179,17 @@ describe("SUM / AVG skipped values are named on stderr (req a38c0b2f)", () => {
     expect(notices()).toEqual([]);
   });
 
-  it(`Q4 ${REQ} a result-cache hit repeats the notice; the entry stores it outside result`, async () => {
+  it(`Q4 ${REQ} a result-cache hit repeats the notice`, async () => {
     await query([Q_SUM]);
     expect(notices()).toEqual([NOTICE]);
     reset();
     await query([Q_SUM]);
     expect(consoleOut.join("\n")).toContain("(cached)");
     expect(notices()).toEqual([NOTICE]);
+  });
+
+  it(`Q6 ${REQ} the cache entry stores the notice outside result`, async () => {
+    await query([Q_SUM]);
     const dir = path.join(homeDir, ".exocortex", "cache", "query-results");
     const files = fs.readdirSync(dir).filter((f) => f.endsWith(".json"));
     expect(files).toHaveLength(1);
@@ -194,7 +203,7 @@ describe("SUM / AVG skipped values are named on stderr (req a38c0b2f)", () => {
     await cache.set(Q_SUM, { type: "select", count: 1, bindings: [{ s: "12" }] }, 300);
     await query([Q_SUM, "--cache-ttl", "300"]);
     expect(consoleOut.join("\n")).toContain("(cached)");
-    expect(notices()).toEqual([]);
+    expect(errText()).toBe("");
     const dir = path.join(homeDir, ".exocortex", "cache", "query-results");
     const file = path.join(dir, fs.readdirSync(dir).filter((f) => f.endsWith(".json"))[0]);
     for (const bad of [42, "⚠️ SUM/AVG skipped 9", [7, null, ""]]) {
@@ -203,25 +212,51 @@ describe("SUM / AVG skipped values are named on stderr (req a38c0b2f)", () => {
       reset();
       await query([Q_SUM, "--cache-ttl", "300"]);
       expect(consoleOut.join("\n")).toContain("(cached)");
-      expect(notices()).toEqual([]);
+      // Nothing at all on stderr: a malformed value is neither printed nor allowed to fail the hit.
+      expect(errText()).toBe("");
     }
   });
 
-  it(`B1 ${REQ} query --batch: the notice led by the entry name; NDJSON unchanged`, async () => {
+  const BODY = NOTICE.slice("⚠️ ".length);
+
+  it(`B1 ${REQ} query --batch: one notice for the entry that skipped, on stderr; NDJSON unchanged`, async () => {
     const f = batchFile([{ name: "costs", sparql: Q_SUM }, { name: "clean", sparql: Q_CLEAN }]);
     const r = await withAndWithout(() => query(["--batch", f, "--no-cache"]));
-    expect(r.realErr).toEqual([NOTICE.replace("⚠️ ", '⚠️ "costs": ')]);
+    expect(r.realErr).toHaveLength(1);
+    expect(r.realErr[0].endsWith(BODY)).toBe(true);
     expect(r.real).toBe(r.silent);
     expect(r.real).not.toContain("skipped");
   });
 
-  it(`B2 ${REQ} query --batch: a cache hit repeats the named notice`, async () => {
+  it(`B4 ${REQ} query --batch: the notice is led by the entry name`, async () => {
+    await query(["--batch", batchFile([{ name: "costs", sparql: Q_SUM }]), "--no-cache"]);
+    expect(notices()).toEqual([`⚠️ "costs": ${BODY}`]);
+  });
+
+  it(`B2 ${REQ} query --batch: a cache hit repeats the notice`, async () => {
     const f = batchFile([{ name: "costs", sparql: Q_SUM }]);
     await query(["--batch", f]);
     reset();
     await query(["--batch", f]);
     expect(stdout.join("")).toContain('"queryResultCacheHit":true');
-    expect(notices()).toEqual([NOTICE.replace("⚠️ ", '⚠️ "costs": ')]);
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0].endsWith(BODY)).toBe(true);
+  });
+
+  it(`B3 ${REQ} the cache stores the notice without the entry name: a query hit after a batch prints it unnamed`, async () => {
+    await query(["--batch", batchFile([{ name: "costs", sparql: Q_SUM }])]);
+    reset();
+    await query([Q_SUM]);
+    expect(consoleOut.join("\n")).toContain("(cached)");
+    expect(notices()).toEqual([NOTICE]);
+  });
+
+  it(`B5 ${REQ} a batch hit names the notice by its OWN entry, not by the entry that stored it`, async () => {
+    await query(["--batch", batchFile([{ name: "costs", sparql: Q_SUM }])]);
+    reset();
+    await query(["--batch", batchFile([{ name: "spend", sparql: Q_SUM }])]);
+    expect(stdout.join("")).toContain('"queryResultCacheHit":true');
+    expect(notices()).toEqual([`⚠️ "spend": ${BODY}`]);
   });
 
   it(`R1 ${REQ} run-query: the notice on stderr; stdout unchanged`, async () => {

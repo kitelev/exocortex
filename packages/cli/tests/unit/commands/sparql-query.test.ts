@@ -59,6 +59,7 @@ jest.unstable_mockModule("@kitelev/exocortex-core", () => ({
   })),
   // req a38c0b2f — the stderr notice of skipped SUM / AVG values (shape stub: nothing skipped).
   formatAggregateSkipNotice: jest.fn().mockReturnValue(null),
+  aggregateSkipNoticeForEntry: jest.fn((line: string) => line),
 
   QueryExecutor: jest.fn(() => ({
     executeAll: jest.fn().mockResolvedValue([]),

@@ -17,25 +17,25 @@
       "_note": "The notice goes to stdout: the answer document changes.",
       "from": "          if (skipNotice !== null) console.error(skipNotice);",
       "to": "          if (skipNotice !== null) console.log(skipNotice);",
-      "expect": ["Q1", "Q2", "Q4"]
+      "expect": ["Q1", "Q2", "Q4", "Q6"]
     },
     "N2_cache_not_storing": {
       "_note": "The cached answer is stored without its notice.",
       "from": "              skipNotice === null ? undefined : [skipNotice],",
       "to": "              undefined,",
-      "expect": ["Q4"]
+      "expect": ["Q4", "Q6"]
     },
     "N3_hit_not_replaying": {
-      "_note": "A cache hit prints no notice.",
+      "_note": "A cache hit prints no notice. Extra reds: B3 is a query hit too.",
       "from": "            for (const notice of cachedNoticeLines(cachedEntry.notices)) console.error(notice);",
       "to": "            void cachedNoticeLines;",
-      "expect": ["Q4"]
+      "expect": ["Q4", "B3"]
     },
     "N4_executor_record_dropped": {
-      "_note": "executeAlgebra hands no record: query and query --batch print nothing.",
+      "_note": "executeAlgebra hands no record: query and query --batch print nothing. Extra reds: query --batch runs executeAlgebra too.",
       "from": "  return { kind: \"select\", results, aggregateSkips: executor.aggregateSkips() };",
       "to": "  return { kind: \"select\", results, aggregateSkips: [] };",
-      "expect": ["Q1", "Q2", "Q4", "B1", "B2"]
+      "expect": ["Q1", "Q2", "Q4", "Q6", "B1", "B2", "B3", "B4", "B5"]
     }
   }
 }
