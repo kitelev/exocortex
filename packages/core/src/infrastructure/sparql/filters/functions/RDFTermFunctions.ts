@@ -228,8 +228,17 @@ export class RDFTermFunctions {
    * @returns Literal with xsd:decimal datatype
    */
   static xsdDecimal(value: string): Literal {
-    const num = parseFloat(value);
-    if (isNaN(num)) {
+    // ⛔ Not parseFloat: it takes the numeric PREFIX, so xsd:decimal("12кг") answered 12 instead of
+    // a cast error (ems__Bug 8e8f7662; xsd:integer had the same defect, f4821091). The whole text,
+    // surrounding whitespace aside, must be a numeric lexical form; anything else is a cast error ⇒
+    // unbound. The exponent stays accepted: the handler sees only the lexical value, so a double
+    // argument ("1.5e3"^^xsd:double → 1500, an XPath double → decimal cast) cannot be told from a
+    // string. Every text this accepts, parseFloat accepted with the same value — the fix only
+    // rejects. A value that is not finite (INF, NaN, an overflow such as "1e400", which parseFloat
+    // turned into the lexical form "Infinity") is an error too: xsd:decimal has no such values.
+    const v = String(value).trim();
+    const num = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(v) ? Number(v) : NaN;
+    if (!Number.isFinite(num)) {
       throw new Error(`xsd:decimal: cannot convert '${value}' to decimal`);
     }
     return new Literal(String(num), new IRI("http://www.w3.org/2001/XMLSchema#decimal"));
