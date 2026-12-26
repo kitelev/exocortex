@@ -1,0 +1,47 @@
+{
+  "_doc": "Mutants on the GROUP BY key (ems__Bug da2d78ac): a group is the solutions with the same RDF term, not the same text.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/group-key-term-da2d78ac.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/executors/AggregateExecutor.ts",
+  "mutants": {
+    "GK1_datatype_ignored": {
+      "_note": "Literal key without its datatype: 1 and \"1\" merge again. K5 too: the stored \"1\"^^xsd:integer and the computed 1 key alike only through their shared datatype.",
+      "from": "      return `L^${dt}\\u0000${term.value}`;",
+      "to": "      return `L^\\u0000${term.value}`;",
+      "expect": ["K1", "K5"]
+    },
+    "GK3_plain_not_xsd_string": {
+      "_note": "A plain literal keys apart from xsd:string.",
+      "from": "const dt = term.datatype?.value ?? `${XSD}string`;",
+      "to": "const dt = term.datatype?.value ?? \"\";",
+      "expect": ["K4"]
+    },
+    "GK4_number_own_kind": {
+      "_note": "A computed JS number keys apart from the stored integer of the same value.",
+      "from": "      return `L^${XSD}${Number.isInteger(term) ? \"integer\" : \"decimal\"}\\u0000${String(term)}`;",
+      "to": "      return `N\\u0000${String(term)}`;",
+      "expect": ["K5"]
+    },
+    "GK5_iri_as_string": {
+      "_note": "An IRI keys as the string of its text again.",
+      "from": "    if (term instanceof IRI) return `I\\u0000${term.value}`;",
+      "to": "    if (term instanceof IRI) return `L^${XSD}string\\u0000${term.value}`;",
+      "expect": ["K2"]
+    },
+    "GK6_language_ignored": {
+      "_note": "A tagged literal keys by its text only: x@en and x@de merge.",
+      "from": "      if (term.language) return `L@${term.language}--${term.direction ?? \"\"}\\u0000${term.value}`;",
+      "to": "      if (term.language) return `L^${XSD}string\\u0000${term.value}`;",
+      "expect": ["K3"]
+    }
+  }
+}
