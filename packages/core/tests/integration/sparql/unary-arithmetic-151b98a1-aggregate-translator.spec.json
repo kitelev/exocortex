@@ -14,7 +14,7 @@
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/algebra/AggregateTranslator.ts",
   "mutants": {
     "M7_aggregate_table_skips_unary": {
-      "_note": "The groomer's measured case: only the expression table is fixed — HAVING and SELECT expressions stay broken. Review axes: A19/A22/A23/A24 are the SECOND-table parity axes; the compliance test is a SELECT expression.",
+      "_note": "The groomer's measured case: only the expression table is fixed — HAVING and SELECT expressions stay broken. Review axes: A19/A22/A23/A24 are the SECOND-table parity axes; the compliance test is a SELECT expression. A19/A22/A23/A24 dropped from expect (ems__Bug 22f8a9b0): measured on 0c52ea818 (#4607, where they were added) and on origin/main 26.12 — they never redden under M7. On a non-numeric operand both sides of each parity axis are errors (unbound) with or without the unary row, so they cannot separate M7; W1–W4 and M8 carry them.",
       "from": "      const unaryOperator = unaryArithmeticOperator(opExpr.operator);",
       "to": "      const unaryOperator = unaryArithmeticOperator(\"\");",
       "expect": [
@@ -25,10 +25,6 @@
         "A8",
         "A15",
         "A17",
-        "A19",
-        "A22",
-        "A23",
-        "A24",
         "A11a",
         "A11b",
         "A11c",
