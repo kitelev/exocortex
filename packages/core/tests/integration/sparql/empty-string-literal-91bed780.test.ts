@@ -264,9 +264,23 @@ describe("the empty string is a real literal in the engine (ems__Bug 91bed780)",
     expect(rows).toHaveLength(3);
   });
 
-  it('E18c a bound "" substituted into LATERAL matches nothing instead of failing', async () => {
+  it('E18c a computed "" behaves as any computed string under LATERAL — a subquery that does not project ?x keeps its own ?x', async () => {
     const rows = await run('SELECT ?s WHERE { BIND("" AS ?x) LATERAL { SELECT ?s WHERE { ?s ex:l ?x } } }');
-    expect(rows).toHaveLength(0);
+    const control = await run('SELECT ?s WHERE { BIND("q" AS ?x) LATERAL { SELECT ?s WHERE { ?s ex:l ?x } } }');
+    expect(control).toHaveLength(3);
+    expect(rows).toHaveLength(3);
+  });
+
+  it('E18e a bound "" in subject position under NOT EXISTS keeps the rows and raises no literal guard', async () => {
+    const errors = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const rows = await run('SELECT ?o WHERE { ?s ex:l ?o BIND("" AS ?x) FILTER NOT EXISTS { ?x ex:l ?o } }');
+      expect(rows).toHaveLength(3);
+      const guard = errors.mock.calls.filter((c) => c.map(String).join(" ").includes("literal-safety guard"));
+      expect(guard).toHaveLength(0);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it('E18d the empty GROUP_CONCAT of a subquery substituted into NOT EXISTS keeps the rows', async () => {

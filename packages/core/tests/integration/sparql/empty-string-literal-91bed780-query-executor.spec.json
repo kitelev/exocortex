@@ -18,7 +18,18 @@
       "from": "return value instanceof Literal && value.value === \"\" && !value.datatype && !value.language;",
       "to": "return false;",
       "expect": [
+        "E18c",
+        "E18e",
         "E19"
+      ]
+    },
+    "Q3_triple_substitutes_empty": {
+      "_note": "A computed \"\" is substituted into a pattern again (the second head of this fix): a LATERAL subquery that does not project ?x loses its rows (E18c), a subject-position ?x under NOT EXISTS raises the literal guard (E18e).",
+      "from": "      if (this.isBindPrimitive(bound)) {\n        return element;\n      }\n      const asTerm = this.termToAlgebraNode(bound);",
+      "to": "      const asTerm = this.termToAlgebraNode(bound);",
+      "expect": [
+        "E18c",
+        "E18e"
       ]
     },
     "Q2_join_typed_empty_primitive": {

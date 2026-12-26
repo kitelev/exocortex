@@ -14,12 +14,10 @@
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/executors/BGPExecutor.ts",
   "mutants": {
     "G1_bgp_empty_refused": {
-      "_note": "A bound \"\" substituted into a pattern (NOT EXISTS, LATERAL) builds new Literal(\"\") again: the query fails, or NOT EXISTS loses its rows.",
+      "_note": "A \"\" substituted into a pattern builds new Literal(\"\") again: NOT EXISTS over an empty GROUP_CONCAT (a typed term, still substituted) loses its rows (E18d). A computed plain \"\" is no longer substituted at all, so E18a–E18c are held by Q3 / isBindPrimitive, not here.",
       "from": "if (element.value === \"\" && !element.language",
       "to": "if (element.value.length < 0 && !element.language",
       "expect": [
-        "E18b",
-        "E18c",
         "E18d"
       ]
     },

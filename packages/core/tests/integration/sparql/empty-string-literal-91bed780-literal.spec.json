@@ -19,13 +19,6 @@
       "to": "if (value.length === 0 && !false) {",
       "expect": [
         "E1",
-        "E2",
-        "E5",
-        "E6",
-        "E7",
-        "E8",
-        "E9a",
-        "E9b",
         "E10a",
         "E10b",
         "E11",
@@ -38,9 +31,17 @@
         "E18b",
         "E18c",
         "E18d",
+        "E18e",
         "E19",
+        "E2",
         "E20a",
-        "E20b"
+        "E20b",
+        "E5",
+        "E6",
+        "E7",
+        "E8",
+        "E9a",
+        "E9b"
       ]
     },
     "L2_constructor_accepts_empty": {
