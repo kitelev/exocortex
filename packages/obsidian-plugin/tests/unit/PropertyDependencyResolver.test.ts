@@ -113,6 +113,15 @@ describe("PropertyDependencyResolver", () => {
       expect(sections).toContain(LayoutSection.BUTTONS);
       expect(sections).toHaveLength(1);
     });
+
+    it("should map jedi2__Task_zone to Buttons (zone buttons reactivity)", () => {
+      // The jedi2-zone-* buttons hide themselves while the task already sits
+      // in their zone; without this entry a zone click leaves them stale.
+      const sections = resolver.getAffectedSections(["jedi2__Task_zone"]);
+
+      expect(sections).toContain(LayoutSection.BUTTONS);
+      expect(sections).toHaveLength(1);
+    });
   });
 
   describe("Project properties (ems__Project_)", () => {

@@ -141,6 +141,18 @@ export class PropertyDependencyResolver {
       LayoutSection.BUTTONS,
     ],
 
+    // ─── jedi2__ namespace ──────────────────────────────────────────────
+    // `jedi2__Task_zone` gates the zone buttons that replaced the criticality
+    // trio (`jedi2-zone-today` / `-this-week` / `-someday`): each one's
+    // precondition reads the task's current `jedi2:Task_zone` and hides the
+    // button while the task already sits in that zone. Without a BUTTONS
+    // re-render after a click that mutates the zone, the clicked button stays
+    // visible until plugin reload — the defect PR #3290 fixed for
+    // `ems__Task_zone`.
+    "jedi2__Task_zone": [
+      LayoutSection.BUTTONS,
+    ],
+
     // ─── ems__Project_ namespace ────────────────────────────────────────
     "ems__Project_blockedBy": [
       LayoutSection.RELATIONS,
