@@ -2313,6 +2313,9 @@ describe("ExocortexPlugin", () => {
         expect(layouts).toHaveBeenCalledTimes(1);
         await flushPromises();
         expect(render).toHaveBeenCalled();
+        const drawn = render.mock.calls.length;
+        await new Promise((r) => setTimeout(r, 200));
+        expect(render).toHaveBeenCalledTimes(drawn); // that render is the redraw
         expect(layouts).toHaveBeenCalledTimes(2);
         expect(layouts.mock.invocationCallOrder[1]).toBeLessThan(render.mock.invocationCallOrder.at(-1)!);
       });
@@ -2368,6 +2371,45 @@ describe("ExocortexPlugin", () => {
         await flushPromises();
         expect(layouts).toHaveBeenCalledTimes(2);
         expect(render).toHaveBeenCalled();
+      });
+
+      it("RB8 a rescan that keeps failing is reported once, and again after a success", async () => {
+        const { layouts } = await loaded();
+        const error = jest.spyOn((plugin as unknown as { logger: { error(...a: unknown[]): void } }).logger, "error");
+        const reported = () => error.mock.calls.filter((c) => String(c[0]).startsWith("Failed to rescan")).length;
+        const throttle = (plugin as unknown as { resolvedRescan: BurstThrottle }).resolvedRescan;
+        const signal = () => {
+          throttle.trigger();
+          throttle.flush();
+        };
+        layouts.mockImplementation(() => {
+          throw new Error("scan failed");
+        });
+        signal();
+        signal();
+        signal();
+        expect(reported()).toBe(1);
+        layouts.mockImplementation(() => undefined);
+        signal();
+        layouts.mockImplementation(() => {
+          throw new Error("scan failed");
+        });
+        signal();
+        expect(reported()).toBe(2);
+      });
+
+      it("RB9 one failing label patch does not keep the others from redrawing", async () => {
+        await loaded();
+        const p = plugin as unknown as Record<string, { refresh(): void }>;
+        jest.spyOn(p.tabTitlePatch, "refresh").mockImplementation(() => {
+          throw new Error("redraw failed");
+        });
+        const last = jest.spyOn(p.bodyLinkPatch, "refresh");
+        const throttle = (plugin as unknown as { resolvedRescan: BurstThrottle }).resolvedRescan;
+        throttle.trigger();
+        throttle.trigger();
+        expect(() => throttle.flush()).not.toThrow();
+        expect(last).toHaveBeenCalledTimes(1);
       });
 
       it("RB5 unloading drops the waiting rescan", async () => {

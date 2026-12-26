@@ -1327,14 +1327,20 @@ export default class ExocortexPlugin extends Plugin {
       // a full reindex. The one-shot flag keeps this to a single refresh per
       // plugin load; per-file mutations still go through `vault.on("modify")`.
       let postResolveReindexDone = false;
+      let rescanFailureReported = false;
       this.resolvedRescan = new BurstThrottle((waited) => {
         // Caught here: the rescan also runs from a timer and right before a
         // render, and its failure must not cancel that render.
         try {
           this.exoLayoutRepository?.rebuildNow();
           this.printNameRuleService.refresh();
+          rescanFailureReported = false;
         } catch (err) {
-          this.logger.error("Failed to rescan layouts and display-name rules", err as Error);
+          // Once per failure streak: an error is also shown as a notice.
+          if (!rescanFailureReported) {
+            this.logger.error("Failed to rescan layouts and display-name rules", err as Error);
+          }
+          rescanFailureReported = true;
         }
         // What was drawn while the rescan waited used the older rules, and no
         // later event redraws it.
@@ -1490,6 +1496,8 @@ export default class ExocortexPlugin extends Plugin {
               // A "resolved" that came after the first one may still be waiting
               // for its turn; the render below resolves layouts via the snapshot.
               this.resolvedRescan?.flush();
+              // The render below is that rescan's layout redraw: no second one.
+              this.timerManager.clearTimeout("auto-layout-rescan");
               // RFC 9821a379 decision 7 — the authoritative initial index is
               // complete (the same moment the #3472 notice below reports).
               this.indexStability.markInitialIndexComplete();
@@ -2633,10 +2641,14 @@ export default class ExocortexPlugin extends Plugin {
 
   /** ems__Bug 351f95fe — redraw what a waiting rescan may have left on older rules. */
   private redrawAfterRescan(): void {
-    this.tabTitlePatch?.refresh();
-    this.inlineTitlePatch?.refresh();
-    this.propertiesLinkPatch?.refresh();
-    this.bodyLinkPatch?.refresh();
+    for (const patch of [this.tabTitlePatch, this.inlineTitlePatch, this.propertiesLinkPatch, this.bodyLinkPatch]) {
+      try {
+        patch?.refresh();
+      } catch (err) {
+        // One patch must not keep the others and the caller's render from running.
+        this.logger.debug("Failed to redraw labels after a delayed rescan", err);
+      }
+    }
     this.timerManager.setTimeout("auto-layout-rescan", () => this.autoRenderLayout(), 150);
   }
 

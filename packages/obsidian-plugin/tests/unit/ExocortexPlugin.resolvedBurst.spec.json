@@ -1,5 +1,5 @@
 {
-  "_doc": "Revert-verify for ems__Bug 351f95fe: Obsidian fires metadataCache 'resolved' after almost every written file, so the full-vault rescans done on it are throttled. Axes RB1..RB7. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "_doc": "Revert-verify for ems__Bug 351f95fe: Obsidian fires metadataCache 'resolved' after almost every written file, so the full-vault rescans done on it are throttled. Axes RB1..RB9. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
   "symlink_node_modules": [
     "node_modules",
@@ -36,12 +36,13 @@
         "RB2",
         "RB3",
         "RB4",
-        "RB7"
+        "RB7",
+        "RB8"
       ]
     },
     "R3_names_not_rescanned": {
-      "from": "          this.printNameRuleService.refresh();\n        } catch",
-      "to": "        } catch",
+      "from": "          this.printNameRuleService.refresh();\n          rescanFailureReported = false;\n",
+      "to": "          rescanFailureReported = false;\n",
       "expect": [
         "RB1",
         "RB2",
@@ -90,49 +91,53 @@
       "from": "        if (waited) this.redrawAfterRescan();\n",
       "to": "",
       "expect": [
-        "RB6"
+        "RB6",
+        "RB9"
       ]
     },
     "R8_redraw_on_lone_event": {
       "from": "        if (waited) this.redrawAfterRescan();\n",
       "to": "        this.redrawAfterRescan();\n",
       "expect": [
-        "RB6"
+        "RB6",
+        "RB9"
       ]
     },
     "R9_failure_escapes": {
-      "from": "          this.logger.error(\"Failed to rescan layouts and display-name rules\", err as Error);\n",
-      "to": "          throw err;\n",
+      "from": "          rescanFailureReported = true;\n",
+      "to": "          rescanFailureReported = true;\n          throw err;\n",
       "expect": [
-        "RB7"
+        "RB7",
+        "RB8"
       ]
     },
     "R10_tabTitlePatch_not_redrawn": {
-      "from": "    this.tabTitlePatch?.refresh();\n",
-      "to": "",
+      "from": "    for (const patch of [this.tabTitlePatch, this.inlineTitlePatch, this.propertiesLinkPatch, this.bodyLinkPatch]) {",
+      "to": "    for (const patch of [this.inlineTitlePatch, this.propertiesLinkPatch, this.bodyLinkPatch]) {",
       "expect": [
         "RB6"
       ]
     },
     "R10_inlineTitlePatch_not_redrawn": {
-      "from": "    this.inlineTitlePatch?.refresh();\n",
-      "to": "",
+      "from": "    for (const patch of [this.tabTitlePatch, this.inlineTitlePatch, this.propertiesLinkPatch, this.bodyLinkPatch]) {",
+      "to": "    for (const patch of [this.tabTitlePatch, this.propertiesLinkPatch, this.bodyLinkPatch]) {",
       "expect": [
         "RB6"
       ]
     },
     "R10_propertiesLinkPatch_not_redrawn": {
-      "from": "    this.propertiesLinkPatch?.refresh();\n",
-      "to": "",
+      "from": "    for (const patch of [this.tabTitlePatch, this.inlineTitlePatch, this.propertiesLinkPatch, this.bodyLinkPatch]) {",
+      "to": "    for (const patch of [this.tabTitlePatch, this.inlineTitlePatch, this.bodyLinkPatch]) {",
       "expect": [
         "RB6"
       ]
     },
     "R10_bodyLinkPatch_not_redrawn": {
-      "from": "    this.bodyLinkPatch?.refresh();\n",
-      "to": "",
+      "from": "    for (const patch of [this.tabTitlePatch, this.inlineTitlePatch, this.propertiesLinkPatch, this.bodyLinkPatch]) {",
+      "to": "    for (const patch of [this.tabTitlePatch, this.inlineTitlePatch, this.propertiesLinkPatch]) {",
       "expect": [
-        "RB6"
+        "RB6",
+        "RB9"
       ]
     },
     "R11_layout_not_redrawn": {
@@ -140,6 +145,34 @@
       "to": "",
       "expect": [
         "RB6"
+      ]
+    },
+    "R12_reported_every_time": {
+      "from": "          if (!rescanFailureReported) {",
+      "to": "          if (rescanFailureReported || !rescanFailureReported) {",
+      "expect": [
+        "RB8"
+      ]
+    },
+    "R13_never_reported_again": {
+      "from": "          rescanFailureReported = false;\n",
+      "to": "",
+      "expect": [
+        "RB8"
+      ]
+    },
+    "R14_patch_failure_escapes": {
+      "from": "        this.logger.debug(\"Failed to redraw labels after a delayed rescan\", err);",
+      "to": "        throw err;",
+      "expect": [
+        "RB9"
+      ]
+    },
+    "R15_second_redraw_at_cold_start": {
+      "from": "              this.timerManager.clearTimeout(\"auto-layout-rescan\");\n",
+      "to": "",
+      "expect": [
+        "RB3"
       ]
     }
   }
