@@ -82,7 +82,7 @@ export class AggregateExecutor {
       for (const varName of operation.variables) {
         if (groupSolutions.length > 0) {
           const term = groupSolutions[0].get(varName);
-          if (term) {
+          if (term !== undefined && term !== null) {
             resultBindings.set(varName, term);
           }
         }
@@ -145,7 +145,7 @@ export class AggregateExecutor {
     return variables
       .map((v) => {
         const term = solution.get(v);
-        if (!term) return "";
+        if (term === undefined || term === null) return "";
         return this.termToString(term);
       })
       .join("|");
