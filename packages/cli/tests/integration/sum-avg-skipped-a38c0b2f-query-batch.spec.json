@@ -1,0 +1,53 @@
+{
+  "_doc": "Revert-verify mutants for req a38c0b2f — the CLI half (packages/cli/src/commands/query-batch.ts): the skipped-values notice on stderr, stdout unchanged, the result-cache replay. Harness: sum-avg-skipped-a38c0b2f.integration.test.ts. `tree`/`subject` are placeholders — run on a copy with the paths substituted (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sum-avg-skipped-a38c0b2f.integration.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/query-batch.ts",
+  "mutants": {
+    "N5_batch_notice_off": {
+      "_note": "query --batch prints no notice for a fresh answer. Extra reds: B4 reads the same fresh notice.",
+      "from": "          if (skipNotice !== null) sink.progress(aggregateSkipNoticeForEntry(skipNotice, entry.name));",
+      "to": "          void sink;",
+      "expect": ["B1", "B4"]
+    },
+    "N6_batch_no_name": {
+      "_note": "A fresh batch notice loses the entry name.",
+      "from": "          if (skipNotice !== null) sink.progress(aggregateSkipNoticeForEntry(skipNotice, entry.name));",
+      "to": "          if (skipNotice !== null) sink.progress(skipNotice);",
+      "expect": ["B4"]
+    },
+    "N7_batch_hit_not_replaying": {
+      "_note": "A batch cache hit prints no notice. Extra reds: B5 needs the hit's notice too.",
+      "from": "        for (const line of cachedLines[i]) sink.progress(aggregateSkipNoticeForEntry(line, entry.name));",
+      "to": "        void cachedLines;",
+      "expect": ["B2", "B5"]
+    },
+    "N7b_batch_hit_unnamed": {
+      "_note": "A batch cache hit prints the stored line without the entry name.",
+      "from": "        for (const line of cachedLines[i]) sink.progress(aggregateSkipNoticeForEntry(line, entry.name));",
+      "to": "        for (const line of cachedLines[i]) sink.progress(line);",
+      "expect": ["B5"]
+    },
+    "N8_stored_lines_unchecked": {
+      "_note": "A stored notices value is printed without validation: a malformed entry prints garbage or crashes.",
+      "from": "  return Array.isArray(stored) ? stored.filter((line): line is string => typeof line === \"string\" && line.length > 0) : [];",
+      "to": "  return (stored ?? []) as string[];",
+      "expect": ["Q5"]
+    },
+    "N13_stored_with_name": {
+      "_note": "The cache stores the named line (the reviewed defect): `query` and a renamed entry print the old name on a hit. Extra reds: B5: the stored name is the storing entry's.",
+      "from": "skipNotice === null ? undefined : [skipNotice]);",
+      "to": "skipNotice === null ? undefined : [aggregateSkipNoticeForEntry(skipNotice, entry.name)]);",
+      "expect": ["B3", "B5"]
+    }
+  }
+}

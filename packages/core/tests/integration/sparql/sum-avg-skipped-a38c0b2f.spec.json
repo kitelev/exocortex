@@ -1,0 +1,169 @@
+{
+  "_doc": "Revert-verify mutants for req a38c0b2f (founder decision 26.12.2026): SUM / AVG skip a value that is not a number and a solution whose argument fails, and count every skipped value per aggregate binding. Each mutant removes one guarantee of AggregateExecutor and must redden exactly the axes in `expect`. `red_re` anchors on the jest failure header `● <suite> › <axis> `. `tree`/`subject` are placeholders — run the matrix on a copy with the paths substituted (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/sum-avg-skipped-a38c0b2f.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/executors/AggregateExecutor.ts",
+  "mutants": {
+    "M1_hex_prefix_is_a_number": {
+      "_note": "0x/0b/0o texts go to Number() again: 0x1f counts as 31. Extra reds: K21 too: both prefix cases go to Number().",
+      "from": "if (text === \"\" || JS_ONLY_NUMBER_PREFIX.test(text)) {",
+      "to": "if (text === \"\") {",
+      "expect": ["K4", "K21"]
+    },
+    "M1b_lower_case_prefix_only": {
+      "_note": "Only the lower-case prefixes are refused: 0X1F counts as 31.",
+      "from": "const JS_ONLY_NUMBER_PREFIX = /^0[xXbBoO]/;",
+      "to": "const JS_ONLY_NUMBER_PREFIX = /^0[xbo]/;",
+      "expect": ["K21"]
+    },
+    "M2_empty_string_is_zero": {
+      "_note": "The empty string reaches Number(\"\") = 0 and joins the average as a zero.",
+      "from": "if (text === \"\" || JS_ONLY_NUMBER_PREFIX.test(text)) {",
+      "to": "if (JS_ONLY_NUMBER_PREFIX.test(text)) {",
+      "expect": ["K5"]
+    },
+    "M3_nan_not_counted": {
+      "_note": "A text that is not wholly a number is skipped but no longer counted. Extra reds: every axis whose skipped value is a non-number text.",
+      "from": "      if (!Number.isNaN(n)) dropped++;\n      skipped.push(item);",
+      "to": "      if (!Number.isNaN(n)) { dropped++; skipped.push(item); }",
+      "expect": [
+        "K1",
+        "K5",
+        "K7",
+        "K8",
+        "K10",
+        "K11",
+        "K12",
+        "K13",
+        "K14",
+        "K15",
+        "K17",
+        "K18",
+        "K19",
+        "K20",
+        "K22",
+        "K23",
+        "K24",
+        "K25",
+        "K26"
+      ]
+    },
+    "M4_failed_argument_not_counted": {
+      "_note": "A solution whose argument expression fails is skipped silently. Extra reds: K5 mixes a failed argument with the empty string.",
+      "from": "        if (!isVariable) failed.push(solution);",
+      "to": "        if (!isVariable) { /* uncounted */ }",
+      "expect": ["K2", "K5"]
+    },
+    "M5_unbound_variable_counted": {
+      "_note": "An unbound plain variable argument is counted as skipped. Extra reds: K19's second query has unbound ?v rows (OPTIONAL with a filter).",
+      "from": "        if (!isVariable) failed.push(solution);",
+      "to": "        failed.push(solution);",
+      "expect": ["K3", "K9", "K19"]
+    },
+    "M6_infinite_not_counted": {
+      "_note": "Infinite values stay skipped, but the count leaves them out.",
+      "from": "      if (!Number.isNaN(n)) dropped++;\n      skipped.push(item);",
+      "to": "      if (!Number.isNaN(n)) { dropped++; return; }\n      skipped.push(item);",
+      "expect": ["K6"]
+    },
+    "M8_distinct_not_named": {
+      "_note": "The notice drops DISTINCT from the argument.",
+      "from": "            argument: expr.distinct ? `DISTINCT ${arg}` : arg,",
+      "to": "            argument: arg,",
+      "expect": ["K14"]
+    },
+    "M10_zero_recorded": {
+      "_note": "An aggregate that skipped nothing is listed with 0. Extra reds: every axis where an aggregate skipped nothing.",
+      "from": "return [...this.skips.values()].filter(({ entry }) => entry.skipped > 0).map(({ entry }) => ({ ...entry }));",
+      "to": "return [...this.skips.values()].map(({ entry }) => ({ ...entry }));",
+      "expect": ["K3", "K9", "K12", "K16", "K19"]
+    },
+    "M12_term_not_unwrapped": {
+      "_note": "A term from a cast or function argument is no longer unwrapped to its value: String(Literal) is its N-Triples form, so the value is skipped (ems__Bug 2da02a2a in the SUM / AVG path of its own).",
+      "from": "      if (value !== null && typeof value === \"object\" && \"value\" in value) {\n        value = (value as { value: unknown }).value;\n      }\n      if (value === undefined || value === null) {\n        if (!isVariable) failed.push(solution);",
+      "to": "      if (value === undefined || value === null) {\n        if (!isVariable) failed.push(solution);",
+      "expect": ["K16"]
+    },
+    "M7_runs_not_deduped": {
+      "_note": "A run seen before is counted again: an uncorrelated EXISTS clone adds its skips once per outer row.",
+      "from": "      slot.counts = !slot.record.runs.has(this.runKey);",
+      "to": "      slot.counts = true;",
+      "expect": ["K17"]
+    },
+    "M7b_one_run_per_record": {
+      "_note": "Every run of a group step has the same key: a correlated clone (bind join) counts only its first outer row.",
+      "from": "      if (this.runKey === null) this.runKey = AggregateExecutor.hash(JSON.stringify(this.runOperation));",
+      "to": "      if (this.runKey === null) this.runKey = \"0\";",
+      "expect": ["K24"]
+    },
+    "M7c_dedup_by_text": {
+      "_note": "Skipped values are deduplicated by their text within a run: equal skipped values from different rows count once.",
+      "from": "    this.recordSkips(binding, failed.length + skipped.length);",
+      "to": "    this.recordSkips(binding, failed.length + new Set(skipped.map((item) => String(item.value))).size);",
+      "expect": ["K23"]
+    },
+    "M9_twin_counted": {
+      "_note": "An internal __aggN repeating a SELECT aggregate (HAVING / ORDER BY) gets a record of its own.",
+      "from": "      if (internal && named.has(structure)) continue;\n",
+      "to": "",
+      "expect": ["K20"]
+    },
+    "M9b_name_not_in_key": {
+      "_note": "The SELECT name is left out of the record key: the same aggregate text under two names merges.",
+      "from": "      const key = JSON.stringify([structure, internal ? null : binding.variable]);",
+      "to": "      const key = JSON.stringify([structure, null]);",
+      "expect": ["K25"]
+    },
+    "M11_no_count_at_all": {
+      "_note": "recordSkips adds nothing (the record of the previous code). Extra reds: every axis that expects a non-empty record.",
+      "from": "    if (slot.counts) slot.record.entry.skipped += skipped;",
+      "to": "",
+      "expect": [
+        "K1",
+        "K2",
+        "K4",
+        "K5",
+        "K6",
+        "K7",
+        "K8",
+        "K10",
+        "K11",
+        "K12",
+        "K13",
+        "K14",
+        "K15",
+        "K17",
+        "K18",
+        "K19",
+        "K20",
+        "K21",
+        "K22",
+        "K23",
+        "K24",
+        "K25",
+        "K26"
+      ]
+    },
+    "M14_reverse_order": {
+      "_note": "Records are registered in reverse SELECT order. Extra reds: K1 and K10 list SUM before AVG.",
+      "from": "    for (const binding of sumAvg) {",
+      "to": "    for (const binding of [...sumAvg].reverse()) {",
+      "expect": ["K1", "K10", "K18"]
+    },
+    "M7d_run_key_not_reset": {
+      "_note": "The lazy run key is not reset when a group step starts: the next step reuses the previous one's key, so a correlated clone looks like a run seen before.",
+      "from": "    this.runOperation = operation;\n    this.runKey = null;\n",
+      "to": "    this.runOperation = operation;\n",
+      "expect": ["K24"]
+    }
+  }
+}

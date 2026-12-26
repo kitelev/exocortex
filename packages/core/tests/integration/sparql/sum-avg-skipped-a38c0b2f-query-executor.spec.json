@@ -1,0 +1,29 @@
+{
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/sum-avg-skipped-a38c0b2f.test.ts --verbose 2>&1",
+  "_doc": "Revert-verify mutants for req a38c0b2f — QueryExecutor: every query starts a new skipped-values record. Harness: sum-avg-skipped-a38c0b2f.test.ts. `tree`/`subject` are placeholders — run on a copy with the paths substituted (§A145).",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/executors/QueryExecutor.ts",
+  "mutants": {
+    "M13_record_not_reset": {
+      "_note": "executeAll keeps the record of the previous query (the plugin's executor lives for the session).",
+      "from": "    // executor for the whole session). executeConstruct runs its WHERE through here too.\n    this.aggregateExecutor.resetAggregateSkips();\n",
+      "to": "    // executor for the whole session). executeConstruct runs its WHERE through here too.\n",
+      "expect": ["K19"]
+    },
+    "M13b_ask_not_reset": {
+      "_note": "executeAsk keeps the record of the previous query.",
+      "from": "    // req a38c0b2f — an ASK is a query of its own: it starts a new skipped-values record.\n    this.aggregateExecutor.resetAggregateSkips();\n",
+      "to": "",
+      "expect": ["K26"]
+    }
+  }
+}

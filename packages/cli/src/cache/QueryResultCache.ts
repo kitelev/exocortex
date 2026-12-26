@@ -59,6 +59,12 @@ interface CachedData {
    * the only source, the reader validates it.
    */
   pruneStatsLine?: unknown;
+  /**
+   * req a38c0b2f — the stderr lines the answer was printed with (the SUM / AVG
+   * skipped-values notice), so a hit prints them too. Outside `result` for the reason
+   * above. Absent ⇒ none. Read back as `unknown`: the reader validates it.
+   */
+  notices?: unknown;
 }
 
 /** An entry as {@link QueryResultCache.getEntry} returns it. */
@@ -66,6 +72,8 @@ export interface QueryResultCacheEntry {
   result: unknown;
   /** Absent when no pruning line was recorded with the answer. */
   pruneStatsLine?: unknown;
+  /** Absent when the answer was printed with no stderr notice (req a38c0b2f). */
+  notices?: unknown;
 }
 
 /**
@@ -220,9 +228,11 @@ export class QueryResultCache {
         return null;
       }
 
-      return cached.pruneStatsLine === undefined
-        ? { result: cached.result }
-        : { result: cached.result, pruneStatsLine: cached.pruneStatsLine };
+      return {
+        result: cached.result,
+        ...(cached.pruneStatsLine === undefined ? {} : { pruneStatsLine: cached.pruneStatsLine }),
+        ...(cached.notices === undefined ? {} : { notices: cached.notices }),
+      };
     } catch {
       // If any error occurs reading cache, treat as cache miss
       return null;
@@ -242,6 +252,8 @@ export class QueryResultCache {
    *   vault change. Omit (or pass null) to store a TTL-only entry.
    * @param pruneStatsLine - Optional predicate-pruning line of `query --stats` (ticket
    *   c7a94d8e), stored next to the result and returned by {@link QueryResultCache.getEntry}.
+   * @param notices - Optional stderr lines printed with the answer (req a38c0b2f), returned
+   *   by {@link QueryResultCache.getEntry} so a hit prints them too.
    */
   async set(
     query: string,
@@ -249,6 +261,7 @@ export class QueryResultCache {
     ttlSeconds: number,
     vaultSignature?: string | null,
     pruneStatsLine?: string,
+    notices?: string[],
   ): Promise<void> {
     const cacheKey = this.getCacheKey(query);
     const cachePath = this.getCachePath(cacheKey);
@@ -261,6 +274,7 @@ export class QueryResultCache {
       result,
       ...(vaultSignature ? { vaultSignature } : {}),
       ...(pruneStatsLine === undefined ? {} : { pruneStatsLine }),
+      ...(notices === undefined || notices.length === 0 ? {} : { notices }),
     };
 
     // Write atomically to prevent corruption

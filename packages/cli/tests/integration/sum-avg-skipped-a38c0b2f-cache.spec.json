@@ -1,0 +1,29 @@
+{
+  "_doc": "Revert-verify mutants for req a38c0b2f — the CLI half (packages/cli/src/cache/QueryResultCache.ts): the skipped-values notice on stderr, stdout unchanged, the result-cache replay. Harness: sum-avg-skipped-a38c0b2f.integration.test.ts. `tree`/`subject` are placeholders — run on a copy with the paths substituted (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sum-avg-skipped-a38c0b2f.integration.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/cache/QueryResultCache.ts",
+  "mutants": {
+    "N11_entry_drops_notices": {
+      "_note": "getEntry hands no notices back: neither hit path can repeat the line. Extra reds: every axis that reads a stored notice back.",
+      "from": "        ...(cached.notices === undefined ? {} : { notices: cached.notices }),",
+      "to": "",
+      "expect": ["Q4", "B2", "B3", "B5"]
+    },
+    "N12_set_drops_notices": {
+      "_note": "set does not store the notices. Extra reds: every axis that reads a stored notice back.",
+      "from": "      ...(notices === undefined || notices.length === 0 ? {} : { notices }),",
+      "to": "",
+      "expect": ["Q4", "Q6", "B2", "B3", "B5"]
+    }
+  }
+}
