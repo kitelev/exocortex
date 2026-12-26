@@ -29,6 +29,10 @@ const KIND_LINKED = U(10);
 const PHASE_FIRST = U(11);
 const PHASE_TWIN = U(12);
 const NAMED = U(13);
+/** Labelled `tst__Label`, while another file is NAMED `tst__Label.md`: the label wins. */
+const LABELLED = U(14);
+/** Next to the task; a broken `[[./Gone]]` of the parent (another folder) must not name it. */
+const GONE_NEIGHBOUR = U(15);
 /** The loader skips a note without a class: every other note is an instance of this one. */
 const CLASS_ANY = U(9);
 export const GHOST = "00000000-dead-4000-8000-000000000000";
@@ -63,7 +67,10 @@ const FIELDS = `SELECT ?order ?label ?value ?target ?missing WHERE {
 } ORDER BY ?order`;
 
 const FORMS = `SELECT ?form ?value WHERE {
-  { $currentAsset tst:Task_day ?value . BIND("day" AS ?form) }
+  { $currentAsset tst:Task_absent ?value . BIND("absent" AS ?form) }
+  UNION { $currentAsset tst:Task_parent ?p . ?p tst:Task_broken ?value . BIND("broken" AS ?form) }
+  UNION { $currentAsset tst:Task_parent ?p . ?p tst:Task_labelled ?value . BIND("labelled" AS ?form) }
+  UNION { $currentAsset tst:Task_day ?value . BIND("day" AS ?form) }
   UNION { $currentAsset tst:Task_days ?value . BIND("days" AS ?form) }
   UNION { $currentAsset tst:Task_kind ?value . BIND("kind" AS ?form) }
   UNION { $currentAsset tst:Task_missing ?value . BIND("missing" AS ?form) }
@@ -99,8 +106,12 @@ export function buildQueriesVault(root: string): void {
   write(`a/${PHASE_FIRST}.md`, head(PHASE_FIRST, "tst__Phase"));
   write(`Z/${PHASE_TWIN}.md`, head(PHASE_TWIN, "tst__Phase"));
   write("tst__Named.md", head(NAMED, "A human label"));
+  write(`zz/${LABELLED}.md`, head(LABELLED, "tst__Label"));
+  write("a/tst__Label.md", head(U(16), "Named like a label"));
+  write("tasks/Gone.md", head(GONE_NEIGHBOUR, "A neighbour"));
   write(`${PARENT}.md`, [...head(PARENT, "Parent task", CLASS_TASK), "tst__Task_plannedStart: 2026-11-02T08:30:00",
-    `tst__Task_phase: "[[${PHASE_TWIN}]]"`, 'tst__Task_named: "[[tst__Named]]"']);
+    `tst__Task_phase: "[[${PHASE_TWIN}]]"`, 'tst__Task_named: "[[tst__Named]]"',
+    `tst__Task_labelled: "[[${LABELLED}]]"`, 'tst__Task_broken: "[[./Gone]]"']);
   write(`${PROTO}.md`, [...head(PROTO, "Task prototype", CLASS_PROTO), 'tst__Task_effort: "inherited effort"']);
   write(
     TASK_PATH,
@@ -119,7 +130,8 @@ export function buildQueriesVault(root: string): void {
       "tst__Task_twiceB: 2026-05-05T00:00:00",
       "tst__Task_spaced: 2026-06-01 10:00:00",
       'tst__Task_missing: "[[Some missing note]]"',
-      `tst__Task_kind: "[[${KIND_LINKED}]]"`,
+      'tst__Task_absent: "[[tst__Absent]]"',
+      `tst__Task_kind: ["[[${KIND_LINKED}]]"]`,
       `tst__Task_ghost: "[[${GHOST}]]"`,
       `tst__Task_parent: "[[${PARENT}]]"`,
       "tst__Task_cost: [3, oops]",
@@ -160,10 +172,13 @@ export const FIELDS_ANSWER = {
 
 /** The hand-written answer of {@link Q_FORMS}: one line per form a term can take. */
 export const FORMS_ANSWER = [
+  ["absent", link("tst__Absent", null, null)],
+  ["broken", link("./Gone", null, null)],
   ["day", date("2026-03-04")],
   ["days", date("2026-04-01")],
   ["days", date("2026-04-02T10:00:00")],
   ["kind", link("tst__Kind", KIND_LINKED, `zz/${KIND_LINKED}.md`)],
+  ["labelled", link("tst__Label", LABELLED, `zz/${LABELLED}.md`)],
   ["missing", link("Some missing note", null, null)],
   ["named", link("A human label", NAMED, "tst__Named.md")],
   // Two assets with one label, neither linked by the task: the first path in path order.

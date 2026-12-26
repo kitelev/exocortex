@@ -572,7 +572,6 @@ export async function buildCard(
                 linkedFilesOf(typedFm, (linkpath) => vaultAdapter.getFirstLinkpathDest(linkpath, vaultRelative)),
                 (file) => vaultAdapter.getFrontmatter(file)?.["exo__Asset_label"],
               ),
-              resolveLink,
               assetAt: (path) => {
                 const target = vaultAdapter.getAbstractFileByPath(path);
                 if (target === null || !("basename" in target)) return null;
@@ -631,8 +630,6 @@ interface CellContext {
   writtenDates: ReadonlyMap<string, string>;
   /** Symbolic IRI → path of the asset it names. */
   symbolicPaths: ReadonlyMap<string, string>;
-  /** The card's own link resolution — for a link the graph keeps as text. */
-  resolveLink: ValueContext["resolveLink"];
   assetAt: (path: string) => { uid: string | null; displayName: string } | null;
 }
 
@@ -664,10 +661,12 @@ function cellValue(term: unknown, ctx: CellContext): CardValue | null {
     return { kind: name === null ? "text" : "link", text: name ?? term.value, uid: null, path: null };
   }
   // A value the query computes comes back as a JS primitive, a stored one as a Literal. The
-  // converter keeps a link it cannot resolve as the text `[[…]]`: the property rule reads it.
+  // converter keeps a link it could not resolve from its own note as the text `[[…]]`: the
+  // property rule prints it as an absent target. ⛔ Not resolved again: from the folder of the
+  // card's asset a relative link of another note would name a different file.
   const held = term instanceof Literal ? term.value : String(term);
   const text = ctx.writtenDates.get(held) ?? held;
-  return cardValue(text, text, ctx);
+  return cardValue(text, text, { resolveLink: () => null });
 }
 
 /** The link text of a target that is not in the vault: its file name without `.md`. */

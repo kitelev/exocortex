@@ -146,8 +146,32 @@
     },
     "M24_link_text_as_text": {
       "_note": "a link the graph keeps as text is text.",
-      "from": "  return cardValue(text, text, ctx);",
+      "from": "  return cardValue(text, text, { resolveLink: () => null });",
       "to": "  return { kind: ISO_DATE_TEXT_RE.test(text) ? \"date\" : \"text\", text, uid: null, path: null };",
+      "expect": ["Q1f"]
+    },
+    "M28_resolved_again": {
+      "_note": "a link the converter could not resolve is resolved from the card's folder.",
+      "from": "  return cardValue(text, text, { resolveLink: () => null });",
+      "to": "  return cardValue(text, text, { resolveLink: (l) => { const at = `tasks/${l.replace(/^\\.\\//, \"\")}.md`; const a = ctx.assetAt(at); return a && { path: at, ...a }; } });",
+      "expect": ["Q1f"]
+    },
+    "M29_absent_symbolic_as_text": {
+      "_note": "an absent prefix__Name target is the text of its IRI.",
+      "from": "    const name = path === null ? symbolicIriToPropertyKey(term.value) : iriLinkText(path);",
+      "to": "    const name = path === null ? null : iriLinkText(path);",
+      "expect": ["Q1f"]
+    },
+    "M30_own_links_in_lists": {
+      "_note": "own links inside a list do not count.",
+      "from": "    .flatMap(stringValues)\n",
+      "to": "    .flatMap((v) => (typeof v === \"string\" ? [v] : []))\n",
+      "expect": ["Q1f"]
+    },
+    "M31_file_name_before_label": {
+      "_note": "a file name wins over a label.",
+      "from": "    ...inPathOrder(byLabel),\n",
+      "to": "    ...inPathOrder(files.flatMap((file) => named(file.basename, file))),\n    ...inPathOrder(byLabel),\n",
       "expect": ["Q1f"]
     },
     "M25_uid_from_file_name": {

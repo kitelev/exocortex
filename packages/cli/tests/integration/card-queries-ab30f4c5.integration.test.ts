@@ -85,7 +85,7 @@ describe("@req:ab30f4c5-b384-4648-abcf-83cbe3ed5820 card --query", () => {
     expect(refused.map((q) => [q.uid, q.columns, q.rows])).toEqual(uids.map((uid) => [uid, [], []]));
     expect(refused.slice(0, 3).map((q) => q.problem)).toEqual(["query not found", "not a SELECT: ask", "not a SELECT: construct"]);
     expect(refused[3].problem).toContain("$topic");
-    expect((refused[4].problem ?? "").length).toBeGreaterThan(0);
+    expect(refused[4].problem).toMatch(/parse/i);
     // The queries after a failed one still run.
     expect(queries[uids.length]).toEqual(F.FIELDS_ANSWER);
     expect((JSON.parse(run.stdout) as { asset: { uid: string } }).asset.uid).toBe(F.TASK);
