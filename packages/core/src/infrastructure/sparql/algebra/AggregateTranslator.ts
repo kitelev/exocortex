@@ -141,6 +141,19 @@ export class AggregateTranslator {
         return this.translateExpressionFn(expr);
       }
 
+      // IN / NOT IN carry their list as an array argument, which the filter below
+      // dropped — the condition then held for no group (ems__Bug 2f27f300).
+      if ((opExpr.operator === "in" || opExpr.operator === "notin") && Array.isArray(opExpr.args[1])) {
+        return {
+          type: "in",
+          expression: this.transformExpressionWithAggregateVars(opExpr.args[0] as SparqljsExpression, aggregateVarMap),
+          list: (opExpr.args[1] as SparqljsExpression[]).map((item) =>
+            this.transformExpressionWithAggregateVars(item, aggregateVarMap)
+          ),
+          negated: opExpr.operator === "notin",
+        };
+      }
+
       const transformedArgs = opExpr.args
         .filter((arg): arg is SparqljsExpression => !Array.isArray(arg) && !("patterns" in arg))
         .map((arg: SparqljsExpression) =>
@@ -186,6 +199,18 @@ export class AggregateTranslator {
         type: "function",
         function: opExpr.operator,
         args: transformedArgs,
+      };
+    }
+
+    // A function call (xsd:integer(COUNT(*)), STR(MAX(?x))) whose argument holds an
+    // aggregate of this level reads the aggregate's variable (ems__Bug 2f27f300).
+    const callType = "type" in expr ? (expr as { type: string }).type : undefined;
+    if (callType === "functionCall" || callType === "functioncall") {
+      const call = expr as import("sparqljs").FunctionCallExpression;
+      return {
+        type: "functionCall",
+        function: call.function,
+        args: call.args.map((a: SparqljsExpression) => this.transformExpressionWithAggregateVars(a, aggregateVarMap)),
       };
     }
 
@@ -420,11 +445,23 @@ export class AggregateTranslator {
     if ("type" in expr && expr.type === "operation" && "args" in expr) {
       const opExpr = expr as OperationExpression;
       for (const arg of opExpr.args) {
-        if (!Array.isArray(arg) && "type" in arg && !("patterns" in arg)) {
+        if (Array.isArray(arg)) {
+          // the list of IN / NOT IN (ems__Bug 2f27f300)
+          for (const item of arg as SparqljsExpression[]) {
+            this.collectNestedAggregates(item, aggregates, aggregateVarMap);
+          }
+        } else if ("type" in arg && !("patterns" in arg)) {
           this.collectNestedAggregates(arg as SparqljsExpression, aggregates, aggregateVarMap);
         } else if ("termType" in arg) {
           this.collectNestedAggregates(arg as SparqljsExpression, aggregates, aggregateVarMap);
         }
+      }
+    }
+
+    const nodeType = "type" in expr ? (expr as { type: string }).type : undefined;
+    if (nodeType === "functionCall" || nodeType === "functioncall") {
+      for (const arg of (expr as import("sparqljs").FunctionCallExpression).args) {
+        this.collectNestedAggregates(arg as SparqljsExpression, aggregates, aggregateVarMap);
       }
     }
   }

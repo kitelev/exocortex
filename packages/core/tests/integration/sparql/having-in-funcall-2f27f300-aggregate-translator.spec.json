@@ -1,0 +1,41 @@
+{
+  "_doc": "Mutants on HAVING's IN list and on an aggregate inside a function call (ems__Bug 2f27f300).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/having-in-funcall-2f27f300.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/algebra/AggregateTranslator.ts",
+  "mutants": {
+    "HI1_in_list_dropped": {
+      "_note": "The IN branch never fires: the list is dropped again. H3 too: its aggregate sits inside the list, which is dropped with the branch. H7: the same step serves SELECT expressions.",
+      "from": "      if ((opExpr.operator === \"in\" || opExpr.operator === \"notin\") && Array.isArray(opExpr.args[1])) {",
+      "to": "      if (false && Array.isArray(opExpr.args[1])) {",
+      "expect": ["H1", "H2", "H3", "H6", "H7"]
+    },
+    "HI2_in_list_not_collected": {
+      "_note": "An aggregate inside the IN list is not collected.",
+      "from": "          for (const item of arg as SparqljsExpression[]) {\n            this.collectNestedAggregates(item, aggregates, aggregateVarMap);\n          }",
+      "to": "          void arg;",
+      "expect": ["H3"]
+    },
+    "HI3_call_not_transformed": {
+      "_note": "A function call is not rewritten to read the aggregate's variable. Same set as HI4: both layers (collect and rewrite) are needed for one form. H7: the same step serves SELECT expressions.",
+      "from": "    if (callType === \"functionCall\" || callType === \"functioncall\") {",
+      "to": "    if (callType === \"never\") {",
+      "expect": ["H4", "H6", "H7"]
+    },
+    "HI4_call_not_collected": {
+      "_note": "An aggregate inside a function call is not collected. Same set as HI3 (see there). H7: the same step serves SELECT expressions.",
+      "from": "    if (nodeType === \"functionCall\" || nodeType === \"functioncall\") {",
+      "to": "    if (nodeType === \"never\") {",
+      "expect": ["H4", "H6", "H7"]
+    }
+  }
+}
