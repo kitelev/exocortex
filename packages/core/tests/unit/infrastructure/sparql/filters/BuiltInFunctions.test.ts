@@ -4067,9 +4067,11 @@ describe("BuiltInFunctions", () => {
         expect(result.value).toBe("hello");
       });
 
-      it("should throw for empty string (Literal constraint)", () => {
-        // Literal class does not allow empty strings
-        expect(() => BuiltInFunctions.normalize("")).toThrow("Literal value cannot be empty");
+      it("should give the empty string for an empty string (ems__Bug 91bed780)", () => {
+        // It threw «Literal value cannot be empty»: the engine had no empty literal.
+        const result = BuiltInFunctions.normalize("");
+        expect(result.value).toBe("");
+        expect(result.datatype?.value).toBe("http://www.w3.org/2001/XMLSchema#string");
       });
     });
 
@@ -4448,9 +4450,11 @@ describe("BuiltInFunctions", () => {
     });
 
     describe("edge cases", () => {
-      it("should throw for empty string (Literal constraint)", () => {
-        // Literal class does not allow empty strings
-        expect(() => BuiltInFunctions.fold("")).toThrow("Literal value cannot be empty");
+      it("should give the empty string for an empty string (ems__Bug 91bed780)", () => {
+        // It threw «Literal value cannot be empty»: the engine had no empty literal.
+        const result = BuiltInFunctions.fold("");
+        expect(result.value).toBe("");
+        expect(result.datatype?.value).toBe("http://www.w3.org/2001/XMLSchema#string");
       });
 
       it("should handle whitespace-only string", () => {

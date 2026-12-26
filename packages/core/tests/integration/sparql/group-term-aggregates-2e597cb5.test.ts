@@ -388,9 +388,11 @@ describe(SUITE, () => {
     ]);
   });
 
-  it("G10 an empty-string value answers \"\" — as BIND(\"\") holds it — and the query does not fail", async () => {
-    expect(await one(`SELECT (MIN(?w) AS ?m) WHERE { BIND("" AS ?w) }`)).toEqual(["other", "string", ""]);
-    expect(await one(`SELECT (SAMPLE(?w) AS ?m) WHERE { BIND("" AS ?w) }`)).toEqual(["other", "string", ""]);
+  // Rewritten for ems__Bug 91bed780: the empty string is bound as the empty literal now, so the
+  // answer is that term (it was the JS string ""). The axis still pins that the query does not fail.
+  it("G10 an empty-string value answers \"\" — the empty literal, as BIND(\"\") binds it — and the query does not fail", async () => {
+    expect(await one(`SELECT (MIN(?w) AS ?m) WHERE { BIND("" AS ?w) }`)).toEqual(["lit", "", `${XSD}string`]);
+    expect(await one(`SELECT (SAMPLE(?w) AS ?m) WHERE { BIND("" AS ?w) }`)).toEqual(["lit", "", `${XSD}string`]);
   });
 
   it("G19 the empty string takes part in the choice: MIN of {\"\", \"x\"} is not \"x\", whatever the order", async () => {

@@ -389,8 +389,8 @@ export class RDFTermFunctions {
   private static primitiveAsLiteral(value: unknown): Literal | undefined {
     const XSD = "http://www.w3.org/2001/XMLSchema#";
     if (typeof value === "string") {
-      // The engine's Literal cannot be empty, so "" is the same term as no literal.
-      return value.length > 0 ? new Literal(value) : undefined;
+      // "" stands for the empty literal, the term a bound "" is (ems__Bug 91bed780).
+      return value.length > 0 ? new Literal(value) : Literal.emptyString();
     }
     if (typeof value === "number") {
       return new Literal(String(value), new IRI(XSD + (Number.isInteger(value) ? "integer" : "decimal")));
