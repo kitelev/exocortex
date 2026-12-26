@@ -35,12 +35,15 @@
       "from": "        await source.watermarks.set(repoKey, record);",
       "to": "        void record;",
       "expect": [
+        "OF15a",
+        "OF15b",
+        "OF15c",
         "OF2",
         "OF7b",
         "OF7c",
         "OF7d"
       ],
-      "_note": "The placed older revision leaves the watermark of the newer one. Measured by the driver 2026-12-26: as predicted."
+      "_note": "The placed older revision leaves the watermark of the newer one. Measured by the driver 2026-12-26: as predicted. Measured 2026-12-26 on 76b01c2e: OF15a-c too — each ends with the clean retry and a sync, which sends the older folder over the newer remote when the watermark is not replaced; OF15d has no watermark, so it does not redden."
     },
     "OM4_watermark_written_by_abandoned_run": {
       "from": "        if (guard?.shouldContinue !== undefined && !guard.shouldContinue()) {\n          throw new MountAbortedError(submodulePath, revision.files.length);",
