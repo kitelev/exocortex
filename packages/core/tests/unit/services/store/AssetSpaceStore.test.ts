@@ -1408,3 +1408,74 @@ describe(`StoreRegistry lock — stale, unreadable and contested locks (req ${RE
     await expect(reg.clearRepository("github.com", "acme", "exoas-work.GIT")).rejects.toThrow(/\.git suffix/);
   });
 });
+
+// RFC daa1988f Ч2 AC7 (requirement 41822a31) — the files of a stored revision
+// for a writer that is not this file system (the plugin's offline switch).
+describe("AssetSpaceStore.readRevision / checkRevisionTree (req 41822a31)", () => {
+  const META = { treeId: "t".repeat(40), complete: true, source: "archive" as const };
+  const treeOf = (sha: string): string => path.join(root, "personal", "revs", "github.com", "owner", "repo", sha);
+  const writable = (sha: string, rel: string): string => {
+    const f = path.join(treeOf(sha), rel);
+    fs.chmodSync(path.dirname(f), 0o755);
+    fs.chmodSync(f, 0o644);
+    return f;
+  };
+
+  it("SR1 @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 reads every file of the manifest with its bytes and leaves no lease", async () => {
+    const store = makeStore();
+    await store.putFiles(key(SHA_A), FILES_A, META);
+    await store.checkRevisionTree(key(SHA_A));
+    const read = await store.readRevision(key(SHA_A));
+    expect(read.manifest.sha).toBe(SHA_A);
+    expect(read.files.map((f) => [f.path, new TextDecoder().decode(f.content)])).toEqual([
+      [".github/workflows/ci.yml", "on: push\n"],
+      ["ns/a.md", "# a\n"],
+      ["ns/b.md", "# b\n"],
+    ]);
+    const leftovers = fs.readdirSync(path.dirname(treeOf(SHA_A))).filter((n) => n.includes(".lease-"));
+    expect(leftovers).toEqual([]);
+  });
+
+  it("SR2 @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 a file with the same size and other bytes refuses the read, not the shape check", async () => {
+    const store = makeStore();
+    await store.putFiles(key(SHA_A), FILES_A, META);
+    fs.writeFileSync(writable(SHA_A, "ns/a.md"), "# A\n");
+    await store.checkRevisionTree(key(SHA_A));
+    await expect(store.readRevision(key(SHA_A))).rejects.toThrow(/does not match its manifest \(file "ns\/a\.md" differs\)/);
+  });
+
+  it("SR3 @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 a link, an extra, a missing or a resized file refuses both", async () => {
+    const store = makeStore();
+    await store.putFiles(key(SHA_A), FILES_A, META);
+    const dir = treeOf(SHA_A);
+    fs.chmodSync(dir, 0o755);
+    fs.symlinkSync("/etc/hosts", path.join(dir, "link.md"));
+    await expect(store.checkRevisionTree(key(SHA_A))).rejects.toThrow(/"link\.md" is not a regular file/);
+    await expect(store.readRevision(key(SHA_A))).rejects.toThrow(/"link\.md" is not a regular file/);
+    fs.unlinkSync(path.join(dir, "link.md"));
+    fs.writeFileSync(path.join(dir, "extra.md"), "x");
+    await expect(store.checkRevisionTree(key(SHA_A))).rejects.toThrow(/extra file "extra\.md"/);
+    fs.unlinkSync(path.join(dir, "extra.md"));
+    fs.writeFileSync(writable(SHA_A, "ns/b.md"), "# bb\n");
+    await expect(store.checkRevisionTree(key(SHA_A))).rejects.toThrow(/file "ns\/b\.md" differs/);
+    fs.unlinkSync(path.join(dir, "ns/b.md"));
+    await expect(store.checkRevisionTree(key(SHA_A))).rejects.toThrow(/missing file "ns\/b\.md"/);
+    await expect(store.readRevision(key(SHA_A))).rejects.toThrow(/missing file "ns\/b\.md"/);
+  });
+
+  it("SR5 @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 a name a removal ignores (.DS_Store) is not an extra file", async () => {
+    const store = makeStore();
+    await store.putFiles(key(SHA_A), FILES_A, META);
+    const dir = treeOf(SHA_A);
+    fs.chmodSync(dir, 0o755);
+    fs.writeFileSync(path.join(dir, ".DS_Store"), "x");
+    await expect(store.checkRevisionTree(key(SHA_A))).resolves.toBeUndefined();
+    expect((await store.readRevision(key(SHA_A))).files.map((f) => f.path)).not.toContain(".DS_Store");
+  });
+
+  it("SR4 @req:41822a31-4539-461f-a1ae-7d4cd21c85f1 a revision the store does not hold is a miss", async () => {
+    const store = makeStore();
+    await expect(store.readRevision(key(SHA_B))).rejects.toThrow(/is not in the "personal" store/);
+    await expect(store.checkRevisionTree(key(SHA_B))).rejects.toThrow(/is not in the "personal" store/);
+  });
+});

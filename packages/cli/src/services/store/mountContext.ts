@@ -6,6 +6,7 @@
  * audience rule every mount checks first (req f4d7a278).
  */
 
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   FileWatermarkStore,
@@ -98,6 +99,15 @@ export async function mountPipelineContext(
   return {
     vaultPath,
     watermarkStore: nodeWatermarkStore(vaultPath, opts.configDir),
+    assertWatermarksReadable: async () => {
+      const file = join(vaultPath, opts.configDir ?? ".obsidian", "plugins", "exocortex", WATERMARK_STORE_FILENAME);
+      try {
+        JSON.parse(await readFile(file, "utf8"));
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+        throw new Error(`mount: the watermark file ${file} cannot be read (${err instanceof Error ? err.message : String(err)}) — nothing was mounted`);
+      }
+    },
     store: audience !== null ? ctx.open(audience) : null,
     audienceGate: repositoryAudienceGate(ctx, vaultPath, audience, registryProblem),
     sha1: nodeStoreSha1,

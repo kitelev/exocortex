@@ -205,20 +205,7 @@ export class RestAssetSpaceMount {
     // case is the conservative full-conflict on first sync, never data loss).
     // Review r2 of PR-2 — a run abandoned while its last write was in flight
     // records no base and leaves its marker: the folder may be a newer run's.
-    if (opts?.shouldContinue !== undefined && !opts.shouldContinue()) {
-      throw new MountAbortedError(safePath, result.fileCount);
-    }
-    if (this.mountBaseStore !== undefined) {
-      try {
-        await this.mountBaseStore.set(`${owner}/${repo}#${SYNC_BRANCH}`, result.sha);
-      } catch {
-        /* non-fatal — first-sync falls back to full-conflict, never a loss */
-      }
-    }
-
-    // RFC daa1988f Ч2 — the download is complete and its base recorded: the
-    // marker goes — only this run's (a late run never removes a newer one's).
-    if (opts?.runId !== undefined) await this.dropMountMarker(safePath, opts.runId);
+    await this.finishMount(safePath, owner, repo, result, opts);
 
     // RFC 0005 Phase 1 — NO `.gitmodules` write. The git-free rediscovery flows
     // that used to read the recorded URL now reconstruct it from the folder path
@@ -254,6 +241,15 @@ export class RestAssetSpaceMount {
     repo: string,
     submodulePath: string,
     revision: { commitSha: string; files: MountFile[] },
+    /**
+     * RFC daa1988f Ч2 (requirement 41822a31) — the offline profile switch
+     * writes a stored revision through the same guard as {@link mount}: the
+     * occupied-path check, `shouldContinue`, the download marker of `runId`,
+     * `onFileWritten`. `afterBase` runs after the last file and the mount
+     * base and before the marker goes (the watermark of a revision that is
+     * not the watermark's own is replaced there). Omitted ⇒ as before.
+     */
+    opts?: RestMountGuard & { afterBase?: () => Promise<void> },
   ): Promise<RestMountResult> {
     const safePath = validateVaultPathArg(submodulePath);
     for (const file of revision.files) {
@@ -275,15 +271,47 @@ export class RestAssetSpaceMount {
     // The group folder (`assetspaces/<group>`) is usually new on a first GitLab
     // mount: create the parent chain instead of relying on a recursive mkdir.
     await this.ensureParentDir(safePath);
-    const fileCount = await this.fsPort().materialize(safePath, revision.files);
+    const fileCount = await this.fsPort(opts ?? {}).materialize(safePath, revision.files);
+    const result = { sha: revision.commitSha, fileCount };
+    await this.finishMount(safePath, owner, repo, result, opts);
+    return result;
+  }
+
+  /**
+   * The tail of {@link mount} and {@link mountRevision}: an abandoned run stops
+   * here with no base and its marker kept; else the mount base, `afterBase`
+   * (asked again after it), then this run's marker goes (a late run never
+   * removes a newer one's).
+   */
+  private async finishMount(
+    safePath: string,
+    owner: string,
+    repo: string,
+    result: RestMountResult,
+    opts: (RestMountGuard & { afterBase?: () => Promise<void> }) | undefined,
+  ): Promise<void> {
+    if (opts?.shouldContinue !== undefined && !opts.shouldContinue()) {
+      throw new MountAbortedError(safePath, result.fileCount);
+    }
     if (this.mountBaseStore !== undefined) {
       try {
-        await this.mountBaseStore.set(`${owner}/${repo}#${SYNC_BRANCH}`, revision.commitSha);
-      } catch {
+        await this.mountBaseStore.set(`${owner}/${repo}#${SYNC_BRANCH}`, result.sha);
+      } catch (err) {
+        // An offline mount may place an OLDER revision than the recorded base:
+        // the stale record would make the first sync send it over newer files.
+        if (opts?.afterBase !== undefined) throw err;
         /* non-fatal — first-sync falls back to full-conflict, never a loss */
       }
     }
-    return { sha: revision.commitSha, fileCount };
+    if (opts?.afterBase !== undefined) {
+      await opts.afterBase();
+      // Review r0 (1) — `afterBase` may take seconds: a run abandoned
+      // meanwhile keeps its marker (the folder may be a newer run's).
+      if (opts.shouldContinue !== undefined && !opts.shouldContinue()) {
+        throw new MountAbortedError(safePath, result.fileCount);
+      }
+    }
+    if (opts?.runId !== undefined) await this.dropMountMarker(safePath, opts.runId);
   }
 
   /**
@@ -1201,3 +1229,6 @@ function toArrayBuffer(u8: Uint8Array): ArrayBuffer {
     u8.byteOffset + u8.byteLength,
   ) as ArrayBuffer;
 }
+
+/** The write guard of {@link RestAssetSpaceMount.mount}, shared by {@link RestAssetSpaceMount.mountRevision}. */
+export type RestMountGuard = NonNullable<Parameters<RestAssetSpaceMount["mount"]>[4]>;

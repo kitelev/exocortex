@@ -226,6 +226,7 @@ import {
 import { buildRemovalCheckPorts } from "./infrastructure/adapters/RemovalCheckPortsFactory";
 import { closeEditorsUnder } from "./infrastructure/adapters/closeEditorsUnder";
 import { StoreSnapshotCacheLayer } from "./infrastructure/adapters/StoreSnapshotCacheLayer";
+import { desktopOfflineSource } from "./infrastructure/adapters/OfflineStoreSource";
 import {
   checkGitHubMountHost,
   pinnedGitLabHost,
@@ -3577,6 +3578,10 @@ export default class ExocortexPlugin extends Plugin {
       // RFC daa1988f Ч2 (req 9000c1d8) — the removal check, on BOTH platforms:
       // everything it reads goes through `vault.adapter` / `requestUrl`.
       removalCheckPorts: () => buildRemovalCheckPorts({ app: this.app }),
+      // RFC daa1988f Ч2 AC7 (requirement 41822a31) — "Apply profile offline"
+      // reads the device store on the desktop; the iPhone has none.
+      offlineSource: async () =>
+        applyDeps === null ? null : desktopOfflineSource(this.app, applyDeps.vaultRootPath),
       closeEditorsUnder: (folders) => closeEditorsUnder(this.app, folders),
       confirmGate,
       // RFC daa1988f Ф1 (req 76106713): recovery copies are snapshots in the
@@ -3884,6 +3889,18 @@ export default class ExocortexPlugin extends Plugin {
         name: "Apply profile",
         callback: () => {
           refreshIndicatorAfter(commandsHandler.invokeApplyProfile());
+        },
+      });
+
+      // RFC daa1988f Ч2 AC7 (requirement 41822a31) — the same switch with no
+      // network request: downloads come from the device store. Registered on
+      // both platforms (Desktop↔Mobile Command Parity); on the iPhone, with no
+      // store, a switch that needs a download refuses before any change.
+      this.addCommand({
+        id: "apply-profile-offline",
+        name: "Apply profile offline",
+        callback: () => {
+          refreshIndicatorAfter(commandsHandler.invokeApplyProfile(undefined, { offline: true }));
         },
       });
 
