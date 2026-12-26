@@ -454,6 +454,7 @@ export async function mountThroughStaging(
 
       // Step 6 — staging, then one rename.
       let fileCount = 0;
+      let renaming = false;
       try {
         await fsp.rm(stagingAbs, { recursive: true, force: true });
         if (viaStore && ctx.store !== null) {
@@ -492,11 +493,13 @@ export async function mountThroughStaging(
         }
         await fsp.mkdir(dirname(req.targetDir), { recursive: true });
         if (existsSync(req.targetDir)) await fsp.rmdir(req.targetDir);
+        renaming = true;
         await fsp.rename(stagingAbs, req.targetDir);
       } catch (err) {
         // The rename took effect and still reported a failure: the marker
-        // stays, and the recovery records the revision.
-        if (!existsSync(stagingAbs) && nonEmptyDir(req.targetDir)) throw err;
+        // stays, and the recovery records the revision. Not before the rename:
+        // a target filled by someone else is not the mounted revision.
+        if (renaming && !existsSync(stagingAbs) && nonEmptyDir(req.targetDir)) throw err;
         // Nothing reached the mount folder: roll the staging back and drop
         // the marker — the watermark was never touched.
         await fsp.rm(stagingAbs, { recursive: true, force: true });
