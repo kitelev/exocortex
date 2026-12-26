@@ -27,6 +27,7 @@ import {
   removalOwnerRepoOf,
   sourceHostOf,
   SYNC_BRANCH,
+  GITHUB_HOST,
   PLUGIN_MOUNTS_ROOT,
   OfflineMountError,
   pluginMountMarkerPath,
@@ -50,6 +51,7 @@ import type { ICacheLayer } from "./SwitchCacheLayer";
 import type { GitSubmoduleOps } from "./GitSubmoduleOps";
 import type { RestAssetSpaceMount } from "./RestAssetSpaceMount";
 import {
+  MountAbortedError,
   MountPathOccupiedError,
   ParkingConflictError,
   RemovalChangedError,
@@ -666,6 +668,12 @@ interface RestMountedThisRun {
    * with. Absent when the removal check is not wired.
    */
   written?: Array<{ path: string; blobSha: string }>;
+  /**
+   * RFC daa1988f Ч2 AC7 (review r0 (2)) — an offline download replaced the
+   * vault's watermark by an older stored revision: a rollback that takes the
+   * folder off its mount path puts the previous watermark back.
+   */
+  restoreWatermark?: () => Promise<void>;
 }
 
 /** bug 48199d43 — defined next to the mount that throws them; re-exported here. */
@@ -2402,6 +2410,9 @@ export class ProfileApplyManager {
         // it goes: the base a rollback compares the folder with.
         const hashing: Array<Promise<{ path: string; blobSha: string }>> = [];
         const sha1 = removal?.ports.sha1;
+        // RFC daa1988f Ч2 AC7 (review r0 (2)) — set when an offline download
+        // replaced the watermark; the rollback puts the previous one back.
+        let restoreWatermark: (() => Promise<void>) | undefined;
         const writtenBase = async (): Promise<Array<{ path: string; blobSha: string }>> =>
           (await Promise.allSettled(hashing)).flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
         try {
@@ -2434,7 +2445,9 @@ export class ProfileApplyManager {
           };
           await guarded(() =>
             offline !== null
-              ? this.mountOfflineRevision(restMount, offline.source, offlineChoice, target.submodulePath, writeGuard).then(() => {
+              ? this.mountOfflineRevision(restMount, offline.source, offlineChoice, target.submodulePath, writeGuard, (restore) => {
+                  restoreWatermark = restore;
+                }).then(() => {
                   mountReturned = true;
                 })
               : restMount.mount(
@@ -2467,6 +2480,7 @@ export class ProfileApplyManager {
               submodulePath: target.submodulePath,
               source: "pull",
               ...(sha1 !== undefined ? { written: await writtenBase() } : {}),
+              ...(restoreWatermark !== undefined ? { restoreWatermark } : {}),
             };
           }
           throw mountErr;
@@ -2476,6 +2490,7 @@ export class ProfileApplyManager {
           submodulePath: target.submodulePath,
           source: "pull",
           ...(sha1 !== undefined ? { written: await writtenBase() } : {}),
+          ...(restoreWatermark !== undefined ? { restoreWatermark } : {}),
         });
         await journalStep({
           phase: "phase2-materialized",
@@ -2799,7 +2814,7 @@ export class ProfileApplyManager {
     const refusals: string[] = [];
     for (const t of pulls) {
       const { owner, repo } = removalOwnerRepoOf(t.submodulePath);
-      const host = (sourceHostOf(t.gitUrl.replace(/\.git$/i, "")) ?? "github.com").toLowerCase();
+      const host = (sourceHostOf(t.gitUrl.replace(/\.git$/i, "")) ?? GITHUB_HOST).toLowerCase();
       try {
         choices.set(t.submodulePath, await source.choose({ host, owner, repo }));
       } catch (err) {
@@ -2838,7 +2853,7 @@ export class ProfileApplyManager {
       const { owner, repo } = removalOwnerRepoOf(t.submodulePath);
       const held =
         offline.source !== null &&
-        (await offline.source.hasComplete({ host: "github.com", owner, repo }).catch(() => false));
+        (await offline.source.hasComplete({ host: GITHUB_HOST, owner, repo }).catch(() => false));
       if (!held) offlineUnrecoverable.push({ asUid: t.asUid, asLabel: t.label });
     }
     return { offlineRevisions, offlineUnrecoverable };
@@ -2860,6 +2875,7 @@ export class ProfileApplyManager {
     choice: OfflineChoice | undefined,
     submodulePath: string,
     guard: Parameters<RestAssetSpaceMount["mountRevision"]>[4],
+    onReplaced: (restore: () => Promise<void>) => void = () => undefined,
   ): Promise<void> {
     if (source === null || choice === undefined) {
       throw new Error(`offline: no stored revision was chosen for ${submodulePath} before the confirm card`);
@@ -2873,16 +2889,20 @@ export class ProfileApplyManager {
         const repoKey = `${choice.owner}/${choice.repo}#${SYNC_BRANCH}`;
         const previous = await source.watermarks.get(repoKey);
         if (previous === null) return;
-        await source.watermarks.set(
-          repoKey,
-          await watermarkForMountedTree({
-            sha: choice.sha,
-            treeId: choice.treeId,
-            files: revision.files.map((f) => ({ path: f.relPath, content: f.content })),
-            previous,
-            sha1: source.sha1,
-          }),
-        );
+        const record = await watermarkForMountedTree({
+          sha: choice.sha,
+          treeId: choice.treeId,
+          files: revision.files.map((f) => ({ path: f.relPath, content: f.content })),
+          previous,
+          sha1: source.sha1,
+        });
+        // Review r0 (1) — the hashing above may take seconds: a run abandoned
+        // meanwhile must not write over a newer run's watermark.
+        if (guard?.shouldContinue !== undefined && !guard.shouldContinue()) {
+          throw new MountAbortedError(submodulePath, revision.files.length);
+        }
+        await source.watermarks.set(repoKey, record);
+        onReplaced(() => source.watermarks.set(repoKey, previous));
       },
     });
   }
@@ -3268,6 +3288,9 @@ export class ProfileApplyManager {
           }),
         );
         if (outcome?.leftCopy) leftCopies.push(outcome.leftCopy);
+        // RFC daa1988f Ч2 AC7 (review r0 (2)) — the folder is off its mount
+        // path: an offline download's watermark goes back to the previous one.
+        if (target.restoreWatermark !== undefined) await guarded(target.restoreWatermark);
         if (runId !== undefined) await restMount.dropMountMarker(target.submodulePath, runId);
       } catch (err) {
         if (err instanceof ApplyAbandonedError) throw err;
@@ -3285,6 +3308,11 @@ export class ProfileApplyManager {
             if (keepErr instanceof ApplyAbandonedError) throw keepErr;
           }
           keptEdited.push({ path: target.submodulePath, keptAt, losses: err.losses });
+          if (keptAt !== null && target.restoreWatermark !== undefined) {
+            await guarded(target.restoreWatermark).catch((e: unknown) => {
+              if (e instanceof ApplyAbandonedError) throw e;
+            });
+          }
           if (keptAt !== null && runId !== undefined) await restMount.dropMountMarker(target.submodulePath, runId);
         } else if (await this.app.vault.adapter.exists(target.submodulePath).catch(() => true)) {
           // Review LOW-7 — part of a download stays on the mount path; a re-run

@@ -15,34 +15,50 @@
   "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 tests/unit/sync/GitLabMount.integration.test.ts --verbose 2>&1",
   "mutants": {
     "MC1_wrong_base_recorded": {
-      "_note": "The first-sync base is not the mounted commit: the first sync on an advanced remote quarantines.",
-      "from": "        await this.mountBaseStore.set(`${owner}/${repo}#${SYNC_BRANCH}`, revision.commitSha);",
+      "_note": "The first-sync base is not the mounted commit: the first sync on an advanced remote quarantines. Re-anchored 2026-12-26 (req 41822a31): the same line after the offline switch reshaped the code around it.",
+      "from": "        await this.mountBaseStore.set(`${owner}/${repo}#${SYNC_BRANCH}`, result.sha);",
       "to": "        await this.mountBaseStore.set(`${owner}/${repo}#${SYNC_BRANCH}`, \"0\".repeat(40));",
-      "expect": ["P1", "P2"]
+      "expect": [
+        "P1",
+        "P2"
+      ]
     },
     "MC2_no_parent_chain": {
-      "_note": "The group folder is not created before the write (a non-recursive mkdir refuses). Expect measured by the driver (11.12.2026): every axis that mounts through mountRevision into a fresh group folder.",
-      "from": "    await this.ensureParentDir(safePath);\n    const fileCount = await this.fsPort().materialize(safePath, revision.files);",
-      "to": "    const fileCount = await this.fsPort().materialize(safePath, revision.files);",
-      "expect": ["P1", "P2", "P3", "P10", "P11", "P14"]
+      "_note": "The group folder is not created before the write (a non-recursive mkdir refuses). Expect measured by the driver (11.12.2026): every axis that mounts through mountRevision into a fresh group folder. Re-anchored 2026-12-26 (req 41822a31): the same line after the offline switch reshaped the code around it.",
+      "from": "    await this.ensureParentDir(safePath);\n    const fileCount = await this.fsPort(opts ?? {}).materialize(safePath, revision.files);",
+      "to": "    const fileCount = await this.fsPort(opts ?? {}).materialize(safePath, revision.files);",
+      "expect": [
+        "P1",
+        "P2",
+        "P3",
+        "P10",
+        "P11",
+        "P14"
+      ]
     },
     "MC3_dot_segments_allowed": {
       "_note": "A `..`, `.` or empty segment passes mountRevision's own check.",
       "from": "rel.split(\"/\").some((seg) => seg.length === 0 || seg === \".\" || seg === \"..\")",
       "to": "rel.split(\"/\").some((seg) => seg === \"\u0000\")",
-      "expect": ["P13"]
+      "expect": [
+        "P13"
+      ]
     },
     "MC4_backslash_allowed": {
       "_note": "A backslash passes mountRevision's own check.",
       "from": "      if (rel.includes(\"\\\\\") || rel.split",
       "to": "      if (rel.includes(\"\u0000\") || rel.split",
-      "expect": ["P20"]
+      "expect": [
+        "P20"
+      ]
     },
     "MC5_nul_allowed": {
       "_note": "mountRevision lets a NUL path through (review r1 L3: the write repeats every path check of the read).",
       "from": "      if (rel.includes(\"\\u0000\")) {",
       "to": "      if (rel.includes(\"\\u0000\") && rel.length < 0) {",
-      "expect": ["P13"]
+      "expect": [
+        "P13"
+      ]
     }
   }
 }

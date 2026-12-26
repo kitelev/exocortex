@@ -279,8 +279,9 @@ export class RestAssetSpaceMount {
 
   /**
    * The tail of {@link mount} and {@link mountRevision}: an abandoned run stops
-   * here with no base and its marker kept; else the mount base, `afterBase`,
-   * then this run's marker goes (a late run never removes a newer one's).
+   * here with no base and its marker kept; else the mount base, `afterBase`
+   * (asked again after it), then this run's marker goes (a late run never
+   * removes a newer one's).
    */
   private async finishMount(
     safePath: string,
@@ -299,7 +300,14 @@ export class RestAssetSpaceMount {
         /* non-fatal — first-sync falls back to full-conflict, never a loss */
       }
     }
-    if (opts?.afterBase !== undefined) await opts.afterBase();
+    if (opts?.afterBase !== undefined) {
+      await opts.afterBase();
+      // Review r0 (1) — `afterBase` may take seconds: a run abandoned
+      // meanwhile keeps its marker (the folder may be a newer run's).
+      if (opts.shouldContinue !== undefined && !opts.shouldContinue()) {
+        throw new MountAbortedError(safePath, result.fileCount);
+      }
+    }
     if (opts?.runId !== undefined) await this.dropMountMarker(safePath, opts.runId);
   }
 

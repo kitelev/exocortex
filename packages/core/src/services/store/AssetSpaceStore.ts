@@ -73,7 +73,6 @@ export interface MaterializeResult {
   cloned: boolean;
 }
 
-/** One revision's verification. */
 /** The files of a stored revision, as {@link AssetSpaceStore.readRevision} read them. */
 export interface ReadRevisionResult {
   manifest: RevisionManifest;
@@ -81,6 +80,7 @@ export interface ReadRevisionResult {
   files: Array<{ path: string; content: Uint8Array }>;
 }
 
+/** One revision's verification. */
 export interface VerifyReport {
   key: string;
   ok: boolean;

@@ -15,7 +15,7 @@
   "red_re": "› ((?:RC|RB|KS)\\d+[a-e]?) ",
   "mutants": {
     "PM1_no_check": {
-      "from": "    const removal = await this.checkRemovals(toDestroy, infoBySubmodulePath);",
+      "from": "    const removal = await this.checkRemovals(\n      toDestroy,\n      infoBySubmodulePath,\n      opts?.offline === true ? { source: offlineSource } : null,\n    );",
       "to": "    const removal: RestApplyMutationContext[\"removal\"] = null;",
       "expect": [
         "KS9",
@@ -37,27 +37,43 @@
         "RC6",
         "RC7"
       ],
-      "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): KS9 reds (no check ⇒ no ports for the rollback's own-files check ⇒ the edited half is removed, mine.md is not kept); RC24 reds (no watermark ⇒ no record ⇒ the next sweep does not undo the removal); RC31 holds the record write next to the moved copy, the last call before the move; with no record written the hold is never reached and the axis fails on its wait."
+      "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): KS9 reds (no check ⇒ no ports for the rollback's own-files check ⇒ the edited half is removed, mine.md is not kept); RC24 reds (no watermark ⇒ no record ⇒ the next sweep does not undo the removal); RC31 holds the record write next to the moved copy, the last call before the move; with no record written the hold is never reached and the axis fails on its wait. Re-anchored 2026-12-26 (req 41822a31): the same line after the offline switch reshaped the code around it."
     },
     "PM2_refusal_ignored": {
       "from": "    if (refusals.length > 0) throw new RemovalRefusedError(refusals);",
       "to": "    if (refusals.length < 0) throw new RemovalRefusedError(refusals);",
-      "expect": ["RC1", "RC18b", "RC19", "RC2", "RC20", "RC25", "RC4b", "RC5"]
+      "expect": [
+        "RC1",
+        "RC18b",
+        "RC19",
+        "RC2",
+        "RC20",
+        "RC25",
+        "RC4b",
+        "RC5"
+      ]
     },
     "PM3_unreadable_host_as_github": {
       "from": "      const host = sourceHostOf(git.replace(/\\.git$/i, \"\"));",
       "to": "      const host = sourceHostOf(git.replace(/\\.git$/i, \"\")) ?? \"github.com\";",
-      "expect": ["RC5"]
+      "expect": [
+        "RC5"
+      ]
     },
     "PM4_no_check_progress": {
       "from": "      this.emitProgress(progress);\n",
       "to": "",
-      "expect": ["RC3"]
+      "expect": [
+        "RC3"
+      ]
     },
     "PM5_no_recheck": {
       "from": "              ? { lossesOf: (dir: string) => removalFolderLosses(removal.ports, dir, check) }",
       "to": "              ? {}",
-      "expect": ["RC6", "RC7"]
+      "expect": [
+        "RC6",
+        "RC7"
+      ]
     },
     "PM6_no_sweep_before_plan": {
       "from": "    await this.sweepRemovalLeftovers(restMount, this.restRunsInFlight > 0);\n",
@@ -79,7 +95,9 @@
     "PM8_live_remover_swept": {
       "from": "          if (removerAlive(copy.pid)) {",
       "to": "          if (false) {",
-      "expect": ["RC12"]
+      "expect": [
+        "RC12"
+      ]
     },
     "PM9_pending_deleted": {
       "from": "            if (copy.state === \"checked\") {\n              await restMount.deleteRemovalCopy(copy.path);",
@@ -101,111 +119,161 @@
     "PM10_rollback_not_checked": {
       "from": "            ...(ports !== null && written !== undefined",
       "to": "            ...(false && written !== undefined",
-      "expect": ["KS9", "RC14"],
+      "expect": [
+        "KS9",
+        "RC14"
+      ],
       "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): KS9 reds too: without the check the rollback removes the edited half instead of moving it to kept."
     },
     "PM11_written_not_recorded": {
-      "from": "          source: \"pull\",\n          ...(sha1 !== undefined ? { written: await writtenBase() } : {}),\n        });",
-      "to": "          source: \"pull\",\n        });",
-      "expect": ["RC14"]
+      "from": "          source: \"pull\",\n          ...(sha1 !== undefined ? { written: await writtenBase() } : {}),\n          ...(restoreWatermark !== undefined ? { restoreWatermark } : {}),\n        });",
+      "to": "          source: \"pull\",\n          ...(restoreWatermark !== undefined ? { restoreWatermark } : {}),\n        });",
+      "expect": [
+        "RC14"
+      ],
+      "_note": "Re-anchored 2026-12-26 (req 41822a31): the same line after the offline switch reshaped the code around it."
     },
     "PM12_edited_download_not_kept_aside": {
       "from": "            keptAt = await guarded(() => restMount.keepAside(target.submodulePath, Date.now(), () => {\n              if (!shouldContinue()) throw new ApplyAbandonedError();\n            }));",
       "to": "            keptAt = null;",
-      "expect": ["KS9", "RC14"],
+      "expect": [
+        "KS9",
+        "RC14"
+      ],
       "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): KS9 reds too: the edited half is removed, mine.md does not reach kept."
     },
     "PM49_rollback_keep_aside_ignores_the_watchdog": {
       "from": "              if (!shouldContinue()) throw new ApplyAbandonedError();\n            }));",
       "to": "            }));",
-      "expect": ["KS9"]
+      "expect": [
+        "KS9"
+      ]
     },
     "PM13_low9_apply_failed_open": {
       "from": "      const restFailed = e.phase === \"apply-failed\" && !gitMutation;",
       "to": "      const restFailed = false;",
-      "expect": ["RC16"]
+      "expect": [
+        "RC16"
+      ]
     },
     "PM14_L1_destroy_twin": {
       "from": "          if (!targetFolders.has(info.folderName)) {\n            toDestroy.push",
       "to": "          if (true) {\n            toDestroy.push",
-      "expect": ["RC17"]
+      "expect": [
+        "RC17"
+      ]
     },
     "PM15_L1_park_twin": {
       "from": "          if (!targetFolders.has(info.folderName)) {\n            toPark.push",
       "to": "          if (true) {\n            toPark.push",
-      "expect": ["RC17b"]
+      "expect": [
+        "RC17b"
+      ]
     },
     "PM16_left_copy_not_named": {
       "from": "          (leftCopies.length > 0",
       "to": "          (leftCopies.length < 0",
-      "expect": ["RC8"]
+      "expect": [
+        "RC8"
+      ]
     },
     "PM17_watermark_moved_on_ignored": {
       "from": "    if (now !== copy.record.lastSyncedSha) {",
       "to": "    if (false) {",
-      "expect": ["RC9c"]
+      "expect": [
+        "RC9c"
+      ]
     },
     "PM18_several_copies_ignored": {
       "from": "    if (all.filter((c) => c.state === \"pending\" && c.owner === copy.owner && c.repo === copy.repo).length > 1) {",
       "to": "    if (false) {",
-      "expect": ["RC9d"]
+      "expect": [
+        "RC9d"
+      ]
     },
     "PM19_no_record_accepted": {
       "from": "    if (copy.record === null) return \"no record of the repository's watermark at the move was found next to it\";",
       "to": "    if (copy.record === null) return null;",
-      "expect": ["KS4", "RC10", "RC30", "RC9e"],
+      "expect": [
+        "KS4",
+        "RC10",
+        "RC30",
+        "RC9e"
+      ],
       "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): KS4 (the rollback copy, which has no record, is moved back onto the mount path) and RC30 (new; the record-less copy is moved back instead of kept) red too."
     },
     "PM20_no_record_written_on_removal": {
       "from": "            ...(lastSyncedSha !== undefined ? { lastSyncedSha } : {}),",
       "to": "",
-      "expect": ["RC24", "RC31"],
+      "expect": [
+        "RC24",
+        "RC31"
+      ],
       "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): RC31 holds the record write next to the moved copy, the last call before the move; with no record written the hold is never reached and the axis fails on its wait."
     },
     "PM21_pending_copy_not_refused": {
       "from": "      if (pendingCopy !== undefined) {",
       "to": "      if (false) {",
-      "expect": ["RC25"]
+      "expect": [
+        "RC25"
+      ]
     },
     "PM22_cold_cache_holds_removal_refusal": {
       "from": "          !(e instanceof NonGitHubProfileError || e instanceof RemovalRefusedError) &&",
       "to": "          !(e instanceof NonGitHubProfileError) &&",
-      "expect": ["RC19"]
+      "expect": [
+        "RC19"
+      ]
     },
     "PM23_git_checkout_not_refused": {
       "from": "      if (await this.app.vault.adapter.exists(`${target.submodulePath}/.git`).catch(() => false)) {",
       "to": "      if (false) {",
-      "expect": ["RC20"]
+      "expect": [
+        "RC20"
+      ]
     },
     "PM24_no_file_count": {
       "from": "            if (read % 250 === 0) this.emitProgress({ ...progress, fileProcessed: read });\n",
       "to": "",
-      "expect": ["RC21"]
+      "expect": [
+        "RC21"
+      ]
     },
     "PM25_unsaved_editors_ignored": {
       "from": "        if (unsaved.length > 0) throw new EditorsNotSavedError(unsaved);",
       "to": "",
-      "expect": ["RC22"]
+      "expect": [
+        "RC22"
+      ]
     },
     "PM26_editors_not_closed": {
       "from": "      if (closeEditors !== undefined && leaving.length > 0) {",
       "to": "      if (false) {",
-      "expect": ["RC22"]
+      "expect": [
+        "RC22"
+      ]
     },
     "PM27_mount_base_tree_not_asked": {
       "from": "        { mountBaseTreeAsBase: true },",
       "to": "        {},",
-      "expect": ["RC18", "RC18b"]
+      "expect": [
+        "RC18",
+        "RC18b"
+      ]
     },
     "PM29_unmount_lock_not_taken": {
       "from": "    if (!(await this.lockMgr.acquireLock(purpose))) {",
       "to": "    if (false) {",
-      "expect": ["RC27"]
+      "expect": [
+        "RC27"
+      ]
     },
     "PM33_marker_folder_counted_mounted": {
       "from": "      if (await this.app.vault.adapter.exists(pluginMountMarkerPath(owner, repo)).catch(() => true)) {\n        currentAsUids.delete(info.uid);",
       "to": "      if ((false as boolean)) {\n        currentAsUids.delete(info.uid);",
-      "expect": ["RC29"]
+      "expect": [
+        "RC29"
+      ]
     },
     "PM34_downloads_not_settled": {
       "from": "        notes.push(...(await restMount.settleInterruptedDownloads(keepMarkers, this.assertLoaded)));",
@@ -226,35 +294,54 @@
     "PM35_b4_clean_copy_kept": {
       "from": "              if (losses !== null && losses.length === 0) {",
       "to": "              if ((false as boolean)) {",
-      "expect": ["RC10"]
+      "expect": [
+        "RC10"
+      ]
     },
     "PM36_b4_copy_left_in_place": {
       "from": "                const kept = await restMount.keepCopyAside(copy.path);",
       "to": "                const kept = copy.path;",
-      "expect": ["KS4", "RC11", "RC30", "RC9c"],
+      "expect": [
+        "KS4",
+        "RC11",
+        "RC30",
+        "RC9c"
+      ],
       "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): KS4 and RC30 (new) red too: each asserts .exocortex/removing/ holds no pending copy after the sweep."
     },
     "PM37_unknown_counts_as_clean": {
       "from": "      if (wm === null) return null;\n      return removalLossesOf(",
       "to": "      if (wm === null) return [];\n      return removalLossesOf(",
-      "expect": ["RC30"],
+      "expect": [
+        "RC30"
+      ],
       "_note": "Matrix 25.12 (b1886363): 0 red at load ≤31 and again single-thread at load ~10 — RC11 has no removal ports, so the watermark was never read; RC30 (new) gives the ports and no watermark: the unchecked copy must go to kept, the mutant deletes it."
     },
     "PM38_rollback_keeps_marker": {
       "from": "        if (runId !== undefined) await restMount.dropMountMarker(target.submodulePath, runId);",
       "to": "",
-      "expect": ["RB33", "RB34"],
+      "expect": [
+        "RB33",
+        "RB34"
+      ],
       "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): RB34 (new, RB33 with the check wired) reds the same way as RB33."
     },
     "PM39_failed_download_not_rolled_back": {
       "from": "            failedDownload === null ? mountedThisRun : [...mountedThisRun, failedDownload],",
       "to": "            mountedThisRun,",
-      "expect": ["KS13", "KS9", "RB15", "RB33", "RB34", "RB5"],
+      "expect": [
+        "KS13",
+        "KS9",
+        "RB15",
+        "RB33",
+        "RB34",
+        "RB5"
+      ],
       "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): KS9, RB5, RB15, RB34 and KS13 (new) red too: each needs the rollback; KS13 holds the rollback's own move, which never comes."
     },
     "PM40_no_run_id": {
-      "from": "              runId,\n              onWriteStart: () => {",
-      "to": "              onWriteStart: () => {",
+      "from": "            runId,\n            onWriteStart: () => {",
+      "to": "            onWriteStart: () => {",
       "expect": [
         "KS1",
         "KS10",
@@ -272,61 +359,86 @@
         "RB25",
         "RC28"
       ],
-      "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): with no marker the half folder of a stopped download reads as mounted and no run can take its marker back, so every crash-sweep axis reds (KS1–KS3, KS5, KS6, KS8–KS12, KS14) and RB15b too."
+      "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): with no marker the half folder of a stopped download reads as mounted and no run can take its marker back, so every crash-sweep axis reds (KS1–KS3, KS5, KS6, KS8–KS12, KS14) and RB15b too. Re-anchored 2026-12-26 (req 41822a31): the same line after the offline switch reshaped the code around it."
     },
     "PM41_watchdog_keeps_the_generation": {
       "from": "        timedOut = true;\n        this.applyGeneration++;",
       "to": "        timedOut = true;",
-      "expect": ["KS14", "KS5", "KS8"],
+      "expect": [
+        "KS14",
+        "KS5",
+        "KS8"
+      ],
       "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): KS8 and KS14 (new) red too: the run the watchdog gave up on is not abandoned, so it goes on writing and its marker stays."
     },
     "PM42_pre_switch_sweep_drops_markers": {
       "from": "    await this.sweepRemovalLeftovers(restMount, this.restRunsInFlight > 0);",
       "to": "    await this.sweepRemovalLeftovers(restMount);",
-      "expect": ["KS10"],
+      "expect": [
+        "KS10"
+      ],
       "_note": "Matrix 25.12 (b1886363): 0 red at load ≤31 and again single-thread at load ~10 — KS5 does not reach it (the repeat downloads the whole folder over the half); KS10 (new) switches to a profile without the asset space while the abandoned run waits on a mkdir: the folder its mkdir makes again must stay under the marker."
     },
     "PM45_pre_switch_sweep_keeps_markers_always": {
       "from": "    await this.sweepRemovalLeftovers(restMount, this.restRunsInFlight > 0);",
       "to": "    await this.sweepRemovalLeftovers(restMount, true);",
-      "expect": ["KS8"]
+      "expect": [
+        "KS8"
+      ]
     },
     "PM48_runs_in_flight_not_counted": {
       "from": "    this.restRunsInFlight++;\n",
       "to": "",
-      "expect": ["KS10"],
+      "expect": [
+        "KS10"
+      ],
       "_note": "Matrix 25.12 (b1886363): 0 red at load ≤31 and again single-thread at load ~10 — the same as PM42: with the counter at 0 the pre-switch sweep drops the marker of a run still in flight; KS10 (new) catches it."
     },
     "PM46_unload_does_not_dispose": {
       "from": "    this.disposed = true;\n",
       "to": "",
-      "expect": ["KS7"]
+      "expect": [
+        "KS7"
+      ]
     },
     "PM51_sweep_ignores_the_unload": {
       "from": "      this.assertLoaded();\n      if (!(await this.lockMgr.acquireLock(\"sweep-removals\"))) return notes;",
       "to": "      if (!(await this.lockMgr.acquireLock(\"sweep-removals\"))) return notes;",
-      "expect": ["KS7"]
+      "expect": [
+        "KS7"
+      ]
     },
     "PM52_sweep_and_settle_ignore_the_unload": {
       "from": "      this.assertLoaded();\n      if (!(await this.lockMgr.acquireLock(\"sweep-removals\"))) return notes;\n      try {\n        notes.push(...(await restMount.settleInterruptedDownloads(keepMarkers, this.assertLoaded)));",
       "to": "      if (!(await this.lockMgr.acquireLock(\"sweep-removals\"))) return notes;\n      try {\n        notes.push(...(await restMount.settleInterruptedDownloads(keepMarkers)));",
-      "expect": ["KS7"]
+      "expect": [
+        "KS7"
+      ]
     },
     "PM50_unloaded_sweep_notifies": {
       "from": "      if (err instanceof ApplyAbandonedError) return notes;\n",
       "to": "",
-      "expect": ["KS7"]
+      "expect": [
+        "KS7"
+      ]
     },
     "PM43_rollback_copy_returnable": {
       "from": "        const outcome = await guarded(() =>\n          restMount.unmount(target.submodulePath, {\n            neverReturn: true,\n",
       "to": "        const outcome = await guarded(async () =>\n          restMount.unmount(target.submodulePath, {\n            lastSyncedSha: await this.lastSyncedShaOf(ports, target.submodulePath),\n",
-      "expect": ["KS13", "KS4"],
+      "expect": [
+        "KS13",
+        "KS4"
+      ],
       "_note": "Matrix 25.12 (b1886363): 0 red at load ≤31 and again single-thread at load ~10 — was BROKEN since review r4 (\"Unexpected token 'this'\": the unmount moved into a non-async `guarded(() => …)` arrow); re-anchored on three lines so the arrow turns async and the mutation stays the same (the rollback copy gets a record, so the sweep may move it back). KS13 (new) reds too: without neverReturn a stopped rollback puts the half back."
     },
     "PM44_abandon_is_a_no_op": {
       "from": "  abandonRuns(): void {\n    this.disposed = true;\n    this.applyGeneration++;",
       "to": "  abandonRuns(): void {\n    void this.applyGeneration;",
-      "expect": ["KS6", "KS7", "RC31"],
+      "expect": [
+        "KS6",
+        "KS7",
+        "RC31"
+      ],
       "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): RC31 (new) reds too: it abandons the runs before the move, and with abandon a no-op the folder is moved."
     },
     "PM32_markers_ignored_for_the_lock": {

@@ -201,7 +201,7 @@ export function desktopOfflineSource(app: App, vaultRootPath: string): OfflineSw
     path,
     execFile: (file, args) =>
       new Promise<void>((resolve, reject) => {
-        nodeChildProcess().execFile(file, args, (err) => (err ? reject(err) : resolve()));
+        nodeChildProcess().execFile(file, args, (err) => (err !== null ? reject(new Error(err.message)) : resolve()));
       }),
     platform: typeof process !== "undefined" ? process.platform : "",
     randomHex: () => nodeCrypto().randomBytes(6).toString("hex"),
