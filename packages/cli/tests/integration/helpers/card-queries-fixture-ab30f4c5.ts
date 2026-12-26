@@ -103,8 +103,9 @@ export function buildQueriesVault(root: string): void {
   write(`${STATUS}.md`, head(STATUS, "tst__StatusDoing"));
   write(`a/${KIND_FIRST}.md`, head(KIND_FIRST, "tst__Kind"));
   write(`zz/${KIND_LINKED}.md`, head(KIND_LINKED, "tst__Kind"));
-  write(`a/${PHASE_FIRST}.md`, head(PHASE_FIRST, "tst__Phase"));
-  write(`Z/${PHASE_TWIN}.md`, head(PHASE_TWIN, "tst__Phase"));
+  // By name the folder `p` comes before `p-first.md`; in path order `p-` comes before `p/`.
+  write("p-first.md", head(PHASE_FIRST, "tst__Phase"));
+  write(`p/${PHASE_TWIN}.md`, head(PHASE_TWIN, "tst__Phase"));
   write("tst__Named.md", head(NAMED, "A human label"));
   write(`zz/${LABELLED}.md`, head(LABELLED, "tst__Label"));
   write("a/tst__Label.md", head(U(16), "Named like a label"));
@@ -182,7 +183,7 @@ export const FORMS_ANSWER = [
   ["missing", link("Some missing note", null, null)],
   ["named", link("A human label", NAMED, "tst__Named.md")],
   // Two assets with one label, neither linked by the task: the first path in path order.
-  ["phase", link("tst__Phase", PHASE_TWIN, `Z/${PHASE_TWIN}.md`)],
+  ["phase", link("tst__Phase", PHASE_FIRST, "p-first.md")],
   ["self", link("Card task", TASK, TASK_PATH)],
   ["spaced", text("2026-06-01 10:00:00")],
   // Written in two ways by the task: the graph's form.
