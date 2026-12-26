@@ -90,6 +90,11 @@ export class InlineTitlePatch {
     this.disable();
   }
 
+  /** Redraw after the display-name rules changed without a "changed" event for the drawn files. */
+  refresh(): void {
+    this.refreshAllLeaves();
+  }
+
   private refreshAllLeaves(): void {
     if (!this.enabled) return;
     if (typeof this.app.workspace.iterateAllLeaves !== "function") return;

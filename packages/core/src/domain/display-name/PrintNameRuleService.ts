@@ -479,7 +479,7 @@ export class PrintNameRuleService {
    * A burst of K change events (e.g. during a sync pull) collapses into ONE scanVault
    * ~300ms after the last event, instead of K full O(N) vault walks. This is the fix for
    * the iPhone crash-loop (iOS Jetsam kills Obsidian under the O(K·N) scan storm). The
-   * immediate refresh() is retained for the rare cold-start "resolved" rebuild.
+   * immediate refresh() serves "resolved", which is just as frequent, so its caller throttles it.
    */
   scheduleRefresh(): void {
     // ⛤ `window.*` rather than the bare timers, as `obsidianmd/prefer-window-timers` requires
