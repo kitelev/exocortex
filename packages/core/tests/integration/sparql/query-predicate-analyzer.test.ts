@@ -459,8 +459,10 @@ async function expectFullLoadIsNeeded(
  * The analyzer still chooses a full load for this GROUP BY form. Its witness — the answer over
  * the store cut to the naive predicate set differs from the full one — was the order-dependent
  * group key, which ems__Bug da2d78ac removed: GROUP BY now keys by the RDF term, so the answer
- * no longer depends on row order and the cut answer matches. The rule is now over-cautious
- * (correct answers, a needless full load); narrowing it is separate work.
+ * no longer depends on row order and the cut answer matches on this fixture. The value shown for
+ * a group is still copied from its first solution, so terms that share a key but print apart
+ * (a plain literal and xsd:string, a JS value and its literal) keep a residual order dependence;
+ * keeping the full load stays right until that value is made canonical (separate work).
  */
 async function expectFullLoadStillChosen(
   q: string,
