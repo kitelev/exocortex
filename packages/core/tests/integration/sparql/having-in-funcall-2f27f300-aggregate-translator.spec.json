@@ -14,10 +14,10 @@
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/algebra/AggregateTranslator.ts",
   "mutants": {
     "HI1_in_list_dropped": {
-      "_note": "The IN branch never fires: the list is dropped again. H3 too: its aggregate sits inside the list, which is dropped with the branch.",
+      "_note": "The IN branch never fires: the list is dropped again. H3 too: its aggregate sits inside the list, which is dropped with the branch. H7: the same step serves SELECT expressions.",
       "from": "      if ((opExpr.operator === \"in\" || opExpr.operator === \"notin\") && Array.isArray(opExpr.args[1])) {",
       "to": "      if (false && Array.isArray(opExpr.args[1])) {",
-      "expect": ["H1", "H2", "H3", "H6"]
+      "expect": ["H1", "H2", "H3", "H6", "H7"]
     },
     "HI2_in_list_not_collected": {
       "_note": "An aggregate inside the IN list is not collected.",
@@ -26,16 +26,16 @@
       "expect": ["H3"]
     },
     "HI3_call_not_transformed": {
-      "_note": "A function call is not rewritten to read the aggregate's variable. Same set as HI4: both layers (collect and rewrite) are needed for one form.",
+      "_note": "A function call is not rewritten to read the aggregate's variable. Same set as HI4: both layers (collect and rewrite) are needed for one form. H7: the same step serves SELECT expressions.",
       "from": "    if (callType === \"functionCall\" || callType === \"functioncall\") {",
       "to": "    if (callType === \"never\") {",
-      "expect": ["H4", "H6"]
+      "expect": ["H4", "H6", "H7"]
     },
     "HI4_call_not_collected": {
-      "_note": "An aggregate inside a function call is not collected. Same set as HI3 (see there).",
+      "_note": "An aggregate inside a function call is not collected. Same set as HI3 (see there). H7: the same step serves SELECT expressions.",
       "from": "    if (nodeType === \"functionCall\" || nodeType === \"functioncall\") {",
       "to": "    if (nodeType === \"never\") {",
-      "expect": ["H4", "H6"]
+      "expect": ["H4", "H6", "H7"]
     }
   }
 }

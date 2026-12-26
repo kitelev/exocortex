@@ -104,6 +104,39 @@ describe("HAVING with IN and with an aggregate inside a function call (bug 2f27f
     ).toEqual([`${EX}a`]);
   });
 
+  it("H7 — SELECT expressions: IN without aggregates, IN over an aggregate, an aggregate inside a function call", async () => {
+    const t = (
+      await rows(
+        "SELECT ?s (COUNT(?l) IN (1) AS ?one) WHERE { ?s ex:l ?l } GROUP BY ?s ORDER BY ?s",
+      )
+    ).map((r) =>
+      String(
+        (r.get("one") as unknown as { value?: unknown })?.value ?? r.get("one"),
+      ),
+    );
+    expect(t).toEqual(["true", "false"]);
+    const plain = await rows(
+      'SELECT (?l IN ("Asset One") AS ?t) WHERE { ?s ex:l ?l }',
+    );
+    expect(plain.map((r) => String(r.get("t"))).sort()).toEqual([
+      "false",
+      "false",
+      "true",
+    ]);
+    const n = await rows(
+      "SELECT (xsd:integer(COUNT(*)) AS ?n) WHERE { ?s ex:l ?l }",
+    );
+    expect(n).toHaveLength(1);
+    expect(
+      Number(
+        String(
+          (n[0].get("n") as unknown as { value?: unknown })?.value ??
+            n[0].get("n"),
+        ),
+      ),
+    ).toBe(3);
+  });
+
   it("H6 — ASK takes the same HAVING", async () => {
     const ask = (q: string) =>
       executor.executeAsk(
