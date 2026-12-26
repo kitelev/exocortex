@@ -151,12 +151,35 @@ export class AggregateExecutor {
       .join("|");
   }
 
+  /**
+   * Group key of one bound term: its RDF identity, not its text (SPARQL 1.1 §18.5 — a group is
+   * the solutions with the same TERM). `1` and `"1"`, an IRI and the string of its text,
+   * `"x"@en` and `"x"@de` are different groups (ems__Bug da2d78ac). A plain literal and
+   * `xsd:string` are one term (RDF 1.1; Literal already lower-cases a language tag). The
+   * engine's own JS values key as the literal they stand for — a string as a plain literal, a
+   * number and a boolean in their XSD type (a falsy computed value — 0, false, "" — still never
+   * reaches here: computeGroupKey treats it as unbound, an older defect filed separately).
+   */
   private termToString(term: unknown): string {
-    if (term && typeof term === "object") {
-      if ("value" in term) return String(term.value);
-      if ("id" in term) return String(term.id);
+    const XSD = "http://www.w3.org/2001/XMLSchema#";
+    if (term instanceof Literal) {
+      if (term.language) return `L@${term.language}--${term.direction ?? ""}\u0000${term.value}`;
+      const dt = term.datatype?.value ?? `${XSD}string`;
+      return `L^${dt}\u0000${term.value}`;
     }
-    return String(term);
+    if (term instanceof IRI) return `I\u0000${term.value}`;
+    if (term instanceof BlankNode) return `B\u0000${term.id}`;
+    if (term instanceof QuotedTriple) return `Q\u0000${term.toString()}`;
+    if (typeof term === "string") return `L^${XSD}string\u0000${term}`;
+    if (typeof term === "number") {
+      return `L^${XSD}${Number.isInteger(term) ? "integer" : "decimal"}\u0000${String(term)}`;
+    }
+    if (typeof term === "boolean") return `L^${XSD}boolean\u0000${String(term)}`;
+    if (term && typeof term === "object") {
+      if ("value" in term) return `O\u0000${String(term.value)}`;
+      if ("id" in term) return `O\u0000${String(term.id)}`;
+    }
+    return `O\u0000${String(term)}`;
   }
 
   private computeAggregate(

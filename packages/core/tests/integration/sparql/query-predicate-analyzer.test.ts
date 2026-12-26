@@ -455,6 +455,25 @@ async function expectFullLoadIsNeeded(
   expect(await answer(cut(naive), algebra)).not.toEqual(full);
 }
 
+/**
+ * The analyzer still chooses a full load for this GROUP BY form. Its witness — the answer over
+ * the store cut to the naive predicate set differs from the full one — was the order-dependent
+ * group key, which ems__Bug da2d78ac removed: GROUP BY now keys by the RDF term, so the answer
+ * no longer depends on row order and the cut answer matches on this fixture. The value shown for
+ * a group is still copied from its first solution, so terms that share a key but print apart
+ * (a plain literal and xsd:string, a JS value and its literal) keep a residual order dependence;
+ * keeping the full load stays right until that value is made canonical (separate work).
+ */
+async function expectFullLoadStillChosen(
+  q: string,
+  kind: string,
+): Promise<void> {
+  const analysis = analyzeAlgebraPredicates(translate(q), context);
+  expect(analysis.mode).toBe("full");
+  if (analysis.mode !== "full") throw new Error("unreachable");
+  expect(analysis.reasons.map((r) => r.kind)).toContain(kind);
+}
+
 const kinds = (a: PredicateAnalysis): string[] =>
   a.mode === "full" ? a.reasons.map((r) => r.kind) : ["PRUNE"];
 const expectFull = (q: string, kind: string): void => {
@@ -1264,27 +1283,24 @@ describe("QueryPredicateAnalyzer — review round 1 (witnesses and order counter
 });
 
 describe("QueryPredicateAnalyzer — review round 2 (GROUP BY order, LATERAL group, two admitted predicates)", () => {
-  test("PD57 @req:f5db994b-9f10-4d7c-9b25-e0022a789db6 full load is needed: GROUP BY over a free-subject path (first row's term)", async () => {
-    await expectFullLoadIsNeeded(
+  test("PD57 @req:f5db994b-9f10-4d7c-9b25-e0022a789db6 full load is still chosen: GROUP BY over a free-subject path (first row's term)", async () => {
+    await expectFullLoadStillChosen(
       "SELECT ?v (COUNT(?x) AS ?n) WHERE { ?x test:num+ ?v } GROUP BY ?v",
       "free-subject-path-order",
-      [TEST("num")],
     );
   });
 
-  test("PD58 @req:f5db994b-9f10-4d7c-9b25-e0022a789db6 full load is needed: GROUP BY over a namespace-admitted variable predicate", async () => {
-    await expectFullLoadIsNeeded(
+  test("PD58 @req:f5db994b-9f10-4d7c-9b25-e0022a789db6 full load is still chosen: GROUP BY over a namespace-admitted variable predicate", async () => {
+    await expectFullLoadStillChosen(
       `SELECT ?v (COUNT(?s) AS ?n) WHERE { ?s ?p <obsidian://vault/${Q.x2}.md> . ?s test:num ?v FILTER(STRSTARTS(STR(?p), "https://exocortex.my/ontology/flow#")) } GROUP BY ?v`,
       "namespace-filter-order",
-      [FLOW("WorkItem_stage"), FLOW("WorkItem_note"), TEST("num")],
     );
   });
 
-  test("PD59 @req:f5db994b-9f10-4d7c-9b25-e0022a789db6 full load is needed: GROUP BY without an aggregate over a free-subject path", async () => {
-    await expectFullLoadIsNeeded(
+  test("PD59 @req:f5db994b-9f10-4d7c-9b25-e0022a789db6 full load is still chosen: GROUP BY without an aggregate over a free-subject path", async () => {
+    await expectFullLoadStillChosen(
       "SELECT ?v WHERE { ?x test:num+ ?v } GROUP BY ?v",
       "free-subject-path-order",
-      [TEST("num")],
     );
   });
 
@@ -1311,27 +1327,24 @@ describe("QueryPredicateAnalyzer — review round 2 (GROUP BY order, LATERAL gro
 });
 
 describe("QueryPredicateAnalyzer — review round 3 (every GROUP BY form)", () => {
-  test("PD63 @req:f5db994b-9f10-4d7c-9b25-e0022a789db6 full load is needed: GROUP BY + HAVING over a free-subject path", async () => {
-    await expectFullLoadIsNeeded(
+  test("PD63 @req:f5db994b-9f10-4d7c-9b25-e0022a789db6 full load is still chosen: GROUP BY + HAVING over a free-subject path", async () => {
+    await expectFullLoadStillChosen(
       "SELECT ?v (COUNT(?x) AS ?n) WHERE { ?x test:num+ ?v } GROUP BY ?v HAVING (COUNT(?x) > 0)",
       "free-subject-path-order",
-      [TEST("num")],
     );
   });
 
-  test("PD64 @req:f5db994b-9f10-4d7c-9b25-e0022a789db6 full load is needed: GROUP BY inside a subquery over a free-subject path", async () => {
-    await expectFullLoadIsNeeded(
+  test("PD64 @req:f5db994b-9f10-4d7c-9b25-e0022a789db6 full load is still chosen: GROUP BY inside a subquery over a free-subject path", async () => {
+    await expectFullLoadStillChosen(
       "SELECT ?v ?n WHERE { { SELECT ?v (COUNT(?x) AS ?n) WHERE { ?x test:num+ ?v } GROUP BY ?v } }",
       "free-subject-path-order",
-      [TEST("num")],
     );
   });
 
-  test("PD65 @req:f5db994b-9f10-4d7c-9b25-e0022a789db6 full load is needed: GROUP BY with two keys over a free-subject path", async () => {
-    await expectFullLoadIsNeeded(
+  test("PD65 @req:f5db994b-9f10-4d7c-9b25-e0022a789db6 full load is still chosen: GROUP BY with two keys over a free-subject path", async () => {
+    await expectFullLoadStillChosen(
       'SELECT ?v ?t (COUNT(?x) AS ?n) WHERE { ?x test:num+ ?v BIND("t" AS ?t) } GROUP BY ?v ?t',
       "free-subject-path-order",
-      [TEST("num")],
     );
   });
 });
