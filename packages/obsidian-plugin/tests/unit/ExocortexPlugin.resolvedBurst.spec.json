@@ -1,0 +1,70 @@
+{
+  "_doc": "Revert-verify for ems__Bug 351f95fe: Obsidian fires metadataCache 'resolved' after almost every written file, so the full-vault rescans done on it are throttled. Axes RB1..RB5. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/ExocortexPlugin.ts",
+  "harness": "cd \"$(dirname {subject})/..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ExocortexPlugin.test.ts -t \"RB\\d\" --verbose 2>&1",
+  "red_re": "› (RB\\d) ",
+  "mutants": {
+    "R1_pre_fix": {
+      "from": "          this.resolvedRescan?.trigger();\n",
+      "to": "          this.exoLayoutRepository?.rebuildNow();\n          this.printNameRuleService.refresh();\n",
+      "expect": [
+        "RB1",
+        "RB2",
+        "RB3",
+        "RB4",
+        "RB5"
+      ],
+      "_note": "The two lines this fix replaced."
+    },
+    "R2_layouts_not_rescanned": {
+      "from": "        this.exoLayoutRepository?.rebuildNow();\n",
+      "to": "",
+      "expect": [
+        "RB1",
+        "RB2",
+        "RB3",
+        "RB4"
+      ]
+    },
+    "R3_names_not_rescanned": {
+      "from": "        this.exoLayoutRepository?.rebuildNow();\n        this.printNameRuleService.refresh();\n",
+      "to": "        this.exoLayoutRepository?.rebuildNow();\n",
+      "expect": [
+        "RB1",
+        "RB2",
+        "RB5"
+      ]
+    },
+    "R4_no_flush_before_first_render": {
+      "from": "              // for its turn; the render below resolves layouts via the snapshot.\n              this.resolvedRescan?.flush();\n",
+      "to": "",
+      "expect": [
+        "RB3"
+      ]
+    },
+    "R5_no_flush_on_file_open": {
+      "from": "                // A note opened during a burst shows the current layouts.\n                this.resolvedRescan?.flush();\n",
+      "to": "",
+      "expect": [
+        "RB4"
+      ]
+    },
+    "R6_not_cancelled_on_unload": {
+      "from": "    this.resolvedRescan?.cancel();\n",
+      "to": "",
+      "expect": [
+        "RB5"
+      ]
+    }
+  }
+}

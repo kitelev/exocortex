@@ -12,6 +12,7 @@ import { TaskTrackingService } from "../../src/application/services/TaskTracking
 import { AliasSyncService } from "../../src/application/services/AliasSyncService";
 import { ExocortexSettingTab } from "../../src/presentation/settings/ExocortexSettingTab";
 import { DEFAULT_SETTINGS } from "../../src/domain/settings/ExocortexSettings";
+import { type BurstThrottle, RESOLVED_RESCAN_INTERVAL_MS } from "../../src/infrastructure/timer";
 import { ProfileApplyManager } from "../../src/infrastructure/adapters/ProfileApplyManager";
 
 // Mock all dependencies
@@ -2205,6 +2206,8 @@ describe("ExocortexPlugin", () => {
     });
 
     afterEach(() => {
+      // A waiting rescan must not fire inside a later test (ems__Bug 351f95fe).
+      (plugin as unknown as { resolvedRescan: BurstThrottle | null }).resolvedRescan?.cancel();
       refreshSpy?.mockRestore();
       querySpy?.mockRestore();
     });
@@ -2263,6 +2266,81 @@ describe("ExocortexPlugin", () => {
       // Post-fix: firing "resolved" re-scans the vault display-name specs.
       // Pre-fix (refresh not wired into the resolved handler): 0 calls → RED.
       expect(refreshRuleSpy).toHaveBeenCalledTimes(1);
+    });
+
+    // ems__Bug 351f95fe — Obsidian fires "resolved" after almost every written
+    // file. The two full-vault rescans on it must not run once per file.
+    describe("full-vault rescans on a burst of 'resolved' (ems__Bug 351f95fe)", () => {
+      /** onload with real timers, then fake ones for the throttle interval. */
+      async function loaded() {
+        await plugin.onload();
+        await flushPromises();
+        const layouts = jest.spyOn(
+          (plugin as unknown as { exoLayoutRepository: { rebuildNow(): void } }).exoLayoutRepository,
+          "rebuildNow",
+        );
+        const names = jest.spyOn(plugin.printNameRuleService, "refresh");
+        return { layouts, names, both: () => [layouts.mock.calls.length, names.mock.calls.length] };
+      }
+      afterEach(() => jest.useRealTimers());
+
+      it("RB1 the first event rescans synchronously, 150 more in the burst do not", async () => {
+        const { both } = await loaded();
+        jest.useFakeTimers();
+        resolvedHandler!();
+        expect(both()).toEqual([1, 1]);
+        for (let i = 0; i < 150; i++) resolvedHandler!();
+        expect(both()).toEqual([1, 1]);
+      });
+
+      it("RB2 the last event of the burst is rescanned after the interval, and then nothing more", async () => {
+        const { both } = await loaded();
+        jest.useFakeTimers();
+        resolvedHandler!();
+        resolvedHandler!();
+        resolvedHandler!();
+        jest.advanceTimersByTime(RESOLVED_RESCAN_INTERVAL_MS);
+        expect(both()).toEqual([2, 2]);
+        jest.advanceTimersByTime(RESOLVED_RESCAN_INTERVAL_MS * 5);
+        expect(both()).toEqual([2, 2]);
+      });
+
+      it("RB3 the first layout render after the cold start sees a second 'resolved' (#3368)", async () => {
+        const { layouts } = await loaded();
+        const render = jest.spyOn(plugin as unknown as { autoRenderLayout(): void }, "autoRenderLayout");
+        resolvedHandler!();
+        resolvedHandler!();
+        expect(layouts).toHaveBeenCalledTimes(1);
+        await flushPromises();
+        expect(render).toHaveBeenCalled();
+        expect(layouts).toHaveBeenCalledTimes(2);
+        expect(layouts.mock.invocationCallOrder[1]).toBeLessThan(render.mock.invocationCallOrder.at(-1)!);
+      });
+
+      it("RB4 a note opened during a burst renders after the waiting rescan", async () => {
+        const { layouts } = await loaded();
+        resolvedHandler!();
+        await flushPromises();
+        const opened = mockWorkspace.on.mock.calls.find((c: unknown[]) => c[0] === "file-open")![1];
+        const render = jest.spyOn(plugin as unknown as { autoRenderLayout(): void }, "autoRenderLayout");
+        jest.useFakeTimers();
+        resolvedHandler!();
+        expect(layouts).toHaveBeenCalledTimes(1);
+        opened({ path: "note.md" });
+        jest.advanceTimersByTime(150);
+        expect(layouts).toHaveBeenCalledTimes(2);
+        expect(layouts.mock.invocationCallOrder[1]).toBeLessThan(render.mock.invocationCallOrder.at(-1)!);
+      });
+
+      it("RB5 unloading drops the waiting rescan", async () => {
+        const { names } = await loaded();
+        jest.useFakeTimers();
+        resolvedHandler!();
+        resolvedHandler!();
+        plugin.onunload();
+        jest.advanceTimersByTime(RESOLVED_RESCAN_INTERVAL_MS * 2);
+        expect(names).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("re-index is one-shot: subsequent 'resolved' events do not trigger another refresh", async () => {

@@ -119,7 +119,7 @@ import {
   createAliasIconExtension,
   createWikilinkLabelExtension,
 } from "./presentation/editor-extensions";
-import { TimerManager } from "./infrastructure/timer";
+import { BurstThrottle, RESOLVED_RESCAN_INTERVAL_MS, TimerManager } from "./infrastructure/timer";
 import { LRUCache } from "./infrastructure/cache";
 import { TabTitlePatch } from "./presentation/tab-titles/TabTitlePatch";
 import { InlineTitlePatch } from "./presentation/tab-titles/InlineTitlePatch";
@@ -411,6 +411,8 @@ export default class ExocortexPlugin extends Plugin {
   private exoLayoutRepository: ExoLayoutRepository | null = null;
   private layoutSelector: LayoutSelector | null = null;
   private timerManager!: TimerManager;
+  /** ems__Bug 351f95fe — the full-vault rescans done on `metadataCache` "resolved". */
+  private resolvedRescan: BurstThrottle | null = null;
   // MutationObserver to detect when layout is removed by Obsidian re-renders (e.g., when processing embeds)
   private layoutPersistenceObserver: MutationObserver | null = null;
   private tabTitlePatch!: TabTitlePatch;
@@ -1325,6 +1327,10 @@ export default class ExocortexPlugin extends Plugin {
       // a full reindex. The one-shot flag keeps this to a single refresh per
       // plugin load; per-file mutations still go through `vault.on("modify")`.
       let postResolveReindexDone = false;
+      this.resolvedRescan = new BurstThrottle(() => {
+        this.exoLayoutRepository?.rebuildNow();
+        this.printNameRuleService.refresh();
+      }, RESOLVED_RESCAN_INTERVAL_MS);
       this.registerEvent(
         this.app.metadataCache.on("resolved", () => {
           // RFC c7da0bca Phase 3c-2 — deleted the `flipBootstrapResolved()`
@@ -1361,16 +1367,16 @@ export default class ExocortexPlugin extends Plugin {
           // `autoRenderLayout()` call at the end of the async chain
           // below, which resolves layouts via the published snapshot).
           // Intentionally outside the `postResolveReindexDone` one-shot
-          // guard — "resolved" is rare and the rebuild is cheap
-          // (microseconds for typical vault sizes; bounded by
-          // `getFrontmatter` calls against an already-warm metadataCache),
-          // so re-emissions after large vault-level reindexes correctly
-          // refresh the snapshot too.
+          // guard, so re-emissions after large vault-level reindexes refresh
+          // the snapshot too. ⛔ "resolved" is NOT rare: Obsidian fires it
+          // after almost every written file, and the rebuild walks the whole
+          // vault — hence the burst throttle (ems__Bug 351f95fe). The first
+          // event is still served synchronously, as the race above requires.
           //
           // Optional chaining: `exoLayoutRepository` is nulled in
           // `onunload()`; guards the unload race where a queued
           // "resolved" event fires post-dispose.
-          this.exoLayoutRepository?.rebuildNow();
+          // (Both rescans run from `resolvedRescan`, created above.)
 
           // Issue #3842 — re-scan vault `exo__DisplayNameSpec` rules on the
           // authoritative "metadata fully parsed" signal. The onload
@@ -1384,11 +1390,10 @@ export default class ExocortexPlugin extends Plugin {
           // synced without a subsequent edit stayed invisible until a manual
           // refresh. `refresh()` re-runs `scanVault()` against the now-warm
           // cache. Kept outside the `postResolveReindexDone` one-shot guard
-          // (like `rebuildNow()` above): "resolved" is rare and `scanVault`
-          // is cheap + idempotent (a bounded `getFileCache` sweep), so
-          // re-emissions after large vault-level reindexes correctly refresh
-          // the rules too.
-          this.printNameRuleService.refresh();
+          // (like `rebuildNow()` above), so re-emissions after large
+          // vault-level reindexes refresh the rules too; it shares the burst
+          // throttle, because `scanVault` walks the whole vault as well.
+          this.resolvedRescan?.trigger();
 
           if (postResolveReindexDone) return;
           postResolveReindexDone = true;
@@ -1473,6 +1478,9 @@ export default class ExocortexPlugin extends Plugin {
               // overwrites by id, so this is safe even if the first
               // attempt registered nothing.
               await initExocmdPalette();
+              // A "resolved" that came after the first one may still be waiting
+              // for its turn; the render below resolves layouts via the snapshot.
+              this.resolvedRescan?.flush();
               // RFC 9821a379 decision 7 — the authoritative initial index is
               // complete (the same moment the #3472 notice below reports).
               this.indexStability.markInitialIndexComplete();
@@ -1544,7 +1552,11 @@ export default class ExocortexPlugin extends Plugin {
           if (file) {
             this.timerManager.setTimeout(
               "auto-layout-file-open",
-              () => this.autoRenderLayout(),
+              () => {
+                // A note opened during a burst shows the current layouts.
+                this.resolvedRescan?.flush();
+                this.autoRenderLayout();
+              },
               150,
             );
           }
@@ -2097,6 +2109,8 @@ export default class ExocortexPlugin extends Plugin {
     if (this.timerManager) {
       this.timerManager.dispose();
     }
+    this.resolvedRescan?.cancel();
+    this.resolvedRescan = null;
 
     // Disconnect MutationObserver for layout persistence
     if (this.layoutPersistenceObserver) {

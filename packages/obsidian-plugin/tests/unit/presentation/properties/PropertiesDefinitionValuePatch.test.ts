@@ -1,5 +1,6 @@
 import { TFile } from "obsidian";
 import type { App, Plugin } from "obsidian";
+import { RESOLVED_RESCAN_INTERVAL_MS } from "@plugin/infrastructure/timer";
 import { PropertiesDefinitionValuePatch } from "@plugin/presentation/properties/PropertiesDefinitionValuePatch";
 
 /**
@@ -254,5 +255,57 @@ describe("PropertiesDefinitionValuePatch — Properties-panel computed definitio
     expect(valueEl.textContent).toBe(STORED_TEXT);
     expect(valueEl.querySelector(".exo-definition-display")).toBeNull();
     patch.disable();
+  });
+});
+
+// ems__Bug 351f95fe — Obsidian fires "resolved" after almost every written file.
+describe("PropertiesDefinitionValuePatch — rescan on a burst of 'resolved' (ems__Bug 351f95fe)", () => {
+  function setup() {
+    const { app, conceptFile } = buildApp({
+      exo__Instance_class: [`[[${CONCEPT_CLASS_UID}|concept__Concept]]`],
+      concept__Concept_genus: `[[${OKR_UID}]]`,
+      concept__Concept_differentia: [`[[${QUARTERLY_UID}]]`],
+    });
+    const { valueEl } = mountPropertiesBlock(app, conceptFile);
+    const patch = new PropertiesDefinitionValuePatch(makePlugin(app));
+    patch.enable();
+    const resolved = (app.metadataCache.on as jest.Mock).mock.calls.find((c) => c[0] === "resolved")![1] as () => void;
+    const scans = app.vault.getMarkdownFiles as jest.Mock;
+    scans.mockClear();
+    return { patch, resolved, scans, valueEl };
+  }
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    jest.useRealTimers();
+    document.body.innerHTML = "";
+  });
+
+  it("DB1 one scan at once, none for the next 150 events, one after the interval", () => {
+    const { patch, resolved, scans, valueEl } = setup();
+    resolved();
+    expect(scans).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 150; i++) resolved();
+    expect(scans).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(RESOLVED_RESCAN_INTERVAL_MS);
+    expect(scans).toHaveBeenCalledTimes(2);
+    expect(valueEl.textContent).toBe("quarterly OKR");
+    patch.disable();
+  });
+
+  it("DB2 disabling drops the waiting scan", () => {
+    const { patch, resolved, scans } = setup();
+    resolved();
+    resolved();
+    patch.disable();
+    jest.advanceTimersByTime(RESOLVED_RESCAN_INTERVAL_MS * 2);
+    expect(scans).toHaveBeenCalledTimes(1);
+  });
+
+  it("DB3 a disabled patch does not scan on 'resolved'", () => {
+    const { patch, resolved, scans } = setup();
+    patch.disable();
+    resolved();
+    jest.advanceTimersByTime(RESOLVED_RESCAN_INTERVAL_MS * 2);
+    expect(scans).not.toHaveBeenCalled();
   });
 });

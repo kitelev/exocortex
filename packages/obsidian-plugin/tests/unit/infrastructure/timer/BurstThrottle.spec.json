@@ -1,0 +1,81 @@
+{
+  "_doc": "Revert-verify for ems__Bug 351f95fe: Obsidian fires metadataCache 'resolved' after almost every written file, so the full-vault rescans done on it are throttled. Axes BT1..BT6. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/timer/BurstThrottle.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/infrastructure/timer/BurstThrottle.test.ts -t \"BT\\\\d\" --verbose 2>&1",
+  "red_re": "› (BT\\d) ",
+  "mutants": {
+    "T1_no_throttle": {
+      "from": "    if (this.timer !== null) {\n      this.pending = true;\n      return;\n    }\n    this.start();",
+      "to": "    this.run();",
+      "expect": [
+        "BT2",
+        "BT5",
+        "BT6"
+      ],
+      "_note": "The pre-fix behaviour: one run per signal."
+    },
+    "T2_last_signal_lost": {
+      "from": "      this.pending = true;",
+      "to": "      this.pending = false;",
+      "expect": [
+        "BT2",
+        "BT4"
+      ]
+    },
+    "T3_ticks_without_signals": {
+      "from": "      if (!this.pending) return;\n      this.pending = false;",
+      "to": "      this.pending = false;",
+      "expect": [
+        "BT1",
+        "BT2",
+        "BT4"
+      ],
+      "_note": "BT3 stays green: the idle tick makes the second run it expects. T4 pins BT3."
+    },
+    "T4_plain_debounce": {
+      "from": "    if (this.timer !== null) {\n      this.pending = true;\n      return;\n    }\n    this.start();",
+      "to": "    this.cancel();\n    this.timer = setTimeout(() => { this.timer = null; this.run(); }, this.intervalMs);",
+      "expect": [
+        "BT1",
+        "BT2",
+        "BT3",
+        "BT4",
+        "BT5",
+        "BT6"
+      ],
+      "_note": "The rejected alternative: a lone signal late, a long burst never served."
+    },
+    "T5_flush_without_signal": {
+      "from": "    if (!this.pending) return;\n    this.cancel();",
+      "to": "    this.cancel();",
+      "expect": [
+        "BT4"
+      ]
+    },
+    "T6_cancel_keeps_timer": {
+      "from": "    if (this.timer !== null) clearTimeout(this.timer);\n    this.timer = null;\n    this.pending = false;",
+      "to": "",
+      "expect": [
+        "BT4",
+        "BT5"
+      ]
+    },
+    "T7_armed_after_the_step": {
+      "from": "    this.timer = setTimeout(() => {\n      this.timer = null;\n      if (!this.pending) return;\n      this.pending = false;\n      this.start();\n    }, this.intervalMs);\n    this.run();\n",
+      "to": "    this.run();\n    this.timer = setTimeout(() => {\n      this.timer = null;\n      if (!this.pending) return;\n      this.pending = false;\n      this.start();\n    }, this.intervalMs);\n",
+      "expect": [
+        "BT6"
+      ]
+    }
+  }
+}
