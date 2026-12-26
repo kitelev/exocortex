@@ -68,10 +68,11 @@
       "expect": ["A6"]
     },
     "M8_having_filter_via_aggregate_table": {
-      "_note": "The Filter is translated through the aggregate-aware operator table instead of the full expression translator: IN in HAVING without grouping drops its list (A4). Spec stage: also A24 — the aggregate-aware table loses the IN list on the ASK path too.",
+      "_note": "The Filter is translated through the aggregate-aware operator table instead of the full expression translator: IN in HAVING without grouping drops its list (A4). Spec stage: also A24 — the aggregate-aware table loses the IN list on the ASK path too. Since ems__Bug 2f27f300 (PR #4795) the aggregate-aware table keeps the IN list, so both tables agree on these axes and the mutant is a no-op — declared zero (measured 26.12).",
       "from": "        expression: this.expressionTranslator.translateExpression(expr),",
       "to": "        expression: this.aggregateTranslator.transformExpressionWithAggregateVars(expr, new Map()),",
-      "expect": ["A4", "A24"]
+      "expect": [],
+      "_canary": "M5_select_having_builds_group"
     },
     "M9_order_aggregates_not_collected": {
       "_note": "ORDER BY aggregates are not collected (SELECT and ASK): SELECT refuses the query again, ASK builds no group (form 3).",
@@ -141,10 +142,11 @@
       "expect": ["A21", "A23"]
     },
     "W2_ask_having_via_aggregate_table": {
-      "_note": "Review of the spec, W2 (the reviewer's patch verbatim): ASK reuses the HAVING conditions already translated through the aggregate-aware operator table instead of havingAsFilter — the most natural implementation; that table loses the IN list (2f27f300). Passed all 146 tests of the plan: IN was checked in SELECT only (A4), and M8 mutates the shared havingAsFilter, not the ASK path. A24 must turn red. Measured: A21 too — its forms now include HAVING (?l IN (\"Asset Two\")), which SELECT answers through the full translator.",
+      "_note": "Review of the spec, W2 (the reviewer's patch verbatim): ASK reuses the HAVING conditions already translated through the aggregate-aware operator table instead of havingAsFilter — the most natural implementation; that table loses the IN list (2f27f300). Passed all 146 tests of the plan: IN was checked in SELECT only (A4), and M8 mutates the shared havingAsFilter, not the ASK path. A24 must turn red. Measured: A21 too — its forms now include HAVING (?l IN (\"Asset Two\")), which SELECT answers through the full translator. Since ems__Bug 2f27f300 (PR #4795) the aggregate-aware table keeps the IN list, so both tables agree on these axes and the mutant is a no-op — declared zero (measured 26.12).",
       "from": "      where = this.havingAsFilter(where, modifiers.having);\n",
       "to": "      // reuse the HAVING conditions already translated above\n      for (const expression of havingExpressions) {\n        where = { type: \"filter\", expression, input: where };\n      }\n",
-      "expect": ["A21", "A24"]
+      "expect": [],
+      "_canary": "M5_select_having_builds_group"
     },
     "M23_select_any_order_groups": {
       "_note": "Spec stage (axis coverage, §A159): A12 was green on the base and held by NO mutant — the plan named M9 / M10, the driver shows neither reddens it. Plausible misreading of §18.2.4.1: any ORDER BY groups the SELECT level.",

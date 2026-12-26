@@ -1,0 +1,35 @@
+{
+  "_doc": "Mutants on the refusal of an aggregate inside a GROUP BY key (ems__Bug a7a6dd0a).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/group-key-aggregate-a7a6dd0a.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/algebra/AlgebraTranslator.ts",
+  "mutants": {
+    "GA1_guard_off": {
+      "_note": "The refusal never fires: the parser-level error comes back.",
+      "from": "      if (containsAggregate(expr)) {",
+      "to": "      if (false && containsAggregate(expr)) {",
+      "expect": ["A1", "A2", "A3"]
+    },
+    "GA2_list_not_searched": {
+      "_note": "The helper does not look into arrays: an aggregate inside an IN list slips through. A2 too: a function call keeps its arguments in an array, so STR(MAX(?l)) slips through as well.",
+      "from": "  if (Array.isArray(node)) return node.some(containsAggregate);",
+      "to": "  if (Array.isArray(node)) return false;",
+      "expect": ["A2", "A3"]
+    },
+    "GA3_subquery_searched": {
+      "_note": "The helper descends into graph patterns: an aggregate of an EXISTS subquery is taken for the key's own.",
+      "from": "  if (n.patterns !== undefined) return false;",
+      "to": "  if (n.patterns !== undefined) return JSON.stringify(n.patterns).includes('\"aggregate\"');",
+      "expect": ["A5"]
+    }
+  }
+}
