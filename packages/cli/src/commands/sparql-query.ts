@@ -15,6 +15,8 @@ import {
   type SolutionMapping,
   type ConstructOperation,
   type AlgebraOperation,
+  type AggregateSkip,
+  formatAggregateSkipNotice,
   SPARQL_PREFIXES,
 } from "@kitelev/exocortex-core";
 import { TableFormatter } from "../formatters/TableFormatter.js";
@@ -35,7 +37,7 @@ import { SPARQLErrorEnhancer } from "../utils/SPARQLErrorEnhancer.js";
 import { NTriplesFormatter } from "../utils/NTriplesFormatter.js";
 import { scanVaultNamespaces } from "../utils/VaultNamespaceScanner.js";
 import { injectExocortexPrefixes, transformShorthandNotation, filterOntologyPrefixes } from "../utils/QueryPrefixInjector.js";
-import { runSparqlBatch } from "./query-batch.js";
+import { runSparqlBatch, cachedNoticeLines } from "./query-batch.js";
 import { collapseControlCharacters } from "../utils/controlCharacters.js";
 
 export interface SparqlQueryOptions {
@@ -253,7 +255,7 @@ export async function executeWithTimeout<T>(
 /** What one executed (non-UPDATE) query produced. */
 export type ExecutedQuery =
   | { kind: "construct"; triples: Triple[] }
-  | { kind: "select"; results: SolutionMapping[] };
+  | { kind: "select"; results: SolutionMapping[]; aggregateSkips: AggregateSkip[] };
 
 /**
  * Ticket 8ada0615 — translate → optimize, ONE implementation for `query` and
@@ -285,7 +287,9 @@ export async function executeAlgebra(
   if (executor.isConstructQuery(algebra)) {
     return { kind: "construct", triples: await executeWithTimeout(executor.executeConstruct(algebra), timeoutMs, startTime) };
   }
-  return { kind: "select", results: await executeWithTimeout(executor.executeAll(algebra), timeoutMs, startTime) };
+  const results = await executeWithTimeout(executor.executeAll(algebra), timeoutMs, startTime);
+  // req a38c0b2f — the SUM / AVG that skipped values; each caller names them on stderr.
+  return { kind: "select", results, aggregateSkips: executor.aggregateSkips() };
 }
 
 /**
@@ -632,6 +636,8 @@ export function sparqlQueryCommand(): Command {
                 console.log(`  Query result cache: HIT`);
               }
             }
+            // req a38c0b2f — the answer was stored with its skipped-values line: a hit says it too.
+            for (const notice of cachedNoticeLines(cachedEntry.notices)) console.error(notice);
             return;
           }
         }
@@ -967,6 +973,10 @@ export function sparqlQueryCommand(): Command {
           progressIndicator?.stop();
           const totalDuration = Date.now() - startTime;
 
+          // req a38c0b2f — how many values SUM / AVG skipped: stderr only, after the answer,
+          // so stdout stays the same document; stored with the cached answer for a hit.
+          const skipNotice = formatAggregateSkipNotice(executed.aggregateSkips);
+
           // Cache the SELECT result for future queries
           const bindings = results.map((r) => r.toJSON());
           if (useQueryResultCache) {
@@ -976,7 +986,14 @@ export function sparqlQueryCommand(): Command {
               bindings,
             };
             const queryResultCache = new QueryResultCache();
-            await queryResultCache.set(cacheKeyQuery, cacheableResult, cacheTtlSeconds, vaultSignature, pruneStats?.recorded);
+            await queryResultCache.set(
+              cacheKeyQuery,
+              cacheableResult,
+              cacheTtlSeconds,
+              vaultSignature,
+              pruneStats?.recorded,
+              skipNotice === null ? undefined : [skipNotice],
+            );
           }
 
           if (outputFormat === "json") {
@@ -1027,6 +1044,7 @@ export function sparqlQueryCommand(): Command {
               }
             }
           }
+          if (skipNotice !== null) console.error(skipNotice);
         }
       } catch (error) {
         handleSparqlError(error as Error, queryString, outputFormat, querySourceFile);

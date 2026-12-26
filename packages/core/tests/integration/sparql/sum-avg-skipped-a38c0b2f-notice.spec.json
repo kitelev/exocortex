@@ -1,0 +1,41 @@
+{
+  "_doc": "Revert-verify mutants for req a38c0b2f — the notice formatter (aggregateSkipNotice.ts): its exact form, its total and the batch form. Same harness as sum-avg-skipped-a38c0b2f.spec.json. `tree`/`subject` are placeholders — run on a copy with the paths substituted (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/sum-avg-skipped-a38c0b2f.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/executors/aggregateSkipNotice.ts",
+  "mutants": {
+    "F1_as_always_named": {
+      "_note": "« AS ?__aggN » is printed for an aggregate inside an expression.",
+      "from": "const as = skip.variable.startsWith(\"__agg\") ? \"\" : ` AS ?${skip.variable}`;",
+      "to": "const as = ` AS ?${skip.variable}`;",
+      "expect": ["K8"]
+    },
+    "F2_no_entry_name": {
+      "_note": "The batch form loses the entry name.",
+      "from": "const who = entryName === undefined ? \"\" : `${JSON.stringify(entryName)}: `;",
+      "to": "const who = \"\";",
+      "expect": ["K15"]
+    },
+    "F3_total_counts_aggregates": {
+      "_note": "The total counts the listed aggregates instead of the skipped values.",
+      "from": "const total = counted.reduce((acc, skip) => acc + skip.skipped, 0);",
+      "to": "const total = counted.length;",
+      "expect": ["K10"]
+    },
+    "F4_empty_record_prints": {
+      "_note": "An empty record still yields a line (with 0) instead of null.",
+      "from": "if (counted.length === 0) return null;",
+      "to": "if (skips === undefined) return null;",
+      "expect": ["K9"]
+    }
+  }
+}

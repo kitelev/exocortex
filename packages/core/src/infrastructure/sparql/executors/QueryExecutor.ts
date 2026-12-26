@@ -30,7 +30,7 @@ import { OptionalExecutor } from "./OptionalExecutor";
 import { UnionExecutor } from "./UnionExecutor";
 import { MinusExecutor } from "./MinusExecutor";
 import { ValuesExecutor } from "./ValuesExecutor";
-import { AggregateExecutor } from "./AggregateExecutor";
+import { AggregateExecutor, type AggregateSkip } from "./AggregateExecutor";
 import { ConstructExecutor } from "./ConstructExecutor";
 import { ServiceExecutor, ServiceExecutorConfig } from "./ServiceExecutor";
 import { GraphExecutor } from "./GraphExecutor";
@@ -220,6 +220,15 @@ export class ExoQLQueryExecutor {
       }
     }
     return false;
+  }
+
+  /**
+   * The SUM / AVG of the queries this executor ran that skipped at least one value — not a
+   * number, infinite, or a failed argument — with how many (req a38c0b2f). The CLI names
+   * them on stderr; an empty list means nothing was skipped.
+   */
+  aggregateSkips(): AggregateSkip[] {
+    return this.aggregateExecutor.aggregateSkips();
   }
 
   /**

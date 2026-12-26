@@ -55,7 +55,11 @@ jest.unstable_mockModule("@kitelev/exocortex-core", () => ({
   })),
   ExoQLQueryExecutor: jest.fn(() => ({
     executeAll: jest.fn().mockResolvedValue([]),
+    // req a38c0b2f — the skipped-values record executeAlgebra reads after a SELECT.
+    aggregateSkips: jest.fn().mockReturnValue([]),
   })),
+  // req a38c0b2f — the stderr notice of skipped SUM / AVG values (shape stub: nothing skipped).
+  formatAggregateSkipNotice: jest.fn().mockReturnValue(null),
 
   QueryExecutor: jest.fn(() => ({
     executeAll: jest.fn().mockResolvedValue([]),

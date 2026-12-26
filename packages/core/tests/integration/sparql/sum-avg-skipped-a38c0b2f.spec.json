@@ -1,0 +1,96 @@
+{
+  "_doc": "Revert-verify mutants for req a38c0b2f (founder decision 26.12.2026): SUM / AVG skip a value that is not a number and a solution whose argument fails, and count every skipped value per aggregate binding. Each mutant removes one guarantee of AggregateExecutor and must redden exactly the axes in `expect`. `red_re` anchors on the jest failure header `● <suite> › <axis> `. `tree`/`subject` are placeholders — run the matrix on a copy with the paths substituted (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/sum-avg-skipped-a38c0b2f.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/executors/AggregateExecutor.ts",
+  "mutants": {
+    "M1_hex_prefix_is_a_number": {
+      "_note": "0x/0b/0o texts go to Number() again: 0x1F counts as 31.",
+      "from": "if (text === \"\" || JS_ONLY_NUMBER_PREFIX.test(text)) {",
+      "to": "if (text === \"\") {",
+      "expect": ["K4"]
+    },
+    "M2_empty_string_is_zero": {
+      "_note": "The empty string reaches Number(\"\") = 0 and joins the average as a zero.",
+      "from": "if (text === \"\" || JS_ONLY_NUMBER_PREFIX.test(text)) {",
+      "to": "if (JS_ONLY_NUMBER_PREFIX.test(text)) {",
+      "expect": ["K5"]
+    },
+    "M3_nan_not_counted": {
+      "_note": "A text that is not wholly a number is skipped but no longer counted. Every axis whose skipped value is a non-numeric text reddens (measured).",
+      "from": "else if (Number.isNaN(n)) nonNumeric++;",
+      "to": "else if (Number.isNaN(n)) { /* uncounted */ }",
+      "expect": ["K1", "K5", "K7", "K8", "K10", "K11", "K12", "K13", "K14"]
+    },
+    "M4_failed_argument_not_counted": {
+      "_note": "A solution whose argument expression fails is skipped silently.",
+      "from": "if (!isVariable) failed++;",
+      "to": "if (!isVariable) { /* uncounted */ }",
+      "expect": ["K2", "K5"]
+    },
+    "M5_unbound_variable_counted": {
+      "_note": "An unbound plain variable argument is counted as skipped.",
+      "from": "if (!isVariable) failed++;",
+      "to": "failed++;",
+      "expect": ["K3", "K9"]
+    },
+    "M6_infinite_not_counted": {
+      "_note": "Infinite values stay skipped, but the count leaves them out.",
+      "from": "this.recordSkips(binding, failed + dropped + nonNumeric);",
+      "to": "this.recordSkips(binding, failed + nonNumeric);",
+      "expect": ["K6"]
+    },
+    "M7_groups_not_summed": {
+      "_note": "The count of the last group replaces the earlier ones.",
+      "from": "known.skipped += skipped;",
+      "to": "known.skipped = skipped;",
+      "expect": ["K7"]
+    },
+    "M8_distinct_not_named": {
+      "_note": "The notice drops DISTINCT from the argument.",
+      "from": "argument: binding.expression.distinct ? `DISTINCT ${arg}` : arg,",
+      "to": "argument: arg,",
+      "expect": ["K14"]
+    },
+    "M9_keyed_by_name": {
+      "_note": "Records keyed by the bound variable's name: two subqueries binding ?s merge.",
+      "from": "const known = this.skips.get(binding);",
+      "to": "const known = [...this.skips.values()].find((k) => k.variable === binding.variable && k.aggregation === aggregation);",
+      "expect": ["K11"]
+    },
+    "M10_zero_recorded": {
+      "_note": "An aggregate that skipped nothing gets a record with 0. K12 too (measured): its clean query (FILTER isNumeric) then carries a zero record, so evaluateWithExoEval adds aggregateSkips to a result that must keep its shape.",
+      "from": "if (binding === undefined || skipped === 0) return;",
+      "to": "if (binding === undefined) return;",
+      "expect": ["K3", "K9", "K12"]
+    },
+    "M11_no_count_at_all": {
+      "_note": "The SUM / AVG branch records nothing (the record of the previous code). Every axis that expects a record reddens (measured).",
+      "from": "this.recordSkips(binding, failed + dropped + nonNumeric);",
+      "to": "void (failed + dropped + nonNumeric);",
+      "expect": [
+        "K1",
+        "K2",
+        "K4",
+        "K5",
+        "K6",
+        "K7",
+        "K8",
+        "K10",
+        "K11",
+        "K12",
+        "K13",
+        "K14"
+      ]
+    }
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "_doc": "Revert-verify mutants for req a38c0b2f — the CLI half (packages/cli/src/commands/query-batch.ts): the skipped-values notice on stderr, stdout unchanged, the result-cache replay. Harness: sum-avg-skipped-a38c0b2f.integration.test.ts. `tree`/`subject` are placeholders — run on a copy with the paths substituted (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sum-avg-skipped-a38c0b2f.integration.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/query-batch.ts",
+  "mutants": {
+    "N5_batch_notice_off": {
+      "_note": "query --batch prints no notice for a fresh answer (nor stores one).",
+      "from": "          if (skipNotice !== null) sink.progress(skipNotice);",
+      "to": "          void sink;",
+      "expect": ["B1"]
+    },
+    "N6_batch_no_name": {
+      "_note": "The batch notice loses the entry name.",
+      "from": "formatAggregateSkipNotice(executed.aggregateSkips, entry.name)",
+      "to": "formatAggregateSkipNotice(executed.aggregateSkips)",
+      "expect": ["B1", "B2"]
+    },
+    "N7_batch_hit_not_replaying": {
+      "_note": "A batch cache hit prints no notice.",
+      "from": "        for (const line of cachedLines[i]) sink.progress(line);",
+      "to": "        void cachedLines;",
+      "expect": ["B2"]
+    },
+    "N8_stored_lines_unchecked": {
+      "_note": "A stored notices value is printed without validation: a malformed entry prints garbage or crashes.",
+      "from": "  return Array.isArray(stored) ? stored.filter((line): line is string => typeof line === \"string\" && line.length > 0) : [];",
+      "to": "  return (stored ?? []) as string[];",
+      "expect": ["Q5"]
+    }
+  }
+}

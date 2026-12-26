@@ -39,6 +39,7 @@ import type {
   ConstructOperation,
 } from "../infrastructure/sparql/algebra/AlgebraOperation";
 import type { SolutionMapping } from "../infrastructure/sparql/SolutionMapping";
+import type { AggregateSkip } from "../infrastructure/sparql/executors/AggregateExecutor";
 import type { Triple } from "../domain/models/rdf/Triple";
 import type { ITripleStore } from "../interfaces/ITripleStore";
 import { validateExoQLAllowlist } from "./AllowlistValidator";
@@ -53,7 +54,13 @@ export interface EvaluateWithExoEvalOptions {
 }
 
 export type ExoQLEvalResult =
-  | { kind: "select"; rows: SolutionMapping[]; variables: string[] }
+  | {
+      kind: "select";
+      rows: SolutionMapping[];
+      variables: string[];
+      /** SUM / AVG that skipped values (req a38c0b2f) — present only when any did. */
+      aggregateSkips?: AggregateSkip[];
+    }
   | { kind: "ask"; result: boolean }
   | { kind: "construct"; triples: Triple[] };
 
@@ -153,9 +160,12 @@ export async function evaluateWithExoEval(
     return { kind: "construct", triples };
   }
   const rows = await executor.executeAll(algebra);
+  const aggregateSkips = executor.aggregateSkips();
   return {
     kind: "select",
     rows,
     variables: declaredProjection(ast) ?? boundVariables(rows),
+    // Absent when nothing was skipped, so the result keeps its shape (req a38c0b2f).
+    ...(aggregateSkips.length > 0 ? { aggregateSkips } : {}),
   };
 }
