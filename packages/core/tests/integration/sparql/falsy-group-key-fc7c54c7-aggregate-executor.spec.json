@@ -14,10 +14,10 @@
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/executors/AggregateExecutor.ts",
   "mutants": {
     "FK1_row_copy_truthy": {
-      "_note": "The key value is copied into the row only when truthy: a false / 0 / \"\" group shows its key unbound. F3 stays green: it judges the number of groups only, and a dropped \"\" reads as unbound in its helper anyway.",
+      "_note": "The key value is copied into the row only when truthy: a false / 0 / \"\" group shows its key unbound.",
       "from": "          if (term !== undefined && term !== null) {",
       "to": "          if (term) {",
-      "expect": ["F1", "F2"]
+      "expect": ["F1", "F2", "F3"]
     },
     "FK2_key_truthy": {
       "_note": "A falsy key gets the unbound group's key: 0 and \"\" merge with unbound solutions.",

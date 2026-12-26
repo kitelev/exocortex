@@ -67,8 +67,7 @@ describe('GROUP BY: 0, false and "" are bound keys (bug fc7c54c7)', () => {
     const r = await groups(
       'SELECT ?v (COUNT(*) AS ?n) WHERE { { ?s ex:w ?w BIND(SUBSTR("abc", 9) AS ?v) } UNION { ?s ex:z ?z } } GROUP BY ?v',
     );
-    expect(r).toHaveLength(2);
-    expect(r).toContain("UNBOUND:2");
+    expect(r).toEqual([":2", "UNBOUND:2"]);
   });
 
   it("F4 — unbound solutions alone still form one group", async () => {
