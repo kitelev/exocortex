@@ -60,7 +60,7 @@ export class ConceptDefinitionSpecService {
     this.initialized = true;
   }
 
-  /** Immediate rescan — for the rare cold-start ("resolved") rebuild, not the high-frequency path. */
+  /** Immediate rescan. "resolved" is high-frequency too: call it through a `BurstThrottle` there. */
   refresh(): void {
     this.scanVault();
   }

@@ -1,0 +1,66 @@
+{
+  "_doc": "Revert-verify for ems__Bug 351f95fe: Obsidian fires metadataCache 'resolved' after almost every written file, so the full-vault rescans done on it are throttled. Axes DB1..DB4. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/presentation/properties/PropertiesDefinitionValuePatch.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/presentation/properties/PropertiesDefinitionValuePatch.test.ts -t \"DB\\d\" --verbose 2>&1",
+  "red_re": "› (DB\\d) ",
+  "mutants": {
+    "D1_pre_fix": {
+      "from": "        if (this.enabled) this.resolvedRescan.trigger();",
+      "to": "        this.specService.refresh();\n        this.restoreAll();\n        this.patchAllPropertiesBlocks();",
+      "expect": [
+        "DB1",
+        "DB2",
+        "DB3"
+      ],
+      "_note": "The three lines this fix replaced."
+    },
+    "D2_not_cancelled_on_disable": {
+      "from": "    this.resolvedRescan.cancel();\n",
+      "to": "",
+      "expect": [
+        "DB2"
+      ]
+    },
+    "D3_disabled_patch_scans": {
+      "from": "        if (this.enabled) this.resolvedRescan.trigger();",
+      "to": "        this.resolvedRescan.trigger();",
+      "expect": [
+        "DB3"
+      ]
+    },
+    "D4_rows_not_repatched": {
+      "from": "      this.restoreAll();\n      this.patchAllPropertiesBlocks();\n    }, RESOLVED",
+      "to": "      this.restoreAll();\n    }, RESOLVED",
+      "expect": [
+        "DB1",
+        "DB4"
+      ]
+    },
+    "D5_drawn_rows_not_restored": {
+      "from": "      this.specService.refresh();\n      this.restoreAll();\n",
+      "to": "      this.specService.refresh();\n",
+      "expect": [
+        "DB4"
+      ]
+    },
+    "D6_template_not_rescanned": {
+      "from": "      this.specService.refresh();\n      this.restoreAll();\n",
+      "to": "      this.restoreAll();\n",
+      "expect": [
+        "DB1",
+        "DB2",
+        "DB4"
+      ]
+    }
+  }
+}

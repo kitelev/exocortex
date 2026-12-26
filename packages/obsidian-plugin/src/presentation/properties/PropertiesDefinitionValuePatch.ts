@@ -5,6 +5,7 @@ import {
 } from "@plugin/domain/concept-definition/ConceptDefinitionResolver";
 import { unwrapLinkTarget } from "@kitelev/exocortex-core";
 import { ConceptDefinitionSpecService } from "@plugin/domain/concept-definition/ConceptDefinitionSpecService";
+import { BurstThrottle, RESOLVED_RESCAN_INTERVAL_MS } from "@plugin/infrastructure/timer";
 
 /**
  * PropertiesDefinitionValuePatch — renders a concept's `concept__Concept_definition` as a
@@ -62,12 +63,18 @@ export class PropertiesDefinitionValuePatch {
   private patched: PatchRecord[] = [];
   private resolver: ConceptDefinitionResolver;
   private specService: ConceptDefinitionSpecService;
+  private resolvedRescan: BurstThrottle;
 
   constructor(plugin: Plugin) {
     this.plugin = plugin;
     this.app = plugin.app;
     this.resolver = new ConceptDefinitionResolver(this.buildMetadataResolver());
     this.specService = new ConceptDefinitionSpecService(this.app);
+    this.resolvedRescan = new BurstThrottle(() => {
+      this.specService.refresh();
+      this.restoreAll();
+      this.patchAllPropertiesBlocks();
+    }, RESOLVED_RESCAN_INTERVAL_MS);
   }
 
   enable(): void {
@@ -93,14 +100,15 @@ export class PropertiesDefinitionValuePatch {
       }),
     );
 
-    // "resolved" fires once the initial vault parse finishes; on a fresh/tarball install it
+    // "resolved" ends the initial vault parse; on a fresh/tarball install it
     // arrives AFTER enable() (mirrors PropertiesLabelPatch Finding 4) — without it the
-    // genus/differentia targets resolve to null labels on first render.
+    // genus/differentia targets resolve to null labels on first render. Obsidian also fires it
+    // after almost every written file, and the rescan walks the whole vault — hence the burst
+    // throttle (ems__Bug 351f95fe).
     this.plugin.registerEvent(
       this.app.metadataCache.on("resolved", () => {
-        this.specService.refresh();
-        this.restoreAll();
-        this.patchAllPropertiesBlocks();
+        // The listener outlives disable(): a disabled patch neither scans nor arms a timer.
+        if (this.enabled) this.resolvedRescan.trigger();
       }),
     );
 
@@ -120,6 +128,7 @@ export class PropertiesDefinitionValuePatch {
   disable(): void {
     if (!this.enabled) return;
     this.enabled = false;
+    this.resolvedRescan.cancel();
 
     if (this.observer) {
       this.observer.disconnect();
