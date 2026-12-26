@@ -14,16 +14,22 @@
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/executors/AggregateExecutor.ts",
   "mutants": {
     "FK1_row_copy_truthy": {
-      "_note": "The key value is copied into the row only when truthy: a false / 0 / \"\" group shows its key unbound.",
+      "_note": "The key value is copied into the row only when truthy: a false / 0 / \"\" group shows its key unbound. F3 left with ems__Bug 91bed780: a computed \"\" is bound as the empty literal — an object, truthy — so the truthy check no longer sees it; FK3 holds F3.",
       "from": "          if (term !== undefined && term !== null) {",
       "to": "          if (term) {",
-      "expect": ["F1", "F2", "F3"]
+      "expect": ["F1", "F2"]
     },
     "FK2_key_truthy": {
-      "_note": "A falsy key gets the unbound group's key: 0 and \"\" merge with unbound solutions.",
+      "_note": "A falsy key gets the unbound group's key: 0 and \"\" merge with unbound solutions. F3 left with ems__Bug 91bed780: the empty literal is truthy, so it no longer takes the unbound key here; FK3 holds F3.",
       "from": "        if (term === undefined || term === null) return \"\";",
       "to": "        if (!term) return \"\";",
-      "expect": ["F2", "F3"]
+      "expect": ["F2"]
+    },
+    "FK3_empty_literal_key_unbound": {
+      "_note": "Added for ems__Bug 91bed780: a computed \"\" is bound as the empty literal now, so F3 reaches the key through the Literal branch. The empty literal keys like an unbound solution and merges with it.",
+      "from": "      return `L^${dt}\\u0000${term.value}`;",
+      "to": "      return term.value === \"\" ? \"\" : `L^${dt}\\u0000${term.value}`;",
+      "expect": ["F3"]
     }
   }
 }

@@ -148,10 +148,10 @@
       "expect": ["K11", "K14"]
     },
     "M18_direction_dropped": {
-      "_note": "A literal answered by the aggregate is rebuilt from value / datatype / language — the base direction is lost: \"x\"@ar--rtl comes out \"x\"@ar (spec review R4).",
+      "_note": "A literal answered by the aggregate is rebuilt from value / datatype / language — the base direction is lost: \"x\"@ar--rtl comes out \"x\"@ar (spec review R4). G10 and G19 red too since ems__Bug 91bed780: the rebuilt `new Literal(\"\")` of the empty literal throws «Literal value cannot be empty» (measured), failing the query.",
       "from": "      return term;\n    }\n    if (typeof term === \"number\")",
       "to": "      return term instanceof Literal ? new Literal(term.value, term.datatype, term.language) : term;\n    }\n    if (typeof term === \"number\")",
-      "expect": ["G20"]
+      "expect": ["G10", "G19", "G20"]
     },
     "M19_blank_node_key_undefined": {
       "_note": "The comparison key is read as `.value` of ANY object: a blank node has none, its key turns \"undefined\" and sorts after every text — MIN / MAX of a blank node against \"abc\" swap (closure review N1).",

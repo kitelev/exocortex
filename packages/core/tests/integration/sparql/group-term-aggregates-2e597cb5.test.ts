@@ -393,6 +393,9 @@ describe(SUITE, () => {
   it("G10 an empty-string value answers \"\" — the empty literal, as BIND(\"\") binds it — and the query does not fail", async () => {
     expect(await one(`SELECT (MIN(?w) AS ?m) WHERE { BIND("" AS ?w) }`)).toEqual(["lit", "", `${XSD}string`]);
     expect(await one(`SELECT (SAMPLE(?w) AS ?m) WHERE { BIND("" AS ?w) }`)).toEqual(["lit", "", `${XSD}string`]);
+    // An expression argument yields the JS "" itself (not a binding) — the aggregate's own
+    // branch for the empty string (M8, M14), which a bound variable no longer reaches.
+    expect(await one(`SELECT (MIN(CONCAT(?w, "")) AS ?m) WHERE { BIND("" AS ?w) }`)).toEqual(["lit", "", `${XSD}string`]);
   });
 
   it("G19 the empty string takes part in the choice: MIN of {\"\", \"x\"} is not \"x\", whatever the order", async () => {
@@ -403,6 +406,13 @@ describe(SUITE, () => {
       expect(r).toHaveLength(1);
       expect(describeTerm(r[0].get("mi"))).not.toEqual(["lit", "x", `${XSD}string`]);
       expect(describeTerm(r[0].get("ma"))).toEqual(["lit", "x", `${XSD}string`]);
+      // The same through an expression argument, which yields the JS "" (ems__Bug 91bed780).
+      const e = await run(
+        `SELECT (MIN(CONCAT(?w, "")) AS ?mi) (MAX(CONCAT(?w, "")) AS ?ma) WHERE { VALUES ?k { ${order} } BIND(IF(?k = 1, "", "x") AS ?w) }`,
+      );
+      expect(e).toHaveLength(1);
+      expect(describeTerm(e[0].get("mi"))).not.toEqual(["lit", "x", `${XSD}string`]);
+      expect(describeTerm(e[0].get("ma"))).toEqual(["lit", "x", `${XSD}string`]);
     }
   });
 
