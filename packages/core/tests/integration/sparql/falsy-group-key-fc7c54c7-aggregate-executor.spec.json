@@ -1,0 +1,29 @@
+{
+  "_doc": "Mutants on GROUP BY's bound checks (ems__Bug fc7c54c7): 0, false and \"\" are bound keys, not \"no value\".",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/falsy-group-key-fc7c54c7.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/executors/AggregateExecutor.ts",
+  "mutants": {
+    "FK1_row_copy_truthy": {
+      "_note": "The key value is copied into the row only when truthy: a false / 0 / \"\" group shows its key unbound.",
+      "from": "          if (term !== undefined && term !== null) {",
+      "to": "          if (term) {",
+      "expect": ["F1", "F2", "F3"]
+    },
+    "FK2_key_truthy": {
+      "_note": "A falsy key gets the unbound group's key: 0 and \"\" merge with unbound solutions.",
+      "from": "        if (term === undefined || term === null) return \"\";",
+      "to": "        if (!term) return \"\";",
+      "expect": ["F2", "F3"]
+    }
+  }
+}

@@ -82,7 +82,7 @@ export class AggregateExecutor {
       for (const varName of operation.variables) {
         if (groupSolutions.length > 0) {
           const term = groupSolutions[0].get(varName);
-          if (term) {
+          if (term !== undefined && term !== null) {
             resultBindings.set(varName, term);
           }
         }
@@ -145,7 +145,7 @@ export class AggregateExecutor {
     return variables
       .map((v) => {
         const term = solution.get(v);
-        if (!term) return "";
+        if (term === undefined || term === null) return "";
         return this.termToString(term);
       })
       .join("|");
@@ -157,8 +157,7 @@ export class AggregateExecutor {
    * `"x"@en` and `"x"@de` are different groups (ems__Bug da2d78ac). A plain literal and
    * `xsd:string` are one term (RDF 1.1; Literal already lower-cases a language tag). The
    * engine's own JS values key as the literal they stand for — a string as a plain literal, a
-   * number and a boolean in their XSD type (a falsy computed value — 0, false, "" — still never
-   * reaches here: computeGroupKey treats it as unbound, an older defect filed separately).
+   * number and a boolean in their XSD type (0, false and "" included — ems__Bug fc7c54c7).
    */
   private termToString(term: unknown): string {
     const XSD = "http://www.w3.org/2001/XMLSchema#";
