@@ -5,11 +5,63 @@ import {
   rmSync,
   writeFileSync,
 } from "fs";
-import { join } from "path";
+import { dirname, join } from "path";
+import { fileURLToPath } from "url";
+import { execFileSync } from "child_process";
+import { linkSync, symlinkSync } from "fs";
+import {
+  asset as parsePolicyAsset,
+  regularBytes,
+} from "../../src/mcp/authz/policy.js";
 import {
   compilePolicy,
   digestPolicyRecords,
 } from "../../src/mcp/authz/policy.js";
+
+// Coverage CI runs from the repo root without a prebuilt CLI. Compile the
+// actual entry and workspace source once into a disposable package, using
+// esbuild's production-style standalone Node bundle, not a fake query engine.
+let cliFixtureRoot: string | undefined;
+let fixtureCliEntry: string;
+beforeAll(() => {
+  cliFixtureRoot = realpathSync.native(mkdtempSync(join("/tmp", "mra-cli-")));
+  fixtureCliEntry = join(cliFixtureRoot, "pkg", "dist", "index.cjs");
+  const cliDir = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+  const options = {
+    absWorkingDir: cliDir,
+    entryPoints: ["src/index.ts"],
+    bundle: true,
+    platform: "node",
+    target: "node18",
+    format: "cjs",
+    outfile: fixtureCliEntry,
+    alias: {
+      "@kitelev/exocortex-core": resolve(cliDir, "../core/src/index.ts"),
+      "@kitelev/exocortex-services": resolve(
+        cliDir,
+        "../services/src/index.ts",
+      ),
+    },
+    define: {
+      "process.env.NODE_ENV": JSON.stringify("production"),
+      __CLI_VERSION__: JSON.stringify("a1-synthetic"),
+    },
+    keepNames: true,
+    logLevel: "silent",
+  };
+  execFileSync(
+    process.execPath,
+    [
+      "-e",
+      "require('esbuild').buildSync(JSON.parse(process.argv[1]))",
+      JSON.stringify(options),
+    ],
+    { cwd: cliDir, timeout: 20_000, stdio: "pipe" },
+  );
+}, 30000);
+afterAll(() => {
+  if (cliFixtureRoot) rmSync(cliFixtureRoot, { recursive: true, force: true });
+});
 
 const id = (n: number) =>
   "10000000-0000-4000-8000-" + String(n).padStart(12, "0");
@@ -69,7 +121,7 @@ function fixture() {
 }
 
 describe("read realm graph policy @req:2383dd12-be64-5434-b995-546613b30bff", () => {
-  it("enforces exact owner, space, class and deny-overrides independently of rule order", () => {
+  it("A1 @req:2383dd12-be64-5434-b995-546613b30bff enforces exact owner, space, class and deny-overrides independently of rule order", () => {
     const f = fixture();
     try {
       const policy = compilePolicy(
@@ -103,9 +155,36 @@ describe("read realm graph policy @req:2383dd12-be64-5434-b995-546613b30bff", ()
       f.clean();
     }
   });
-  it("refuses an unapproved graph revision, wrong resource and duplicate YAML field", () => {
+  it("A2 @req:2383dd12-be64-5434-b995-546613b30bff refuses an unapproved graph revision, wrong resource and duplicate YAML field", () => {
     const f = fixture();
     try {
+      const crlf = Buffer.from(
+        "\ufeff---\r\nexo__Asset_uid: " +
+          A +
+          '\r\nexo__Instance_class: "[[authz__Principal]]"\r\n---\r\nbody',
+      );
+      expect(parsePolicyAsset(crlf)).toEqual({
+        m: { exo__Asset_uid: A, exo__Instance_class: "[[authz__Principal]]" },
+        body: "body",
+      });
+      expect(() =>
+        parsePolicyAsset(
+          Buffer.from("---\nexo__Asset_uid: " + A + "\n---bad\nbody"),
+        ),
+      ).toThrow();
+      const ordinary = join(f.root, "canary");
+      writeFileSync(ordinary, "synthetic", { mode: 0o600 });
+      expect(regularBytes(ordinary, 32, true).toString()).toBe("synthetic");
+      const alias = join(f.root, "alias");
+      symlinkSync(ordinary, alias);
+      expect(() => regularBytes(alias, 32, true)).toThrow();
+      rmSync(alias);
+      linkSync(ordinary, alias);
+      expect(() => regularBytes(ordinary, 32, true)).toThrow();
+      rmSync(alias);
+      expect(() => regularBytes(ordinary, 2, true)).toThrow();
+      rmSync(ordinary);
+
       const revision = digestPolicyRecords(f.records);
       expect(() => compilePolicy(f.root, revision, "other")).toThrow();
       const extra = asset(id(99), "authz__Rule", {
@@ -411,7 +490,7 @@ function post(
   });
 }
 describe("actual isolated read projection, HTTP grant and portable View", () => {
-  it("physically excludes denied rows, links and body before query; mounts one shared descriptor @req:2383dd12-be64-5434-b995-546613b30bff @req:d04b0449-30be-5a00-947b-36220a698572", () => {
+  it("A3 physically excludes denied rows, links and body before query; mounts one shared descriptor @req:2383dd12-be64-5434-b995-546613b30bff @req:d04b0449-30be-5a00-947b-36220a698572", () => {
     const f = realmFixture();
     try {
       const a = join(f.copies, "a"),
@@ -463,7 +542,7 @@ describe("actual isolated read projection, HTTP grant and portable View", () => 
       f.clean();
     }
   });
-  it("authenticates HTTP owner, calls the real CLI against only the projected vault and withholds in-flight revoked output @req:2383dd12-be64-5434-b995-546613b30bff", async () => {
+  it("A4 @req:d04b0449-30be-5a00-947b-36220a698572 authenticates HTTP owner, calls the real CLI against only the projected vault and withholds in-flight revoked output @req:2383dd12-be64-5434-b995-546613b30bff", async () => {
     const f = realmFixture();
     const auth = ensureStateDir(join(f.root, "auth"));
     const access = {
@@ -506,7 +585,7 @@ describe("actual isolated read projection, HTTP grant and portable View", () => 
       version: "test",
       boundary: async () => f.boundary,
       makeRunner: () => async (args, options) => {
-        const answer = await createSelfCliRunner(resolve("dist/index.js"))(
+        const answer = await createSelfCliRunner(fixtureCliEntry)(
           args,
           options,
         );
@@ -691,6 +770,24 @@ describe("actual isolated read projection, HTTP grant and portable View", () => 
       expect(viewResponse.text).toContain("Alice task");
       expect(viewResponse.text).not.toContain("Bob task");
       expect(viewResponse.text).not.toContain("Sentinel hidden");
+      const aliceView = f.control.principals.alice.view;
+      const changeView = (view: typeof aliceView) =>
+        writeFileSync(
+          f.configPath,
+          JSON.stringify({
+            ...f.control,
+            principals: { ...f.control.principals, alice: { uid: A, view } },
+          }),
+          { mode: 0o600 },
+        );
+      changeView({ ...aliceView, active: false });
+      const preview = await rpc("view_preview", {});
+      expect(JSON.parse(preview.content[0].text).data.view.active).toBe(false);
+      expect((await rpc("view_read", {})).isError).toBe(true);
+      changeView({ ...aliceView, revision: "0".repeat(64) });
+      expect((await rpc("view_preview", {})).isError).toBe(true);
+      expect((await rpc("view_read", {})).isError).toBe(true);
+      writeFileSync(f.configPath, JSON.stringify(f.control), { mode: 0o600 });
       changeRevision = true;
       const stale = await post(
         join(f.root, "sock"),
@@ -728,7 +825,7 @@ const macSandbox =
     ? it
     : it.skip;
 macSandbox(
-  "production sandbox executes actual projection CLI with no source access @req:2383dd12-be64-5434-b995-546613b30bff",
+  "A5 production sandbox executes actual projection CLI with no source access @req:2383dd12-be64-5434-b995-546613b30bff",
   async () => {
     const f = realmFixture();
     try {
@@ -749,7 +846,7 @@ macSandbox(
         f.boundary,
       );
       const runner = authorizedRunnerFactory(
-        resolve("dist/index.js"),
+        fixtureCliEntry,
         10_000,
         [
           f.copies,
@@ -802,7 +899,7 @@ import {
   registryVaultPath,
 } from "../../src/services/store/cliStore.js";
 
-it("actual opt-in HTTP startup resolves the canonical Profile boundary and reserves A1 (never launches normal handler) @req:2383dd12-be64-5434-b995-546613b30bff", async () => {
+it("A6 actual opt-in HTTP startup resolves the canonical Profile boundary and reserves A1 (never launches normal handler) @req:2383dd12-be64-5434-b995-546613b30bff", async () => {
   const f = realmFixture();
   const source = f.source;
   const registry = join(source, "assetspaces", "synthetic", "registry");
@@ -900,7 +997,7 @@ it("actual opt-in HTTP startup resolves the canonical Profile boundary and reser
         },
       }),
       makeAuthorizedRunner: () => () => async (args, options) => {
-        const answer = await createSelfCliRunner(resolve("dist/index.js"))(
+        const answer = await createSelfCliRunner(fixtureCliEntry)(
           args,
           options,
         );
@@ -985,9 +1082,13 @@ it("actual opt-in HTTP startup resolves the canonical Profile boundary and reser
   }
 }, 20000);
 
-it.each(["profile", "profile-otherwise-allowed", "source"])(
-  "in-flight %s drift refuses release even when pinned config/OAuth unchanged @req:2383dd12-be64-5434-b995-546613b30bff",
-  async (mode) => {
+it.each([
+  ["A7", "profile"],
+  ["A8", "profile-otherwise-allowed"],
+  ["A9", "source"],
+])(
+  "%s in-flight %s drift refuses release even when pinned config/OAuth unchanged @req:2383dd12-be64-5434-b995-546613b30bff",
+  async (_axis, mode) => {
     const f = realmFixture(),
       auth = ensureStateDir(join(f.root, "auth")),
       url = "https://mcp.example.test";
@@ -1030,7 +1131,7 @@ it.each(["profile", "profile-otherwise-allowed", "source"])(
             }
           : f.boundary,
       makeRunner: () => async (args, options) => {
-        const result = await createSelfCliRunner(resolve("dist/index.js"))(
+        const result = await createSelfCliRunner(fixtureCliEntry)(
           args,
           options,
         );
@@ -1078,7 +1179,7 @@ it.each(["profile", "profile-otherwise-allowed", "source"])(
 
 import { createServer as createNetServer } from "net";
 macSandbox(
-  "production sandbox denies all protected file canaries, projected file writes and local network @req:2383dd12-be64-5434-b995-546613b30bff",
+  "A10 production sandbox denies all protected file canaries, projected file writes and local network @req:2383dd12-be64-5434-b995-546613b30bff",
   async () => {
     const f = realmFixture();
     const generation = join(f.copies, "g123456abcdee"),

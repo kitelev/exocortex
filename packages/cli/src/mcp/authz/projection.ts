@@ -65,7 +65,9 @@ function safeQuery(
   body: string,
   id: string,
 ): { text: string; form: string } | null {
-  const match = /^\s*```sparql\s*\n([\s\S]+?)\n```\s*$/.exec(body);
+  const match = /^\s*```sparql\s*\n([\s\S]+?)\n```\s*$/.exec(
+    body.replace(/\r\n|\r/g, "\n"),
+  );
   // Existing public query assets may have surrounding explanatory prose. A1
   // only accepts an explicitly reviewed query-only snapshot shape, no prose.
   if (

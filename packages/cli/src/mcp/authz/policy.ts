@@ -16,6 +16,7 @@ import {
 } from "fs";
 import { join, resolve } from "path";
 import * as yaml from "js-yaml";
+import { matchFrontmatterBlock } from "@kitelev/exocortex-core";
 import {
   isPlainObject,
   repeatedKey,
@@ -78,25 +79,27 @@ export function regularBytes(
   limit: number,
   ownerOnly: boolean,
 ): Buffer {
-  if (resolve(path) !== path || realpathSync.native(path) !== path)
-    return refused();
-  const before = lstatSync(path);
-  if (
-    !before.isFile() ||
-    before.nlink !== 1 ||
-    before.size > limit ||
-    (ownerOnly &&
-      ((before.mode & 0o077) !== 0 ||
-        (process.getuid && before.uid !== process.getuid())))
-  )
-    return refused();
+  if (resolve(path) !== path) return refused();
+  // Descriptor first: no check-then-open pathname. Open without following the
+  // leaf link or blocking on a FIFO, authorize the exact opened inode before
+  // reading a byte, then ensure the pathname still identifies that inode.
   const fd = openSync(
     path,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   );
   try {
     const a = fstatSync(fd);
-    if (!same(before, a) || !a.isFile()) return refused();
+    if (
+      !a.isFile() ||
+      a.nlink !== 1 ||
+      a.size > limit ||
+      (ownerOnly &&
+        ((a.mode & 0o077) !== 0 ||
+          (process.getuid && a.uid !== process.getuid()))) ||
+      realpathSync.native(path) !== path ||
+      !same(a, lstatSync(path))
+    )
+      return refused();
     const out = Buffer.alloc(a.size + 1);
     let used = 0;
     while (used < out.length) {
@@ -104,7 +107,12 @@ export function regularBytes(
       if (n === 0) break;
       used += n;
     }
-    if (used !== a.size || !same(a, fstatSync(fd)) || !same(a, lstatSync(path)))
+    if (
+      used !== a.size ||
+      !same(a, fstatSync(fd)) ||
+      realpathSync.native(path) !== path ||
+      !same(a, lstatSync(path))
+    )
       return refused();
     return out.subarray(0, used);
   } finally {
@@ -157,11 +165,15 @@ export function asset(bytes: Buffer): {
   body: string;
 } {
   const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  const block = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text);
+  const block = matchFrontmatterBlock(text);
   if (!block) return refused();
-  const m: unknown = yaml.load(block[1], { schema: yaml.JSON_SCHEMA });
+  const remainder = text.slice(block.blockEnd);
+  // Shared fence matcher recognizes the block; A1 additionally requires a
+  // complete closing fence line, rather than accepting trailing characters.
+  if (remainder !== "" && !/^(?:\r\n|\r|\n)/.test(remainder)) return refused();
+  const m: unknown = yaml.load(block.body, { schema: yaml.JSON_SCHEMA });
   if (!isPlainObject(m)) return refused();
-  return { m, body: text.slice(block[0].length) };
+  return { m, body: remainder.replace(/^(?:\r\n|\r|\n)/, "") };
 }
 export function digestPolicyRecords(
   records: ReadonlyMap<string, Buffer>,

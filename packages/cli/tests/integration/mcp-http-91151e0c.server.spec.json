@@ -22,12 +22,12 @@
       "_note": "HTTP mode reports the stdio protocol revision."
     },
     "S2_write_tools_listed": {
-      "from": "          result: { tools: this.deps.readOnly ? READ_TOOLS : MCP_TOOLS },",
-      "to": "          result: { tools: MCP_TOOLS },",
+      "from": "this.deps.readOnly ? this.deps.readOnly.authorized\n                ? [...READ_TOOLS, ...AUTHORIZED_VIEW_TOOLS]\n                : READ_TOOLS : MCP_TOOLS",
+      "to": "this.deps.readOnly ? MCP_TOOLS : MCP_TOOLS",
       "expect": [
         "H11"
       ],
-      "_note": "tools/list offers the write tools."
+      "_note": "tools/list offers the write tools. Re-anchored after A1 (2026-12-27): Re-anchored on the decision selecting read-only tool list, including A1 view-only extension; same write-list leak."
     },
     "S3_uncapped": {
       "from": "    return record(textResult(capAnswer(run.stdout)), \"ok\");",
@@ -38,12 +38,12 @@
       "_note": "the CLI output is returned raw, without the envelope and the cap (H19). H24 only checks answerChars > 0 and the outcome, which a raw answer also satisfies."
     },
     "S4_refusal_logged_ok": {
-      "from": "      return record(textResult(call.refusal, true), \"refused\");",
-      "to": "      return record(textResult(call.refusal, true), \"ok\");",
+      "from": ": call.refusal, true,\n        ), \"refused\",",
+      "to": ": call.refusal, true,\n        ), \"ok\",",
       "expect": [
         "H24"
       ],
-      "_note": "a refusal is journalled as ok."
+      "_note": "a refusal is journalled as ok. Re-anchored after A1 (2026-12-27): A1 sanitizes refusal text; mutate only the unchanged outcome decision."
     },
     "S5_signal_dropped": {
       "from": "    const run = await this.deps.runCli(call.argv, { signal });",
