@@ -414,7 +414,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     const converter = new NoteToRDFConverter(adapter);
     const file = adapter.getAllFiles().find((f) => f.path === pathOf(T_UID))!;
     const currentService = service;
-    const loader = new LazyAssetGraphLoader(converter, { resolveByIRI: () => null }, service.getTripleStore(), (f) => currentService.ensureFileContribution(f));
+    const loader = new LazyAssetGraphLoader(converter, { resolveByIRI: () => null }, service.getTripleStore(), (f, isCurrent) => currentService.ensureFileContribution(f, isCurrent));
     harness.syncWrite(statement(B_UID), { metadataStale: true });
     await syncPaths(service, [pathOf(T_UID)]);
     loader.clearAll();
@@ -485,7 +485,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     const adapter = new ObsidianVaultAdapter(harness.app.vault, harness.app.metadataCache, harness.app);
     const file = adapter.getAllFiles()[0];
     const currentService = service;
-    const loader = new LazyAssetGraphLoader(new NoteToRDFConverter(adapter), { resolveByIRI: () => null }, service.getTripleStore(), (f) => currentService.ensureFileContribution(f));
+    const loader = new LazyAssetGraphLoader(new NoteToRDFConverter(adapter), { resolveByIRI: () => null }, service.getTripleStore(), (f, isCurrent) => currentService.ensureFileContribution(f, isCurrent));
     await loader.ensureFileLoaded(file);
     harness.syncWrite({ ...EXISTING_TASK, frontmatter: { ...EXISTING_TASK.frontmatter, exo__Asset_label: "Updated Task" } });
     loader.clearAll();
@@ -503,7 +503,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     const adapter = new ObsidianVaultAdapter(harness.app.vault, harness.app.metadataCache, harness.app);
     const file = adapter.getAllFiles().find((f) => f.path === child.path)!;
     const currentService = service;
-    const loader = new LazyAssetGraphLoader(new NoteToRDFConverter(adapter), { resolveByIRI: () => null }, service.getTripleStore(), (f) => currentService.ensureFileContribution(f));
+    const loader = new LazyAssetGraphLoader(new NoteToRDFConverter(adapter), { resolveByIRI: () => null }, service.getTripleStore(), (f, isCurrent) => currentService.ensureFileContribution(f, isCurrent));
     expect(await values()).toEqual([iriOf(A_UID)]);
     await loader.ensureFileLoaded(file);
     expect(await values()).toEqual([iriOf(A_UID)]);
@@ -551,6 +551,220 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     harness.syncDelete(pathOf(T_UID));
     await service.getIndexer().removeFile(deleted);
     expect(await values()).toEqual([]);
+  });
+
+  it("S8i @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 cold initial commit does not overwrite a newer early lazy contribution with its staged walk", async () => {
+    const harness = buildApp([EXISTING_TASK]);
+    service = new SPARQLQueryService(harness.app);
+    const adapter = new ObsidianVaultAdapter(harness.app.vault, harness.app.metadataCache, harness.app);
+    const file = adapter.getAllFiles()[0];
+    const originalWalk = NoteToRDFConverter.prototype.convertVaultWithValidation;
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const walk = jest.spyOn(NoteToRDFConverter.prototype, "convertVaultWithValidation").mockImplementation(async function (this: NoteToRDFConverter, opts) {
+      const stale = await originalWalk.call(this, opts);
+      entered(); await gate; return stale;
+    });
+    const initialization = service.initialize();
+    try {
+      await started;
+      harness.syncWrite({ ...EXISTING_TASK, frontmatter: { ...EXISTING_TASK.frontmatter, exo__Asset_label: "Newer Lazy Task" } });
+      const lazy = service.ensureFileContribution(file);
+      const completed = await Promise.race([lazy.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 100))]);
+      expect(completed).toBe(true);
+      const triples = await service.getTripleStore().match(undefined, new DomainIRI(EXO + "Asset_label"));
+      expect(triples.map((t) => lex(t.object))).toContain("Newer Lazy Task");
+      release();
+      await initialization;
+      expect(await labelsInStore(service)).toEqual(["Newer Lazy Task"]);
+    } finally {
+      release();
+      await initialization;
+      walk.mockRestore();
+    }
+  });
+
+  it("S8l @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 cold early replay preserves the full-walk invalid-asset skip policy", async () => {
+    const harness = buildApp([EXISTING_TASK]);
+    service = new SPARQLQueryService(harness.app);
+    const adapter = new ObsidianVaultAdapter(harness.app.vault, harness.app.metadataCache, harness.app);
+    const file = adapter.getAllFiles()[0];
+    await service.ensureFileContribution(file);
+    const originalWalk = NoteToRDFConverter.prototype.convertVaultWithValidation;
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const walk = jest.spyOn(NoteToRDFConverter.prototype, "convertVaultWithValidation").mockImplementationOnce(async function (this: NoteToRDFConverter, opts) {
+      const staged = await originalWalk.call(this, opts);
+      entered(); await gate; return staged;
+    });
+    const initialization = service.initialize();
+    try {
+      await started;
+      // Raw conversion can emit a label from malformed asset frontmatter;
+      // the normal full walk rejects the empty required class.
+      harness.syncWrite({ ...EXISTING_TASK, frontmatter: { ...EXISTING_TASK.frontmatter, exo__Asset_label: "Invalid Task", exo__Instance_class: [] } });
+      release();
+      await initialization;
+      expect(await labelsInStore(service)).toEqual([]);
+    } finally {
+      release();
+      await initialization;
+      walk.mockRestore();
+    }
+  });
+
+  it("S8w @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 a queued invalidated lazy read cannot resurrect an ordinary deleted note", async () => {
+    const harness = buildApp([EXISTING_TASK, SYNCED_TASK]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    const adapter = new ObsidianVaultAdapter(harness.app.vault, harness.app.metadataCache, harness.app);
+    const converter = new NoteToRDFConverter(adapter);
+    const file = adapter.getAllFiles().find((f) => f.path === EXISTING_TASK.path)!;
+    const tfile = harness.app.vault.getAbstractFileByPath(file.path);
+    if (!(tfile instanceof TFile)) throw new Error("Missing test note");
+    const currentService = service;
+    const loader = new LazyAssetGraphLoader(converter, { resolveByIRI: () => null }, service.getTripleStore(), (f, isCurrent) => currentService.ensureFileContribution(f, isCurrent));
+    await loader.ensureFileLoaded(file);
+    loader.forget(converter.notePathToIRI(file.path));
+
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const originalRead = harness.app.vault.adapter.read.bind(harness.app.vault.adapter);
+    const read = jest.spyOn(harness.app.vault.adapter, "read").mockImplementation(async (path) => {
+      if (path === SYNCED_TASK.path) { entered(); await gate; }
+      return originalRead(path);
+    });
+    const convert = jest.spyOn(NoteToRDFConverter.prototype, "convertNote");
+    const blocker = service.getIndexer().reindexPathsFromDisk([SYNCED_TASK.path]);
+    await started;
+    // A deleted file can still be in the metadata cache and an old render's
+    // TFile/IFile. The actual delete writer must win over that queued render.
+    harness.syncDelete(file.path, true);
+    const deletion = service.getIndexer().removeFile(tfile);
+    const staleLazy = loader.ensureFileLoaded(file);
+    loader.forget(converter.notePathToIRI(file.path));
+    try {
+      release();
+      await Promise.all([blocker, deletion, staleLazy]);
+      expect(await labelsInStore(service)).toEqual(["Synced Task"]);
+      expect(loader.isLoaded(converter.notePathToIRI(file.path))).toBe(false);
+      expect(convert.mock.calls.some(([f]) => f.path === file.path)).toBe(false);
+    } finally {
+      release();
+      convert.mockRestore();
+      read.mockRestore();
+    }
+  });
+
+  it("S8k @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 an invalidated in-flight lazy conversion cannot write through a newer same-path load mark", async () => {
+    const harness = buildApp([EXISTING_TASK]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    const adapter = new ObsidianVaultAdapter(harness.app.vault, harness.app.metadataCache, harness.app);
+    const converter = new NoteToRDFConverter(adapter);
+    const file = adapter.getAllFiles()[0];
+    const currentService = service;
+    const loader = new LazyAssetGraphLoader(converter, { resolveByIRI: () => null }, service.getTripleStore(), (f, isCurrent) => currentService.ensureFileContribution(f, isCurrent));
+    const originalConvert = NoteToRDFConverter.prototype.convertNote;
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const convert = jest.spyOn(NoteToRDFConverter.prototype, "convertNote").mockImplementationOnce(async function (this: NoteToRDFConverter, f) {
+      const stale = await originalConvert.call(this, f);
+      entered(); await gate; return stale;
+    });
+    const additions = jest.spyOn(service.getTripleStore(), "addAll");
+    harness.syncWrite({ ...EXISTING_TASK, frontmatter: { ...EXISTING_TASK.frontmatter, exo__Asset_label: "Obsolete Lazy Task" } });
+    const first = loader.ensureFileLoaded(file);
+    await started;
+    loader.forget(converter.notePathToIRI(file.path));
+    harness.syncWrite({ ...EXISTING_TASK, frontmatter: { ...EXISTING_TASK.frontmatter, exo__Asset_label: "Fresh Lazy Task" } });
+    const second = loader.ensureFileLoaded(file);
+    try {
+      release();
+      await Promise.all([first, second]);
+      expect(await labelsInStore(service)).toEqual(["Fresh Lazy Task"]);
+      expect(additions.mock.calls.some(([triples]) => triples.some((t) => lex(t.object) === "Obsolete Lazy Task"))).toBe(false);
+      expect(loader.isLoaded(converter.notePathToIRI(file.path))).toBe(true);
+    } finally {
+      release();
+      additions.mockRestore();
+      convert.mockRestore();
+    }
+  });
+
+  it("S8x @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 a live edit of a synced statement arriving after refresh replay is reapplied", async () => {
+    const harness = buildApp([...baseStatements, statement(A_UID)]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    harness.syncWrite(statement(B_UID), { metadataStale: true });
+    await syncPaths(service, [pathOf(T_UID)]);
+    const file = harness.app.vault.getAbstractFileByPath(pathOf(T_UID));
+    if (!(file instanceof TFile)) throw new Error("Missing test statement");
+    const store = service.getTripleStore();
+    const originalClear = store.clear.bind(store);
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const clear = jest.spyOn(store, "clear").mockImplementationOnce(async () => {
+      entered(); await gate; await originalClear();
+    });
+    const refresh = service.getIndexer().refresh();
+    await started;
+    harness.syncWrite(statement(A_UID), { metadataStale: true });
+    const edit = service.getIndexer().updateFile(file);
+    try {
+      release();
+      await Promise.all([refresh, edit]);
+      expect(await statementObjects(service)).toEqual([iriOf(A_UID)]);
+    } finally {
+      release();
+      clear.mockRestore();
+    }
+  });
+
+  it("S8y @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 a live rename of a synced statement during refresh migrates disk authority", async () => {
+    const harness = buildApp([...baseStatements, statement(A_UID)]);
+    service = new SPARQLQueryService(harness.app);
+    await service.initialize();
+    harness.syncWrite(statement(B_UID), { metadataStale: true });
+    await syncPaths(service, [pathOf(T_UID)]);
+    const store = service.getTripleStore();
+    const originalClear = store.clear.bind(store);
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const clear = jest.spyOn(store, "clear").mockImplementationOnce(async () => {
+      entered(); await gate; await originalClear();
+    });
+    const refresh = service.getIndexer().refresh();
+    await started;
+    const oldPath = pathOf(T_UID);
+    const newPath = `${ROOT}/renamed-${T_UID}.md`;
+    harness.syncDelete(oldPath);
+    harness.syncWrite({ ...statement(A_UID), path: newPath }, { metadataStale: true });
+    const renamed = harness.app.vault.getAbstractFileByPath(newPath);
+    if (!(renamed instanceof TFile)) throw new Error("Missing renamed file");
+    const rename = service.getIndexer().renameFile(renamed, oldPath);
+    try {
+      release();
+      await Promise.all([refresh, rename]);
+      expect(await statementObjects(service)).toEqual([iriOf(A_UID)]);
+      const subjects = await service.query(`SELECT ?s WHERE { ?s <${EXO}Asset_uid> "${T_UID}" }`);
+      expect(subjects.map((row) => lex(row.get("s")))).toEqual([`obsidian://vault/${newPath}`]);
+    } finally {
+      release();
+      clear.mockRestore();
+    }
   });
 
   it("makes a pulled asset visible in the shared store after a real SyncCommands sync (no restart)", async () => {

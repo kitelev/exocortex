@@ -16,13 +16,21 @@
       "_note": "Remove a set assertion even while another file supports it.",
       "from": "if (count === 1) {",
       "to": "if (count >= 1) {",
-      "expect": ["S8h", "S8j"]
+      "expect": [
+        "S8h",
+        "S8j"
+      ]
     },
     "SM10_overcount_repeated_source": {
-      "_note": "Repeated identical source replacement increments ownership.",
+      "_note": "Repeated identical source replacement increments ownership. S8w loads the same ordinary source before deleting, so inflated ownership preserves its stale label; S8y replaces the synced statement before rename, so unchanged UID/metadata become overcounted and the old source survives rename.",
       "from": "if (previous?.has(key)) continue;",
       "to": "if (false) continue;",
-      "expect": ["S8m", "S8s"]
+      "expect": [
+        "S8m",
+        "S8s",
+        "S8w",
+        "S8y"
+      ]
     }
   }
 }

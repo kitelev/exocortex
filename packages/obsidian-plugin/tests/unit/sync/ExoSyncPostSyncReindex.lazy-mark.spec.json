@@ -1,0 +1,24 @@
+{
+  "_doc": "Issue #4554: per-load mark identity across invalidation and queued writer.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/LazyAssetGraphLoader.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "\u203a (S8[a-z]) ",
+  "harness": "cd \"$(dirname {subject})/../../../obsidian-plugin\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/sync/ExoSyncPostSyncReindex.test.ts --runInBand --bail=0 --verbose 2>&1",
+  "mutants": {
+    "SM17_same_path_mark_revival": {
+      "_note": "Path membership alone mistakenly treats a newer mark as the invalidated load's own mark.",
+      "from": "const isCurrent = () => this.loadedIRIs.get(iri) === mark;",
+      "to": "const isCurrent = () => this.loadedIRIs.has(iri);",
+      "expect": [
+        "S8k"
+      ]
+    }
+  }
+}

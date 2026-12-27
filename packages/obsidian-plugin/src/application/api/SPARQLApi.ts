@@ -385,8 +385,8 @@ export class SPARQLApi {
   }
 
   /** Shared source-aware contribution for the render-time lazy loader. */
-  async ensureFileContribution(file: IFile): Promise<DomainTriple[]> {
-    return this.queryService.ensureFileContribution(file);
+  async ensureFileContribution(file: IFile, isCurrent?: () => boolean): Promise<DomainTriple[]> {
+    return this.queryService.ensureFileContribution(file, isCurrent);
   }
 
   /**

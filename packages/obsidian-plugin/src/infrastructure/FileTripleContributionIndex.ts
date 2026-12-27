@@ -16,6 +16,10 @@ export class FileTripleContributionIndex {
     return this.perFile.size;
   }
 
+  paths(): IterableIterator<string> {
+    return this.perFile.keys();
+  }
+
   allTriples(): DomainTriple[] {
     const triples: DomainTriple[] = [];
     for (const contribution of this.perFile.values()) {

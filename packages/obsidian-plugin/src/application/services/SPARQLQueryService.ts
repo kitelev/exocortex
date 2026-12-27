@@ -287,8 +287,8 @@ export class SPARQLQueryService {
     );
   }
 
-  async ensureFileContribution(file: IFile): Promise<DomainTriple[]> {
-    return this.indexer.ensureFileContribution(file);
+  async ensureFileContribution(file: IFile, isCurrent?: () => boolean): Promise<DomainTriple[]> {
+    return this.indexer.ensureFileContribution(file, isCurrent);
   }
 
   async dispose(): Promise<void> {

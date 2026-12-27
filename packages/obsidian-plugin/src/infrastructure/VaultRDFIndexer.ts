@@ -198,6 +198,10 @@ export class VaultRDFIndexer {
       await this.serializeMutation(async () => {
         // Re-read synced paths at commit time: a sync may finish during walk.
         await this.replayDiskContributions(result.contributions, result.walk.fileSpaces.prefixes);
+        // Early lazy loads may have read newer metadata than the staged
+        // cold walk. Re-read just those already-published paths before
+        // committing its ledger, without blocking lazy loads during walk.
+        await this.replayEarlyContributions(result.contributions, result.walk.fileSpaces.prefixes);
         this.applyFileSpaceDiscovery(result.walk.fileSpaces);
         if (this.contributions.size > 0) {
           // Discard only obsolete explicit assertions from early lazy loads,
@@ -267,6 +271,35 @@ export class VaultRDFIndexer {
       if (!path.endsWith(".md")) continue;
       const triples = await this.convertDiskContribution(path, prefixes);
       contributions.replace(path, triples);
+    }
+  }
+
+  private async replayEarlyContributions(
+    result: FileTripleContributionIndex,
+    prefixes: string[],
+  ): Promise<void> {
+    const files: IFile[] = [];
+    for (const path of this.contributions.paths()) {
+      if (this.diskAuthoritativePaths.has(path)) continue;
+      // Drop staged contributions for deleted or newly-invalid files.
+      // A validated subset walk will replace only accepted candidates.
+      result.replace(path, []);
+      const file = this.app.vault.getAbstractFileByPath(path);
+      if (file instanceof TFile) files.push(file as IFile);
+    }
+    if (files.length === 0) return;
+    let observed = 0;
+    const replay = await this.converter.convertVaultWithValidation({
+      files,
+      excludedFolders: this.excludedFolders,
+      fileSpacePrefixes: prefixes,
+      onFileTriples: (file, triples) => {
+        result.replace(file.path, triples);
+        observed += triples.length;
+      },
+    });
+    if (observed !== replay.triples.length) {
+      throw new Error("Incomplete file triple provenance after early replay");
     }
   }
 
@@ -350,7 +383,9 @@ export class VaultRDFIndexer {
   async updateFile(file: TFile): Promise<void> {
     if (this.refreshInFlight !== null) {
       await this.refreshInFlight;
-      return;
+      // A synced path's disk replay may already have read its old state
+      // when a live edit arrives. Reapply that event behind the rebuild.
+      if (!this.diskAuthoritativePaths.has(file.path)) return;
     }
     return this.serializeMutation(() => this.updateFileUnderLock(file));
   }
@@ -550,7 +585,10 @@ export class VaultRDFIndexer {
   async renameFile(file: TFile, oldPath: string): Promise<void> {
     if (this.refreshInFlight !== null) {
       await this.refreshInFlight;
-      return; // the refresh saw the current (post-rename) vault state
+      // A disk-authoritative source must migrate even if the refresh
+      // already staged the old path: its tombstone/new path are not
+      // guaranteed to be in the cache-backed walk.
+      if (!this.diskAuthoritativePaths.has(oldPath) && !this.diskAuthoritativePaths.has(file.path)) return;
     }
     return this.serializeMutation(() => this.renameFileUnderLock(file, oldPath));
   }
@@ -789,14 +827,22 @@ export class VaultRDFIndexer {
   }
 
   /** The lazy loader shares the authoritative, serialized file contribution. */
-  async ensureFileContribution(file: IFile): Promise<DomainTriple[]> {
+  async ensureFileContribution(
+    file: IFile,
+    isCurrent: () => boolean = () => true,
+  ): Promise<DomainTriple[]> {
     return this.serializeMutation(async () => {
+      // A render can be invalidated while waiting behind a delete, rename
+      // or refresh. Never let an obsolete load replace its newer source.
+      if (!isCurrent()) return [];
       // For synced paths, the latest contribution (including a deletion
       // tombstone) is more authoritative than Obsidian's metadataCache.
       if (this.diskAuthoritativePaths.has(file.path)) {
         const existing = this.contributions.get(file.path);
         if (existing !== undefined) return existing;
-        await this.updateFileFromDisk(file.path);
+        const triples = await this.convertDiskContribution(file.path);
+        if (!isCurrent()) return [];
+        await this.replaceFileContribution(file.path, triples);
         return this.contributions.get(file.path) ?? [];
       }
       // Ordinary lazy loads still refresh on metadataCache.changed: a live
@@ -806,6 +852,7 @@ export class VaultRDFIndexer {
         isPathExcluded(file.path, this.fileSpacePrefixes)
           ? []
           : await this.converter.convertNote(file);
+      if (!isCurrent()) return [];
       const previous = this.contributions.get(file.path);
       const before = new Set(previous?.map(rdfTripleKey));
       const after = new Set(triples.map(rdfTripleKey));
