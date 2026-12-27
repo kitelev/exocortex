@@ -2,7 +2,7 @@
 
 > Product philosophy and long-term ideas. What the product is for today and how success is measured: [spec/PRODUCT.md](../../spec/PRODUCT.md).
 
-> This document describes the philosophy and full vision for Exocortex. Most ideas are conceptual and not yet implemented. See [README.md](../../README.md) for current features.
+> This document preserves the philosophy and long-horizon hypotheses of Exocortex. See [README.md](../../README.md) for the current entry points, [the roadmap](../../spec/ROADMAP.md) for delivery evidence, and [the onboarding vision](onboarding-vision.md) for the intended first useful experience. The historical ideas below are not a release ledger.
 
 > "Экзокортекс — это как я хочу мыслить — не в ловушке линейных документов или иерархических папок, а в живой паутине смыслов, растущей вместе со мной."
 
@@ -61,11 +61,20 @@ Exocortex is an instrument for becoming **Übermensch** (Nietzsche):
 
 ### Exocortex vs Generative AI
 
-**Key difference: Exocortex cannot hallucinate!**
+The aspiration originally expressed as “Exocortex cannot hallucinate” is a design direction,
+not an accuracy guarantee. A knowledge graph can contain false, missing, stale or contradictory
+statements. A deterministic answer can be wrong if its inputs or rules are wrong.
 
-- AI hallucinates (generates non-existent information)
-- Exocortex operates **only with verified data** from knowledge graph
-- AI is a tool of exocortex, but not a replacement for its function of **reliable knowledge storage**
+- LLMs interpret natural-language intent, propose formalizations, and help express knowledge as
+  graph data, queries or command proposals. Their output is not trusted merely because it is fluent.
+- SPARQL evaluates queries over loaded facts; supported SHACL-lite constraints validate specified
+  shapes, and explicit reasoning derives conclusions under stated rules. These outputs are
+  reproducible and reviewable where the same inputs and rules are used, not proof of real-world truth.
+- A person or authorized source supplies evidence, meaning, acceptance and authority. Inspect
+  provenance and assumptions; preserve the distinction between observed statements and inference.
+
+The long-term ambition is to replace increasingly many probabilistic decisions with explicit
+semantic computation. Full independence from LLMs is a research hypothesis, not a delivery claim.
 
 ---
 
@@ -104,17 +113,27 @@ The architectural cornerstone of Exocortex is the **unification of three princip
 
 2. **Homoiconic profiles.** A Profile is not a hidden runtime setting in `data.json` — it is a vault artifact (`exo__Profile`) with its own UID, label, and declared imports. The plugin reads profiles from the graph and applies them; users author profiles by writing Markdown. This makes scope, sync, and inheritance visible and version-controlled. **Profile changes are diffs in git, not configuration drift.** Per-device active selection (`activeProfileUid`, the last-applied profile) lives in `data.local.json` so the same vault can present different active contexts on phone, laptop, and tablet without sync conflicts.
 
-3. **UID-canon privacy model.** When every asset filename is `<uuid>.md` and wikilinks normalize to `[[<uuid>|<label>]]`, **raw file bytes / git diffs / files shared outside the vault** become semantically opaque without the ontology + label lookup. A shared `.md` file references other assets only by UUID; a `git diff` shows structural change but no domain meaning. This is **privacy through normalization at the file-byte layer**, not cryptography — and crucially, not rendered-view protection: Obsidian resolves wikilink labels live, so screenshots and screen shares of the editor display labels. UID-canon protects raw bytes / cold disk / agent-on-filesystem scenarios; encryption protects in-transit and cloud-at-rest; applying a profile (below) is the strongest protection — sensitive AssetSpaces simply not on disk. Obsidian Sync's at-rest encryption secures the bytes from cloud snooping; UID-canon obfuscates the meaning of bytes one already has. They compose orthogonally.
+3. **UID-canon framing.** Stable filenames and UID-based references separate identity from presentation.
+   They can make an isolated identifier less immediately readable; they are not a security boundary.
+   Wikilink aliases, frontmatter labels, body text, relationships, public mappings, git history, caches
+   and snapshots may reveal meaning or permit re-identification. Rendered screens and raw exports
+   can both expose data. Normalization is neither encryption nor anonymization. Applying a Profile
+   changes active mounted content; it does not securely erase previous copies or revoke permission.
+   Protect data with appropriate storage encryption, access control, controlled sharing and retention.
+   See [Profile's security limits](profile.md#identity-and-privacy--uid-canon-framing).
 
 #### Comparison: where Profile fits
 
-| Mechanism                          | Granularity                                | Where state lives                            | Use case                                           |
-| ---------------------------------- | ------------------------------------------ | -------------------------------------------- | -------------------------------------------------- |
-| Obsidian Sync (at-rest encryption) | File-level                                 | End-to-end encrypted blobs in Obsidian cloud | Securing replicated bytes                          |
-| Obsidian Git                       | Repo-level                                 | Single git remote, full vault history        | Versioning + manual selective clone                |
-| Profile (Apply profile)            | Filesystem-level (submodule mount/unmount) | `assetspaces/` + `.gitmodules` + cache       | Perf gain, privacy boundary, mobile reindex relief |
+| Mechanism                          | Granularity                                | Where state lives                            | Use case                                         |
+| ---------------------------------- | ------------------------------------------ | -------------------------------------------- | ------------------------------------------------ |
+| Obsidian Sync (at-rest encryption) | File-level                                 | End-to-end encrypted blobs in Obsidian cloud | Securing replicated bytes                        |
+| Obsidian Git                       | Repo-level                                 | Single git remote, full vault history        | Versioning + manual selective clone              |
+| Profile (Apply profile)            | Filesystem-level (submodule mount/unmount) | `assetspaces/` + `.gitmodules` + cache       | Active scope, reindex relief; not access control |
 
-Profile **inhabits the same git substrate** as Obsidian Git but manages submodule lifecycle declaratively from vault profiles: one Apply-profile operation reconciles the on-disk AssetSpace set to exactly the target profile's effective set. The combination — one vault, many declared profiles, one mount-state apply operation — is what no competitor in the table at the top of [README.md](../../README.md) offers: Notion has shared workspaces but no semantic graph; Protégé has ontologies but no usable daily-driver UI; Semantic MediaWiki has both but no vault portability and no profile-level scoping.
+Profile manages AssetSpace lifecycle declaratively: one Apply-profile operation reconciles the active
+mount set to the effective declared dependencies. This is a composition and performance model, not
+authority or a guarantee of competitor uniqueness. It reduces accidental exposure in a selected
+context; authorization remains independent of what is mounted.
 
 The deep architectural pitch and the 2-phase commit safety model live in **[docs/profile.md](profile.md)**.
 
@@ -137,17 +156,17 @@ Together they guarantee neither the meaning of your knowledge nor the ability to
 
 #### The no-lock-in triad
 
-A third invariant extends the *invocation* layer across **platforms**, not just clients. Reason about all three together:
+A third invariant extends the _invocation_ layer across **platforms**, not just clients. Reason about all three together:
 
-| Invariant                          | Governs                       | Status        |
-| ---------------------------------- | ----------------------------- | ------------- |
-| **Homoiconicity**                  | data layer (RDF)              | ✅ invariant  |
-| **UI/CLI Parity**                  | invocation across clients     | ✅ invariant  |
-| **Desktop ↔ Mobile Command Parity**| invocation across platforms   | ✅ invariant  |
+| Invariant                           | Governs                     | Status       |
+| ----------------------------------- | --------------------------- | ------------ |
+| **Homoiconicity**                   | data layer (RDF)            | ✅ invariant |
+| **UI/CLI Parity**                   | invocation across clients   | ✅ invariant |
+| **Desktop ↔ Mobile Command Parity** | invocation across platforms | ✅ invariant |
 
 > **Desktop ↔ Mobile Command Parity Invariant.** Every plugin command MUST work on **both** desktop and mobile (iPhone/iPad). No command may be gated desktop-only. Where a dependency is desktop-only (Node `fs`, git binary), the command is implemented through a cross-platform path (`vault.adapter` / GitHub REST), never hidden on mobile.
 >
-> **📋 Target picture — Desktop / Mobile / Smartwatch parity:** every surface drives the full system. Smartwatch is an *aspirational direction*, not a current commitment.
+> **📋 Target picture — Desktop / Mobile / Smartwatch parity:** every surface drives the full system. Smartwatch is an _aspirational direction_, not a current commitment.
 
 This invariant is codified in the project `CLAUDE.md` and was driven by real mobile dogfooding (e.g. the git-free REST mount path so Bootstrap / Add-AssetSpace / Apply-profile / Sync all run on iOS, which has no git binary).
 
@@ -155,16 +174,30 @@ This invariant is codified in the project `CLAUDE.md` and was driven by real mob
 
 ---
 
-## 42 Unique IT Ideas
+## From a cognitive instrument to a digital gateway
 
-### Implementation Status
+The long-horizon product direction is a single everyday mobile interface over an owner-controlled
+graph and authorized service integrations. Start with a useful task or knowledge screen, not a
+prescribed method of thinking; extend one graph-defined Layout contract across compatible devices.
+The underlying provider still owns its execution and security boundaries. No current claim that all
+provider apps can be removed. [Onboarding](onboarding-vision.md) defines the target experience and
+[the roadmap](../../spec/ROADMAP.md) separates B2C professionals, B2B protected digital competencies,
+C2C reusable contexts and later voluntary C2B data access from current delivery evidence.
 
-| Status         | Meaning                                           |
-| -------------- | ------------------------------------------------- |
-| ✅ Implemented | Available in current release                      |
-| 🔨 Partial     | Core concept exists, full vision not yet realized |
-| 📋 Planned     | Designed but not implemented                      |
-| 💡 Conceptual  | Vision-stage idea                                 |
+## 42 Unique IT Ideas (historical hypotheses)
+
+These ideas and their original maturity labels are preserved to show the evolution of the vision.
+They are not current change evidence, a validated release list, or requirements authorization.
+Consult the roadmap, requirement status and linked implementation evidence for current claims.
+
+### Historical implementation labels
+
+| Status         | Meaning                                                             |
+| -------------- | ------------------------------------------------------------------- |
+| ✅ Implemented | Originally marked implemented; verify current release independently |
+| 🔨 Partial     | Core concept exists, full vision not yet realized                   |
+| 📋 Planned     | Designed but not implemented                                        |
+| 💡 Conceptual  | Vision-stage idea                                                   |
 
 ### Core Architecture (1-10)
 
@@ -183,18 +216,18 @@ This invariant is codified in the project `CLAUDE.md` and was driven by real mob
 
 ### Semantic Layer (11-20)
 
-| #   | Idea                             | Description                                                               | Status         |
-| --- | -------------------------------- | ------------------------------------------------------------------------- | -------------- |
-| 11  | **ExoRDF**                       | Extended RDF with temporal and provenance dimensions                      | 💡 Conceptual  |
-| 12  | **ExoProphet**                   | Prediction engine based on personal patterns and knowledge graph          | 💡 Conceptual  |
-| 13  | **Braindance + IoT**             | Integration with wearables (HR, glucose, location) for context enrichment | 💡 Conceptual  |
-| 14  | **Action Tracking**              | Every action becomes data — browsing, reading, communication patterns     | 💡 Conceptual  |
-| 15  | **"Not AI" Principle**           | Exocortex stores verified facts; AI generates but cannot be trusted alone | 🔨 Partial     |
-| 16  | **ExoTag**                       | Semantic tags with inheritance and property propagation                   | 📋 Planned     |
-| 17  | **Life Integration**             | System becomes invisible layer over life, not separate application        | 💡 Conceptual  |
-| 18  | **Local-First Architecture**     | Data stays on device, cloud is optional synchronization                   | ✅ Implemented |
-| 19  | **IExE (Inference x Exocortex)** | Intelligence-enhanced reasoning combining human and machine cognition     | 💡 Conceptual  |
-| 20  | **ExoProtocol**                  | Communication standard between exocortex instances                        | 💡 Conceptual  |
+| #   | Idea                             | Description                                                                      | Status         |
+| --- | -------------------------------- | -------------------------------------------------------------------------------- | -------------- |
+| 11  | **ExoRDF**                       | Extended RDF with temporal and provenance dimensions                             | 💡 Conceptual  |
+| 12  | **ExoProphet**                   | Prediction engine based on personal patterns and knowledge graph                 | 💡 Conceptual  |
+| 13  | **Braindance + IoT**             | Integration with wearables (HR, glucose, location) for context enrichment        | 💡 Conceptual  |
+| 14  | **Action Tracking**              | Every action becomes data — browsing, reading, communication patterns            | 💡 Conceptual  |
+| 15  | **"Not AI" Principle**           | Exocortex stores explicit statements; AI output and graph facts require evidence | 🔨 Partial     |
+| 16  | **ExoTag**                       | Semantic tags with inheritance and property propagation                          | 📋 Planned     |
+| 17  | **Life Integration**             | System becomes invisible layer over life, not separate application               | 💡 Conceptual  |
+| 18  | **Local-First Architecture**     | Local-first files; optional remote storage and synchronization                   | ✅ Implemented |
+| 19  | **IExE (Inference x Exocortex)** | Intelligence-enhanced reasoning combining human and machine cognition            | 💡 Conceptual  |
+| 20  | **ExoProtocol**                  | Communication standard between exocortex instances                               | 💡 Conceptual  |
 
 ### Process & Methodology (21-30)
 
