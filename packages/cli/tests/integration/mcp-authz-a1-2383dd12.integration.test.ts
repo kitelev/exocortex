@@ -524,7 +524,7 @@ describe("actual isolated read projection, HTTP grant and portable View", () => 
     let legacyCalls = 0;
     const server = await listenOnSocket(
       createOAuthRouter(
-        (_req, res) => {
+        async (_req, res) => {
           legacyCalls++;
           res.end("legacy");
         },
@@ -1050,7 +1050,9 @@ it.each(["profile", "profile-otherwise-allowed", "source"])(
     const socket = join(f.root, "sock");
     const server = await listenOnSocket(
       createOAuthRouter(
-        (_req, res) => res.end("legacy"),
+        async (_req, res) => {
+          res.end("legacy");
+        },
         new OAuthServer({ publicUrl: url, store }),
         () => undefined,
         realm,
