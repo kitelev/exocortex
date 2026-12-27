@@ -1,0 +1,29 @@
+{
+  "_doc": "Requirement 62f84af3 targeted revert-verify; see named axes. Individual mutations only, restore source after each.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "\u25cf .*\u203a (D\\d+) ",
+  "harness": "cd \"$(dirname {subject})/../../../..//packages/cli\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --runInBand tests/integration/query-demand-read-62f84af3.integration.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/query-demand-read.ts",
+  "mutants": {
+    "M10_allow_unknown_term": {
+      "from": "  return allowed(n, [\"termType\", \"value\"]);",
+      "to": "  return true;",
+      "expect": [
+        "D4"
+      ]
+    },
+    "M11_pipe_constant": {
+      "from": "  if (n.termType === \"NamedNode\" && n.value.includes(\"|\")) return false;",
+      "to": "  // MUTANT admits delimiter-bearing constants",
+      "expect": [
+        "D4"
+      ]
+    }
+  }
+}

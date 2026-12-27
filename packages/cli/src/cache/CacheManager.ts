@@ -17,6 +17,7 @@ import {
   deserializeNode,
   type SerializedNode,
   type SerializedTriple,
+  isCanonicalSerializedTriple,
 } from "./tripleSerialization.js";
 import { materializeInferredTriples } from "./materializeInferred.js";
 import { PREFIX_PATTERN_SOURCE } from "../utils/namespacePrefix.js";
@@ -173,7 +174,18 @@ export interface CacheStats {
 /**
  * Result of loadOrBuild operation
  */
+export interface DemandReadPlan {
+  /** Raw AST predicates: conservative dense-cut rejection before declaration objects. */
+  directPredicates: ReadonlySet<string>;
+  analyze: (context: import("@kitelev/exocortex-core").PredicateAnalysisContext) =>
+    import("@kitelev/exocortex-core").PredicateAnalysis;
+  namespaceStillCurrent: () => boolean;
+}
+export type PrepareDemandRead = () => Promise<DemandReadPlan | null> | DemandReadPlan | null;
+
 export interface LoadOrBuildResult {
+  /** req 62f84af3: present only for admitted cut; count of all examined raw records. */
+  totalScanned?: number;
   /** The loaded or built triples */
   triples: Triple[];
   /**
@@ -639,6 +651,90 @@ export class CacheManager {
   }
 
   /**
+   * req 62f84af3 — opt-in fresh read only, no cache writes. One manager owns
+   * the snapshot so an ordinary fallback can reuse its unchanged read.
+   * A stale probe must not materialize a cut or silently drop corrupt terms.
+   */
+  private async loadFreshPredicateCut(
+    data: CacheData, startTime: number, request: DemandReadPlan,
+  ): Promise<(LoadOrBuildResult & { totalScanned: number }) | null> {
+    const { InMemoryTripleStore, SUB_PROPERTY_DECLARATION_SKELETON, computeSubPropertyIndex } =
+      await import("@kitelev/exocortex-core");
+    const counts = new Map<string, number>();
+    const skeleton = new Set(SUB_PROPERTY_DECLARATION_SKELETON);
+    const declarations: Triple[] = [];
+    const all = function* () {
+      for (const entry of data.files) yield* entry.triples;
+      yield* data.inferred;
+    };
+    let totalScanned = 0;
+    // Terms repeat across predicates, files and datatypes. Cache only successful
+    // canonical IRI checks, bounded independently of corpus size. A negative
+    // check always refuses the cut. No cross-request state or decoder change.
+    const validIris = new Set<string>();
+    const isValidIri = (value: string): boolean => {
+      if (validIris.has(value)) return true;
+      if (!IRI.isValidIRI(value)) return false;
+      if (validIris.size >= 8192) validIris.clear();
+      validIris.add(value);
+      return true;
+    };
+    // Count first. Dense queries should fall back without spending time
+    // validating every subject/object only to materialize the full graph.
+    // No answer is admitted until the second pass validates EVERY record.
+    for (const t of all()) {
+      if (!t || t.predicate?.type !== "IRI" || typeof t.predicate.value !== "string") return null;
+      totalScanned++;
+      const p = t.predicate.value;
+      counts.set(p, (counts.get(p) ?? 0) + 1);
+    }
+    if (data.metadata.tripleCount !== totalScanned || totalScanned < 32_000) return null;
+    let directCount = 0;
+    for (const p of request.directPredicates) directCount += counts.get(p) ?? 0;
+    if (directCount * 2 > totalScanned) return null;
+    // The full declaration skeleton is needed only after the cheap rejection.
+    for (const t of all()) {
+      if (skeleton.has(t.predicate.value)) {
+        if (!isCanonicalSerializedTriple(t, isValidIri)) return null;
+        declarations.push(this.deserializeTriple(t));
+      }
+    }
+    const store = new InMemoryTripleStore();
+    await store.addAll(declarations);
+    const analysis = request.analyze({
+      subPropertyIndex: await computeSubPropertyIndex(store),
+      storePredicates: counts.keys(),
+    });
+    if (analysis.mode !== "prune" || analysis.predicates.size === 0) return null;
+    let admitted = 0;
+    for (const predicate of analysis.predicates) admitted += counts.get(predicate) ?? 0;
+    if (admitted * 2 > totalScanned) return null;
+
+    const triples: Triple[] = [];
+    const admit = (t: SerializedTriple): boolean => {
+      // Including excluded records: malformed cache data cannot disappear
+      // from an opted-in answer. Discard the whole cut on any uncertainty.
+      if (!isCanonicalSerializedTriple(t, isValidIri)) return false;
+      if (analysis.predicates.has(t.predicate.value)) triples.push(this.deserializeTriple(t));
+      return true;
+    };
+    for (const entry of data.files) {
+      for (const t of entry.triples) {
+        if (!admit(t)) return null;
+      }
+    }
+    const explicitCount = triples.length;
+    for (const t of data.inferred) {
+      if (!admit(t)) return null;
+    }
+    return {
+      triples, explicitCount, zeroTriplePaths: CacheManager.zeroTriplePathsOf(data),
+      totalScanned, cacheHit: true, mode: "hit", reparsedFiles: 0,
+      durationMs: Date.now() - startTime,
+    };
+  }
+
+  /**
    * #4291 — the vault-relative paths a TBox scan still has to READ, or `null`
    * when the cache cannot answer and the caller must walk the whole corpus
    * exactly as before.
@@ -884,10 +980,10 @@ export class CacheManager {
    *
    * @returns LoadOrBuildResult with triples, cache hit status, mode and duration
    */
-  async loadOrBuild(): Promise<LoadOrBuildResult> {
+  async loadOrBuild(prepareDemandRead?: PrepareDemandRead): Promise<LoadOrBuildResult> {
     const startTime = Date.now();
 
-    const cached = await this.readCacheData();
+    let cached = await this.readCacheData();
     if (!cached) {
       return this.rebuild(startTime, "cache absent, corrupt or legacy format", null);
     }
@@ -899,6 +995,48 @@ export class CacheManager {
 
     const diff = diffManifest(cached.files, manifest);
     if (isEmptyDiff(diff)) {
+      // Preserve the ordinary read/delta/rebuild decision. Only a current,
+      // sufficiently large snapshot reaches query preparation and the cut.
+      // Invalid/missing/stale/small do NOT incur an additional cache read,
+      // parser or manifest walk. Existing callers pass no callback.
+      if (prepareDemandRead && Number.isSafeInteger(cached.metadata.tripleCount) &&
+          cached.metadata.tripleCount >= 32_000 &&
+          cached.metadata.fileCount === cached.files.length &&
+          cached.metadata.inferredCount === cached.inferred.length) {
+        let request: DemandReadPlan | null = null;
+        let cut: LoadOrBuildResult | null = null;
+        try {
+          request = await prepareDemandRead();
+          if (request) cut = await this.loadFreshPredicateCut(cached, startTime, request);
+        } catch {
+          // Failed proof is not an answer; preserve ordinary loader behavior.
+          cut = null;
+        }
+        // Revalidate after the optional planning window; even a rejected
+        // cut must not reuse an obsolete graph on the fallback path.
+        const current = this.computeFileManifest();
+        let namespaceCurrent = !request;
+        try {
+          if (request) namespaceCurrent = request.namespaceStillCurrent();
+        } catch {
+          namespaceCurrent = false;
+        }
+        if (!current || !isEmptyDiff(diffManifest(cached.files, current)) ||
+            !(await this.loadedIsCurrent()) || !namespaceCurrent) {
+          // A newer cache may have replaced this one. Drop old references
+          // before a second read; GC timing itself is not a memory guarantee.
+          if (!(await this.loadedIsCurrent())) {
+            this.loaded = null;
+            this.loadedStamp = null;
+            this.verifiedSnapshotLoad = undefined;
+          }
+          cached = null;
+          cut = null;
+          request = null;
+          return this.loadOrBuild();
+        }
+        if (cut) return cut;
+      }
       return {
         triples: this.materializeTriples(cached),
         explicitCount: CacheManager.explicitCountOf(cached),
