@@ -39,6 +39,7 @@ import { scanVaultNamespaces } from "../utils/VaultNamespaceScanner.js";
 import { injectExocortexPrefixes, transformShorthandNotation, filterOntologyPrefixes } from "../utils/QueryPrefixInjector.js";
 import { runSparqlBatch, cachedNoticeLines } from "./query-batch.js";
 import { collapseControlCharacters } from "../utils/controlCharacters.js";
+import { shortUidValuesNotice } from "../utils/shortUidValuesNotice.js";
 
 export interface SparqlQueryOptions {
   vault: string;
@@ -976,6 +977,8 @@ export function sparqlQueryCommand(): Command {
           // req a38c0b2f — how many values SUM / AVG skipped: stderr only, after the answer,
           // so stdout stays the same document; stored with the cached answer for a hit.
           const skipNotice = formatAggregateSkipNotice(executed.aggregateSkips);
+          const uidNotice = await shortUidValuesNotice(ast, tripleStore);
+          const notices = [skipNotice, uidNotice].filter((notice): notice is string => notice !== null);
 
           // Cache the SELECT result for future queries
           const bindings = results.map((r) => r.toJSON());
@@ -992,7 +995,7 @@ export function sparqlQueryCommand(): Command {
               cacheTtlSeconds,
               vaultSignature,
               pruneStats?.recorded,
-              skipNotice === null ? undefined : [skipNotice],
+              notices.length === 0 ? undefined : notices,
             );
           }
 
@@ -1045,6 +1048,7 @@ export function sparqlQueryCommand(): Command {
             }
           }
           if (skipNotice !== null) console.error(skipNotice);
+          if (uidNotice !== null) console.error(uidNotice);
         }
       } catch (error) {
         handleSparqlError(error as Error, queryString, outputFormat, querySourceFile);

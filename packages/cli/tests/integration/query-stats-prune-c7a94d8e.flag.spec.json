@@ -44,8 +44,8 @@
       "_note": "the UPDATE block prints no line."
     },
     "W4_select_not_recorded": {
-      "from": "              pruneStats?.recorded,\n              skipNotice === null ? undefined : [skipNotice],",
-      "to": "              undefined,\n              skipNotice === null ? undefined : [skipNotice],",
+      "from": "              pruneStats?.recorded,\n              notices.length === 0 ? undefined : notices,",
+      "to": "              undefined,\n              notices.length === 0 ? undefined : notices,",
       "expect": [
         "S12a",
         "S12b",

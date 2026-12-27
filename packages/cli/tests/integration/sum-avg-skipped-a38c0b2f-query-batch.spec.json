@@ -27,13 +27,13 @@
     },
     "N7_batch_hit_not_replaying": {
       "_note": "A batch cache hit prints no notice. Extra reds: B5 needs the hit's notice too.",
-      "from": "        for (const line of cachedLines[i]) sink.progress(aggregateSkipNoticeForEntry(line, entry.name));",
+      "from": "        for (const line of cachedLines[i]) sink.progress(shortUidNoticeForEntry(aggregateSkipNoticeForEntry(line, entry.name), entry.name));",
       "to": "        void cachedLines;",
       "expect": ["B2", "B5"]
     },
     "N7b_batch_hit_unnamed": {
       "_note": "A batch cache hit prints the stored line without the entry name.",
-      "from": "        for (const line of cachedLines[i]) sink.progress(aggregateSkipNoticeForEntry(line, entry.name));",
+      "from": "        for (const line of cachedLines[i]) sink.progress(shortUidNoticeForEntry(aggregateSkipNoticeForEntry(line, entry.name), entry.name));",
       "to": "        for (const line of cachedLines[i]) sink.progress(line);",
       "expect": ["B5"]
     },
@@ -45,8 +45,8 @@
     },
     "N13_stored_with_name": {
       "_note": "The cache stores the named line (the reviewed defect): `query` and a renamed entry print the old name on a hit. Extra reds: B5: the stored name is the storing entry's.",
-      "from": "skipNotice === null ? undefined : [skipNotice]);",
-      "to": "skipNotice === null ? undefined : [aggregateSkipNoticeForEntry(skipNotice, entry.name)]);",
+      "from": "notices.length === 0 ? undefined : notices);",
+      "to": "notices.length === 0 ? undefined : notices.map((line) => aggregateSkipNoticeForEntry(line, entry.name)));",
       "expect": ["B3", "B5"]
     }
   }
