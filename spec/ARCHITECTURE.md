@@ -31,24 +31,46 @@ flowchart TB
 ```
 
 - A vault is a folder of Markdown files. Ontologies, commands and settings are mounted into it as
-  **AssetSpaces** — separate git repositories, each with its own audience (public or private).
+  **AssetSpaces** — versioned knowledge packages, currently backed by git repositories, with an
+  explicit audience (public or private). Storage is abstracted by ports; GitHub and GitLab are
+  implemented providers. S3, WebDAV and provider-independent local packages are future options,
+  not implemented remote providers. Local vaults already work as files.
 - On load, the core converts frontmatter into RDF triples and answers SPARQL over them.
 - A button or palette command is a chain of vault assets (binding → command → grounding →
   precondition). The core resolves the chain and executes it; the plugin and the CLI only supply I/O.
 - **Profiles** declare which AssetSpaces are materialised on a device; applying a profile mounts and
-  unmounts them. **ExoSync** pulls and pushes the mounted AssetSpaces over the GitHub REST API, so it
-  works on mobile without a git binary.
+  unmounts them, including declared AssetSpace dependency closure. Mount composition is not an ACL.
+  **ExoSync** uses provider-specific REST APIs for GitHub and GitLab; see the [roadmap](./ROADMAP.md)
+  for merged implementation evidence and remaining release/self-hosted verification.
+
+## Remote access and portable presentation
+
+The existing local CLI is a privileged local tool; the HTTP MCP surface is read-only and
+authenticated. Keep principal, resource, policy revision and data scope independent of the
+client's declarations. The graph-authorized A1 realm implementation is an opt-in bounded read projection
+with fail-closed denial and revocation checks, plus one portable class-level Task table Layout.
+Its two requirements are Approved, not Active ([requirements PR #6](https://github.com/kitelev/exoas-exo-reqs/pull/6));
+the implementation merged via [PR #4811](https://github.com/kitelev/exocortex/pull/4811) on
+2026-12-27. Merged source is not evidence of release, production activation, user permission changes
+or mobile deployment. It does not authorize remote semantic writes.
+
+Target architecture: clients interpret one versioned graph-native Layout/queries/commands
+contract, adapting supported components to device capabilities. The server exposes authorized
+projections and explicit capabilities; a visible action is not authorization. Imported packages
+must be reviewed and locally bound; arbitrary executable code, automatic grant transfer and
+unapproved effects are outside the contract. LLM intent interpretation is distinct from the
+deterministic engine; query/validation/reasoning results remain conditional on data and rules.
 
 ## Decisions
 
-| Decision                                                                                                                                   | Why                                                                                                  | Trade-off                                                                                                |
-| ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| User-configurable behaviour is vault data (homoiconicity); code holds only the processing core, platform integration and integrity guards. | The user changes behaviour without a release; the graph can describe and query its own behaviour.    | Behaviour is spread across data repositories, and a defect may live in data rather than code.            |
-| One core behind ports; the plugin and the CLI are thin adapters.                                                                           | Parity by construction: a capability written once is available in both clients.                      | Platform-specific needs (Obsidian's metadata cache, mobile limits) must be bridged through the ports.    |
-| RDF triples and an in-process SPARQL engine over Markdown files.                                                                           | Standard query language over plain files the user keeps; no database to run.                         | The graph is rebuilt from files, and load time grows with the vault (mitigated by caches and profiles).  |
-| Files are named by UID; links point to UIDs; labels live in data.                                                                          | Renames never break links, and the same asset resolves the same way in every vault.                  | File names are not human-readable outside the plugin. Calendar notes are the only exception.             |
-| Ontologies are separate repositories (AssetSpaces) with declared dependencies.                                                             | Each domain is versioned and shared on its own; private data never has to sit next to public schema. | Mounting and dependency resolution become part of the product.                                           |
-| Requirements live in their own graph repositories and are compiled to OpenSpec; they are not hand-maintained in this repository.           | One source of truth, shared with the tests that prove each requirement.                              | Reading the full specification needs the compiled artifact — see [SPECIFICATION.md](./SPECIFICATION.md). |
+| Decision                                                                                                                                   | Why                                                                                                      | Trade-off                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| User-configurable behaviour is vault data (homoiconicity); code holds only the processing core, platform integration and integrity guards. | The user changes behaviour without a release; the graph can describe and query its own behaviour.        | Behaviour is spread across data repositories, and a defect may live in data rather than code.               |
+| One core behind ports; the plugin and the CLI are thin adapters.                                                                           | A shared core is the basis for parity; each capability needs verification in its target clients.         | Platform-specific needs (Obsidian's metadata cache, mobile limits) must be bridged through the ports.       |
+| RDF triples and an in-process SPARQL engine over Markdown files.                                                                           | Standard query language over plain files the user keeps; no database to run.                             | The graph is rebuilt from files, and load time grows with the vault (mitigated by caches and profiles).     |
+| Files are named by UID; links point to UIDs; labels live in data.                                                                          | Stable UID-based references survive label renames; resolution depends on mounted data and local context. | Opaque filenames do not anonymize labels, bodies, history or link aliases. Calendar notes are an exception. |
+| Ontologies are separate repositories (AssetSpaces) with declared dependencies.                                                             | Each domain is versioned independently; private data can be kept separate from public schema.            | Mounting and dependency resolution become part of the product.                                              |
+| Requirements live in their own graph repositories and are compiled to OpenSpec; they are not hand-maintained in this repository.           | One source of truth, shared with the tests that prove each requirement.                                  | Reading the full specification needs the compiled artifact — see [SPECIFICATION.md](./SPECIFICATION.md).    |
 
 ## What is fixed and what may change
 

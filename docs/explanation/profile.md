@@ -1,6 +1,6 @@
 # Profile — Vault-Declared Context
 
-> **Status:** Production-ready.
+> **Status:** Existing mount-composition mechanism; see the [roadmap](../../spec/ROADMAP.md) for provider and device-store verification boundaries.
 > **Audience:** Engineers and technical Obsidian users.
 > **Position:** Architectural cornerstone — the feature that makes Exocortex genuinely multi-context.
 
@@ -26,7 +26,7 @@ with class `exo__Profile` and two declarative properties:
 - `exo__Profile_includes` — list of **AssetSpace** UID wikilinks (library
   packages) that this profile activates.
 - `exo__Profile_imports` — optional parent profile to compose (single-parent
-  MVP, 0..1; transitive 0..N + cycle-guard is a future phase).
+  MVP, 0..1; the chain is followed transitively with a cycle/depth guard. Multi-parent composition remains future work).
 
 There is no "always-on overlay" property — "always-on" is the **TS-floor**
 (`exo` only — RFC `5aa2a73a`), enforced at AssetSpace-UID level regardless of
@@ -121,15 +121,14 @@ target profile's effective set.
 **Effective set** of a target profile:
 
 ```
-effective(P) = P._includes
-             ∪ transitive(P._imports*)      (parent-profile composition)
-             ∪ TS-floor                       (exo only)
+roots(P)     = P._includes ∪ includes of the single-parent import chain
+effective(P) = transitiveDependsOnClosure(roots(P)) ∪ TS-floor (exo only)
 ```
 
 Apply then computes a diff against what is currently materialized on disk and:
 
 - **Materializes** every AssetSpace in the effective set that is not present
-  (restore from cache or pull from GitHub).
+  (restore an eligible cached revision or pull from the configured provider).
 - **Unmounts** every AssetSpace currently present that is not in the effective
   set (cache, then tear down).
 - **Leaves the TS-floor untouched** — it is always materialized.
@@ -462,69 +461,46 @@ above (it self-heals on re-run).
 
 ---
 
-## Privacy through normalization — UID-canon framing
+<a id="privacy-through-normalization--uid-canon-framing"></a>
 
-This is the architectural angle that does not exist in any competing tool.
+## Identity and privacy — UID-canon framing
 
-**Claim:** when (a) every asset filename is `<uuid>.md`, (b) every wikilink uses
-canonical UID form `[[<uuid>|<label>]]`, and (c) `exo__Asset_label` is the only
-source of human-readable naming — then vault content becomes **semantically
-opaque at the file-byte / git-diff / shared-file layer** without the ontology +
-label lookup.
+UID-based filenames and links such as `[[<uuid>|<label>]]` decouple identity from presentation.
+This reduces the dependence of references on human-readable names, not the information visible
+to a reader of the vault. The label alias in that very link, metadata, file bodies, graph topology,
+public IDs and previous versions can disclose meaning or identify people. Screenshots, rendered
+views, source files, git diffs, backups and agent-readable files all need authorization and review.
 
-Concretely (raw bytes / git diffs / files exported outside the vault):
+Applying a Profile limits the active mount set to a declared context and can reduce accidental
+disclosure during a screen share. It is not an ACL, authentication, encryption, anonymization,
+secure deletion or a forensic guarantee that unmounted data is absent from the device. A local
+recovery snapshot, device revision store, git history, search index or cache may retain copies.
+Credentials and repository permissions govern retrieval; remote access requires independent,
+effective authorization and revocation. Never infer access from a mounted Profile or shared Layout.
 
-- A raw `.md` file shared via email, Slack, or git URL references other assets
-  only by UUID. A reader cannot derive what
-  `[[1b20a8f0-d745-4e93-91db-4531b3df120e|something]]` means without the rest of
-  the graph.
-- A `git diff` shows UUID-named files and UUID-targeted wikilinks; the change is
-  structurally visible but semantically opaque.
-- An attacker with cold-disk access sees the structure but not the labels (when
-  not paired with the rest of the vault).
+**Exception — catalogs.** AssetSpaces required for profile resolution may remain mounted across
+apply: the registry (`registry`), public profiles (`profiles`) and private profiles
+(`profiles-private`). The private catalog retains profile manifests/descriptions and does not
+disappear merely because `$$core` is applied. Treat it and any retained data as sensitive where
+appropriate. Remove mounted packs only through the deliberate supported operation, not on the
+assumption that removal erases other copies.
 
-**Important caveat — rendered Obsidian views are not protected.** Obsidian renders
-wikilinks live with the target's `exo__Asset_label`, so screenshots and screen
-shares of the active editor view typically display **labels**, not UUIDs.
-UID-canon obfuscation protects:
+| Mechanism              | Intended purpose                                       | Limit                                                                                  |
+| ---------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| UID-based identity     | Stable references across label changes                 | Does not hide or anonymize content                                                     |
+| Profile apply          | Reconcile active AssetSpaces; reduce working-set size  | Does not revoke access or securely erase history/cache                                 |
+| Encryption             | Protect data under an appropriate key and threat model | Does not by itself prevent an authorized reader or screenshot from disclosing contents |
+| Explicit access policy | Authorize a principal, resource and operation          | Must be enforced at the boundary; composition does not grant authority                 |
 
-- **Raw file sharing** — sending a single asset's `.md` reveals UUIDs but not
-  domain meaning of references.
-- **Git diff review** — code-review tools show UUIDs in additions/deletions.
-- **Public knowledge graph publishing** — exposing graph topology without labels.
-- **AI-agent collaboration on raw vault bytes** — agents reading filesystem bytes
-  see UUIDs only; supplying labels is an explicit step.
-
-For **rendered-view protection** (screen sharing live calls, demo videos showing
-the editor), additional measures are needed. **Apply is the strongest
-protection:** AssetSpaces holding sensitive content (e.g. therapy notes,
-personal-finance specifics) are physically absent from disk in the non-active
-profile, so their labels cannot be resolved at all. A forensic snapshot of the
-laptop in work context contains zero bytes of personal content. This is privacy
-beyond obfuscation — it is **absence**.
-
-**Exception — the catalogs.** The AssetSpaces that profile resolution reads from
-are kept mounted across every apply once they are on disk: the registry
-(`registry`), the public profiles (`profiles`) and the private profiles
-(`profiles-private`). Without that, the first apply would remove the profiles
-every later apply needs. The private catalog holds profile manifests and their
-descriptions — not notes — but it does stay on disk even when you apply `$$core`
-to clean a device, and the apply plan does not list it. Remove it deliberately
-with `exocortex-cli assetspace-remove` or the plugin command «Remove knowledge
-pack (advanced)».
-
-Compared to Obsidian Sync's at-rest encryption:
-
-| Property      | Obsidian Sync E2E encryption                                        | UID-canon obfuscation               |
-| ------------- | ------------------------------------------------------------------- | ----------------------------------- |
-| Threat model  | Bytes intercepted in transit / at rest in cloud                     | Bytes visible but meaning opaque    |
-| Defense layer | Cryptographic (AES-256)                                             | Naming convention + ontology lookup |
-| Compose?      | Yes — encrypted bytes that, even decrypted, reveal UUIDs not labels | —                                   |
-| Suited for    | Adversary with cloud access                                         | Adversary with on-screen visibility |
-
-Both are valid; they protect different surfaces. Encryption protects in-transit
-and cloud-at-rest; UID-canon obfuscates the meaning of bytes one already has;
-apply removes sensitive AssetSpaces from disk entirely. They compose orthogonally.
+Portable Profiles and Layouts are configuration, not rights. In the target sharing workflow, a CFO
+could publish a finance context with declared dependencies and a reporting view; the recipient
+would preview the package and explicitly activate supported capabilities against their own
+authorized graph. The package must not carry private numbers, credentials or permission grants.
+Imported queries and command declarations must be treated as untrusted until reviewed; the
+server must refuse unsupported or unauthorized effects. This is a product direction, not shipped
+portable-package functionality. A1 covers a bounded read-only slice (requirements Approved, not
+Active; code merged, no production activation or permission change); see the
+[roadmap](../../spec/ROADMAP.md#8-personal-digital-gateway--target-a1-requirements-approved).
 
 ---
 
@@ -577,12 +553,10 @@ implementation. Key ones:
   (floor = `{exo}`, RFC `5aa2a73a`). Stripping the floor would self-brick the
   plugin. `exocmd` and `shared-identities` are optional AssetSpaces, not floor
   members.
-- **No transitive AssetSpace expansion (yet).** Listing `pmbok` in a profile's
-  `_includes` does **not** auto-add `ems`, even though `pmbok` references `ems`.
-  List every AssetSpace the profile needs explicitly. `.gitmodules` is a flat
-  manifest and cannot express a semver-range / transitive-resolution graph; a
-  future "transitive" phase may lift this. Until then: if an apply leaves a query
-  empty, check that you listed every AssetSpace it depends on.
+- **Declared dependency closure.** The shared `transitiveDependsOnClosure`
+  helper expands declared `exo__AssetSpace_dependsOn` edges in Profile resolution.
+  An undeclared reference is not a dependency declaration; missing or unavailable
+  packages still need resolution. This is not a semver solver or authorization grant.
 
 For the full list and trade-off reasoning, read the RFC bodies.
 
