@@ -15,8 +15,8 @@
   "mutants": {
     "ST1_key_without_direction": {
       "_note": "\"x\"@ru--rtl and the stored \"x\"@ru share one node key — a bind join matches them.",
-      "from": "        if (node.direction) key += `--${node.direction}`;",
-      "to": "        void node.direction;",
+      "from": "      if (node.direction) key += `--${node.direction}`;",
+      "to": "      void node.direction;",
       "expect": ["T22"],
       "_note_split": "T22 — the store-matching half of the former T15 (split at the specification stage, 11.11); no longer T15: the EXISTS-filter forms compare the bound value and the constant both as text, so they still agree; the store join is what this mutant breaks (T22)."
     }
