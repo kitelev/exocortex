@@ -41,6 +41,7 @@ jest.mock("@kitelev/exocortex-core", () => {
         return this.value;
       }
     },
+    rdfTripleKey: actual.rdfTripleKey,
     isPathExcluded: actual.isPathExcluded,
     normaliseExcludedFolders: actual.normaliseExcludedFolders,
     // FileSpace discovery (onto-RFC 18808c73 Phase 5) — production
@@ -172,6 +173,7 @@ describe("VaultRDFIndexer — excludedFolders plumbing", () => {
       await indexer.initialize();
 
       expect(mockConverter.convertVaultWithValidation).toHaveBeenCalledWith({
+        onFileTriples: expect.any(Function),
         excludedFolders: ["09 Templates/", "10 Drafts/"],
       });
     });
@@ -182,6 +184,7 @@ describe("VaultRDFIndexer — excludedFolders plumbing", () => {
       await indexer.initialize();
 
       expect(mockConverter.convertVaultWithValidation).toHaveBeenCalledWith({
+        onFileTriples: expect.any(Function),
         excludedFolders: [],
       });
     });
@@ -197,6 +200,7 @@ describe("VaultRDFIndexer — excludedFolders plumbing", () => {
       await indexer.initialize();
 
       expect(mockConverter.convertVaultWithValidation).toHaveBeenCalledWith({
+        onFileTriples: expect.any(Function),
         excludedFolders: ["09 Templates/", "10 Drafts/"],
       });
     });
@@ -215,6 +219,7 @@ describe("VaultRDFIndexer — excludedFolders plumbing", () => {
       await indexer.initialize();
 
       expect(mockConverter.convertVaultWithValidation).toHaveBeenCalledWith({
+        onFileTriples: expect.any(Function),
         excludedFolders: ["09 Templates/", "10 Drafts/"],
       });
     });
@@ -229,6 +234,7 @@ describe("VaultRDFIndexer — excludedFolders plumbing", () => {
       await indexer.refresh();
 
       expect(mockConverter.convertVaultWithValidation).toHaveBeenCalledWith({
+        onFileTriples: expect.any(Function),
         excludedFolders: ["09 Templates/"],
       });
     });

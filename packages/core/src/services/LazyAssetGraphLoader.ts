@@ -55,7 +55,7 @@ export interface INoteConverter {
  *
  * # Idempotency + cycle safety
  *
- * - `loadedIRIs` Set tracks every IRI ever loaded in this session;
+ * - `loadedIRIs` Map tracks a unique mark for each currently loaded IRI;
  *   `ensureFileLoaded` and `ensureLoadedByIRI` early-return when their
  *   target is already in the set.
  * - A self-cycle (`A → A`), mutual cycle (`A → B → A`), or longer
@@ -92,7 +92,7 @@ export interface INoteConverter {
  */
 @injectable()
 export class LazyAssetGraphLoader {
-  private readonly loadedIRIs = new Set<string>();
+  private readonly loadedIRIs = new Map<string, symbol>();
   private readonly instanceClassPredicate: IRI;
   private readonly superClassPredicate: IRI;
   private readonly prototypePredicate: IRI;
@@ -102,6 +102,8 @@ export class LazyAssetGraphLoader {
     private readonly converter: INoteConverter,
     private readonly fileResolver: IFileResolver,
     private readonly store: ITripleStore,
+    /** Optional owner of the actual file contribution (plugin indexer). */
+    private readonly loadContribution?: (file: IFile, isCurrent: () => boolean) => Promise<Triple[]>,
   ) {
     // Pre-compute the three predicate IRIs we filter triples by.
     this.instanceClassPredicate = Namespace.EXO.term("Instance_class");
@@ -127,42 +129,25 @@ export class LazyAssetGraphLoader {
     // `await` means a second `ensureFileLoaded(file)` fired in the same
     // tick short-circuits via `loadedIRIs.has`. This avoids racing two
     // `convertNote` calls for the same asset.
-    this.loadedIRIs.add(iri);
+    const mark = Symbol(iri);
+    this.loadedIRIs.set(iri, mark);
+    // A mark identifies this load, not merely the path: forget + re-load
+    // of the same IRI must not revive the earlier async writer.
+    const isCurrent = () => this.loadedIRIs.get(iri) === mark;
     try {
-      const triples = await this.converter.convertNote(file);
-      // Race detection: if `forget(iri)` or `clearAll()` fired during
-      // the await window, OUR specific load-mark is gone. Don't write
-      // the triples — the indexer's own `updateFile()` / `refresh()`
-      // chain (which triggered the invalidation) is the authority for
-      // the post-invalidation store state. The next render will
-      // re-walk with fresh state.
-      //
-      // PR #3257 reviewer-discovered subtlety: an earlier design used
-      // a `generation` counter bumped on every `forget`/`clearAll`,
-      // and tripped the check on ANY invalidation. That orphan-marked
-      // sibling IRIs in recursive chain walks: if `forget(F)` fired
-      // while `ensureFileLoaded(G)` was in-flight (G is F's class,
-      // walked via `ensureLoadedByIRI(G)`), G's check tripped even
-      // though only F was forgotten — G stayed in `loadedIRIs` but
-      // its triples never landed in the store. Switching to the
-      // mark-presence check (`!loadedIRIs.has(iri)`) means we only
-      // bail when OUR mark is gone, which naturally covers all three
-      // invalidation shapes (forget-self, clearAll, forget-other).
-      if (!this.loadedIRIs.has(iri)) return;
-      await this.store.addAll(triples);
-      // Second check after addAll-await window. Same rationale —
-      // forget might fire during the addAll itself (theoretically
-      // possible if the store backend is async-batched in the future).
-      if (!this.loadedIRIs.has(iri)) return;
+      const triples = this.loadContribution
+        ? await this.loadContribution(file, isCurrent)
+        : await this.converter.convertNote(file);
+      // The indexer callback must consult this exact load's validity IN
+      // its serialized writer, before replacing a file contribution.
+      // A guard only here is too late: the callback already committed.
+      if (!isCurrent()) return;
+      if (!this.loadContribution) await this.store.addAll(triples);
+      if (!isCurrent()) return;
       await this.walkClassAndPrototypeRelations(triples, depth + 1);
     } catch (err) {
-      // Rollback the loaded mark so the caller can retry. Without this
-      // a thrown `convertNote` would poison the IRI for the session —
-      // the next ensure-call would short-circuit on the loaded mark
-      // while the store has zero triples for the asset.
-      // Safe in the already-forgotten case: `delete` of an absent
-      // key is a no-op.
-      this.loadedIRIs.delete(iri);
+      // An older failing load cannot discard a newer load's mark.
+      if (isCurrent()) this.loadedIRIs.delete(iri);
       throw err;
     }
   }
@@ -237,11 +222,11 @@ export class LazyAssetGraphLoader {
    *
    * # Race with in-flight `ensureFileLoaded` (handled in Phase 3b-main)
    *
-   * `ensureFileLoaded` sets the load-mark BEFORE its
+   * `ensureFileLoaded` sets its load-mark BEFORE its
    * `await convertNote()`, which acts as a concurrent-render
    * coalesce-guard. If `forget(iri)` fires during that await window,
    * the mark is removed; the success branch detects this via a
-   * `loadedIRIs.has(iri)` re-check and bails without writing the
+   * per-load identity re-check and bails without writing the
    * (now-stale) triples — `VaultRDFIndexer.updateFile()` is the
    * authority for the post-edit store state. The discarded triples
    * are harmless: the indexer will write its own freshly-converted
