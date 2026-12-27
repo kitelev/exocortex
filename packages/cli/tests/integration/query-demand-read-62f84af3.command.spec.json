@@ -1,0 +1,43 @@
+{
+  "_doc": "Requirement 62f84af3 targeted revert-verify; see named axes. Individual mutations only, restore source after each.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "\u25cf .*\u203a (D\\d+) ",
+  "harness": "cd \"$(dirname {subject})/../../../..//packages/cli\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --runInBand tests/integration/query-demand-read-62f84af3.integration.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/sparql-query.ts",
+  "mutants": {
+    "M7_always_fast_path": {
+      "from": "        const prepareDemandRead = options.demandRead && readOnly !== null && maxRows === undefined &&",
+      "to": "        const prepareDemandRead = readOnly !== null && maxRows === undefined &&",
+      "expect": [
+        "D1"
+      ]
+    },
+    "M8_reparse_ast": {
+      "from": "        const ast = preparedQuery?.ast ?? parsePreparedSingleQuery(queryString).ast;",
+      "to": "        const ast = parsePreparedSingleQuery(queryString).ast;",
+      "expect": [
+        "D1"
+      ]
+    },
+    "M9_physical_count": {
+      "from": "        const scannedTriples = loaded.totalScanned ?? loaded.triples.length;",
+      "to": "        const scannedTriples = loaded.triples.length;",
+      "expect": [
+        "D1"
+      ]
+    },
+    "M15_skip_maxrows_gate": {
+      "from": "        const prepareDemandRead = options.demandRead && readOnly !== null && maxRows === undefined &&",
+      "to": "        const prepareDemandRead = options.demandRead && readOnly !== null &&",
+      "expect": [
+        "D3"
+      ]
+    }
+  }
+}
