@@ -61,6 +61,7 @@ import {
 } from "../cache/loadVaultTriples.js";
 import { QueryResultCache } from "../cache/QueryResultCache.js";
 import { computeVaultSignature } from "../cache/vaultSignature.js";
+import { shortUidValuesNotice, shortUidNoticeForEntry } from "../utils/shortUidValuesNotice.js";
 import { scanVaultNamespaces } from "../utils/VaultNamespaceScanner.js";
 import {
   injectExocortexPrefixes,
@@ -452,7 +453,7 @@ export async function runSparqlBatch(
             : { type: "result", name: entry.name, ok: true, kind: "select", count: hit.bindings?.length ?? 0, bindings: hit.bindings ?? [] };
         record.queryResultCacheHit = true;
         cacheHits += 1;
-        for (const line of cachedLines[i]) sink.progress(aggregateSkipNoticeForEntry(line, entry.name));
+        for (const line of cachedLines[i]) sink.progress(shortUidNoticeForEntry(aggregateSkipNoticeForEntry(line, entry.name), entry.name));
       } else {
         const queryString = injectExocortexPrefixes(transformShorthandNotation(entry.sparql));
         const parser = new ExoQLParser();
@@ -483,7 +484,10 @@ export async function runSparqlBatch(
           // every entry with that text.
           const skipNotice = formatAggregateSkipNotice(executed.aggregateSkips);
           if (skipNotice !== null) sink.progress(aggregateSkipNoticeForEntry(skipNotice, entry.name));
-          await remember(entry, { type: "select", count: bindings.length, bindings }, skipNotice === null ? undefined : [skipNotice]);
+          const uidNotice = await shortUidValuesNotice(ast, store);
+          if (uidNotice !== null) sink.progress(shortUidNoticeForEntry(uidNotice, entry.name));
+          const notices = [skipNotice, uidNotice].filter((notice): notice is string => notice !== null);
+          await remember(entry, { type: "select", count: bindings.length, bindings }, notices.length === 0 ? undefined : notices);
         }
         record.queryResultCacheHit = false;
       }

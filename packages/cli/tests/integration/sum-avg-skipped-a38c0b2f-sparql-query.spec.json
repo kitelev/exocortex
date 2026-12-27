@@ -21,7 +21,7 @@
     },
     "N2_cache_not_storing": {
       "_note": "The cached answer is stored without its notice.",
-      "from": "              skipNotice === null ? undefined : [skipNotice],",
+      "from": "              notices.length === 0 ? undefined : notices,",
       "to": "              undefined,",
       "expect": ["Q4", "Q6"]
     },
