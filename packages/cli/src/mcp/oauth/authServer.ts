@@ -53,6 +53,7 @@
  */
 import type { IncomingMessage, ServerResponse } from "http";
 import { AuthStore, type JournalEntry, type AccessGrant } from "./authState.js";
+import { NativeReadRegistry, NATIVE_READ_SCOPE } from "./nativeRead.js";
 import { base64url, constantTimeEqual, fromBase64url, isPkceVerifier, pkceChallenge, randomToken, tokenHash } from "./crypto.js";
 import { verifyAssertion, verifyRegistration } from "./webauthn.js";
 import { POLICY_NAME, isAdmitted, type AccessPolicy } from "./accessPolicy.js";
@@ -152,6 +153,8 @@ interface PendingAuthorization {
   challenge: string;
   /** Resource of the realm whose /authorize opened the sign-in (req bea88451). */
   resource: string;
+  /** Present only on the versioned native bootstrap handle. */
+  nativeRevision?: string;
 }
 
 interface CodeRecord {
@@ -258,6 +261,8 @@ export class OAuthServer {
   private readonly store: AuthStore;
   private readonly now: () => number;
   private readonly onError: (message: string) => void;
+  /** Only bind through the explicitly opted-in protected A1 router. */
+  private nativeRead?: NativeReadRegistry;
   /** Key that seals sign-in handles; a restart drops the sign-ins in progress. */
   private readonly signInKey = randomBytes(32);
   /** Sign-ins that issued a code (a handle is used once). Only successful logins add here. */
@@ -295,6 +300,44 @@ export class OAuthServer {
 
   // ------------------------------------------------------------ realms
 
+  /** Bind only the exact protected realm. No native mode through generic handlers. */
+  bindNativeRead(
+    registry: NativeReadRegistry | undefined,
+    authorizedRealm: string | undefined,
+  ): void {
+    if (this.nativeRead !== undefined) throw new Error("native read registry already bound");
+    if (registry === undefined) return;
+    if (
+      this.profile !== null ||
+      !authorizedRealm ||
+      !registry.isBoundTo(
+        this.store,
+        authorizedRealm,
+        this.issuer + "/p/" + authorizedRealm,
+      )
+    ) {
+      throw new Error(
+        "native read registry requires exact authorized A1 realm",
+      );
+    }
+    this.nativeRead = registry;
+  }
+  /** A configured issuer emits RFC 9207 iss even if its native client has since
+   * been disabled. Non-opted-in issuers retain their exact legacy responses. */
+  private nativeIssuer(): boolean {
+    return (
+      this.nativeRead !== undefined &&
+      !this.legacyProfile &&
+      this.nativeRead.realm === this.profile &&
+      this.nativeRead.issuer === this.issuer
+    );
+  }
+  private currentNativeClient() {
+    return this.nativeIssuer()
+      ? this.nativeRead!.currentClient(this.profile, this.issuer)
+      : null;
+  }
+
   /** The view of this server for the realm of `profile`: its issuer, resource and paths under `/p/<profile>`. */
   private forProfile(profile: string, legacyProfile: boolean): OAuthServer {
     const issuer = `${this.issuer}/p/${profile}`;
@@ -320,6 +363,9 @@ export class OAuthServer {
    */
   locate(path: string): LocatedPath {
     if (this.profile !== null) return { kind: "none" };
+    // The native instance observes trusted state before even an early route
+    // refusal; legacy responses and persisted token semantics are untouched.
+    this.nativeRead?.observeCurrentState();
     let profile: string;
     let rest: string;
     const inserted = this.basePath === "" ? ROOT_DOCUMENTS.map((pattern) => pattern.exec(path)).find((match) => match !== null) : undefined;
@@ -338,8 +384,10 @@ export class OAuthServer {
     try {
       policy = this.store.policy();
     } catch {
+      this.nativeRead?.observeInvalidPolicy();
       return { kind: "broken", server: this.forProfile(profile, false), path: rest };
     }
+    this.nativeRead?.observePolicy(policy);
     if (!policy.explicit || !Object.prototype.hasOwnProperty.call(policy.profiles, profile)) return { kind: "none" };
     return { kind: "realm", server: this.forProfile(profile, profile === policy.legacy?.profile), path: rest };
   }
@@ -381,18 +429,20 @@ export class OAuthServer {
 
   /** Obtain the trusted grant without sending any response; used to recheck
    * an opt-in read projection just before output release. */
-  currentGrant(req: IncomingMessage): AccessGrant | null {
+  currentGrant(req: IncomingMessage, allowNative = false): AccessGrant | null {
     const header = req.headers.authorization;
     const match =
       typeof header === "string"
         ? /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/i.exec(header)
         : null;
     try {
-      return this.store.verifyAccess(
-        match?.[1] ?? "",
-        this.resource,
-        this.profile,
-      );
+      const token = match?.[1] ?? "";
+      if (NativeReadRegistry.hasNativeAccessNamespace(token)) {
+        return allowNative && this.nativeIssuer()
+          ? this.nativeRead!.verify(token, this.profile, this.issuer)
+          : null;
+      }
+      return this.store.verifyAccess(token, this.resource, this.profile);
     } catch {
       return null;
     }
@@ -401,8 +451,9 @@ export class OAuthServer {
   authenticateBearer(
     req: IncomingMessage,
     res: ServerResponse,
+    allowNative = false,
   ): AccessGrant | null {
-    const grant = this.currentGrant(req);
+    const grant = this.currentGrant(req, allowNative);
     if (grant !== null) return grant;
     const challenge =
       req.headers.authorization === undefined
@@ -463,6 +514,9 @@ export class OAuthServer {
       resource: this.resource,
       authorization_servers: [this.issuer],
       bearer_methods_supported: ["header"],
+      ...(this.currentNativeClient()
+        ? { scopes_supported: [NATIVE_READ_SCOPE] }
+        : {}),
       resource_name: this.profile === null ? "Exocortex (read-only)" : `Exocortex: ${this.profile} (read-only)`,
     };
   }
@@ -477,6 +531,19 @@ export class OAuthServer {
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
+      ...(this.nativeIssuer()
+        ? { authorization_response_iss_parameter_supported: true }
+        : {}),
+      ...(this.currentNativeClient()
+        ? {
+            scopes_supported: [NATIVE_READ_SCOPE],
+            exocortex_native_read_v1: {
+              version: 1,
+              mode: "access_token_only",
+              scope: NATIVE_READ_SCOPE,
+            },
+          }
+        : {}),
     };
   }
 
@@ -591,6 +658,7 @@ export class OAuthServer {
     for (const [key, value] of Object.entries(params)) {
       if (value !== null) url.searchParams.set(key, value);
     }
+    if (this.nativeIssuer()) url.searchParams.set("iss", this.issuer);
     res.writeHead(302, { Location: url.toString(), "Cache-Control": "no-store", "Content-Length": "0" });
     res.end();
   }
@@ -600,6 +668,10 @@ export class OAuthServer {
     this.prune();
     const params = new URLSearchParams(query);
     const clientId = params.get("client_id") ?? "";
+    if (NativeReadRegistry.hasNativeClientNamespace(clientId)) {
+      this.authorizeNative(res, params);
+      return;
+    }
     const client = clientId === "" ? undefined : this.store.getClient(clientId);
     if (client === undefined) {
       this.errorPage(res, 400, "Unknown client.");
@@ -634,6 +706,72 @@ export class OAuthServer {
     this.loginPage(res, 200, txn, pending, client.name, null);
   }
 
+  private authorizeNative(res: ServerResponse, params: URLSearchParams): void {
+    const client = this.currentNativeClient();
+    const keys = [
+      "client_id",
+      "redirect_uri",
+      "response_type",
+      "state",
+      "code_challenge",
+      "code_challenge_method",
+      "resource",
+      "scope",
+    ];
+    const exact =
+      [...params.keys()].length === keys.length &&
+      keys.every((key) => params.getAll(key).length === 1);
+    const state = params.get("state") ?? "",
+      challenge = params.get("code_challenge") ?? "";
+    if (
+      !client ||
+      !exact ||
+      params.get("client_id") !== client.clientId ||
+      params.get("redirect_uri") !== client.redirectUri ||
+      params.get("resource") !== this.resource ||
+      params.get("scope") !== NATIVE_READ_SCOPE ||
+      params.get("response_type") !== "code" ||
+      params.get("code_challenge_method") !== "S256" ||
+      !/^[A-Za-z0-9_-]{43}$/.test(state) ||
+      !/^[A-Za-z0-9_-]{43}$/.test(challenge)
+    ) {
+      // No redirect to an invalid/malformed native target; no credential prompt.
+      this.errorPage(res, 400, "Native read authorization refused.");
+      return;
+    }
+    const nonce = randomToken(16),
+      createdAt = this.now();
+    const txn = this.sealSignIn([
+      nonce,
+      client.clientId,
+      client.redirectUri,
+      state,
+      challenge,
+      createdAt,
+      this.resource,
+      "native-read-v1",
+      client.revision,
+    ]);
+    this.loginPage(
+      res,
+      200,
+      txn,
+      {
+        nonce,
+        clientId: client.clientId,
+        redirectUri: client.redirectUri,
+        state,
+        codeChallenge: challenge,
+        createdAt,
+        challenge: this.mac(`challenge:${nonce}`),
+        resource: this.resource,
+        nativeRevision: client.revision,
+      },
+      "Native Exocortex read client",
+      null,
+    );
+  }
+
   /** `true` the first time a refresh fails with this key (family, error, presenter). */
   private firstFailure(key: string): boolean {
     if (this.reportedFamilies.has(key)) return false;
@@ -646,7 +784,21 @@ export class OAuthServer {
     return base64url(createHmac("sha256", this.signInKey).update(text).digest());
   }
 
-  private sealSignIn(fields: [string, string, string, string | null, string, number, string]): string {
+  private sealSignIn(
+    fields:
+      | [string, string, string, string | null, string, number, string]
+      | [
+          string,
+          string,
+          string,
+          string,
+          string,
+          number,
+          string,
+          "native-read-v1",
+          string,
+        ],
+  ): string {
     const payload = base64url(Buffer.from(JSON.stringify(fields), "utf8"));
     return `${payload}.${this.mac(`txn:${payload}`)}`;
   }
@@ -665,15 +817,61 @@ export class OAuthServer {
     } catch {
       return undefined;
     }
-    if (!Array.isArray(fields) || fields.length !== 7) return undefined;
-    const [nonce, clientId, redirectUri, state, codeChallenge, createdAt, resource] = fields as unknown[];
-    if (typeof nonce !== "string" || typeof clientId !== "string" || typeof redirectUri !== "string") return undefined;
-    if ((state !== null && typeof state !== "string") || typeof codeChallenge !== "string" || typeof createdAt !== "number") return undefined;
+    if (!Array.isArray(fields) || (fields.length !== 7 && fields.length !== 9))
+      return undefined;
+    const [
+      nonce,
+      clientId,
+      redirectUri,
+      state,
+      codeChallenge,
+      createdAt,
+      resource,
+      mode,
+      revision,
+    ] = fields as unknown[];
+    if (
+      typeof nonce !== "string" ||
+      typeof clientId !== "string" ||
+      typeof redirectUri !== "string"
+    )
+      return undefined;
+    if (
+      (state !== null && typeof state !== "string") ||
+      typeof codeChallenge !== "string" ||
+      typeof createdAt !== "number"
+    )
+      return undefined;
     if (typeof resource !== "string") return undefined;
     if (createdAt + AUTHORIZATION_TTL_MS <= this.now()) return undefined;
     if (this.completedSignIns.has(nonce)) return undefined;
-    if ((this.signInFailures.get(nonce)?.count ?? 0) >= MAX_FAILURES_PER_AUTHORIZATION) return undefined;
-    return { nonce, clientId, redirectUri, state, codeChallenge, createdAt, challenge: this.mac(`challenge:${nonce}`), resource };
+    if (
+      (this.signInFailures.get(nonce)?.count ?? 0) >=
+      MAX_FAILURES_PER_AUTHORIZATION
+    )
+      return undefined;
+    if (fields.length === 9) {
+      if (
+        mode !== "native-read-v1" ||
+        typeof revision !== "string" ||
+        !NativeReadRegistry.isNativeClient(clientId) ||
+        typeof state !== "string" ||
+        !/^[A-Za-z0-9_-]{43}$/.test(state)
+      )
+        return undefined;
+    } else if (NativeReadRegistry.hasNativeClientNamespace(clientId))
+      return undefined;
+    return {
+      nonce,
+      clientId,
+      redirectUri,
+      state,
+      codeChallenge,
+      createdAt,
+      challenge: this.mac(`challenge:${nonce}`),
+      resource,
+      ...(typeof revision === "string" ? { nativeRevision: revision } : {}),
+    };
   }
 
   private loginPage(res: ServerResponse, status: number, txn: string, pending: PendingAuthorization, clientName: string | null, error: string | null): void {
@@ -685,7 +883,7 @@ export class OAuthServer {
     const target = new URL(pending.redirectUri);
     const parts = [
       `<h1>Sign in to Exocortex</h1>`,
-      `<p class="muted">${htmlEscape(clientName ?? "A client")} asks for read-only access; you will return to ${htmlEscape(target.host)}.</p>`,
+      `<p class="muted">${htmlEscape(clientName ?? "A client")} asks for read-only access; you will return to ${htmlEscape(pending.nativeRevision === undefined ? target.host : target.protocol.slice(0, -1))}.</p>`,
       this.profile === null ? "" : `<p class="muted">Profile: <b>${htmlEscape(this.profile)}</b></p>`,
       error === null ? "" : `<p class="err">${htmlEscape(error)}</p>`,
     ];
@@ -708,19 +906,70 @@ export class OAuthServer {
         : // A discoverable-credential sign-in: no credential id is listed, so nobody's passkeys are shown.
           `const cfg=${scriptJson({ txn, challenge: pending.challenge, rpId: this.rpId, base: this.basePath })};` +
           PASSKEY_LOGIN_SCRIPT;
-    this.sendPage(res, status, "Sign in to Exocortex", parts.join(""), nonce, script, target.origin);
+    // Native TOTP posts to the existing same-origin endpoint. Its success page
+    // navigates to the exact validated callback without weakening form-action.
+    this.sendPage(
+      res,
+      status,
+      "Sign in to Exocortex",
+      parts.join(""),
+      nonce,
+      script,
+      pending.nativeRevision === undefined ? target.origin : "",
+    );
   }
 
   /** The sign-in a handle carries; `other-realm` when it was opened at another realm's /authorize. */
   private takePending(txn: string): PendingAuthorization | "other-realm" | undefined {
     const pending = txn === "" ? undefined : this.openSignIn(txn);
     if (pending !== undefined && pending.resource !== this.resource) return "other-realm";
+    if (pending?.nativeRevision !== undefined) {
+      const client = this.currentNativeClient();
+      if (
+        !client ||
+        pending.nativeRevision !== client.revision ||
+        pending.clientId !== client.clientId ||
+        pending.redirectUri !== client.redirectUri
+      )
+        return undefined;
+    }
     return pending;
   }
 
-  private issueCode(pending: PendingAuthorization, grant?: { owner: string; profile: string }): string {
-    this.completedSignIns.set(pending.nonce, pending.createdAt + AUTHORIZATION_TTL_MS);
+  private issueCode(
+    pending: PendingAuthorization,
+    grant?: { owner: string; profile: string },
+  ): string | null {
+    this.completedSignIns.set(
+      pending.nonce,
+      pending.createdAt + AUTHORIZATION_TTL_MS,
+    );
     this.signInFailures.delete(pending.nonce);
+    if (pending.nativeRevision !== undefined) {
+      const client = this.currentNativeClient();
+      if (
+        !client ||
+        client.revision !== pending.nativeRevision ||
+        grant?.profile !== this.profile
+      )
+        return null;
+      const code = this.nativeRead!.issue({
+        clientId: pending.clientId,
+        redirectUri: pending.redirectUri,
+        resource: pending.resource,
+        scope: NATIVE_READ_SCOPE,
+        challenge: pending.codeChallenge,
+        owner: grant.owner,
+        authenticatedAt: this.now(),
+        revision: client.revision,
+      });
+      if (!code) return null;
+      const callback = new URL(client.redirectUri);
+      callback.searchParams.set("code", code);
+      callback.searchParams.set("state", pending.state!);
+      callback.searchParams.set("iss", this.issuer);
+      return callback.toString();
+    }
     const code = randomToken(32);
     const now = this.now();
     this.codes.set(tokenHash(code), {
@@ -739,6 +988,7 @@ export class OAuthServer {
     const url = new URL(pending.redirectUri);
     url.searchParams.set("code", code);
     if (pending.state !== null) url.searchParams.set("state", pending.state);
+    if (this.nativeIssuer()) url.searchParams.set("iss", this.issuer);
     return url.toString();
   }
 
@@ -808,6 +1058,23 @@ export class OAuthServer {
       this.endTotpStreak();
       this.journal({ event: "login", method: "totp", client: pending.clientId, outcome: "ok", owner });
       const location = this.issueCode(pending, this.grantFor(owner, policy));
+      if (location === null) {
+        this.errorPage(res, 400, "Native read authorization refused.");
+        return;
+      }
+      if (pending.nativeRevision !== undefined) {
+        // Preserve strict CSP/form-action 'self'. The browser receives only the
+        // server-generated validated callback; no arbitrary external target.
+        this.sendPage(
+          res,
+          200,
+          "Continue in Exocortex",
+          `<h1>Continue in Exocortex</h1><p><a href="${htmlEscape(location)}">Open app</a></p>`,
+          randomToken(16),
+          `location.replace(${scriptJson(location)});`,
+        );
+        return;
+      }
       res.writeHead(302, { Location: location, "Cache-Control": "no-store", "Content-Length": "0" });
       res.end();
       return;
@@ -817,7 +1084,16 @@ export class OAuthServer {
       return;
     }
     const client = this.store.getClient(pending.clientId);
-    this.loginPage(res, 401, txn, pending, client?.name ?? null, "Wrong or already used code.");
+    this.loginPage(
+      res,
+      401,
+      txn,
+      pending,
+      pending.nativeRevision === undefined
+        ? (client?.name ?? null)
+        : "Native Exocortex read client",
+      "Wrong or already used code.",
+    );
   }
 
   async loginPasskey(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -861,8 +1137,19 @@ export class OAuthServer {
     }
     this.store.updateSignCount(passkey.id, signCount);
     this.endTotpStreak();
-    this.journal({ event: "login", method: "passkey", client: pending.clientId, outcome: "ok", owner });
-    sendJson(res, 200, { redirect: this.issueCode(pending, this.grantFor(owner, policy)) });
+    this.journal({
+      event: "login",
+      method: "passkey",
+      client: pending.clientId,
+      outcome: "ok",
+      owner,
+    });
+    const location = this.issueCode(pending, this.grantFor(owner, policy));
+    if (location === null) {
+      sendJson(res, 400, { error: "Native read authorization refused." });
+      return;
+    }
+    sendJson(res, 200, { redirect: location });
   }
 
   // ------------------------------------------------------------ token endpoint
@@ -900,6 +1187,18 @@ export class OAuthServer {
         return;
       }
     }
+    if (
+      NativeReadRegistry.hasNativeClientNamespace(
+        params.get("client_id") ?? "",
+      ) ||
+      NativeReadRegistry.hasNativeCodeNamespace(params.get("code") ?? "") ||
+      NativeReadRegistry.hasNativeAccessNamespace(
+        params.get("refresh_token") ?? "",
+      )
+    ) {
+      this.exchangeNative(res, params);
+      return;
+    }
     const requested = params.get("resource") ?? undefined;
     const grantType = params.get("grant_type");
     if (grantType === "authorization_code") {
@@ -911,6 +1210,58 @@ export class OAuthServer {
     }
   }
 
+  private exchangeNative(res: ServerResponse, params: URLSearchParams): void {
+    const client = this.currentNativeClient();
+    const keys = [
+      "grant_type",
+      "client_id",
+      "redirect_uri",
+      "resource",
+      "scope",
+      "code_verifier",
+      "code",
+    ];
+    if (
+      !client ||
+      params.get("grant_type") !== "authorization_code" ||
+      [...params.keys()].length !== keys.length ||
+      !keys.every((key) => params.getAll(key).length === 1)
+    ) {
+      this.tokenError(res, 400, "invalid_grant", "native read grant refused");
+      return;
+    }
+    const redemption = this.nativeRead!.redeem({
+      code: params.get("code")!,
+      verifier: params.get("code_verifier")!,
+      clientId: params.get("client_id")!,
+      redirectUri: params.get("redirect_uri")!,
+      resource: params.get("resource")!,
+      scope: params.get("scope")!,
+    });
+    const result = redemption.response;
+    const current = result
+      ? this.nativeRead!.verify(result.access_token, this.profile, this.issuer)
+      : null;
+    if (!result || !current) {
+      this.journal({
+        event: "token",
+        method: "authorization_code",
+        client: client.clientId,
+        outcome: redemption.outcome === "reuse" ? "reuse" : "fail",
+        noise: redemption.outcome === "noise",
+      });
+      this.tokenError(res, 400, "invalid_grant", "native read grant refused");
+      return;
+    }
+    this.journal({
+      event: "token",
+      method: "authorization_code",
+      client: client.clientId,
+      outcome: "ok",
+      owner: current.owner ?? undefined,
+    });
+    sendJson(res, 200, result, { Pragma: "no-cache" });
+  }
   private sendTokens(res: ServerResponse, tokens: { accessToken: string; refreshToken: string; expiresIn: number }): void {
     sendJson(
       res,
@@ -1211,7 +1562,9 @@ export function createOAuthRouter(
   oauth: OAuthServer,
   profileHandler: (profile: string) => McpRequestHandler | undefined = () => undefined,
   authorized?: AuthorizedRealmHandler,
+  nativeRead?: NativeReadRegistry,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  oauth.bindNativeRead(nativeRead, authorized?.realm);
   return async (req, res) => {
     const raw = req.url ?? "";
     const queryAt = raw.indexOf("?");
@@ -1237,7 +1590,7 @@ export function createOAuthRouter(
       // A configured protected realm never falls back to the old unfiltered
       // handler, even if its policy or source becomes unavailable.
       if (authorized !== undefined && realm.profile === authorized.realm) {
-        const grant = realm.authenticateBearer(req, res);
+        const grant = realm.authenticateBearer(req, res, true);
         if (grant === null) return;
         if (
           realm.legacyProfile ||
@@ -1250,7 +1603,7 @@ export function createOAuthRouter(
         }
         if (wantsContinue) res.writeContinue();
         await authorized.handle(req, res, grant, () => {
-          const current = realm.currentGrant(req);
+          const current = realm.currentGrant(req, true);
           return (
             current !== null &&
             current.owner === grant.owner &&

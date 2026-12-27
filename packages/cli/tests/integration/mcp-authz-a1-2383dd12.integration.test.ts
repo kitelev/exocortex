@@ -1302,3 +1302,243 @@ setTimeout(()=>{if(!results.network){results.network="timeout";socket.destroy();
   },
   15000,
 );
+
+// Native bearer bootstrap is an additive entrypoint to the existing real A1
+// graph projection, not a new data authority. Both transport variants use
+// disposable identities, the actual OAuth handlers and the actual bundled CLI.
+import {
+  NativeReadRegistry,
+  NATIVE_READ_CLIENT_FILE,
+  NATIVE_READ_SCOPE,
+} from "../../src/mcp/oauth/nativeRead.js";
+import {
+  randomToken,
+  pkceChallenge,
+  hotp,
+  base32Decode,
+  totpStep,
+} from "../../src/mcp/oauth/crypto.js";
+import {
+  directFixtureRequest,
+  unixFixtureRequest,
+} from "../fixtures/nativeReadTransport.js";
+
+describe.each([
+  ["in-process", false],
+  ["real Unix HTTP", true],
+] as const)(
+  "native A1 %s @req:87d4eb6d-e0d6-5ba0-ab6a-fc2cd504a4e1",
+  (_name, realSocket) => {
+    it("N14 actual native owner sign-in, same layout separate real CLI rows, no stale disclosure or legacy fallback @req:2383dd12-be64-5434-b995-546613b30bff @req:d04b0449-30be-5a00-947b-36220a698572", async () => {
+      const f = realmFixture();
+      const auth = ensureStateDir(join(f.root, "auth"));
+      const access = {
+        version: 1,
+        owners: {
+          alice: { name: "Synthetic Alice" },
+          bob: { name: "Synthetic Bob" },
+        },
+        profiles: {
+          old: { owners: ["alice"], sensitive: false },
+          projected: { owners: ["alice", "bob"], sensitive: false },
+        },
+        legacy: { owner: "alice", profile: "old" },
+      };
+      writeFileSync(join(auth, STATE_FILES.access), JSON.stringify(access), {
+        mode: 0o600,
+      });
+      let clock = 1798362000000;
+      const now = () => clock,
+        store = new AuthStore(auth, now);
+      const url = "https://mcp.example.test",
+        issuer = url + "/p/projected",
+        resource = issuer + "/mcp";
+      const clientId = "native-v1.synthetic-public-client-01",
+        redirectUri = "com.example.native:/oauth/callback";
+      const config = { version: 1, realm: "projected", clientId, redirectUri };
+      const nativePath = join(auth, NATIVE_READ_CLIENT_FILE);
+      writeFileSync(nativePath, JSON.stringify(config), { mode: 0o600 });
+      const registry = new NativeReadRegistry(store, "projected", issuer, now);
+      let revokeAfterQuery = false,
+        queries = 0,
+        legacyCalls = 0;
+      const realm = new AuthorizedReadRealm({
+        configPath: f.configPath,
+        initial: f.config,
+        source: f.source,
+        exoProfile: id(900),
+        copies: f.copies,
+        version: "synthetic-native-A1",
+        boundary: async () => f.boundary,
+        makeRunner: () => async (args, options) => {
+          const answer = await createSelfCliRunner(fixtureCliEntry)(
+            args,
+            options,
+          );
+          queries++;
+          if (revokeAfterQuery)
+            writeFileSync(
+              nativePath,
+              JSON.stringify({
+                ...config,
+                redirectUri: "com.example.native:/oauth/other",
+              }),
+              { mode: 0o600 },
+            );
+          return answer;
+        },
+      });
+      const router = createOAuthRouter(
+        async (_req, res) => {
+          legacyCalls++;
+          res.end("legacy");
+        },
+        new OAuthServer({ publicUrl: url, store, now }),
+        () => undefined,
+        realm,
+        registry,
+      );
+      const socket = join(f.root, "native.sock");
+      let server: Awaited<ReturnType<typeof listenOnSocket>> | undefined;
+      try {
+        if (realSocket) server = await listenOnSocket(router, socket);
+        const send = (
+          method: string,
+          path: string,
+          body?: string,
+          headers: Record<string, string> = {},
+        ) =>
+          realSocket
+            ? unixFixtureRequest(socket, method, path, body, headers)
+            : directFixtureRequest(router, method, path, body, headers);
+        const form = { "Content-Type": "application/x-www-form-urlencoded" };
+        async function signIn(owner: string): Promise<string> {
+          // The single synthetic TOTP slot is intentionally replaced for the
+          // second fixture principal, not enrolled on any actual device.
+          const secret = store.createTotpSecret(store.hasTotp(), owner);
+          clock += 30_000;
+          const verifier = randomToken(32),
+            state = randomToken(32);
+          const p = new URLSearchParams({
+            client_id: clientId,
+            redirect_uri: redirectUri,
+            response_type: "code",
+            state,
+            code_challenge: pkceChallenge(verifier),
+            code_challenge_method: "S256",
+            resource,
+            scope: NATIVE_READ_SCOPE,
+          });
+          const page = await send("GET", "/p/projected/authorize?" + p);
+          expect(page.status).toBe(200);
+          const txn = /name="txn" value="([^"]+)"/.exec(page.body)![1];
+          const login = await send(
+            "POST",
+            "/p/projected/authorize/totp",
+            new URLSearchParams({
+              txn,
+              code: hotp(base32Decode(secret), totpStep(clock)),
+            }).toString(),
+            form,
+          );
+          expect(login.status).toBe(200);
+          const callback = new URL(
+            JSON.parse(/location\.replace\((".*?")\)/.exec(login.body)![1]),
+          );
+          expect(callback.searchParams.get("state")).toBe(state);
+          expect(callback.searchParams.get("iss")).toBe(issuer);
+          const response = await send(
+            "POST",
+            "/p/projected/token",
+            new URLSearchParams({
+              grant_type: "authorization_code",
+              client_id: clientId,
+              redirect_uri: redirectUri,
+              resource,
+              scope: NATIVE_READ_SCOPE,
+              code_verifier: verifier,
+              code: callback.searchParams.get("code")!,
+            }).toString(),
+            form,
+          );
+          expect(response.status).toBe(200);
+          const claim = JSON.parse(response.body);
+          expect(claim).not.toHaveProperty("refresh_token");
+          expect(claim.resource).toBe(resource);
+          return claim.access_token;
+        }
+        const a = await signIn("alice"),
+          b = await signIn("bob");
+        const rpc = (
+          token: string,
+          name: string,
+          args: Record<string, unknown> = {},
+          path = "/p/projected/mcp",
+        ) =>
+          send(
+            "POST",
+            path,
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params: { name, arguments: args },
+            }),
+            {
+              "Content-Type": "application/json",
+              Authorization: "Bearer " + token,
+            },
+          );
+        const previewA = await rpc(a, "view_preview"),
+          previewB = await rpc(b, "view_preview");
+        expect(previewA.status).toBe(200);
+        expect(previewB.status).toBe(200);
+        const data = (answer: { body: string }) =>
+          JSON.parse(JSON.parse(answer.body).result.content[0].text).data;
+        expect(data(previewA).view).toEqual(data(previewB).view);
+        const viewA = await rpc(a, "view_read"),
+          viewB = await rpc(b, "view_read");
+        expect(viewA.status).toBe(200);
+        expect(viewB.status).toBe(200);
+        expect(viewA.body).toContain("Alice task");
+        expect(viewB.body).toContain("Bob task");
+        for (const hidden of [
+          "Sentinel hidden",
+          "HIDDEN BODY",
+          "Bob task",
+          HIDDEN,
+          id(80),
+          f.hiddenPath,
+          f.aPath,
+        ])
+          expect(viewA.body).not.toContain(hidden);
+        for (const hidden of [
+          "Sentinel hidden",
+          "HIDDEN BODY",
+          "Alice task",
+          HIDDEN,
+          X,
+          f.hiddenPath,
+          f.aPath,
+        ])
+          expect(viewB.body).not.toContain(hidden);
+        const forbidden = await rpc(a, "create", {});
+        expect(forbidden.body).toContain("unavailable");
+        expect((await rpc(a, "view_read", {}, "/mcp")).status).toBe(401);
+        expect(legacyCalls).toBe(0);
+        expect(queries).toBeGreaterThanOrEqual(2);
+        revokeAfterQuery = true;
+        const stale = await rpc(a, "view_read");
+        expect(stale.status).toBe(403);
+        expect(stale.body).not.toContain("Alice task");
+        writeFileSync(nativePath, JSON.stringify(config), { mode: 0o600 });
+        expect((await rpc(b, "view_read")).status).toBe(401);
+        expect(legacyCalls).toBe(0);
+      } finally {
+        if (server)
+          await new Promise<void>((done) => server!.close(() => done()));
+        f.clean();
+      }
+    }, 30000);
+  },
+);
