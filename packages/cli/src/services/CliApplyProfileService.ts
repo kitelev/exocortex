@@ -23,7 +23,8 @@
  */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import * as fsp from "node:fs/promises";
+import { join, relative, sep } from "node:path";
 
 import type { ApplyPlan } from "@kitelev/exocortex-core";
 import {
@@ -39,7 +40,20 @@ import {
   GITHUB_HOST,
   readSpacePlatform,
   sourceHostOf,
+  RepositoryAudienceError,
+  RepositoryAudiencesUnreadableError,
+  checkRemoval,
+  describeRemovalLosses,
+  formatRemovalRefusal,
+  removalFolderLosses,
+  type AssetSpaceStore,
+  type RemovalCheck,
+  type RemovalCheckPorts,
+  type RemovalFolderPort,
+  type RemovalLoss,
+  type MountBaseStorePort,
   type MountState,
+  type WatermarkStorePort,
 } from "@kitelev/exocortex-core";
 
 import {
@@ -48,7 +62,24 @@ import {
   parseWikilinkArray,
   type ResolveFilterResult,
 } from "./CliProfileResolver.js";
-import { BootstrapAssetSpaceService } from "./BootstrapAssetSpaceService.js";
+import {
+  BootstrapAssetSpaceService,
+  REMOVING_ROOT,
+  type RemoteTreeReader,
+} from "./BootstrapAssetSpaceService.js";
+import {
+  OfflineMountError,
+  chooseOfflineRevision,
+  type MountAudienceGate,
+} from "./store/mountPipeline.js";
+import { nodeStoreSha1 } from "./store/cliStore.js";
+import {
+  VaultLockBusyError,
+  withVaultLock,
+  type VaultLockOptions,
+} from "./store/vaultLock.js";
+import { nodeWatermarkStore } from "./store/mountContext.js";
+import { nodeMountBaseStore } from "../commands/exosync-sync.js";
 
 /**
  * R24 TS-floor guard error. Re-exported from the `exocortex` core
@@ -97,6 +128,12 @@ export interface AssetSpaceInfo {
    * never rewritten to a github.com address.
    */
   nonGitHubReason?: string;
+  /**
+   * RFC daa1988f Ч2 — the host the descriptor's source names (lower case;
+   * `(unreadable)` when it names none). The removal check matches the vault's
+   * watermark and stored revisions against it. Absent — github.com.
+   */
+  host?: string;
 }
 
 /**
@@ -139,12 +176,83 @@ export function nonGitHubReasonOf(
   return undefined;
 }
 
+/**
+ * RFC daa1988f Ч2 — the switch is refused as a whole, before its first
+ * change: an asset space it would remove holds edits that have not reached
+ * the remote (or no base shows it holds none), or — offline — an asset space
+ * it would mount has no revision in the store.
+ */
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+export class ApplyProfileRefusedError extends Error {
+  constructor(readonly reasons: string[]) {
+    super(`no asset space changed: ${reasons.join("; ")}`);
+    this.name = "ApplyProfileRefusedError";
+  }
+}
+
+/** LOW r3 (a) of PR #4772 — the folder stayed on its mount path. */
+const NOT_REMOVED = "it was not removed, and nothing after it ran";
+
+/**
+ * RFC daa1988f Ч2 — a removal of the switch stopped, and nothing after it ran:
+ * the check repeated right before it (or of the moved copy) found a file not
+ * on the remote, or the move to `.exocortex/removing/`, the move back, or the
+ * delete of the checked copy failed (LOW r3 (b) of PR #4772). `reason` says
+ * which and names the paths; `hint` says what became of the folder and what
+ * to do. `done` lists what the switch had already changed (it is not rolled
+ * back — re-running reconciles).
+ */
+export class ApplyProfileStoppedError extends Error {
+  constructor(
+    readonly reason: string,
+    readonly done: { destroyed: string[] },
+    readonly hint: string = NOT_REMOVED,
+  ) {
+    super(`stopped: ${reason}`);
+    this.name = "ApplyProfileStoppedError";
+  }
+}
+
+/** A file of a mount folder a removal would lose (the core's removal check). */
+type FolderLoss = RemovalLoss;
+
+/**
+ * RFC daa1988f Ч2 — a vault folder as the core removal check reads it, over
+ * node fs: `null` for a folder that does not exist, a symbolic link or a
+ * special file as `other`.
+ */
+function nodeRemovalFolder(vaultPath: string): RemovalFolderPort {
+  return {
+    async list(dir) {
+      try {
+        const entries = await fsp.readdir(join(vaultPath, dir), { withFileTypes: true });
+        return entries.map((e) => ({
+          name: e.name,
+          kind: e.isDirectory() ? ("dir" as const) : e.isFile() ? ("file" as const) : ("other" as const),
+        }));
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw err;
+      }
+    },
+    async readBytes(file) {
+      const b = await fsp.readFile(join(vaultPath, file));
+      return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+    },
+  };
+}
+
 /** A single AssetSpace scheduled for tear-down. */
 export interface TearDownTarget {
   asUid: string;
   folderName: string;
   label: string;
   files: string[];
+  /** The descriptor's host (RFC daa1988f Ч2); absent — github.com. */
+  host?: string;
 }
 
 /** A single AssetSpace scheduled for materialisation. */
@@ -196,6 +304,36 @@ export interface CliApplyProfileServiceOptions {
   mount?: BootstrapAssetSpaceService;
   /** Git ref to pull on materialise. Default `main`. */
   ref?: string;
+  /**
+   * RFC daa1988f Ч2 — `--offline`: every AssetSpace the switch mounts must
+   * have a revision in the store ({@link chooseOfflineRevision}); checked
+   * for the whole plan before the first change. The mount itself is told by
+   * the `mount` service (built with `offline: true`).
+   */
+  offline?: boolean;
+  /** The store of the vault's audience; `null`/absent — the vault is outside the store. */
+  store?: AssetSpaceStore | null;
+  /**
+   * Req f4d7a278 — the repository audience rule of the vault (the mount
+   * pipeline's own gate): checked for every AssetSpace the switch mounts
+   * before the first change, so a refused one never leaves the switch half
+   * done. Absent — only each mount checks it.
+   */
+  audienceGate?: MountAudienceGate;
+  /** The vault's watermark store; default — the vault's own file. */
+  watermarkStore?: WatermarkStorePort;
+  /**
+   * The reader of remote trees for the removal check; default — the `mount`
+   * service's, never used with `offline`.
+   */
+  remoteTrees?: (owner: string, repo: string) => RemoteTreeReader;
+  /** The vault's mount-base store; default — the vault's own file. */
+  mountBaseStore?: MountBaseStorePort;
+  /**
+   * RFC daa1988f Ч2 — options of the vault lock the removals and the sweep of
+   * `.exocortex/removing/` take (its wait bound comes from `env`).
+   */
+  lock?: VaultLockOptions;
 }
 
 /**
@@ -238,11 +376,31 @@ export class CliApplyProfileService {
   private readonly vaultPath: string;
   private readonly mount: BootstrapAssetSpaceService;
   private readonly ref: string;
+  private readonly offline: boolean;
+  private readonly store: AssetSpaceStore | null;
+  private readonly audienceGate: MountAudienceGate | null;
+  private readonly watermarkStore: WatermarkStorePort;
+  private readonly mountBaseStore: MountBaseStorePort;
+  private readonly remoteTrees: ((owner: string, repo: string) => RemoteTreeReader) | null;
+  private readonly lock: VaultLockOptions;
+  /** The first removal check of each folder (by folder name), kept for the recheck. */
+  private readonly removalChecks = new Map<string, RemovalCheck>();
 
   constructor(opts: CliApplyProfileServiceOptions) {
     this.vaultPath = opts.vaultPath;
     this.mount = opts.mount ?? new BootstrapAssetSpaceService();
     this.ref = opts.ref ?? "main";
+    this.offline = opts.offline === true;
+    this.store = opts.store ?? null;
+    this.audienceGate = opts.audienceGate ?? null;
+    this.watermarkStore =
+      opts.watermarkStore ?? nodeWatermarkStore(opts.vaultPath);
+    this.mountBaseStore =
+      opts.mountBaseStore ?? nodeMountBaseStore(opts.vaultPath);
+    this.remoteTrees = this.offline
+      ? null
+      : (opts.remoteTrees ?? ((owner, repo) => this.mount.remoteTreeReader(owner, repo)));
+    this.lock = opts.lock ?? {};
   }
 
   /**
@@ -333,6 +491,7 @@ export class CliApplyProfileService {
             label,
             namespace,
             dependsOnKind,
+            host: (sourceHostOf(git.replace(/\.git$/i, "")) ?? "(unreadable)").toLowerCase(),
             ...(nonGitHubReason !== undefined ? { nonGitHubReason } : {}),
           });
         }
@@ -489,6 +648,7 @@ export class CliApplyProfileService {
             folderName: info.folderName,
             label: info.label,
             files: this.enumerateFilesUnder(info.folderName),
+            ...(info.host !== undefined ? { host: info.host } : {}),
           });
           break;
         case "park":
@@ -561,13 +721,31 @@ export class CliApplyProfileService {
    * state would not appear in the diff.
    */
   async execute(diff: ApplyProfileDiff): Promise<ApplyProfileExecResult> {
+    // RFC daa1988f Ч2 — every refusal before the first change.
+    await this.preflight(diff);
     const destroyed: string[] = [];
     const parked: string[] = [];
     const materialized: string[] = [];
 
-    for (const target of diff.toDestroy) {
-      this.mount.unmountAssetSpace(this.vaultPath, target.folderName);
-      destroyed.push(target.asUid);
+    // RFC daa1988f Ч2 — the removals run under the vault's lock, the one a
+    // mount and the CLI sync take: a sync reads a folder twice (its changes,
+    // then its file list), and a removal moving the folder between the two
+    // would hand it an empty list. The mounts below take the lock themselves,
+    // so it is released before them.
+    if (diff.toDestroy.length > 0) {
+      try {
+        await withVaultLock(
+          this.vaultPath,
+          "apply-profile (remove)",
+          () => this.removeAll(diff, destroyed),
+          this.lock,
+        );
+      } catch (err) {
+        if (err instanceof VaultLockBusyError) {
+          throw new ApplyProfileRefusedError([`remove-refused: ${err.message}`]);
+        }
+        throw err;
+      }
     }
 
     // req `d4ccc901` — parking runs with the other departures, before any
@@ -583,6 +761,12 @@ export class CliApplyProfileService {
       // `materialized` bookkeeping below are shared, so an unparked AssetSpace
       // cannot end up in a half-registered state that a pulled one avoids.
       if (target.source === "unpark") {
+        // req f4d7a278 — again right before the move (a declaration made since
+        // the preflight applies too); a pull checks it inside the pipeline.
+        if (this.audienceGate !== null) {
+          const { owner, repo } = ownerRepoOf(target.folderName);
+          await this.audienceGate.check(GITHUB_HOST, owner, repo);
+        }
         this.mount.unparkAssetSpace(this.vaultPath, target.folderName);
       } else {
         const absTarget = join(this.vaultPath, target.folderName);
@@ -597,6 +781,265 @@ export class CliApplyProfileService {
     }
 
     return { destroyed, parked, materialized };
+  }
+
+  /**
+   * RFC daa1988f Ч2 — each removal of the plan, in order, under the caller's
+   * lock: the folder may have changed since the first check, so it is checked
+   * again against the same base and proofs, with no request; moved aside;
+   * checked once more as moved; and only then deleted.
+   */
+  private async removeAll(diff: ApplyProfileDiff, destroyed: string[]): Promise<void> {
+    for (const target of diff.toDestroy) {
+      const { owner, repo } = ownerRepoOf(target.folderName);
+      const stop = (why: string, hint: string): never => {
+        throw new ApplyProfileStoppedError(why, { destroyed: [...destroyed] }, hint);
+      };
+      const check = this.removalChecks.get(target.folderName);
+      if (check === undefined) stop(`${owner}/${repo} was not checked before its removal`, NOT_REMOVED);
+      const before = await this.folderLosses(target.folderName, check as RemovalCheck);
+      if (before.length > 0) {
+        stop(
+          `${owner}/${repo} holds ${before.length} file(s) not on the remote since the first check: ${describeChanges(before)}`,
+          `${NOT_REMOVED}; run the switch again once the files are on the remote`,
+        );
+      }
+      let staged: string | null = null;
+      try {
+        staged = this.mount.stageRemoval(this.vaultPath, target.folderName);
+      } catch (err) {
+        // The move failed (EXDEV, a permission): the folder is where it was.
+        stop(`${owner}/${repo}: ${messageOf(err)}`, NOT_REMOVED);
+      }
+      if (staged === null) {
+        this.mount.unmountAssetSpace(this.vaultPath, target.folderName);
+      } else {
+        const after = await this.folderLosses(staged, check as RemovalCheck);
+        if (after.length > 0) {
+          const lost = `${owner}/${repo} holds ${after.length} file(s) not on the remote since the first check: ${describeChanges(after)}`;
+          try {
+            this.mount.restoreRemoval(this.vaultPath, target.folderName, staged);
+          } catch (err) {
+            // The message names the copy and what holds the mount path.
+            stop(`${lost}; ${messageOf(err)}`, "nothing after it ran");
+          }
+          stop(
+            `${lost}; the folder was moved back`,
+            "nothing after it ran; run the switch again once the files are on the remote",
+          );
+        }
+        try {
+          this.mount.finishRemoval(this.vaultPath, target.folderName, staged);
+        } catch (err) {
+          // A folder that reappeared, or the delete of the checked copy: the
+          // message says which, and where the copy is.
+          stop(`${owner}/${repo}: ${messageOf(err)}`, "nothing after it ran");
+        }
+      }
+      destroyed.push(target.asUid);
+    }
+  }
+
+  /**
+   * RFC daa1988f Ч2 — what an interrupted earlier removal left under
+   * `.exocortex/removing/` (see {@link BootstrapAssetSpaceService.sweepRemovals}),
+   * under the vault's lock. A held lock leaves the rest for the next run.
+   */
+  async sweepRemovals(): Promise<string[]> {
+    if (!existsSync(join(this.vaultPath, REMOVING_ROOT))) return [];
+    try {
+      return await withVaultLock(
+        this.vaultPath,
+        "apply-profile (sweep)",
+        async () => this.mount.sweepRemovals(this.vaultPath),
+        this.lock,
+      );
+    } catch (err) {
+      if (err instanceof VaultLockBusyError) {
+        return [`what interrupted removals left under ${REMOVING_ROOT} is left for the next run: ${err.message}`];
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * RFC daa1988f Ч2 — the checks that refuse the whole switch before any
+   * change: (1) every AssetSpace it removes holds zero unsent edits against
+   * its base (with or without `--offline`); (2) every AssetSpace it mounts
+   * is allowed in the vault's audience (req f4d7a278); (3) offline, every
+   * AssetSpace it mounts from the network has a revision in the store. Reads
+   * only.
+   *
+   * @throws {ApplyProfileRefusedError} with one reason per refused AssetSpace.
+   */
+  async preflight(diff: ApplyProfileDiff): Promise<void> {
+    const reasons: string[] = [];
+    this.removalChecks.clear();
+    // req f4d7a278 — the audience rule first: it reads only the store, while
+    // a removal check below may ask the remote for a tree.
+    if (this.audienceGate !== null) {
+      // Every arrival — a mount from the network or the store, and an
+      // unparked copy, which bypasses the mount pipeline and its gate.
+      for (const target of diff.toMaterialize) {
+        const { owner, repo } = ownerRepoOf(target.folderName);
+        try {
+          await this.audienceGate.check(GITHUB_HOST, owner, repo);
+        } catch (err) {
+          if (
+            !(err instanceof RepositoryAudienceError) &&
+            !(err instanceof RepositoryAudiencesUnreadableError)
+          )
+            throw err;
+          reasons.push(`audience-refused: ${err.message}`);
+        }
+      }
+      // Refused before any request: the removal checks below may ask the remote.
+      if (reasons.length > 0) throw new ApplyProfileRefusedError(reasons);
+    }
+    for (const target of diff.toDestroy) {
+      if (target.host === "(unreadable)") {
+        const { owner, repo } = ownerRepoOf(target.folderName);
+        reasons.push(
+          `remove-refused: ${owner}/${repo} — its descriptor (${target.asUid}) names no source address whose host can be read, so neither a watermark nor a stored revision can be matched to it; correct the address in the descriptor first`,
+        );
+        continue;
+      }
+      const { reason, check } = await this.removalRefusal(
+        target.folderName,
+        target.host ?? GITHUB_HOST,
+      );
+      if (reason !== null) reasons.push(reason);
+      else if (check !== null) this.removalChecks.set(target.folderName, check);
+    }
+    if (this.offline) {
+      for (const target of diff.toMaterialize) {
+        if (target.source !== "pull") continue;
+        const { owner, repo } = ownerRepoOf(target.folderName);
+        try {
+          const chosen = await chooseOfflineRevision({
+            store: this.store,
+            watermarkStore: this.watermarkStore,
+            mountBaseStore: this.mountBaseStore,
+            host: GITHUB_HOST,
+            owner,
+            repo,
+          });
+          const damage = await this.storedTreeDamage({ host: GITHUB_HOST, owner, repo, sha: chosen.sha });
+          if (damage !== null) {
+            reasons.push(
+              `offline: ${GITHUB_HOST}/${owner}/${repo} — the stored revision ${chosen.sha.slice(0, 12)} is damaged (${damage}); run \`exocortex-cli store verify --vault ${this.vaultPath}\``,
+            );
+          }
+        } catch (err) {
+          if (!(err instanceof OfflineMountError)) throw err;
+          reasons.push(err.message);
+        }
+      }
+    }
+    if (reasons.length > 0) throw new ApplyProfileRefusedError(reasons);
+  }
+
+  /**
+   * Why `folderName` may not be removed (`reason`), or the check that allows
+   * it (`check`, kept for the recheck right before the removal) — the core
+   * removal check ({@link checkRemoval}) over this vault's stores and folder,
+   * worded with the CLI's commands.
+   */
+  private async removalRefusal(
+    folderName: string,
+    host: string,
+  ): Promise<{ reason: string | null; check: RemovalCheck | null }> {
+    const { refusal, check } = await checkRemoval(this.removalPorts(), { folderName, host });
+    if (refusal === null) return { reason: null, check };
+    return {
+      reason: formatRemovalRefusal(refusal, {
+        syncFirst: "sync it first (`exocortex-cli exosync sync`)",
+        pushFirst: "push the edits first (`exocortex-cli exosync sync`)",
+        notSynced: "move away the files sync never sends, or store a complete revision that holds them",
+        notSyncedExtra: (h, name) => {
+          const fetchArg = h === GITHUB_HOST ? name : `https://${h}/${name} --platform gitlab`;
+          if (this.offline) {
+            return [
+              `offline, only a complete stored revision shows such a file is on the remote (\`exocortex-cli store fetch ${fetchArg} --vault ${this.vaultPath}\`, or run the switch online)`,
+            ];
+          }
+          if (h !== GITHUB_HOST) {
+            return [
+              `on ${h} only a complete stored revision shows such a file is on the remote — the remote tree is read on ${GITHUB_HOST} only (\`exocortex-cli store fetch ${fetchArg} --vault ${this.vaultPath}\`)`,
+            ];
+          }
+          return [];
+        },
+      }),
+      check: null,
+    };
+  }
+
+  /** What the core removal check reads in this vault. */
+  private removalPorts(): RemovalCheckPorts {
+    return {
+      watermarks: this.watermarkStore,
+      mountBases: this.mountBaseStore,
+      storedManifests: async () => (this.store === null ? [] : await this.store.listManifests()),
+      folder: nodeRemovalFolder(this.vaultPath),
+      sha1: nodeStoreSha1,
+      remoteTrees: this.remoteTrees,
+    };
+  }
+
+  /**
+   * What a removal of the folder would lose, against `check`: its files as
+   * they are now (hashed one by one), never requesting anything. A folder that
+   * is gone holds nothing to lose.
+   */
+  private async folderLosses(folder: string, check: RemovalCheck): Promise<FolderLoss[]> {
+    return removalFolderLosses(this.removalPorts(), folder, check);
+  }
+
+  /**
+   * RFC daa1988f Ч2 — what is wrong with the tree of a stored revision, or
+   * `null`: the directory must hold exactly the manifest's paths, each with
+   * its size. No blob is re-hashed here, nor by the mount (materialize checks
+   * the file count and sizes again); `store verify` re-hashes them.
+   */
+  private async storedTreeDamage(key: {
+    host: string;
+    owner: string;
+    repo: string;
+    sha: string;
+  }): Promise<string | null> {
+    if (this.store === null) return "the vault is outside the store";
+    const manifest = await this.store.readManifest(key);
+    if (manifest === null) return "no manifest";
+    const root = this.store.treeDir(key);
+    const sizes = new Map<string, number>();
+    const stack = [root];
+    while (stack.length > 0) {
+      const dir = stack.pop() as string;
+      let entries: import("node:fs").Dirent[];
+      try {
+        entries = await fsp.readdir(dir, { withFileTypes: true });
+      } catch {
+        return dir === root ? "its directory is missing" : `${relative(root, dir)} cannot be read`;
+      }
+      for (const e of entries) {
+        const abs = join(dir, e.name);
+        if (e.isDirectory()) stack.push(abs);
+        else {
+          const st = await fsp.lstat(abs).catch(() => null);
+          sizes.set(relative(root, abs).split(sep).join("/"), st?.isFile() ? st.size : -1);
+        }
+      }
+    }
+    if (sizes.size !== manifest.files.length) {
+      return `${sizes.size} file(s) on disk, ${manifest.files.length} in the manifest`;
+    }
+    for (const f of manifest.files) {
+      const size = sizes.get(f.path);
+      if (size === undefined) return `${f.path} is missing`;
+      if (size !== f.size) return `${f.path} has ${size} bytes, the manifest says ${f.size}`;
+    }
+    return null;
   }
 
   // ───────────────────────────── internals ─────────────────────────────
@@ -661,6 +1104,15 @@ function relativeVaultPath(absPath: string, vaultRoot: string): string {
     : absPath;
   return rel.split("\\").join("/");
 }
+
+/** `assetspaces/<owner>/<repo>` → owner and repo (the derived mount folder). */
+function ownerRepoOf(folderName: string): { owner: string; repo: string } {
+  const parts = folderName.split("/").filter((s) => s.length > 0);
+  return { owner: parts[parts.length - 2] ?? "", repo: parts[parts.length - 1] ?? "" };
+}
+
+/** Up to five changes, then the count of the rest (the core's wording). */
+const describeChanges = describeRemovalLosses;
 
 /** Last `/`-segment of a vault-relative folder (used as a label fallback). */
 function lastSegment(folder: string): string {

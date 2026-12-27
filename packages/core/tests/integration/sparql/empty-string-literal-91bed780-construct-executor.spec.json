@@ -1,0 +1,32 @@
+{
+  "_doc": "Mutants on the empty-string literal of the SPARQL engine (ems__Bug 91bed780); harness = the axes E0–E20b of empty-string-literal-91bed780.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/empty-string-literal-91bed780.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/executors/ConstructExecutor.ts",
+  "mutants": {
+    "C1_template_empty_refused": {
+      "_note": "A \"\" in the template is refused again — the triple is dropped.",
+      "from": "if (value === \"\" && !language && (!datatype || datatype === XSD_STRING)) {",
+      "to": "if (value.length < 0 && !language && (!datatype || datatype === XSD_STRING)) {",
+      "expect": [
+        "E10b"
+      ]
+    },
+    "C2_template_lang_dropped": {
+      "_note": "Defensive, declared zero: \"\"@en reaches the template with datatype rdf:langString, so the datatype check alone keeps it away from the empty literal (and the factory refuses that datatype). Canary C1 proves the mutation reaches the harness.",
+      "from": "if (value === \"\" && !language && (!datatype || datatype === XSD_STRING)) {",
+      "to": "if (value === \"\" && (!datatype || datatype === XSD_STRING)) {",
+      "expect": [],
+      "_canary": "C1_template_empty_refused"
+    }
+  }
+}

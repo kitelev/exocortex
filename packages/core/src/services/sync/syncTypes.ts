@@ -280,6 +280,13 @@ export interface LocalFilesPort {
 export interface MaterializationCheck {
   fullyMaterialized: boolean;
   reason?: string;
+  /**
+   * RFC daa1988f Ч2 — the skip is one the user must act on (a download or a
+   * removal of a profile switch left the repository unsettled), not the
+   * normal "not mounted here": the sync names it to the user, not only in
+   * the log.
+   */
+  tellUser?: boolean;
 }
 
 /**
@@ -441,6 +448,8 @@ export interface RepoSyncResult {
    */
   quarantinedPaths?: string[];
   warnings: string[];
+  /** RFC daa1988f Ч2 — a skip the user must act on: its reason, for the summary. */
+  skipNotice?: string;
   /**
    * Paths whose DELETION was propagated to the remote in the pushed commit
    * (#3476): plain local deletes and the old half of renames. Absent/empty

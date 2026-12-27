@@ -365,7 +365,21 @@ export class RestPushService {
           return { status: resp.status, bytes: new Uint8Array(buffer), headers: headerGetter };
         }
       }
-      const text = await resp.text().catch(() => "");
+      let text = "";
+      try {
+        text = await resp.text();
+      } catch (err) {
+        // ems__Bug ff2a15b7 / d14bb852 — a 2xx READ whose body broke mid-way is
+        // a transport failure, not an empty answer: swallowed, it surfaced as
+        // «malformed tree response» and hid the cause. A non-2xx keeps its
+        // status — that is what the caller classifies by. A WRITE keeps the
+        // empty answer: it may have landed, and the ref PATCH turns it into
+        // `ref update mismatch`, which makes the engine re-read the head
+        // instead of failing a cycle whose commit is already on the remote.
+        if (req.method === "GET" && resp.status >= 200 && resp.status < 300) {
+          throw new Error(redact(`${label} request failed: ${errMsg(err)}`));
+        }
+      }
       if (resp.status < 200 || resp.status >= 300) {
         // RFC 6a1a6518 A: attach Retry-After / x-ratelimit-* (own-props,
         // .message preserved) so the backoff can honor the exact wait. `fetch`

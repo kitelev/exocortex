@@ -1,0 +1,43 @@
+{
+  "_doc": "Mutants on the empty-string literal of the SPARQL engine (ems__Bug 91bed780); harness = the axes E0–E20b of empty-string-literal-91bed780.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/empty-string-literal-91bed780.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/executors/QueryExecutor.ts",
+  "mutants": {
+    "Q1_join_sees_empty_literal": {
+      "_note": "The bind join substitutes a computed \"\" into its right operand again (the first edition of this fix): a BIND on the right sees ?x (E19).",
+      "from": "return value instanceof Literal && value.value === \"\" && !value.datatype && !value.language;",
+      "to": "return false;",
+      "expect": [
+        "E18c",
+        "E18e",
+        "E19"
+      ]
+    },
+    "Q3_triple_substitutes_empty": {
+      "_note": "A computed \"\" is substituted into a pattern again (the second head of this fix): a LATERAL subquery that does not project ?x loses its rows (E18c), a subject-position ?x under NOT EXISTS raises the literal guard (E18e).",
+      "from": "      if (this.isBindPrimitive(bound)) {\n        return element;\n      }\n      const asTerm = this.termToAlgebraNode(bound);",
+      "to": "      const asTerm = this.termToAlgebraNode(bound);",
+      "expect": [
+        "E18c",
+        "E18e"
+      ]
+    },
+    "Q2_join_typed_empty_primitive": {
+      "_note": "Declared zero: GROUP_CONCAT's empty \"\"^^xsd:string stays a term, as its \" \" was, so the bind join treats it as before. Treating it as a BIND value would differ only where the bind join substitutes a left TERM into an expression of its right operand — a deviation from SPARQL 1.1 §18.5 that predates this fix and that no axis pins (ems__Bug 37c80e59 moved only BIND values out). Canary Q1 proves the mutation reaches the harness.",
+      "from": "&& !value.datatype && !value.language;",
+      "to": "&& !value.language;",
+      "expect": [],
+      "_canary": "Q1_join_sees_empty_literal"
+    }
+  }
+}

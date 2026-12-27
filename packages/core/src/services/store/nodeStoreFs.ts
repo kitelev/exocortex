@@ -25,7 +25,7 @@ export interface NodeFsPromisesLike {
   writeFile(
     p: string,
     data: Uint8Array | string,
-    opts?: { mode?: number },
+    opts?: { mode?: number; flag?: string },
   ): Promise<void>;
   readdir(
     p: string,
@@ -40,6 +40,7 @@ export interface NodeFsPromisesLike {
   mkdir(p: string, opts: { recursive: true }): Promise<unknown>;
   rm(p: string, opts: { recursive: true; force: true }): Promise<void>;
   rename(a: string, b: string): Promise<void>;
+  link(existing: string, created: string): Promise<void>;
   chmod(p: string, mode: number): Promise<void>;
   cp(
     src: string,
@@ -223,6 +224,37 @@ export function createNodeStoreFs(deps: NodeStoreFsDeps): StoreFsPort {
     },
 
     randomSuffix: () => deps.randomHex(),
+
+    async createExclusive(p, text) {
+      // The content goes to a temp file first and a hard link publishes it:
+      // a reader never sees a half-written lock, and EEXIST means it is held.
+      await fsp.mkdir(path.dirname(p), { recursive: true });
+      const tmp = `${p}.${deps.randomHex()}.tmp`;
+      await fsp.writeFile(tmp, text);
+      try {
+        await fsp.link(tmp, p);
+        return true;
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code;
+        if (code === "EEXIST") return false;
+        // A file system without hard links (FAT, exFAT, some network mounts):
+        // an exclusive create still refuses a held lock; a reader that comes
+        // before the write ends reads an unreadable lock and waits.
+        if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EOPNOTSUPP")
+          throw err;
+        try {
+          await fsp.writeFile(p, text, { flag: "wx" });
+          return true;
+        } catch (err2) {
+          if ((err2 as { code?: string } | null)?.code === "EEXIST") return false;
+          throw err2;
+        }
+      } finally {
+        await fsp
+          .rm(tmp, { recursive: true, force: true })
+          .catch(() => undefined);
+      }
+    },
   };
   return port;
 }

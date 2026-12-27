@@ -62,7 +62,6 @@ import {
   afterEach,
 } from "@jest/globals";
 import * as fs from "fs";
-import fsExtra from "fs-extra";
 import * as path from "path";
 import { createHash } from "crypto";
 import { Readable } from "stream";
@@ -81,7 +80,7 @@ const { resolveButtonsCommand } = await import(
 );
 const { createCommand } = await import("../../src/commands/create.js");
 const { sparqlIndexCommand } = await import("../../src/commands/sparql-index.js");
-const { CacheManager } = await import("../../src/cache/CacheManager.js");
+const { CacheManager, cacheFileIO } = await import("../../src/cache/CacheManager.js");
 const { CandidateShaclValidator } = await import(
   "../../src/services/CandidateShaclValidator.js"
 );
@@ -704,7 +703,7 @@ describe(`#4264 --use-cache on apply / resolve-buttons / create, write-through o
     //     the cache file is read exactly once in the whole invocation.
     loadSpy.mockClear();
     convertNoteSpy.mockClear();
-    const readJson = jest.spyOn(fsExtra, "readJson");
+    const readJson = jest.spyOn(cacheFileIO, "read");
     const c2 = await runCreate(root, ["--class", TASK_CLASS, "--label", "A8 third", "--validate", "--use-cache", "--write-through"]);
     expect(c2.exitCode).toBeNull();
     const third = JSON.parse(c2.stdout) as { path: string };

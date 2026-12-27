@@ -481,12 +481,16 @@ async function executeOnTarget(
           "exo__Asset_prototype"
         ],
       );
-      const boundHere = await resolver.resolveForAssetMulti(
+      // ems__Bug 6537d181 — membership only: resolveForAssetMulti loaded every
+      // command bound to the target's classes, and their grounding warnings
+      // ("… grounding skipped") were printed on every apply.
+      const boundHere = await resolver.isCommandBoundToAsset(
+        commandUid,
         targetIRI,
         assetClasses,
         prototypeIRI ?? undefined,
       );
-      if (!boundHere.some((rc) => rc.command.id === commandUid)) {
+      if (!boundHere) {
         console.error(
           `❌ "${command.name}" is not bound to the target's class on "${vaultRelative}".`,
         );

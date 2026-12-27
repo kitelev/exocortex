@@ -71,6 +71,24 @@ export interface BacklinksTableBlock extends LayoutBlockBase {
   readonly sortOrder: "asc" | "desc";
   readonly limit: number | null;
   readonly showArchived: boolean;
+  /**
+   * `exo__BacklinksTableBlock_hiddenStatuses` — raw link values of the effort
+   * statuses whose rows the block hides; `null` when absent or empty-valued
+   * (the core then hides Trashed and Cancelled — RFC 40ac205a, req 48009c63);
+   * `[]` hides none. Optional in the
+   * type only so hand-built blocks stay valid; the parser always sets it.
+   */
+  readonly hiddenStatuses?: readonly string[] | null;
+  /**
+   * `exo__BacklinksTableBlock_closedStatuses` — raw link values of the statuses
+   * whose rows go last and are marked closed; `null` when absent (Done).
+   */
+  readonly closedStatuses?: readonly string[] | null;
+  /**
+   * `exo__BacklinksTableBlock_includeSubclasses` — a row matches `rowClass`
+   * through the `exo__Class_superClass` chain too; `false` when absent.
+   */
+  readonly includeSubclasses?: boolean;
 }
 
 /**
@@ -205,6 +223,28 @@ function coerceVisible(value: unknown): boolean | undefined {
     if (lowered === "false") return false;
   }
   return undefined;
+}
+
+/**
+ * A list of status links, or `null` for «take the defaults of the status
+ * rule». Only an EMPTY LIST (`[]`) means «none» (hides, or closes, nothing);
+ * a list with links is the block's own. `null` comes from an absent key, an
+ * empty-valued key (`hiddenStatuses:`, YAML null), an empty string, a list of
+ * only empty entries (Obsidian's empty `- ` item) and a value that is neither
+ * a string nor a list — none of them silently stops hiding the trash.
+ */
+function statusList(value: unknown): readonly string[] | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? [trimmed] : null;
+  }
+  if (!Array.isArray(value)) return null;
+  if (value.length === 0) return [];
+  const links = value
+    .filter((entry): entry is string => typeof entry === "string")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  return links.length > 0 ? links : null;
 }
 
 function parseInteger(value: unknown): number | null {
@@ -388,6 +428,16 @@ export function createLayoutBlockFromFrontmatter(
       frontmatter["exo__BacklinksTableBlock_showArchived"],
       false,
     );
+    const hiddenStatuses = statusList(
+      frontmatter["exo__BacklinksTableBlock_hiddenStatuses"],
+    );
+    const closedStatuses = statusList(
+      frontmatter["exo__BacklinksTableBlock_closedStatuses"],
+    );
+    const includeSubclasses = parseBoolean(
+      frontmatter["exo__BacklinksTableBlock_includeSubclasses"],
+      false,
+    );
 
     return {
       ...base,
@@ -399,6 +449,9 @@ export function createLayoutBlockFromFrontmatter(
       sortOrder,
       limit,
       showArchived,
+      hiddenStatuses,
+      closedStatuses,
+      includeSubclasses,
     };
   }
 

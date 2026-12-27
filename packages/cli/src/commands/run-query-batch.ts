@@ -13,6 +13,7 @@ import {
   type NamedQueryContext,
   type NamedQueryParam,
   type ExoQLEvalResult,
+  formatAggregateSkipNotice,
   type Triple,
 } from "@kitelev/exocortex-core";
 import { ExitCodes } from "../utils/ExitCodes.js";
@@ -118,6 +119,10 @@ export async function runNamedQueryBatch(
           ? { type: "result", name: entry.name, ok: false, error: { type: "not-found" } }
           : { type: "result", name: entry.name, ok: true, ...namedResultBody(result) };
       if (result === null) failed += 1;
+      // req a38c0b2f — skipped SUM / AVG values: stderr, named by the entry; NDJSON unchanged.
+      const skipNotice =
+        result !== null && result.kind === "select" ? formatAggregateSkipNotice(result.aggregateSkips, entry.name) : null;
+      if (skipNotice !== null) sink.progress(skipNotice);
     } catch (error) {
       failed += 1;
       const isLoad = (error as Error)?.name === "BatchLoadError";

@@ -1,0 +1,330 @@
+{
+  "_doc": "Revert-verify mutants for req d8949e7d (profile processes of `mcp --http`, RFC a9bfd970 phase 3), subject profilePool.ts: each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145). S* axes run on macOS only (sandbox-exec); on another platform they are skipped and a mutant expecting them shows them missing.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› ([PS]\\d+[a-z]?) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/profiles/profilePool.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-profiles-d8949e7d.integration.test.ts --verbose --forceExit 2>&1",
+  "mutants": {
+    "PM1_no_single_flight": {
+      "from": "    if (state.building !== null) return state.building;\n",
+      "to": "",
+      "expect": ["P6"],
+      "_note": "two waiting calls start two builds."
+    },
+    "PM2_builds_in_parallel": {
+      "from": "    const run = this.chain.then(() => this.build(state));",
+      "to": "    const run = Promise.resolve().then(() => this.build(state));",
+      "expect": ["P7"],
+      "_note": "builds of two profiles interleave."
+    },
+    "PM3_served_at_age_m": {
+      "from": "    if (age >= maxAgeMs) return null;",
+      "to": "    if (age > maxAgeMs) return null;",
+      "expect": ["P10"],
+      "_note": "a call at exactly age M is answered by the old copy."
+    },
+    "PM4_no_background_rebuild": {
+      "from": "    if (age >= maxAgeMs / 2 && state.building === null && !this.retryForbidden(state)) {",
+      "to": "    if (false) {",
+      "expect": ["P28", "P9"],
+      "_note": "from M/2 no new generation is built (P28 also needs the background rebuild: it waits for that rebuild to fail)."
+    },
+    "PM5_no_retry_floor": {
+      "from": "    if (state.building === null && this.retryForbidden(state)) {",
+      "to": "    if (false) {",
+      "expect": ["P4", "P4b"],
+      "_note": "a failed build is retried at once by the next waiting call (P4b: the retry fails again and resets the floor, so Retry-After is the full 60 s again)."
+    },
+    "PM5b_background_ignores_floor": {
+      "from": "state.building === null && !this.retryForbidden(state)) {",
+      "to": "state.building === null) {",
+      "expect": ["P28"],
+      "_note": "a failed background rebuild is retried by every call from M/2."
+    },
+    "PM6_idle_removes_in_flight": {
+      "from": "      if (state.current === current && current.inflight === 0) {",
+      "to": "      if (state.current === current) {",
+      "expect": ["P11"],
+      "_note": "the idle timer drops the generation while a call runs (current becomes null mid-call)."
+    },
+    "PM7_retire_kills_in_flight": {
+      "from": "    generation.retired = true;\n    if (generation.inflight === 0) this.dispose(generation);",
+      "to": "    generation.retired = true;\n    this.dispose(generation);",
+      "expect": ["P9"],
+      "_note": "a superseded generation is stopped while its call runs."
+    },
+    "PM8_no_trash_rename": {
+      "from": "      renameSync(dir, target);",
+      "to": "      target = dir;",
+      "expect": ["P11b"],
+      "_note": "the generation is deleted in place, never seen in the trash."
+    },
+    "PM9_no_start_sweep": {
+      "from": "        renameSync(join(dir, generation.name), join(trash, ",
+      "to": "        if (dir === \"\") renameSync(join(dir, generation.name), join(trash, ",
+      "expect": ["P12", "P25"],
+      "_note": "generations left by an earlier run stay."
+    },
+    "PM10_authorization_forwarded": {
+      "from": "const FORWARDED_REQUEST_HEADERS = [\"content-type\", \"accept\", \"mcp-protocol-version\"];",
+      "to": "const FORWARDED_REQUEST_HEADERS = [\"content-type\", \"accept\", \"mcp-protocol-version\", \"authorization\"];",
+      "expect": ["P17b"],
+      "_note": "the bearer token reaches the profile process."
+    },
+    "PM11_wait_holds_slot": {
+      "from": "    let generation: Generation;\n    const ready = this.usable(state);",
+      "to": "    let generation: Generation;\n    await this.chain;\n    const ready = this.usable(state);",
+      "expect": ["P30", "P30b", "P30d", "P8"],
+      "_note": "every call waits for any running build (P30, P30b and P30d also assert that a call past the bound is turned away at once — it now waits for the chain first)."
+    },
+    "PM13_effective_set_not_logged": {
+      "from": "      this.options.log(`exocortex mcp: profile ${name}: effective set (",
+      "to": "      void (`exocortex mcp: profile ${name}: effective set (",
+      "expect": ["P2", "P7"],
+      "_note": "the effective set is never written to the log (P7 reads the same lines)."
+    },
+    "PM14_waiting_unbounded": {
+      "from": "      if (this.waiting >= this.maxWaitingCalls) {",
+      "to": "      if (false) {",
+      "expect": ["P30", "P30b", "P30d"],
+      "_note": "any number of calls wait for builds (the explicit and the default bound alike; P30d checks the bound after an answered waiting call)."
+    },
+    "PM15_warm_up_unbounded": {
+      "from": "      upstream.setTimeout(this.warmUpTimeoutMs, () => upstream.destroy(new ProfileBuildError(`the warm-up call did not answer within ${this.warmUpTimeoutMs} ms`)));\n",
+      "to": "",
+      "expect": ["P29"],
+      "_note": "a process that never answers its warm-up holds the build chain (the test times out)."
+    },
+    "PM16_spawn_error_ignored_by_ready": {
+      "from": "      child.once(\"error\", onError);\n",
+      "to": "",
+      "expect": ["P27"],
+      "_note": "a process that cannot start is waited for until the ready timeout (the test times out)."
+    },
+    "PM18_get_builds": {
+      "from": "    if (req.method !== \"POST\") {",
+      "to": "    if (false) {",
+      "expect": ["P35"],
+      "_note": "a GET starts a cold build."
+    },
+    "PM19_process_401_passed": {
+      "from": "        if (answer.statusCode === 401) {",
+      "to": "        if (false) {",
+      "expect": ["P36"],
+      "_note": "the client sees the process's 401 as a bad token."
+    },
+    "PM20_launch_after_close": {
+      "from": "      if (this.closed) throw new ProfileBuildError(\"the server is stopping\");\n      child = this.options.launcher.launch(spec);",
+      "to": "      child = this.options.launcher.launch(spec);",
+      "expect": ["P38"],
+      "_note": "a build finishing after close() starts a process."
+    },
+    "PM21_journal_profile_from_child": {
+      "from": "        this.options.log(JSON.stringify({ ...(entry as Record<string, unknown>), profile: generation.profile, generation: generation.id }));",
+      "to": "        this.options.log(clipped);",
+      "expect": ["P34"],
+      "_note": "a process names its own profile in the server log."
+    },
+    "PM22_sweep_everything": {
+      "from": "const GENERATION_ENTRY = /^(?:\\.b-)?g[0-9a-z]{8,11}[0-9a-f]{6}$/;",
+      "to": "const GENERATION_ENTRY = /^(?:\\.b-)?g/;",
+      "expect": ["P12b", "P12e"],
+      "_note": "the sweep removes entries of a profile directory that only start like a generation (gallery, go). P12e also goes red: its two names (time part of 7 and of 12 characters) start with g as well, so the bare prefix takes them too."
+    },
+    "PM31_sweep_files_too": {
+      "from": "!generation.isDirectory() || ",
+      "to": "",
+      "expect": ["P12d"],
+      "_note": "the sweep removes a file named like a generation."
+    },
+    "PM23_slot_held_by_gone_caller": {
+      "from": "      res.once(\"close\", release);\n",
+      "to": "",
+      "expect": ["P30c"],
+      "_note": "a caller that went away keeps its waiting slot until the build ends."
+    },
+    "PM24_no_retry_after": {
+      "from": "          if (state.failedAt !== null) {",
+      "to": "          if (false) {",
+      "expect": ["P4b"],
+      "_note": "profile_unavailable within the retry floor says nothing about when to retry."
+    },
+    "PM25_copy_unbounded": {
+      "from": "        const plan = await Promise.race([this.plan(state.source, state.served.exoProfile), timedOut]);",
+      "to": "        const plan = await this.plan(state.source, state.served.exoProfile);",
+      "expect": ["P46"],
+      "_note": "a plan that never ends holds the build forever (the test times out)."
+    },
+    "PM26_close_spares_generations": {
+      "from": "    for (const generation of this.generations) this.dispose(generation);\n",
+      "to": "",
+      "expect": ["P20", "P20b", "P39", "P49"],
+      "_note": "the pool's stop leaves every process running, one still starting included."
+    },
+    "PM27_kill_all_noop": {
+      "from": "    for (const child of this.children) killGroup(child);",
+      "to": "    for (const child of this.children) void child;",
+      "expect": ["P48", "P48b", "P48c", "P48e", "S15"],
+      "_note": "the server's exit leaves a stubborn profile process and what it runs alive. P48e also goes red: with killAll a no-op, the process its launcher did not make a group leader is not killed either."
+    },
+    "PM32_group_not_killed": {
+      "from": "    process.kill(-child.pid, \"SIGKILL\");\n  } catch {\n    try {",
+      "to": "    child.kill(\"SIGKILL\");\n  } catch {\n    try {",
+      "expect": ["P48c", "P48d", "S15"],
+      "_note": "only the profile process is killed: a call it runs, in its group, outlives it."
+    },
+    "PM33_exit_leaves_group": {
+      "from": "        killGroup(launched); // what it left in its group: a call still running, the call's own children\n",
+      "to": "",
+      "expect": ["P48d"],
+      "_note": "a profile process that leaves on its own leaves what it ran in its group running."
+    },
+    "PM34_no_permission_repair": {
+      "from": "        await runTool(\"/bin/chmod\", [\"-R\", \"-P\", \"u+rwx\", path]);\n",
+      "to": "",
+      "expect": ["P50", "P50b", "P50j", "P50k", "P50l"],
+      "_note": "a generation left without its owner's permissions is never removed, and the sweep of such a trash entry stops at it; P50j-P50l also go red: their flags and ACLs sit under a directory closed to its owner, which is never opened."
+    },
+    "PM35_copy_not_raced": {
+      "from": "        files = await Promise.race([cloning, timedOut]);",
+      "to": "        files = await cloning;",
+      "expect": ["P46c"],
+      "_note": "a copy that does not stop holds the build past the bound."
+    },
+    "PM36_copy_not_told": {
+      "from": "        const cloning = this.clone(state.source, plan.folders, join(building, \"vault\"), stop.signal);",
+      "to": "        const cloning = this.clone(state.source, plan.folders, join(building, \"vault\"), new AbortController().signal);",
+      "expect": ["P46d", "P46f", "P46h"],
+      "_note": "the copy never learns of the bound (P46d: a copy that stops only when told never ends, so its leftovers are never removed). P46h also goes red: its copy ends only when told to stop, so the removal settled() waits for never starts."
+    },
+    "PM37_leftovers_removed_at_once": {
+      "from": "        const leftovers = copying ?? Promise.resolve();",
+      "to": "        const leftovers = Promise.resolve();",
+      "expect": ["P46d"],
+      "_note": "a copy stopped at the bound writes again after its leftovers were removed."
+    },
+    "PM38_relay_not_cancelled": {
+      "from": "        if (!res.writableFinished) upstream.destroy();",
+      "to": "        void upstream;",
+      "expect": ["P51"],
+      "_note": "a caller that goes away leaves its relayed call running in the profile process."
+    },
+    "PM42_removal_by_path": {
+      "from": "      removed = await runTool(\"/bin/rm\", [\"-rf\", \"--\", path]);",
+      "to": "      removed = await fsp.rm(path, { recursive: true, force: true }).then(() => ({ code: 0, stderr: \"\" }), (error: Error) => ({ code: 1, stderr: error.message }));",
+      "expect": ["P50c", "P50h", "S16"],
+      "_note": "the tree is removed by path: a path the trash makes longer than PATH_MAX, or a tree deeper than any path, stays."
+    },
+    "PM43_flags_kept": {
+      "from": "        await runTool(\"/usr/bin/chflags\", [\"-R\", \"-P\", \"nouchg,nouappnd\", path]);\n",
+      "to": "",
+      "expect": ["P50e", "P50j", "P50l"],
+      "_note": "a file or directory flagged uchg/uappnd stops the removal (P50j and P50l hold flags under a closed directory)."
+    },
+    "PM44_acl_kept": {
+      "from": "        await runTool(\"/bin/chmod\", [\"-R\", \"-P\", \"-N\", path]);\n",
+      "to": "",
+      "expect": ["P50f", "P50k"],
+      "_note": "an ACL that denies deletion stops the removal (P50k holds one under a closed directory)."
+    },
+    "PM45_links_followed": {
+      "from": "[\"-R\", \"-P\", \"u+rwx\", path]",
+      "to": "[\"-R\", \"-L\", \"u+rwx\", path]",
+      "expect": ["P50g"],
+      "_note": "the removal follows a link out of the tree and changes the mode of what it reaches."
+    },
+    "PM46_sweep_stops_on_failure": {
+      "from": "        await this.remove(join(trash, entry));\n      } catch (error) {\n",
+      "to": "        await this.remove(join(trash, entry));\n      } catch (error) {\n        if (error !== null) throw error;\n",
+      "expect": ["P50d"],
+      "_note": "a trash entry the start cannot remove stops the start."
+    },
+    "PM50_removal_never_fails": {
+      "from": "    throw new Error(`the tree ${path} could not be removed",
+      "to": "    void new Error(`the tree ${path} could not be removed",
+      "expect": ["P50i"],
+      "_note": "a tree that stays is reported removed."
+    },
+    "PM51_single_pass": {
+      "from": "for (let pass = 1; pass <= MAX_REMOVE_PASSES; pass++) {",
+      "to": "for (let pass = 1; pass <= 1; pass++) {",
+      "expect": ["P50j", "P50k", "P50l"],
+      "_note": "one pass only: a flag or an ACL under a directory closed to its owner stays."
+    },
+    "PM52_two_passes": {
+      "from": "for (let pass = 1; pass <= MAX_REMOVE_PASSES; pass++) {",
+      "to": "for (let pass = 1; pass <= 2; pass++) {",
+      "expect": ["P50l"],
+      "_note": "two passes only: closed directories and flags layered two deep stay."
+    },
+    "PM53_root_link_handed_on": {
+      "from": "  if (!root.isDirectory()) {",
+      "to": "  if (false) {",
+      "expect": [],
+      "_note": "the tools are handed a root that is a link. Declared zero on macOS: with -P neither chflags nor chmod follows a link named on the command line, and rm removes the link (measured, probe D of the round-4 delta review). GNU chmod on Linux follows it, so P50m goes red there (CI).",
+      "_canary": "PM1_no_single_flight"
+    },
+    "PM54_build_removal_untracked": {
+      "from": "        this.removals.add(tracked);",
+      "to": "        void tracked;",
+      "expect": ["P46h"],
+      "_note": "the removal of a failed build is not tracked: settled() and close() return while a stopped copy still writes."
+    },
+    "PM55_grace_kill_dropped": {
+      "from": "      const kill = setTimeout(() => child.kill(\"SIGKILL\"), STOP_GRACE_MS);",
+      "to": "      const kill = setTimeout(() => undefined, STOP_GRACE_MS);",
+      "expect": ["P53c"],
+      "_note": "a profile process that ignores its stop is never killed when the grace runs out."
+    },
+    "PM47_disposed_twice": {
+      "from": "      if (made !== null) {\n        if (!made.disposed) this.dispose(made);\n      } else {",
+      "to": "      const found = [...this.generations].find((g) => g.id === id);\n      if (found !== undefined) {\n        this.dispose(found);\n      } else {",
+      "expect": ["P49b"],
+      "_note": "a process that died before ready has its generation removed twice."
+    },
+    "PM48_no_lone_kill": {
+      "from": "    try {\n      child.kill(\"SIGKILL\");\n    } catch {",
+      "to": "    try {\n      void child;\n    } catch {",
+      "expect": ["P48e"],
+      "_note": "a profile process that leads no group survives killAll."
+    },
+    "PM49_time_part_unbounded": {
+      "from": "g[0-9a-z]{8,11}[0-9a-f]{6}$",
+      "to": "g[0-9a-z]+[0-9a-f]{6}$",
+      "expect": ["P12e"],
+      "_note": "the sweep takes names whose time part is shorter or longer than a generation's."
+    },
+    "PM39_slot_freed_twice": {
+      "from": "        if (released) return;\n",
+      "to": "",
+      "expect": ["P30", "P30d"],
+      "_note": "an answered waiting call frees its slot twice: the bound grows by one with every such call (P30 too starts with an answered waiting call — its first call of personal — so the bound it checks has grown)."
+    },
+    "PM28_default_waiting_unbounded": {
+      "from": "export const MAX_WAITING_CALLS = 8;",
+      "to": "export const MAX_WAITING_CALLS = 8000;",
+      "expect": ["P30b"],
+      "_note": "by default any number of calls wait for builds."
+    },
+    "PM29_relay_unbounded": {
+      "from": "      if (pending.length > MAX_RELAYED_LINE) {\n        relay(pending);\n        pending = \"\";",
+      "to": "      if (false) {\n        relay(pending);\n        pending = \"\";",
+      "expect": ["P34b"],
+      "_note": "a line without end is never relayed and grows without bound."
+    },
+    "PM30_child_error_unlogged": {
+      "from": "      child.on(\"error\", (error) => this.options.log(`exocortex mcp: profile ${name}: the process of generation ${id} failed: ${error.message}`));",
+      "to": "      child.on(\"error\", () => undefined);",
+      "expect": ["P45"],
+      "_note": "an error of a running process is swallowed without a log line."
+    }
+  }
+}

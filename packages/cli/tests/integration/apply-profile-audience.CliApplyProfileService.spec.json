@@ -1,0 +1,37 @@
+{
+  "_doc": "Revert-verify for req f4d7a278: a profile switch checks the rule for every mount before the first change. Subject = packages/cli/src/services/CliApplyProfileService.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/CliApplyProfileService.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/store-mount-5822b8f4.integration.test.ts tests/unit/commands/exosync-store-5822b8f4.test.ts tests/unit/commands/store.command.test.ts tests/integration/apply-profile-offline.integration.test.ts -t 'f4d7a278|842520ce' --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]+\\d+[a-z]?) ",
+  "mutants": {
+    "MQ1_no_audience_preflight": {
+      "from": "    // a removal check below may ask the remote for a tree.\n    if (this.audienceGate !== null) {",
+      "to": "    // a removal check below may ask the remote for a tree.\n    if ((false as boolean) && this.audienceGate !== null) {",
+      "expect": ["AP1", "AP3", "AP4", "AP5"]
+    },
+    "MQ3_unparked_copies_skipped": {
+      "from": "        const { owner, repo } = ownerRepoOf(target.folderName);\n        try {\n          await this.audienceGate.check(GITHUB_HOST, owner, repo);",
+      "to": "        if (target.source !== \"pull\") continue; // mutant\n        const { owner, repo } = ownerRepoOf(target.folderName);\n        try {\n          await this.audienceGate.check(GITHUB_HOST, owner, repo);",
+      "expect": ["AP3", "AP5"]
+    },
+    "MQ4_audience_after_removal_checks": {
+      "from": "      // Refused before any request: the removal checks below may ask the remote.\n      if (reasons.length > 0) throw new ApplyProfileRefusedError(reasons);",
+      "to": "      // Refused before any request: the removal checks below may ask the remote.",
+      "expect": ["AP4"]
+    },
+    "MQ5_unpark_unchecked": {
+      "from": "          await this.audienceGate.check(GITHUB_HOST, owner, repo);\n        }\n        this.mount.unparkAssetSpace",
+      "to": "          void owner;\n          void repo;\n        }\n        this.mount.unparkAssetSpace",
+      "expect": ["AP5"]
+    }
+  }
+}

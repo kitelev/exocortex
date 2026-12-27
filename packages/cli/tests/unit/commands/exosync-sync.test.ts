@@ -324,6 +324,50 @@ describe("nodeMaterializationCheck", () => {
     const r = await nodeMaterializationCheck(vault).check(spec(MOUNT, "file"));
     expect(r.fullyMaterialized).toBe(true);
   });
+
+  // RFC daa1988f Ч2 (review r1 of the plugin PR-2, decision A) — an unchecked
+  // copy of the repository under `.exocortex/removing/` refuses its sync: the
+  // folder on the mount path may be a new one.
+  it("PV1 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 refuses a repository with a pending copy under .exocortex/removing/", async () => {
+    mkdirSync(path.join(vault, MOUNT), { recursive: true });
+    writeFileSync(path.join(vault, MOUNT, "new.md"), "x");
+    mkdirSync(path.join(vault, ".exocortex/removing", OWNER, `${REPO}.pending-2147483647-5`), { recursive: true });
+    const r = await nodeMaterializationCheck(vault).check(spec(MOUNT));
+    expect(r.fullyMaterialized).toBe(false);
+    expect(r.reason).toBe(
+      `an interrupted removal left .exocortex/removing/${OWNER}/${REPO}.pending-2147483647-5 unchecked — move it back or delete it by hand first`,
+    );
+  });
+
+  it("PV2 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a checked copy or another repository's pending copy does not refuse it", async () => {
+    mkdirSync(path.join(vault, MOUNT), { recursive: true });
+    writeFileSync(path.join(vault, MOUNT, "a.md"), "x");
+    mkdirSync(path.join(vault, ".exocortex/removing", OWNER, `${REPO}.checked-2147483647-5`), { recursive: true });
+    mkdirSync(path.join(vault, ".exocortex/removing", OWNER, `${REPO}x.pending-2147483647-5`), { recursive: true });
+    const r = await nodeMaterializationCheck(vault).check(spec(MOUNT));
+    expect(r.fullyMaterialized).toBe(true);
+  });
+
+  it("PV3 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 refuses a repository whose download by the Obsidian plugin has not finished", async () => {
+    mkdirSync(path.join(vault, MOUNT), { recursive: true });
+    writeFileSync(path.join(vault, MOUNT, "half.md"), "x");
+    mkdirSync(path.join(vault, ".exocortex/plugin-mounts", OWNER), { recursive: true });
+    writeFileSync(path.join(vault, ".exocortex/plugin-mounts", OWNER, `${REPO}.json`), "");
+    const r = await nodeMaterializationCheck(vault).check(spec(MOUNT));
+    expect(r.fullyMaterialized).toBe(false);
+    expect(r.reason).toBe(
+      `a download of ${OWNER}/${REPO} by the Obsidian plugin has not finished (.exocortex/plugin-mounts/${OWNER}/${REPO}.json) — open the vault in Obsidian to settle it, or move ${MOUNT} away and delete the marker by hand`,
+    );
+  });
+
+  it("PV4 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 another repository's plugin download marker does not refuse it", async () => {
+    mkdirSync(path.join(vault, MOUNT), { recursive: true });
+    writeFileSync(path.join(vault, MOUNT, "a.md"), "x");
+    mkdirSync(path.join(vault, ".exocortex/plugin-mounts", OWNER), { recursive: true });
+    writeFileSync(path.join(vault, ".exocortex/plugin-mounts", OWNER, `${REPO}x.json`), "{}");
+    const r = await nodeMaterializationCheck(vault).check(spec(MOUNT));
+    expect(r.fullyMaterialized).toBe(true);
+  });
 });
 
 /** Build a temp vault with one materialized AssetSpace declaration + mount. */
@@ -712,6 +756,11 @@ describe("CLI git calls are isolated from the enclosing repository's env (req 91
         "getStagedMdFiles: `git diff --cached` from the vault's own pre-commit must read the index being committed (a partial commit's temporary GIT_INDEX_FILE)",
     },
     "mcp/cliRunner.ts": { kind: "no-git", spawns: "the exocortex CLI itself" },
+    "mcp/profiles/profilePool.ts": { kind: "no-git", spawns: "chflags, chmod and rm, removing the tree of a profile copy (req d8949e7d)" },
+    "mcp/profiles/profileSandbox.ts": {
+      kind: "no-git",
+      spawns: "sandbox-exec with node running the exocortex CLI as a profile process (req d8949e7d)",
+    },
     "services/RestPushService.ts": { kind: "no-git", spawns: "gh auth token" },
     "services/SpawnService.ts": { kind: "no-git", spawns: "tmux" },
     "services/store/cliStore.ts": {

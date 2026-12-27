@@ -1216,7 +1216,10 @@ export class SyncEngine {
         warnings.push(
           `skipped: repo not fully materialized${gate.reason ? ` (${gate.reason})` : ""} — deletes NOT inferred (D19)`,
         );
-        return result("skipped-not-materialized");
+        return result(
+          "skipped-not-materialized",
+          gate.tellUser === true && gate.reason !== undefined ? { skipNotice: gate.reason } : {},
+        );
       }
 
       // req bd51bdfc п. 11 (RFC abf58840 §Ч3) — the sync key carries no host:

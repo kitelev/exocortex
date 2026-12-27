@@ -1,0 +1,159 @@
+{
+  "_doc": "Revert-verify for req 41822a31-4539-461f-a1ae-7d4cd21c85f1 (Apply profile offline, RFC daa1988f Ч2 AC7); axes OF1-OF14 in tests/unit/ProfileApplyManager.offline.test.ts and OF7a-d in tests/unit/sync/OfflineSwitch.sync.integration.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec>",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/ProfileApplyManager.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ProfileApplyManager.offline.test.ts tests/unit/sync/OfflineSwitch.sync.integration.test.ts --verbose 2>&1",
+  "red_re": "› (OF\\d+[a-z]?) @req",
+  "mutants": {
+    "OM1_offline_removal_asks_remote": {
+      "from": "            remoteTrees: null,",
+      "to": "            remoteTrees: wired.remoteTrees,",
+      "expect": [
+        "OF4b",
+        "OF4c"
+      ],
+      "_note": "Offline the removal check asks the remote tree reader. Measured 2026-12-26: OF4b too — an incomplete stored revision proves nothing, so the check goes on to the remote reader the mutant hands back."
+    },
+    "OM2_store_not_proof": {
+      "from": "            storedManifests: source === null ? async () => [] : () => source.storedManifests(),",
+      "to": "            storedManifests: async () => [],",
+      "expect": [
+        "OF4a"
+      ],
+      "_note": "Offline the stored revisions prove nothing. Measured by the driver 2026-12-26: as predicted."
+    },
+    "OM3_watermark_not_replaced": {
+      "from": "        await source.watermarks.set(repoKey, record);",
+      "to": "        void record;",
+      "expect": [
+        "OF15a",
+        "OF15b",
+        "OF15c",
+        "OF2",
+        "OF7b",
+        "OF7c",
+        "OF7d"
+      ],
+      "_note": "The placed older revision leaves the watermark of the newer one. Measured by the driver 2026-12-26: as predicted. Measured 2026-12-26 on 76b01c2e: OF15a-c too — each ends with the clean retry and a sync, which sends the older folder over the newer remote when the watermark is not replaced; OF15d has no watermark, so it does not redden."
+    },
+    "OM4_watermark_written_by_abandoned_run": {
+      "from": "        if (guard?.shouldContinue !== undefined && !guard.shouldContinue()) {\n          throw new MountAbortedError(submodulePath, revision.files.length);",
+      "to": "        if (false) {\n          throw new MountAbortedError(submodulePath, revision.files.length);",
+      "expect": [
+        "OF10a"
+      ],
+      "_note": "A run given up on during the hashing writes its watermark. Measured by the driver 2026-12-26: as predicted."
+    },
+    "OM5_rollback_keeps_older_watermark": {
+      "from": "        if (target.restoreWatermark !== undefined) await guarded(target.restoreWatermark);",
+      "to": "",
+      "expect": [
+        "OF10c"
+      ],
+      "_note": "The rollback removes the folder but keeps the replaced watermark. Measured by the driver 2026-12-26: as predicted."
+    },
+    "OM6_resume_via_network": {
+      "from": "          ...(interrupted.offline === true ? { offline: true } : {}),",
+      "to": "",
+      "expect": [
+        "OF13"
+      ],
+      "_note": "An interrupted offline switch resumes through the network. Measured by the driver 2026-12-26: as predicted."
+    },
+    "OM7_journal_without_source": {
+      "from": "        ...(offline !== null ? { source: \"offline\" as const } : {}),",
+      "to": "",
+      "expect": [
+        "OF1"
+      ],
+      "_note": "The journal does not record the offline source. Measured by the driver 2026-12-26: as predicted."
+    },
+    "OM8_no_store_allows_download": {
+      "from": "    if (source === null) {\n      throw new OfflineSwitchRefusedError([",
+      "to": "    if (false) {\n      throw new OfflineSwitchRefusedError([",
+      "expect": [
+        "OF11b"
+      ],
+      "_note": "No store on the device and a download: not refused before the card. Measured by the driver 2026-12-26: as predicted."
+    },
+    "OM9_refusals_ignored": {
+      "from": "    if (refusals.length > 0) throw new OfflineSwitchRefusedError(refusals);",
+      "to": "",
+      "expect": [
+        "OF8a",
+        "OF8b",
+        "OF8c",
+        "OF8d",
+        "OF8e",
+        "OF8f"
+      ],
+      "_note": "A folder the store cannot serve is not refused before the card. Measured by the driver 2026-12-26: as predicted."
+    },
+    "OM10_offline_goes_to_network": {
+      "from": "            offline !== null\n              ? this.mountOfflineRevision(",
+      "to": "            false\n              ? this.mountOfflineRevision(",
+      "expect": [
+        "OF1",
+        "OF10b",
+        "OF10c",
+        "OF13",
+        "OF2",
+        "OF5",
+        "OF6",
+        "OF9"
+      ],
+      "_note": "The offline switch downloads through the network. Measured 2026-12-26: not OF10a — that axis calls the offline write directly, past the branch the mutant flips."
+    },
+    "OM11_card_lines_missing": {
+      "from": "      ...(offline !== null ? await this.offlinePlanLines(offline, toMaterialize, toDestroy) : {}),",
+      "to": "",
+      "expect": [
+        "OF2",
+        "OF5",
+        "OF11a"
+      ],
+      "_note": "The card does not name the stored revisions. Measured by the driver 2026-12-26: as predicted."
+    },
+    "OM12_watermark_rewritten_when_own": {
+      "from": "        if (previous.lastSyncedSha.toLowerCase() === choice.sha.toLowerCase()) return;",
+      "to": "        if (false) return;",
+      "expect": [
+        "OF5"
+      ],
+      "_note": "The watermark's own revision rewrites the watermark (re-anchored after review r1: the decision moved to the read again). Measured by the driver 2026-12-26: as predicted."
+    },
+    "OM13_failed_reread_skips": {
+      "from": "          throw new Error(`offline: the watermark of ${choice.owner}/${choice.repo} could not be read again`);",
+      "to": "          return;",
+      "expect": [
+        "OF15b"
+      ],
+      "_note": "Review r1 H1: a watermark that was there and cannot be read again is skipped. Measured by the driver 2026-12-26: as predicted."
+    },
+    "OM14_parked_probe_swallowed": {
+      "from": "        if (await this.app.vault.adapter.exists(parkedPathFor(submodulePath))) {",
+      "to": "        if (await this.app.vault.adapter.exists(parkedPathFor(submodulePath)).catch(() => true)) {",
+      "expect": [
+        "OF15c"
+      ],
+      "_note": "Review r1 H1: a failed probe of the parked copy reads as «a copy is there». Measured by the driver 2026-12-26: as predicted."
+    },
+    "OM15_unreadable_watermark_file_after_base": {
+      "from": "            if (problem !== null) throw new Error(`offline: the watermark file of this vault ${problem}`);",
+      "to": "",
+      "expect": [
+        "OF15f"
+      ],
+      "_note": "Review r2 A6: a watermark file that fails to read after the files reads as «no record». Measured by the driver 2026-12-26: as predicted."
+    }
+  }
+}

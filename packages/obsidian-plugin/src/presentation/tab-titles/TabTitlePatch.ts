@@ -111,6 +111,16 @@ export class TabTitlePatch {
     this.disable();
   }
 
+  /** Redraw after the display-name rules changed without a "changed" event for the drawn files. */
+  refresh(): void {
+    if (!this.enabled) return;
+    if (typeof this.app.workspace.getLeavesOfType !== "function") return;
+    // A patched leaf keeps its wrapped getDisplayText; only the header text is stale.
+    for (const leaf of this.app.workspace.getLeavesOfType("markdown") ?? []) {
+      this.updateLeafTabHeader(leaf);
+    }
+  }
+
   /**
    * Patch all workspace leaves to use asset labels
    */

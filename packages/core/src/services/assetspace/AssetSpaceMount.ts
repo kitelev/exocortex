@@ -199,7 +199,7 @@ function buildMountFiles(entries: TarballEntry[], wrapper: string): MountFile[] 
 export async function parseMountArchive(
   blob: Uint8Array,
   label: string,
-): Promise<{ sha: string; files: MountFile[] }> {
+): Promise<{ sha: string; files: MountFile[]; wrapper: string }> {
   const entries = await parseTarballGzip(blob);
   if (entries.length === 0) {
     throw new Error(`tarball empty for ${label}`);
@@ -207,7 +207,7 @@ export async function parseMountArchive(
   const wrapper = discoverWrapperDir(entries);
   const sha = extractShaFromWrapper(wrapper);
   const files = buildMountFiles(entries, wrapper);
-  return { sha, files };
+  return { sha, files, wrapper };
 }
 
 /**

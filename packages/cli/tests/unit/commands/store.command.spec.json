@@ -31,7 +31,7 @@
     "MA32_vault_path_not_real": {
       "from": "  return realpathSync(abs);",
       "to": "  return abs;",
-      "expect": ["F3", "F5"],
+      "expect": ["F21", "F22", "F22b", "F3", "F5"],
       "_note": "F5 binds through a symbolic link. On a system whose temp dir is itself reached through a link (macOS: /var -> /private/var) F3 also reads the registry by the real path; on Linux CI only F5 is red."
     }
   }

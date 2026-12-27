@@ -1,0 +1,75 @@
+{
+  "_doc": "Revert-verify for req f4d7a278 and req 842520ce: `store fetch` under the rule and without a vault, `store unbind`. Subject = packages/cli/src/commands/store.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/store.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/store-mount-5822b8f4.integration.test.ts tests/unit/commands/exosync-store-5822b8f4.test.ts tests/unit/commands/store.command.test.ts tests/integration/apply-profile-offline.integration.test.ts -t 'f4d7a278|842520ce' --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]+\\d+[a-z]?) ",
+  "mutants": {
+    "MS1_fetch_ignores_the_rule": {
+      "from": "  checkRepositoryAudience({\n    repository: repositoryAudienceKey(target.host, target.owner, target.repo),",
+      "to": "  void ({\n    repository: repositoryAudienceKey(target.host, target.owner, target.repo),",
+      "expect": ["FA1", "FA1b"]
+    },
+    "MS2_unbind_without_force": {
+      "from": "  if (exists && opts.force !== true) {",
+      "to": "  if ((false as boolean) && exists && opts.force !== true) {",
+      "expect": ["F22"]
+    },
+    "MS3_fetch_without_vault_has_no_audience": {
+      "from": "      ? (opts.audience ?? null)",
+      "to": "      ? null",
+      "expect": ["F20", "FA1", "FA7"]
+    },
+    "MS4_bind_before_the_rule": {
+      "from": "    vault === null ? null : await ctx.registry.audienceOf(vault);",
+      "to": "    vault === null ? null : await audienceForVault(ctx, vault, opts.audience);",
+      "expect": ["FA1b", "FA3"]
+    },
+    "MS5_bind_ignores_held_repositories": {
+      "from": "  if ((await ctx.registry.audienceOf(vault)) === null)\n    await assertVaultFitsAudience(ctx, vault, opts.audience);",
+      "to": "  if ((false as boolean))\n    await assertVaultFitsAudience(ctx, vault, opts.audience);",
+      "expect": [
+        "FA10",
+        "FA11",
+        "FA11b",
+        "FA11c",
+        "FA11d",
+        "FA3",
+        "FA3b",
+        "FA4",
+        "FA5",
+        "FA6",
+        "FA9"
+      ]
+    },
+    "MS6_fetch_ignores_held_repositories": {
+      "from": "    if (registered === null)\n      await assertVaultFitsAudience(ctx, vault, opts.audience);",
+      "to": "    if ((false as boolean) && registered === null)\n      await assertVaultFitsAudience(ctx, vault, opts.audience);",
+      "expect": ["FA3"]
+    },
+    "MS7_gone_vault_by_its_typed_path": {
+      "from": "  const vault = exists ? realpathSync(abs) : realpathOfGone(abs);",
+      "to": "  const vault = exists ? realpathSync(abs) : abs;",
+      "expect": ["F22b"],
+      "_note": "F22b reaches the vault through an explicit symlink, so the mutant reddens on Linux too (not only through macOS /var → /private/var)"
+    },
+    "MS8_absent_unbind_succeeds": {
+      "from": "  return outcome === \"removed\" ? 0 : 1;",
+      "to": "  return 0;",
+      "expect": ["F22c"]
+    },
+    "MS9_git_suffix_case_sensitive": {
+      "from": "(?:\\\\.git)?/?$`,\n  \"i\",\n);",
+      "to": "(?:\\\\.git)?/?$`,\n  \"\",\n);",
+      "expect": ["FA8"]
+    }
+  }
+}

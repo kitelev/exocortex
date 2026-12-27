@@ -99,6 +99,9 @@ export async function getCommitInfo(
  */
 export const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
+/** Broken listings one {@link getTree} call tolerates before giving up. */
+const MAX_BROKEN_LISTINGS = 4;
+
 /**
  * GET git/trees/{treeSha}?recursive=1 → blob entries (path + sha).
  *
@@ -109,6 +112,16 @@ export const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
  * Short-circuits {@link EMPTY_TREE_SHA}: an empty tree contains zero blobs by
  * definition, so the answer is known without a round trip — and without
  * inheriting GitHub's 404 for that SHA.
+ *
+ * ems__Bug d14bb852 / ff2a15b7 — a large listing that breaks in transit (the
+ * peer cancels the stream, or the request deadline fires mid-body) is re-read
+ * directory by directory: one plain listing of the tree plus one recursive
+ * listing per subdirectory. Splitting shrinks the answers of a tree that has
+ * several directories; for a single-directory tree it amounts to a retry.
+ * After {@link MAX_BROKEN_LISTINGS} broken listings the read gives up, so a
+ * network that keeps breaking costs minutes, not one deadline per directory.
+ * ONLY a transport failure takes this path: an HTTP status, a truncated or a
+ * malformed answer and a corrupt local cache entry stay loud, as before.
  */
 export async function getTree(
   transport: RestCommitTransport,
@@ -117,11 +130,63 @@ export async function getTree(
   treeSha: string,
   baseURL?: string,
 ): Promise<RemoteTreeEntry[]> {
+  return readTree(transport, owner, repo, treeSha, baseURL, { broken: 0 });
+}
+
+async function readTree(
+  transport: RestCommitTransport,
+  owner: string,
+  repo: string,
+  treeSha: string,
+  baseURL: string | undefined,
+  tally: { broken: number },
+): Promise<RemoteTreeEntry[]> {
   if (treeSha === EMPTY_TREE_SHA) return [];
-  const resp = await transport({
-    method: "GET",
-    url: `${api(baseURL)}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(treeSha)}?recursive=1`,
-  });
+  const url = `${api(baseURL)}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(treeSha)}`;
+  let items: unknown[];
+  try {
+    items = await readTreeItems(transport, `${url}?recursive=1`, treeSha);
+  } catch (err) {
+    if (!isTransportFailure(err)) throw err;
+    if (++tally.broken > MAX_BROKEN_LISTINGS) throw err;
+    const entries: RemoteTreeEntry[] = [];
+    for (const item of await readTreeItems(transport, url, treeSha)) {
+      const rec = asRecord(item);
+      if (rec?.type !== "tree") {
+        entries.push(...toBlobEntries([item]));
+        continue;
+      }
+      const dir = readString(rec, "path");
+      const dirSha = readString(rec, "sha");
+      // A directory that cannot be read would drop its files from the listing,
+      // and the engine reads a missing file as a remote deletion.
+      if (!dir || !dirSha) {
+        throw new Error(`ExoSync: malformed tree response for ${treeSha}`);
+      }
+      for (const e of await readTree(transport, owner, repo, dirSha, baseURL, tally)) {
+        entries.push({ ...e, path: `${dir}/${e.path}` });
+      }
+    }
+    return entries;
+  }
+  return toBlobEntries(items);
+}
+
+/**
+ * The request never produced a complete answer — as opposed to an HTTP status
+ * (`GitHub request GET … → HTTP 404: …`). Both transports (CLI `fetch`, plugin
+ * `requestUrl`) report it with this prefix.
+ */
+function isTransportFailure(err: unknown): boolean {
+  return err instanceof Error && err.message.startsWith("GitHub request failed: ");
+}
+
+async function readTreeItems(
+  transport: RestCommitTransport,
+  url: string,
+  treeSha: string,
+): Promise<unknown[]> {
+  const resp = await transport({ method: "GET", url });
   const json = asRecord(resp?.json);
   if (json?.truncated === true) {
     throw new Error(
@@ -132,8 +197,12 @@ export async function getTree(
   if (!Array.isArray(treeRaw)) {
     throw new Error(`ExoSync: malformed tree response for ${treeSha}`);
   }
+  return treeRaw as unknown[];
+}
+
+function toBlobEntries(items: readonly unknown[]): RemoteTreeEntry[] {
   const entries: RemoteTreeEntry[] = [];
-  for (const item of treeRaw) {
+  for (const item of items) {
     const rec = asRecord(item);
     if (rec?.type !== "blob") continue;
     const path = readString(rec, "path");

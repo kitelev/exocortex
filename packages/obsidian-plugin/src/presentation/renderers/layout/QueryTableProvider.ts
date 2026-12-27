@@ -30,14 +30,18 @@ import type {
   NamedQueryContext,
   NamedQueryRunOptions,
   QueryTableBlock,
+  RelationRowAsset,
+  RelationRowContext,
 } from "@kitelev/exocortex-core";
 import {
   IRI,
   Literal,
   BlankNode,
   UnsetQueryTokenError,
+  firstValueVaultPath,
   iriToObsidianName,
   iriToVaultPath,
+  selectQueryBlockRows,
   vaultPathToIRI,
 } from "@kitelev/exocortex-core";
 
@@ -51,7 +55,11 @@ export type QueryTableOutcome =
       readonly queryLabel: string;
       readonly columns: readonly string[];
       readonly rows: readonly (readonly QueryTableCell[])[];
-      /** Rows the query returned; `rows.length` is capped by the block limit. */
+      /**
+       * Rows the block shows without its limit — the query's rows after the
+       * row contract (one row per asset, Trashed/Cancelled out); `rows.length`
+       * is capped by the block limit.
+       */
       readonly total: number;
       /** Query + cell building, ms (AC10 — shown in the block footer). */
       readonly elapsedMs: number;
@@ -95,6 +103,15 @@ export interface QueryTableProviderDeps {
   readonly createLinkText: () => QueryTableLinkText;
   /** Injectable clock (tests); `performance.now()` otherwise. */
   readonly now?: () => number;
+  /**
+   * RFC 40ac205a phase 1 (req 48009c63) — reads the asset a row's FIRST value
+   * names, for the core row contract (`selectQueryBlockRows`): one row per
+   * asset, Trashed and Cancelled out, closed rows last. Absent ⇒ the rows are
+   * shown as the query returned them.
+   */
+  readonly describeAsset?: (vaultPath: string) => RelationRowAsset | null;
+  /** UUID → label for the status rule; absent ⇒ statuses compare by uid. */
+  readonly relationContext?: RelationRowContext;
 }
 
 export function createQueryTableProvider(
@@ -131,7 +148,8 @@ export function createQueryTableProvider(
       }
       const columns = [...result.variables];
       const linkText = deps.createLinkText();
-      const rows = result.rows
+      const kept = keptRows(result.rows, result.variables, deps);
+      const rows = kept
         .slice(0, block.limit)
         .map((row) => columns.map((name) => toCell(row.get(name), linkText)));
       return {
@@ -139,7 +157,7 @@ export function createQueryTableProvider(
         queryLabel,
         columns,
         rows,
-        total: result.rows.length,
+        total: kept.length,
         elapsedMs: Math.round(now() - startedAt),
       };
     } catch (error) {
@@ -152,6 +170,24 @@ export function createQueryTableProvider(
       };
     }
   };
+}
+
+type QueryRow = Extract<ExoQLEvalResult, { kind: "select" }>["rows"][number];
+
+/** The query's rows through the core row contract, or as is without `describeAsset`. */
+function keptRows(
+  rows: readonly QueryRow[],
+  variables: readonly string[],
+  deps: QueryTableProviderDeps,
+): readonly QueryRow[] {
+  const describe = deps.describeAsset;
+  if (describe === undefined) return rows;
+  return selectQueryBlockRows(
+    rows,
+    (row) => firstValueVaultPath(row, variables),
+    describe,
+    deps.relationContext ?? {},
+  ).rows.map((row) => row.item);
 }
 
 function toCell(term: unknown, linkText: QueryTableLinkText): QueryTableCell {

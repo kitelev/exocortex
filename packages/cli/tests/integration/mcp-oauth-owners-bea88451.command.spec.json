@@ -1,0 +1,23 @@
+{
+  "_doc": "Revert-verify mutants for req bea88451 (owners and profiles of the MCP OAuth server, phase F2 of RFC a9bfd970), the start of mcp --http (mcp.ts): each mutant removes or weakens one guard and reddens exactly `expect`. `tree`/`subject` are placeholders (§A145).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● .*› (P\\d+[a-z0-9]*) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/mcp.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-oauth-owners-bea88451.integration.test.ts --verbose 2>&1",
+  "mutants": {
+    "F1_start_ignores_broken_policy": {
+      "from": "  const policy = store.policy();\n",
+      "to": "  const policy = (() => { try { return store.policy(); } catch { return { explicit: false } as ReturnType<typeof store.policy>; } })();\n",
+      "expect": ["P9"],
+      "_note": "the server starts on a broken access.json."
+    }
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "_doc": "Requirement 62f84af3 targeted revert-verify; see named axes. Individual mutations only, restore source after each.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "\u25cf .*\u203a (D\\d+) ",
+  "harness": "cd \"$(dirname {subject})/../../../..//packages/cli\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --runInBand tests/integration/query-demand-read-62f84af3.integration.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/cache/CacheManager.ts",
+  "mutants": {
+    "M1_drop_inferred_materialization": {
+      "from": "    for (const t of data.inferred) {\n      if (!admit(t)) return null;\n    }",
+      "to": "    // MUTANT drops inferred materialization",
+      "expect": [
+        "D1",
+        "D2"
+      ]
+    },
+    "M2_disable_cost_share_guard": {
+      "from": "    if (admitted * 2 > totalScanned) return null;",
+      "to": "    // MUTANT admits dense graph cuts",
+      "expect": [
+        "D5"
+      ]
+    },
+    "M3_ignore_invalid_records": {
+      "from": "      if (!isCanonicalSerializedTriple(t, isValidIri)) return false;",
+      "to": "      // MUTANT ignores malformed excluded triples",
+      "expect": [
+        "D7"
+      ]
+    },
+    "M4_omit_final_recheck": {
+      "from": "        const current = this.computeFileManifest();\n        let namespaceCurrent = !request;\n        try {\n          if (request) namespaceCurrent = request.namespaceStillCurrent();\n        } catch {\n          namespaceCurrent = false;\n        }\n        if (!current || !isEmptyDiff(diffManifest(cached.files, current)) ||\n            !(await this.loadedIsCurrent()) || !namespaceCurrent) {\n          // A newer cache may have replaced this one. Drop old references\n          // before a second read; GC timing itself is not a memory guarantee.\n          if (!(await this.loadedIsCurrent())) {\n            this.loaded = null;\n            this.loadedStamp = null;\n            this.verifiedSnapshotLoad = undefined;\n          }\n          cached = null;\n          cut = null;\n          request = null;\n          return this.loadOrBuild();\n        }",
+      "to": "        // MUTANT ignores final cache/source/namespace handoff revalidation",
+      "expect": [
+        "D8"
+      ]
+    },
+    "M5_skip_declarations": {
+      "from": "        declarations.push(this.deserializeTriple(t));",
+      "to": "      // MUTANT loses declaration context",
+      "expect": [
+        "D9"
+      ]
+    },
+    "M6_repeat_failed_cache_read": {
+      "from": "    let cached = await this.readCacheData();\n    if (!cached) {\n      return this.rebuild(startTime, \"cache absent, corrupt or legacy format\", null);\n    }",
+      "to": "    let cached = await this.readCacheData();\n    if (prepareDemandRead) { try { await cacheFileIO.read(this.cachePath); } catch {} }\n    if (!cached) {\n      return this.rebuild(startTime, \"cache absent, corrupt or legacy format\", null);\n    }",
+      "expect": [
+        "D6"
+      ]
+    },
+    "M13_drop_new_source_on_fallback": {
+      "from": "    const manifest = this.computeFileManifest();\n    if (!manifest) {\n      return this.rebuild(startTime, \"vault could not be walked\", cached);\n    }",
+      "to": "    const manifest = this.computeFileManifest();\n    if (!manifest) {\n      return this.rebuild(startTime, \"vault could not be walked\", cached);\n    }\n    if (prepareDemandRead) for (const key of manifest.keys()) if (!cached.files.some(f => f.path === key)) manifest.delete(key);",
+      "expect": [
+        "D10"
+      ],
+      "_note": "Mimics stale manifest reuse: a new source absent in captured cache fails the second-source race axis."
+    },
+    "M14_omit_direct_dense_guard": {
+      "from": "    if (directCount * 2 > totalScanned) return null;",
+      "to": "    // MUTANT unnecessarily builds declaration context for dense queries",
+      "expect": [
+        "D12"
+      ]
+    },
+    "M16_namespace_exception_escapes": {
+      "from": "        try {\n          if (request) namespaceCurrent = request.namespaceStillCurrent();\n        } catch {\n          namespaceCurrent = false;\n        }",
+      "to": "        if (request) namespaceCurrent = request.namespaceStillCurrent();",
+      "expect": [
+        "D8"
+      ]
+    }
+  }
+}

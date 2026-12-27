@@ -1,0 +1,232 @@
+{
+  "_doc": "Revert-verify for RFC daa1988f Ч2 (req 9000c1d8) in RestAssetSpaceMount: the removal through .exocortex/removing/ (move with the watermark record, recheck of the moved copy, mark checked, strip the stanza after, delete), the download through .exocortex/staging/ under the CLI mount marker, the settling of interrupted downloads, review r1 of PR-2 (HIGH-1/2, MEDIUM-6/7/8/9). Axes RC* and RB* (real RestAssetSpaceMount under ProfileApplyManager) and S1..S8 (the real SyncEngine). Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/RestAssetSpaceMount.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ProfileApplyManager.removalCheck.test.ts tests/unit/ProfileApplyManager.restRollbackKeepsLocal.test.ts tests/unit/sync/RemovalThroughRemoving.sync.integration.test.ts tests/unit/ProfileApplyManager.crashSweep.test.ts --verbose 2>&1",
+  "red_re": "› ((?:RC|RB|KS|S)\\d+[a-e]?) ",
+  "mutants": {
+    "R1_rmdir_in_place": {
+      "from": "    goOn();\n    const staged = await this.stageRemoval(",
+      "to": "    goOn();\n    await this.adapter.rmdir(safePath, true);\n    const staged = await this.stageRemoval(",
+      "expect": [
+        "KS13",
+        "RB15",
+        "RB21",
+        "RB21b",
+        "RC24",
+        "RC31",
+        "RC7",
+        "RC7b",
+        "RC8",
+        "S1",
+        "S2",
+        "S3",
+        "S7"
+      ],
+      "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): without the move every axis of the move reds: RB15, RB21, RB21b, RC24, S3, S7, and KS13 (new; the rollback's move it holds never comes) and RC31 holds the record write next to the moved copy, the last call before the move; with no record written the hold is never reached and the axis fails on its wait."
+    },
+    "R2_moved_copy_not_checked": {
+      "from": "      const moved = await opts.lossesOf(staged);",
+      "to": "      const moved: RemovalLoss[] = [];",
+      "expect": ["RC7"]
+    },
+    "R3_reappeared_not_seen_at_mark": {
+      "from": "    if (await this.adapter.exists(safePath)) throw new RemovalPathReappearedError(safePath, copy);\n    const checked =",
+      "to": "    const checked =",
+      "expect": ["RC7b"]
+    },
+    "R4_restore_over_a_folder": {
+      "from": "    if (await this.adapter.exists(safePath)) throw new RemovalPathReappearedError(safePath, copy);\n    await this.ensureParentDir(safePath);\n    await this.adapter.rename(copy, safePath);",
+      "to": "    await this.ensureParentDir(safePath);\n    await this.adapter.rename(copy, safePath);",
+      "expect": ["S7"]
+    },
+    "R5_no_prune_after_delete": {
+      "from": "    // Cosmetic: an empty owner folder left behind costs nothing and never\n    // turns a done delete into \"a copy was left\".\n    await this.pruneRemovingRoot().catch(() => undefined);",
+      "to": "",
+      "expect": ["RC15", "RC23", "RC3"],
+      "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): the predicted RC9b does not red — the sweep prunes .exocortex/removing/ itself after its loop; RC23 reds — its delete runs outside the sweep and it asserts the root is gone."
+    },
+    "R6_no_prune_after_restore": {
+      "from": "    await this.dropRecord(copy);\n    await this.pruneRemovingRoot().catch(() => undefined);\n  }\n\n  /**\n   * RFC daa1988f Ч2 — the copy passed its check",
+      "to": "    await this.dropRecord(copy);\n  }\n\n  /**\n   * RFC daa1988f Ч2 — the copy passed its check",
+      "expect": ["RC7"]
+    },
+    "R7_left_copy_dropped": {
+      "from": "      return { leftCopy: checked };",
+      "to": "      return { leftCopy: null };",
+      "expect": ["RC8"]
+    },
+    "R8_pid_zero": {
+      "from": "pid > 1 ? pid : NO_PROCESS_REMOVER_PID",
+      "to": "pid > 1 ? 0 : NO_PROCESS_REMOVER_PID",
+      "expect": ["RC8", "RC9b"]
+    },
+    "R9_own_pid_alive": {
+      "from": "  if (pid === removerPid() || pid === NO_PROCESS_REMOVER_PID) return false;",
+      "to": "  if (pid === NO_PROCESS_REMOVER_PID) return false;",
+      "expect": ["KS4", "RC24", "RC9b"],
+      "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): KS4 and RC24 red too: a copy of this very process counts as a removal still running, so the sweep leaves it."
+    },
+    "R10_moved_and_threw_is_a_failure": {
+      "from": "      if (movedAnyway) return staged;\n",
+      "to": "",
+      "expect": ["RC23"]
+    },
+    "R12_abandoned_move_not_put_back": {
+      "from": "      if (opts.neverReturn !== true) await this.restoreRemoval(safePath, staged).catch(() => undefined);\n      throw new MountAbortedError(safePath, 0);",
+      "to": "      throw new MountAbortedError(safePath, 0);",
+      "expect": ["RB21b"]
+    },
+    "R13_stanza_stripped_before_mark": {
+      "from": "    const checked = `${copy.slice(0, tail.index)}.checked-${tail[2]}-${tail[3]}`;\n    try {",
+      "to": "    const checked = `${copy.slice(0, tail.index)}.checked-${tail[2]}-${tail[3]}`;\n    await this.removeGitmodulesEntry(safePath);\n    try {",
+      "expect": ["RC24"],
+      "_note": "Matrix 25.12 (b1886363): 0 red at load ≤31 and again single-thread at load ~10 — RC24's stanza header was `[submodule \"a\"]`, which the strip never matches (it matches the path), so the axis could not red; the header now names the path."
+    },
+    "R14_mark_failure_not_named": {
+      "from": "      throw new RemovalMarkError(safePath, copy, err);",
+      "to": "      throw err;",
+      "expect": ["RC24"]
+    },
+    "R11_no_record_next_to_the_copy": {
+      "from": "      await this.adapter.write(removalRecordPath(staged), JSON.stringify(record)).catch(() => undefined);",
+      "to": "",
+      "expect": ["RC24", "RC31"],
+      "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): RC31 holds the record write next to the moved copy, the last call before the move; with no record written the hold is never reached and the axis fails on its wait."
+    },
+    "N1_no_marker": {
+      "from": "        if (guard.runId !== undefined) {\n          const { owner, repo } = removalOwnerRepoOf(targetPath);",
+      "to": "        if ((false as boolean)) {\n          const { owner, repo } = removalOwnerRepoOf(targetPath);",
+      "expect": [
+        "KS1",
+        "KS10",
+        "KS11",
+        "KS12",
+        "KS14",
+        "KS2",
+        "KS3",
+        "KS5",
+        "KS6",
+        "KS8",
+        "KS9",
+        "RB15",
+        "RB15b",
+        "RB25",
+        "RC28",
+        "S4"
+      ],
+      "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): with no marker the half folder of a stopped download reads as mounted and no run can take its marker back, so every crash-sweep axis reds (KS1–KS3, KS5, KS6, KS8–KS12, KS14) and RB15b too."
+    },
+    "N2_cut_marker_kept": {
+      "from": "            if (!(err instanceof MountAbortedError) && !stopped()) await adapter.remove(marker).catch(() => undefined);\n",
+      "to": "",
+      "expect": ["RB15b"],
+      "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): KS3 does not red: the sweep before the next switch settles the cut marker (an unreadable marker counts), so that switch mounts the asset space; RB15b still reds. KS3 stays reddened by PM40 and N1."
+    },
+    "N3_failed_file_kept": {
+      "from": "              await adapter.remove(target).catch(() => undefined);\n            }\n            throw err;",
+      "to": "            }\n            throw err;",
+      "expect": ["RB34"],
+      "_note": "Matrix 25.12 (b1886363): 0 red at load ≤31 and again single-thread at load ~10 — RB33 has no removal ports, so the rollback removes the whole folder whatever it holds; RB34 (new) wires the check: the half-written file left in place reads as an edit and the folder would go to kept."
+    },
+    "N4_abandoned_run_removes_a_newer_file": {
+      "from": "            if ((await adapter.exists(target).catch(() => false)) && (guard.shouldContinue === undefined || guard.shouldContinue())) {",
+      "to": "            if (await adapter.exists(target).catch(() => false)) {",
+      "expect": ["RB25"]
+    },
+    "N17_move_aside_ignores_the_stop": {
+      "from": "    goOn();\n    await this.adapter.rename(from, kept);",
+      "to": "    await this.adapter.rename(from, kept);",
+      "expect": ["KS9"]
+    },
+    "N12_pre_switch_markers_dropped": {
+      "from": "          if (!keepMarkers) await this.adapter.remove(file);",
+      "to": "          await this.adapter.remove(file);",
+      "expect": ["KS10"],
+      "_note": "Matrix 25.12 (b1886363): 0 red at load ≤31 and again single-thread at load ~10 — the same as PM42 on the mount side; KS10 (new)."
+    },
+    "N13_no_check_before_mkdir": {
+      "from": "          if (guard.shouldContinue !== undefined && !guard.shouldContinue()) throw new MountAbortedError(targetPath, 0);\n          await adapter.mkdir(dir);",
+      "to": "          await adapter.mkdir(dir);",
+      "expect": ["KS11"],
+      "_note": "Matrix 25.12 (b1886363): 0 red at load ≤31 and again single-thread at load ~10 — KS5 never wakes a run from the exists check; KS11 (new) does, after the folder was moved aside: no folder may be made."
+    },
+    "N14_no_check_before_write": {
+      "from": "          if (guard.shouldContinue !== undefined && !guard.shouldContinue()) throw new MountAbortedError(targetPath, 0);\n          try {\n            await adapter.writeBinary(",
+      "to": "          try {\n            await adapter.writeBinary(",
+      "expect": ["KS10", "KS12"],
+      "_note": "Matrix 25.12 (b1886363): 0 red at load ≤31 and again single-thread at load ~10 — KS5/KS6 abandon at a write, where the check at the top of the next file stops the run; KS12 (new) wakes it from a mkdir into the newer run's folder: its next write would overwrite an edited downloaded file. Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): KS10 (new) reds too: woken from its mkdir, the abandoned run writes the next file, so the folder is no longer empty."
+    },
+    "N15_rollback_copy_put_back_when_abandoned": {
+      "from": "      if (opts.neverReturn !== true) await this.restoreRemoval(safePath, staged).catch(() => undefined);",
+      "to": "      await this.restoreRemoval(safePath, staged).catch(() => undefined);",
+      "expect": ["KS13"],
+      "_note": "Matrix 25.12 (b1886363): 0 red at load ≤31 and again single-thread at load ~10 — no axis stopped a rollback while its move was in flight; KS13 (new) does: the half must not go back onto its mount path."
+    },
+    "N16_no_check_before_move": {
+      "from": "    goOn();\n    try {\n      await this.adapter.rename(safePath, staged);",
+      "to": "    try {\n      await this.adapter.rename(safePath, staged);",
+      "expect": ["RC31"],
+      "_note": "Matrix 25.12 (b1886363): 0 red at load ≤31 and again single-thread at load ~10 — the check after the move puts the folder back, so the disk ends the same; RC31 (new) counts the moves: a removal abandoned before its move moves nothing."
+    },
+    "N10_abandoned_run_writes_its_marker": {
+      "from": "            if (stopped()) throw new MountAbortedError(targetPath, 0);\n",
+      "to": "",
+      "expect": [],
+      "_canary": "N11_abandoned_run_keeps_its_marker",
+      "_note": "Matrix 25.12 (b1886363): 0 red at load ≤31 and again single-thread at load ~10 — a declared zero: with the check before the write gone, the late write of an abandoned run lands only while .exocortex/plugin-mounts/<owner> exists, and then the check after the write (N11) takes the marker back by its run id; under a strict adapter the write onto a pruned folder fails ENOENT. Covered by N11 (KS14). The same write landing during a newer run's download is the known limit KM of PR-2, filed as a bug."
+    },
+    "N11_abandoned_run_keeps_its_marker": {
+      "from": "          if (stopped()) {\n            await dropMountMarker(targetPath, guard.runId);",
+      "to": "          if ((false as boolean)) {\n            await dropMountMarker(targetPath, guard.runId);",
+      "expect": ["KS14"],
+      "_note": "Matrix 25.12 (b1886363): 0 red at load ≤31 and again single-thread at load ~10 — KS2 releases the held write only after the newer run pruned .exocortex/plugin-mounts/<owner>, so the write fails ENOENT and this check is never reached; KS14 (new) releases it while the folder exists: no marker of the abandoned run may stay. The window during a newer run's download is not claimed (known limit KM)."
+    },
+    "N6_marker_of_another_run_removed": {
+      "from": "      if ((JSON.parse(text) as { runId?: unknown }).runId !== runId) return;\n",
+      "to": "",
+      "expect": ["S8"]
+    },
+    "N7_marker_kept_after_mount": {
+      "from": "    if (opts?.runId !== undefined) await this.dropMountMarker(safePath, opts.runId);",
+      "to": "",
+      "expect": ["KS1", "KS2", "KS3", "RB25", "RC28"],
+      "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): KS1, KS2, KS3 and RB25 red too: a whole folder keeps its marker, which each of them asserts gone."
+    },
+    "N8_half_folder_not_moved_aside": {
+      "from": "          if (await this.adapter.exists(target)) {\n            const kept = await this.keepAside(target, Date.now(), go);",
+      "to": "          if ((false as boolean)) {\n            const kept = await this.keepAside(target, Date.now(), go);",
+      "expect": [
+        "KS1",
+        "KS10",
+        "KS11",
+        "KS12",
+        "KS2",
+        "KS5",
+        "KS8",
+        "KS9",
+        "RB25",
+        "RC29",
+        "S4",
+        "S5",
+        "S6"
+      ],
+      "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): the crash-sweep axes KS1/KS2/KS8/KS9 and the new KS10–KS12 each leave a stopped download (its marker and half folder) and need the sweep before the next switch to move it aside; without it the next switch meets the half folder, and RC29 (a never-finished folder is not mounted) reds the same way. KS5 reds the same way."
+    },
+    "N9_marker_kept_after_settle": {
+      "from": "          if (!keepMarkers) await this.adapter.remove(file);\n        } catch (err) {",
+      "to": "        } catch (err) {",
+      "expect": ["KS10", "KS8", "S4", "S5", "S6"],
+      "_note": "Matrix 25.12 (b1886363 + axes of the matrix round, driver r6): KS8 and KS10 (new) red too: each asserts the start sweep drops the marker after settling."
+    }
+  }
+}

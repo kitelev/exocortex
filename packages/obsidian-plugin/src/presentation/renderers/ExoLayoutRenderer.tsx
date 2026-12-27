@@ -30,6 +30,7 @@ import type {
   Layout,
   LayoutBlock,
   QueryTableBlock,
+  RelationRowContext,
 } from "@kitelev/exocortex-core";
 import type { ReactRenderer } from "@plugin/presentation/utils/ReactRenderer";
 import type { ExoLayoutSnapshot } from "@plugin/infrastructure/repositories";
@@ -54,6 +55,7 @@ import {
   WikiLinkHelpers,
   partitionDailyEffortsByClass,
   resolveDailyEffortVisibility,
+  selectBacklinksBlockRows,
 } from "@kitelev/exocortex-core";
 
 /**
@@ -108,6 +110,14 @@ export interface ExoLayoutRendererDeps {
     isStable(): boolean;
     whenStable(): Promise<IndexStabilityOutcome>;
   };
+  /**
+   * RFC 40ac205a phase 1 (req 48009c63) — how the core rules of a
+   * `backlinks-table` block read classes: UUID → label (so `rowClass` and
+   * `referencingProperty` match in either link form) and the super classes
+   * (`includeSubclasses`). Absent ⇒ references compare in their normalized
+   * form only.
+   */
+  readonly relationContext?: RelationRowContext;
 }
 
 export interface ExoLayoutRenderResult {
@@ -451,19 +461,20 @@ export class ExoLayoutRenderer {
     relations: readonly AssetRelation[],
     block: Extract<LayoutBlock, { kind: "backlinks-table" }>,
   ): void {
-    const rows = filterBacklinks(relations, block);
-    const sorted = sortBacklinks(rows, block);
-    const limited =
-      block.limit !== null && block.limit >= 0
-        ? sorted.slice(0, block.limit)
-        : sorted;
+    // RFC 40ac205a phase 1 — the rows are the core's: canonical rowClass /
+    // referencingProperty, the status rule, one row per asset, closed rows last.
+    const selection = selectBacklinksBlockRows(
+      relations,
+      block,
+      this.deps.relationContext ?? {},
+    );
 
     this.deps.reactRenderer.render(
       container,
       React.createElement(BacklinksTableBlockView, {
         title: block.title,
         columns: block.columns,
-        rows: limited,
+        rows: selection.rows.map((row) => row.item),
       }),
     );
   }
@@ -500,65 +511,3 @@ function resolveBlock(
   return null;
 }
 
-function filterBacklinks(
-  relations: readonly AssetRelation[],
-  block: Extract<LayoutBlock, { kind: "backlinks-table" }>,
-): AssetRelation[] {
-  const out: AssetRelation[] = [];
-  for (const r of relations) {
-    if (!block.showArchived && r.isArchived) continue;
-    if (r.propertyName && normalize(r.propertyName) !== block.referencingProperty) {
-      continue;
-    }
-    if (!r.propertyName && block.referencingProperty) {
-      continue;
-    }
-    if (!matchesRowClass(r.metadata, block.rowClass)) continue;
-    out.push(r);
-  }
-  return out;
-}
-
-function sortBacklinks(
-  rows: AssetRelation[],
-  block: Extract<LayoutBlock, { kind: "backlinks-table" }>,
-): AssetRelation[] {
-  const sortBy = block.sortBy ?? "exo__Asset_label";
-  const dir = block.sortOrder === "desc" ? -1 : 1;
-  return [...rows].sort((a, b) => {
-    const aVal = cellValue(a, sortBy);
-    const bVal = cellValue(b, sortBy);
-    if (aVal < bVal) return -1 * dir;
-    if (aVal > bVal) return 1 * dir;
-    return 0;
-  });
-}
-
-function normalize(value: string): string {
-  return WikiLinkHelpers.normalize(value);
-}
-
-function matchesRowClass(
-  metadata: Record<string, unknown>,
-  rowClass: string,
-): boolean {
-  const raw = metadata["exo__Instance_class"];
-  const entries = Array.isArray(raw)
-    ? raw.filter((v): v is string => typeof v === "string")
-    : typeof raw === "string"
-      ? [raw]
-      : [];
-  for (const entry of entries) {
-    if (normalize(entry) === rowClass) return true;
-  }
-  return false;
-}
-
-function cellValue(row: AssetRelation, column: string): string | number {
-  if (column === "exo__Asset_label") return row.title ?? "";
-  const value = row.metadata[column];
-  if (typeof value === "number") return value;
-  if (typeof value === "string") return value;
-  if (Array.isArray(value)) return String(value[0] ?? "");
-  return value == null ? "" : String(value);
-}

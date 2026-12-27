@@ -1,0 +1,39 @@
+{
+  "_doc": "Revert-verify for RFC daa1988f Ч2 (review r1 of the plugin PR-2, decision A): the CLI sync refuses a repository while an unchecked copy of it is under .exocortex/removing/. Axes PV1/PV2. Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/exosync-sync.ts",
+  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/unit/commands/exosync-sync.test.ts -t \"PV[0-9] @req\" --maxWorkers=2 --verbose 2>&1",
+  "red_re": "› (PV\\d) ",
+  "mutants": {
+    "P1_pending_copy_not_refused": {
+      "from": "        if (copy !== undefined) {",
+      "to": "        if ((false as boolean)) {",
+      "expect": ["PV1"]
+    },
+    "P3_plugin_marker_not_refused": {
+      "from": "      if (existsSync(path.join(vaultPath, pluginMarker))) {",
+      "to": "      if ((false as boolean)) {",
+      "expect": ["PV3"]
+    },
+    "P4_any_marker_refuses": {
+      "from": "      const pluginMarker = pluginMountMarkerPath(spec.owner, spec.repo);",
+      "to": "      const pluginMarker = `.exocortex/plugin-mounts/${spec.owner}`;",
+      "expect": ["PV3", "PV4"],
+      "_note": "Matrix 25.12 (b1886363, driver, load ≤31 and single-thread at load ~10): PV3 reds too: the repository is still refused, but the reason names the owner folder instead of .exocortex/plugin-mounts/<owner>/<repo>.json, and PV3 asserts the exact reason."
+    },
+    "P2_any_copy_refuses": {
+      "from": "          (n) => n.startsWith(`${spec.repo}.pending-`) && REMOVAL_TAIL.test(n),",
+      "to": "          (n) => n.startsWith(spec.repo),",
+      "expect": ["PV2"]
+    }
+  }
+}

@@ -108,11 +108,9 @@ export class ExoQLAlgebraTranslator {
   // ----------------------------------------------------------------
 
   private translateSelect(query: SelectQuery): AlgebraOperation {
-    if (!query.where || query.where.length === 0) {
-      throw new AlgebraTranslatorError("SELECT query must have WHERE clause");
-    }
-
-    let operation: AlgebraOperation = this.patternTranslator.translateWhere(query.where);
+    // An empty group pattern `WHERE {}` (or `{}`) is legal SPARQL 1.1 and evaluates to one
+    // empty solution (§18.2.2) — translateWhere turns it into an empty BGP (ems__Bug 38f11cb4).
+    let operation: AlgebraOperation = this.patternTranslator.translateWhere(query.where ?? []);
 
     const aggregateVarMap = new Map<SparqljsExpression, string>();
 
@@ -120,7 +118,9 @@ export class ExoQLAlgebraTranslator {
       ? query.variables.filter((v): v is SparqljsVariable => !("termType" in v && v.termType === "Wildcard"))
       : [];
     const aggregates = this.aggregateTranslator.extractAggregatesWithMapping(selectVars, aggregateVarMap);
-    const groupVars = this.aggregateTranslator.extractGroupVariables(query.group);
+    const grouped = this.extendGroupExpressions(query.group, operation);
+    operation = grouped.input;
+    const groupVars = grouped.variables;
 
     const havingExpressions = this.aggregateTranslator.extractHavingExpressions(
       query.having,
@@ -192,6 +192,12 @@ export class ExoQLAlgebraTranslator {
       if (varNames.length > 0) {
         operation = { type: "project", variables: varNames, input: operation };
       }
+    } else if (aggregates.length > 0) {
+      // SELECT * over a grouped level — an aggregate only in HAVING or ORDER BY; the parser
+      // rejects SELECT * with GROUP BY, so the group is the implicit one and has no keys. Its
+      // row carries only the engine's own __agg<N> names, which must not reach the answer
+      // (ems__Bug 539defe): nothing is projected, one empty row per surviving group.
+      operation = { type: "project", variables: [], input: operation };
     }
 
     if (query.distinct) {
@@ -212,10 +218,8 @@ export class ExoQLAlgebraTranslator {
   private translateConstruct(query: ConstructQuery): ConstructOperation {
     const template = this.tripleTranslator.translateConstructTemplate(query.template ?? []);
 
-    if (!query.where || query.where.length === 0) {
-      throw new AlgebraTranslatorError("CONSTRUCT query must have WHERE clause");
-    }
-    let where: AlgebraOperation = this.patternTranslator.translateWhere(query.where);
+    // `WHERE {}` — one empty solution, so the template is instantiated once (ems__Bug 38f11cb4).
+    let where: AlgebraOperation = this.patternTranslator.translateWhere(query.where ?? []);
 
     const queryAny = query as unknown as { limit?: number; offset?: number };
     if (queryAny.limit !== undefined || queryAny.offset !== undefined) {
@@ -226,6 +230,40 @@ export class ExoQLAlgebraTranslator {
   }
 
   /**
+   * GROUP BY keys, in order. A key that is an expression — `GROUP BY (expr AS ?k)` or a bare
+   * `GROUP BY STR(?x)` — is evaluated on every solution BEFORE grouping, as an Extend on the
+   * group's input, and the group is keyed by its variable (SPARQL 1.1 §11.4 / §18.2.4.1). Before,
+   * such keys were dropped: everything fell into one group and ?k stayed unbound
+   * (ems__Bug 38328fc). A bare expression gets a hidden name.
+   */
+  private extendGroupExpressions(
+    group: SelectQuery["group"],
+    input: AlgebraOperation,
+  ): { input: AlgebraOperation; variables: string[] } {
+    const variables: string[] = [];
+    let operation = input;
+    (group ?? []).forEach((g, index) => {
+      const expr = g.expression as SparqljsExpression & { termType?: string; value?: string };
+      if (expr && expr.termType === "Variable" && expr.value !== undefined) {
+        variables.push(expr.value);
+        return;
+      }
+      if (!expr) return;
+      // SPARQL 1.1 §11.2: a GROUP BY key is evaluated per solution, before grouping, so an
+      // aggregate cannot occur in it. Say so instead of the parser-level "Unsupported
+      // expression structure" (ems__Bug a7a6dd0a).
+      if (containsAggregate(expr)) {
+        throw new AlgebraTranslatorError("GROUP BY: an aggregate is not allowed in a grouping key");
+      }
+      const name = (g as { variable?: { value: string } }).variable?.value ?? `__group${index}`;
+      const keyExpression = this.expressionTranslator.translateExpression(expr);
+      operation = { type: "extend", variable: name, expression: keyExpression, input: operation };
+      variables.push(name);
+    });
+    return { input: operation, variables };
+  }
+
+  /**
    * ASK = "does the solution sequence have at least one member", and SPARQL 1.1
    * (§16.3, §18.2.4) gives ASK the same solution modifiers as SELECT minus the
    * projection. GROUP BY / HAVING and LIMIT / OFFSET decide which solutions
@@ -233,8 +271,8 @@ export class ExoQLAlgebraTranslator {
    * the grouping step (Group with HAVING, or HAVING as a Filter when nothing
    * groups) first, Slice last — ASK answers "the SELECT with the same modifiers
    * has a row". The grouping step is deliberately the SAME one `translateSelect`
-   * uses, gaps included — among them 38328fcc (GROUP BY by expression) and
-   * 2f27f300 (IN and an aggregate inside a function call in HAVING); fixing them
+   * uses, gaps included — among them 2f27f300 (IN and an aggregate inside a function
+   * call in HAVING); GROUP BY by expression (38328fc) is fixed there for both; fixing them
    * in the shared step fixes both forms (ems__Bug 2653916f fixed four there).
    * ORDER BY is not translated into a sort: it only reorders, so it never changes
    * whether a solution survives (no sort cost). Its aggregates are still
@@ -252,7 +290,9 @@ export class ExoQLAlgebraTranslator {
 
     const aggregateVarMap = new Map<SparqljsExpression, string>();
     const aggregates: AggregateBinding[] = [];
-    const groupVars = this.aggregateTranslator.extractGroupVariables(modifiers.group);
+    const grouped = this.extendGroupExpressions(modifiers.group, where);
+    where = grouped.input;
+    const groupVars = grouped.variables;
     const havingExpressions = this.aggregateTranslator.extractHavingExpressions(
       modifiers.having,
       aggregates,
@@ -369,3 +409,13 @@ export class ExoQLAlgebraTranslator {
 
 /** @deprecated Use ExoQLAlgebraTranslator instead. Will be removed in a future release. */
 export { ExoQLAlgebraTranslator as AlgebraTranslator };
+
+/** True when the sparqljs expression holds an aggregate anywhere (IN lists and call arguments included). */
+function containsAggregate(node: unknown): boolean {
+  if (Array.isArray(node)) return node.some(containsAggregate);
+  if (!node || typeof node !== "object") return false;
+  const n = node as { type?: string; args?: unknown; expression?: unknown; patterns?: unknown };
+  if (n.type === "aggregate") return true;
+  if (n.patterns !== undefined) return false;
+  return containsAggregate(n.args) || (n.type !== undefined && containsAggregate(n.expression));
+}

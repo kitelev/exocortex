@@ -51,7 +51,7 @@ The following v15 verbs were **removed**: `batch`, `batch-repair`, `command`, `d
 | [`validate`](#validate)                   | Validate vault files: `iri`, `schema`, `frontmatter`                               |
 | [`classes`](#classes)                     | List vault classes or describe one class                                           |
 | [`create`](#create)                       | Create a new vault asset with auto-generated UUID and frontmatter                  |
-| [`card`](#card)                           | Print an asset's card: properties with labels, body start, grouped buttons         |
+| [`card`](#card)                           | Print an asset's card: properties, body start, grouped buttons, relations          |
 | [`resolve`](#resolve)                     | Resolve a UUID (full or partial) to a file path                                    |
 | [`workflow`](#workflow)                   | List / show / validate workflow definitions                                        |
 | [`recover`](#recover)                     | Detect and recover orphaned claude-child tmux sessions                             |
@@ -212,12 +212,20 @@ npx @kitelev/exocortex-cli query "SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 10" -
 | `--stats`               | off     | Show execution statistics, incl. the predicate-pruning line (also on a result-cache hit)     |
 | `--no-optimize`         | —       | Disable query optimization                                                                   |
 | `--use-cache`           | off     | Use the persistent triple cache (faster vault loading)                                       |
+| `--demand-read`         | off     | Opt in to a verified fresh-cache predicate cut with `--read-only --use-cache --output json` |
 | `--cache-ttl <seconds>` | `300`   | Query result cache TTL in seconds                                                            |
 | `--no-cache`            | —       | Bypass the query result cache                                                                |
 | `--template <name>`     | —       | Use a predefined query template                                                              |
 | `--param <params>`      | —       | Template parameters (`key=value,key2=value2`)                                                |
 | `--strict`              | off     | Fail on unresolved label-form wikilinks in property paths (sets `EXOCORTEX_SPARQL_STRICT=1`) |
 | `--batch <file>`        | —       | Many named queries from a JSON file over ONE graph load — see [Batch mode](#batch-mode)      |
+
+**Fresh-cache demand read (opt-in).** For a single basic-pattern read-only SELECT or ASK with named predicates, `--demand-read` may reduce peak memory by materializing only the verified predicate closure. It requires `--read-only --use-cache --output json`; otherwise the option is refused. Small caches (fewer than 32,000 raw records), dense cuts (over 50% of raw records), unsupported query forms/options or unreliable caches use the ordinary loader. The ordinary default is unchanged. The JSON `triplesScanned` remains the logical count of all raw explicit and inferred records inspected, not the materialized subset. This is not a memory bound or a fix for every stale-cache/index workload.
+
+```bash
+npx @kitelev/exocortex-cli query 'SELECT ?l WHERE { ?s exo:Asset_uid "00000000-0000-0000-0000-000000000001"; exo:Asset_label ?l }' \
+  --vault /path/to/vault --read-only --use-cache --output json --demand-read
+```
 
 **Built-in templates:** `tasks-by-date`, `tasks-by-status`, `projects-active`, `concepts-by-domain`, `sleep-analysis`.
 
@@ -545,20 +553,21 @@ generate-items | npx @kitelev/exocortex-cli create-batch - --vault ~/vault --dry
 
 ### card
 
-Print an asset's card as one document — what the asset page shows, outside Obsidian: the asset (uid, path, display name, classes), every frontmatter property with its display label, the start of the body, and the command buttons grouped by category with the flags a client needs to run them (req `5a88440e`).
+Print an asset's card as one document — what the asset page shows, outside Obsidian: the asset (uid, path, display name, classes), every frontmatter property with its display label, the start of the body, the command buttons grouped by category with the flags a client needs to run them (req `5a88440e`), and the asset's relations by its Layout (req `66b5d674`).
 
 ```bash
-npx @kitelev/exocortex-cli card <target> [--json] [--use-cache] [--show-hidden] [--body-chars <n>] --vault ~/vault
+npx @kitelev/exocortex-cli card <target> [--json] [--use-cache] [--show-hidden] [--body-chars <n>] [--query <uid>]... --vault ~/vault
 ```
 
 | Argument / Option  | Default      | Description                                                                                                       |
 | ------------------ | ------------ | ----------------------------------------------------------------------------------------------------------------- |
 | `<target>`         | **required** | Vault-relative path to the asset (a `.md` file, not a link to a file), or its `exo__Asset_uid` (36 characters)    |
 | `--vault <path>`   | cwd          | Path to Obsidian vault                                                                                            |
-| `--json`           | off          | One JSON document `{asset, properties, body, buttons}` instead of text                                            |
+| `--json`           | off          | One JSON document `{asset, properties, body, buttons, relations}` instead of text; with `--query` also `queries`  |
 | `--use-cache`      | off          | Load the triple store from the persistent cache (notes are not changed; the cache file may be rebuilt or updated) |
 | `--show-hidden`    | off          | Also list the commands that bind but are hidden by their precondition                                             |
 | `--body-chars <n>` | `500`        | Length of the body start in Unicode code points (an integer ≥ 0; anything else refuses)                           |
+| `--query <uid>`    | none         | Run a `query__NamedQuery` asset for the target and add its rows as `queries` (repeatable; the 36-character uid)   |
 
 What the document holds:
 
@@ -566,8 +575,11 @@ What the document holds:
 - **`properties`** — every frontmatter key in file order: `label` (the plugin's Properties-block label: short name, `<Class>.<name>` when two keys share it), `service` (`true` for `exo__Asset_uid`, `exo__Instance_class`, `exo__Asset_isDefinedBy`, `exo__Asset_createdAt`, `exo__Asset_updatedAt`, `exo__Asset_createdBy`, `aliases` — a list in code until the graph carries such a flag) and `values`. A value is `{kind, text, uid, path}`: `link` when the whole value is a wikilink (a resolved one carries the target's display name, uid and path; an unresolved one its alias or link text), `date` when its text is ISO 8601, otherwise `text` as written. An empty value gives `[]`; a list gives one value per item.
 - **`body`** — `text` (the start of the body after the frontmatter, Markdown as written, never cut inside a character), `length` (the whole body in code points) and `truncated`.
 - **`buttons`** — `groups` (`category`, `title`, `buttons`) of the visible commands, grouped by the plugin's command-panel rule; a button carries `id`, `label`, `cliName` (as in `resolve-inline-buttons`), `destructive` (`apply` refuses it without `--yes`), `confirmMessage`, `needsInput` (its grounding declares input fields, so the plugin opens a form) and `inputFields` (req `fec5d5b6`): the fields of that form, one per property of the input schema of the command's own grounding, in schema order — `name` (the key `apply --input` expects), `type` (`text`, `assetRef`, or the declared type such as `integer` / `date`; `null` if none), `label` (the `title`, otherwise the name), `required`, `defaultValue` (the static prefill as text, or `null`) and `targetClassUid` (the class a reference picker offers, or `null`). `needsInput` is true exactly when `inputFields` is non-empty; the steps of a composite grounding are not read (`apply` still refuses a call missing a required key declared there). `hidden` is empty without `--show-hidden`; with it, the hidden commands in resolver order with their `category` and `reason`.
+- **`relations`** (req `66b5d674`) — the asset's relations by the rules the plugin draws them with, computed by the core (`buildAssetRelationsView`, req `48009c63`): `layoutUid` (the `exo__Layout` of the asset's classes, `null` when none), `blocks` (the Layout's `backlinks-table` and `query-table` blocks in `exo__LayoutBlock_order`, each with `uid`, `title`, `kind`, `rows` and `total` — the rows shown without the block limit; an empty block has `rows: []` and `total: 0`; a query block that cannot give rows carries `problem`) and `groups` (the default view by referencing property, `property: null` for body links: all incoming relations without a Layout, the remainder below a Layout that coexists with the default view, `[]` below a replacing one; archived, Trashed and Cancelled sources left out). A row is `{uid, path, name, classes, status, closed}`; in a block closed rows come last. A note is a relation when its own (explicit) triples link to the asset — a frontmatter value naming it by file name, uid, label, alias or bare `prefix__Name` is a relation by that property, any other link a body link; sources are taken in path order. The sources are the graph's links, so a link by label or alias counts here, while the plugin's sources are Obsidian's resolved links. A `query-table` block without `ORDER BY` lists its rows in the graph's order.
 
-The button set is the one `resolve-inline-buttons` prints for the same target. One call loads the vault graph once. With `--use-cache` one stderr line names the load mode, and stdout is the same as without the flag. A missing target, a folder, a file whose name does not end in `.md`, a symbolic link to a file, any other path the vault walk does not load (a hidden folder, a folder link it does not follow), a target outside the vault, an unknown uid, a uid declared by two files and an invalid `--body-chars` exit non-zero; with `--json` stdout then holds the error as JSON and no card. The command changes no note (a `--use-cache` run may rebuild or update the cache file). Not in the card: the asset's incoming links, ready-made value options for an input field, running commands (that is `apply`).
+- **`queries`** (req `ab30f4c5`, only with `--query`) — one entry per flag, in flag order: `uid`, `columns` (the projected variables in declared order) and `rows`. The query runs read-only with `$currentAsset` = the target, over the same explicit graph as `relations`. A cell is `{kind, text, uid, path}` like a property value, or `null` when unbound: an asset is a `link` with its display name, uid and path (an enum value the graph names by a symbolic IRI included); a date written in the target's frontmatter has the text of the file, any other date — and a moment the target writes in two ways — the graph's form (`…000Z` for a date-time without a zone); a date of another asset that is the same moment as a date of the target takes the target's text; of two assets with one `prefix__Name` label a cell shows the one the target links to, otherwise the first in path order. A query that cannot give rows — an unknown uid, not a SELECT, a `$parameter` other than `$currentAsset`, a parse error — has no rows and carries `problem`; the card is still printed with exit code 0. There is no time limit per query.
+
+The button set is the one `resolve-inline-buttons` prints for the same target. One call loads the vault graph once. With `--use-cache` one stderr line names the load mode, and stdout is the same as without the flag. A missing target, a folder, a file whose name does not end in `.md`, a symbolic link to a file, any other path the vault walk does not load (a hidden folder, a folder link it does not follow), a target outside the vault, an unknown uid, a uid declared by two files, an invalid `--body-chars` and a `--query` that is not a uid exit non-zero; with `--json` stdout then holds the error as JSON and no card. The command changes no note (a `--use-cache` run may rebuild or update the cache file). The relations are computed in the same call, over the explicit triples of the same graph. Not in the card: ready-made value options for an input field, running commands (that is `apply`).
 
 ### resolve-inline-buttons
 
@@ -681,16 +693,21 @@ Apply the specified `exo__Profile` (mount-state filesystem mutation): materializ
 npx @kitelev/exocortex-cli apply-profile <profile-uid> --vault ~/vault --yes --verbose
 ```
 
-| Argument / Option | Default      | Description                                                                      |
-| ----------------- | ------------ | -------------------------------------------------------------------------------- |
-| `<profile-uid>`   | **required** | Target Profile UID                                                               |
-| `--vault <path>`  | **required** | Path to Obsidian vault                                                           |
-| `--yes`           | off          | Confirm apply (headless safety override)                                         |
-| `--verbose`       | off          | Print the plan summary to stderr before deciding                                 |
-| `--ref <branch>`  | `main`       | Git ref to pull when materializing AssetSpaces                                   |
-| `--token <pat>`   | —            | GitHub PAT for private-repo materialization (or env `GITHUB_TOKEN` / `GH_TOKEN`) |
+| Argument / Option | Default      | Description                                                                       |
+| ----------------- | ------------ | --------------------------------------------------------------------------------- |
+| `<profile-uid>`   | **required** | Target Profile UID                                                                |
+| `--vault <path>`  | **required** | Path to Obsidian vault                                                            |
+| `--yes`           | off          | Confirm apply (headless safety override)                                          |
+| `--verbose`       | off          | Print the plan summary to stderr before deciding                                  |
+| `--ref <branch>`  | `main`       | Git ref to pull when materializing AssetSpaces                                    |
+| `--token <pat>`   | —            | GitHub PAT for private-repo materialization (or env `GITHUB_TOKEN` / `GH_TOKEN`)  |
+| `--offline`       | off          | Make no network request: every AssetSpace comes from the device store (see below) |
 
 Refuses (exit `5`) when profile resolution is degraded or the plan would strip the TS-floor AssetSpaces. Use `find --class exo__Profile` to list available profiles.
+
+**Removing an AssetSpace needs zero unsent edits.** An AssetSpace that leaves the profile over a hard edge (`tbox`) is removed only when every file of its folder is on the remote. Synced files (`.md` outside `.local.` and `.conflict.`; every file of a file space) are compared, with no request, with the vault's sync watermark of the repository — or, without one, with the stored revision the vault's mount base records; an edited, added or deleted file refuses the whole switch before any change and names the repository and up to five paths (a deleted one with the warning that a sync would delete it on the remote too), and so does a folder with no base to compare with. A file sync never sends (`.local.`, `.conflict.`, a non-`.md` file) must be shown to be on the remote as it is: by a complete stored revision of the repository; else, online and on GitHub, by the remote tree of the watermark's commit and then of the mount base's commit (paths and blob shas only, at most two trees; a failed request or a truncated listing refuses); offline, or on another host, only a complete stored revision proves it (`store fetch`). Operating-system litter (`.DS_Store`, `Thumbs.db`, `desktop.ini`) is ignored; a file that cannot be read and a symbolic link refuse. The removals run under the vault's lock (the one `exosync sync` and a mount take; a lock held past its wait refuses the switch before the first move). The folder is then moved to `.exocortex/removing/` (one rename), checked once more there and only then deleted: a file not on the remote that appeared meanwhile moves it back and stops the switch, and a new folder at the mount path stops it with both kept — do not sync the vault until that is resolved, or the sync deletes on the remote what the new folder lacks. The next run deletes a copy an interrupted removal left after its check and names one it left before (it is never deleted), leaves alone a copy whose removal still runs, and names a copy it cannot delete. Run `exosync sync` first. Parked (`reference`) AssetSpaces are moved aside as before.
+
+**`--offline`.** No branch head, commit, archive or blob is requested, and no token is needed. Every AssetSpace the switch brings back comes from the store of the vault's audience: the revision the vault's watermark records, else the one its mount base records, else the most recently stored complete revision. Offline, the vault's own record stands in for the token's access check: an AssetSpace this vault never mounted or synced is refused (mount it once with the network). Any AssetSpace without a stored revision — or one whose stored directory is missing or holds other files or sizes than its manifest, or a vault that is not registered in the store — refuses the whole switch before any change. The output names each offline revision and where it was chosen from, and warns when it is not the watermark's. Parks, unparks and removals need no network and run offline as they are. `--ref` has no effect offline.
 
 ### bootstrap
 

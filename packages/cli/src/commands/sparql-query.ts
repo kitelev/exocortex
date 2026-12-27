@@ -15,6 +15,8 @@ import {
   type SolutionMapping,
   type ConstructOperation,
   type AlgebraOperation,
+  type AggregateSkip,
+  formatAggregateSkipNotice,
   SPARQL_PREFIXES,
 } from "@kitelev/exocortex-core";
 import { TableFormatter } from "../formatters/TableFormatter.js";
@@ -35,8 +37,9 @@ import { SPARQLErrorEnhancer } from "../utils/SPARQLErrorEnhancer.js";
 import { NTriplesFormatter } from "../utils/NTriplesFormatter.js";
 import { scanVaultNamespaces } from "../utils/VaultNamespaceScanner.js";
 import { injectExocortexPrefixes, transformShorthandNotation, filterOntologyPrefixes } from "../utils/QueryPrefixInjector.js";
-import { runSparqlBatch } from "./query-batch.js";
+import { runSparqlBatch, cachedNoticeLines } from "./query-batch.js";
 import { collapseControlCharacters } from "../utils/controlCharacters.js";
+import { shortUidValuesNotice } from "../utils/shortUidValuesNotice.js";
 
 export interface SparqlQueryOptions {
   vault: string;
@@ -79,6 +82,8 @@ export interface SparqlQueryOptions {
   readOnly?: boolean;
   /** req cfbc7a44: with --read-only — cap a SELECT at N rows and report `limited`. */
   maxRows?: string;
+  /** req 62f84af3: opt-in verified fresh-cache predicate cut. */
+  demandRead?: boolean;
 }
 
 /** Default TTL for query result cache in seconds */
@@ -253,7 +258,7 @@ export async function executeWithTimeout<T>(
 /** What one executed (non-UPDATE) query produced. */
 export type ExecutedQuery =
   | { kind: "construct"; triples: Triple[] }
-  | { kind: "select"; results: SolutionMapping[] };
+  | { kind: "select"; results: SolutionMapping[]; aggregateSkips: AggregateSkip[] };
 
 /**
  * Ticket 8ada0615 — translate → optimize, ONE implementation for `query` and
@@ -285,7 +290,9 @@ export async function executeAlgebra(
   if (executor.isConstructQuery(algebra)) {
     return { kind: "construct", triples: await executeWithTimeout(executor.executeConstruct(algebra), timeoutMs, startTime) };
   }
-  return { kind: "select", results: await executeWithTimeout(executor.executeAll(algebra), timeoutMs, startTime) };
+  const results = await executeWithTimeout(executor.executeAll(algebra), timeoutMs, startTime);
+  // req a38c0b2f — the SUM / AVG that skipped values; each caller names them on stderr.
+  return { kind: "select", results, aggregateSkips: executor.aggregateSkips() };
 }
 
 /**
@@ -365,6 +372,7 @@ export function sparqlQueryCommand(): Command {
       "Answer only SELECT and ASK (CONSTRUCT, DESCRIBE, UPDATE, LOAD, FROM, SERVICE refused before execution); the argument is query text, never a file; the query result cache is bypassed (req cfbc7a44)",
     )
     .option("--max-rows <n>", "With --read-only: cap a SELECT at N rows; the JSON answer carries limited: true when more matched (req cfbc7a44)")
+    .option("--demand-read", "With --read-only --use-cache --output json: use a verified fresh cache predicate cut when safe, otherwise full load (req 62f84af3)")
     .action(async (queryArg: string | undefined, options: SparqlQueryOptions) => {
       const outputFormat = (options.output || "text") as OutputFormat;
       ErrorHandler.setFormat(outputFormat);
@@ -407,6 +415,12 @@ export function sparqlQueryCommand(): Command {
         // req cfbc7a44 — the read-only mode: flags that do not fit it are refused before
         // anything is loaded; the module is loaded lazily, only in this mode.
         const readOnly = options.readOnly === true ? await import("./query-read-only.js") : null;
+        if (options.demandRead && (readOnly === null || options.useCache !== true || outputFormat !== "json")) {
+          throw new InvalidArgumentsError(
+            "--demand-read requires --read-only --use-cache --output json.",
+            'exocortex query --read-only --use-cache --output json --demand-read "SELECT ?s WHERE { ?s exo:Asset_label ?l }" --vault <path>',
+          );
+        }
         if (options.maxRows !== undefined && readOnly === null) {
           throw new InvalidArgumentsError(
             "--max-rows requires --read-only.",
@@ -632,6 +646,8 @@ export function sparqlQueryCommand(): Command {
                 console.log(`  Query result cache: HIT`);
               }
             }
+            // req a38c0b2f — the answer was stored with its skipped-values line: a hit says it too.
+            for (const notice of cachedNoticeLines(cachedEntry.notices)) console.error(notice);
             return;
           }
         }
@@ -652,7 +668,50 @@ export function sparqlQueryCommand(): Command {
 
         // #4263: one shared loader for every --use-cache command (see
         // loadVaultTriples.ts); the cache path is hit / delta / rebuild.
-        const loaded = await loadVaultTriples(vaultPath, { useCache: useCacheEffective });
+        // For explicit opt-in, the very AST used by query execution is also
+        // used for admission and analysis. Default commands still parse after
+        // loading, and refused/uncertain opt-in queries take ordinary loading.
+        const prepareSingleQueryText = (text: string) => injectExocortexPrefixes(transformShorthandNotation(text));
+        const parsePreparedSingleQuery = (prepared: string) => {
+          const parser = new ExoQLParser();
+          const prefixes = filterOntologyPrefixes(scanVaultNamespaces(vaultPath));
+          if (prefixes.size > 0) parser.setVaultPrefixes(prefixes);
+          return { ast: parser.parse(prepared), prepared, prefixes };
+        };
+        const namespaceStillCurrent = (prefixes: Map<string, string>): boolean => {
+          try {
+            const current = filterOntologyPrefixes(scanVaultNamespaces(vaultPath));
+            return current.size === prefixes.size && [...prefixes].every(([p, iri]) => current.get(p) === iri);
+          } catch {
+            return false;
+          }
+        };
+        let preparedQuery: ReturnType<typeof parsePreparedSingleQuery> | undefined;
+        const prepareDemandRead = options.demandRead && readOnly !== null && maxRows === undefined &&
+          !options.stats && !options.explain
+          ? async () => {
+            try {
+              const parsed = parsePreparedSingleQuery(prepareSingleQueryText(queryString));
+              readOnly.assertReadOnlyQuery(parsed.ast);
+              preparedQuery = parsed;
+              const { demandReadPlanForAst } = await import("./query-demand-read.js");
+              return demandReadPlanForAst(parsed.ast, () => namespaceStillCurrent(parsed.prefixes));
+            } catch {
+              // Refusal/parse errors follow the ordinary command error path.
+              preparedQuery = undefined;
+              return null;
+            }
+          }
+          : undefined;
+        const loaded = await loadVaultTriples(vaultPath, {
+          useCache: useCacheEffective, ...(prepareDemandRead ? { prepareDemandRead } : {}),
+        });
+        const scannedTriples = loaded.totalScanned ?? loaded.triples.length;
+        // Cut path has revalidated namespaces at handoff. If ordinary fallback
+        // saw a newer namespace, discard the non-executed provisional AST.
+        if (loaded.totalScanned === undefined && preparedQuery && !namespaceStillCurrent(preparedQuery.prefixes)) {
+          preparedQuery = undefined;
+        }
         triples = loaded.triples;
         cacheHit = loaded.cacheHit;
 
@@ -744,23 +803,10 @@ export function sparqlQueryCommand(): Command {
           console.log(`🔍 Parsing SPARQL query...`);
         }
 
-        const parser = new ExoQLParser();
-
-        // Transform shorthand notation: <exo__Property> → exo:Property
-        queryString = transformShorthandNotation(queryString);
-
-        // Auto-inject missing Exocortex PREFIX declarations
-        queryString = injectExocortexPrefixes(queryString);
-
-        // Scan vault for namespace directories and auto-register prefixes
-        // Filter out ontology prefixes to avoid collision (exo/, ems/ dirs vs ontology IRIs)
-        const vaultPrefixes = filterOntologyPrefixes(scanVaultNamespaces(vaultPath));
-        if (vaultPrefixes.size > 0) {
-          parser.setVaultPrefixes(vaultPrefixes);
-        }
-
-        const ast = parser.parse(queryString);
-
+        // Preserve the command's prepared query for response/error text. The
+        // canonical parsed result is shared by analyzer and executor.
+        queryString = preparedQuery?.prepared ?? prepareSingleQueryText(queryString);
+        const ast = preparedQuery?.ast ?? parsePreparedSingleQuery(queryString).ast;
         // req cfbc7a44 — judged after the pipeline, before anything is executed.
         if (readOnly !== null) readOnly.assertReadOnlyQuery(ast);
 
@@ -796,7 +842,7 @@ export function sparqlQueryCommand(): Command {
               itemCount: updateResults.length,
               loadDurationMs: loadDuration,
               execDurationMs: execDuration,
-              triplesScanned: triples.length,
+              triplesScanned: scannedTriples,
               cacheHit,
               ...loaderMeta,
             });
@@ -876,7 +922,7 @@ export function sparqlQueryCommand(): Command {
                 durationMs: Date.now() - startTime,
                 loadDurationMs: loadDuration,
                 execDurationMs: execDuration,
-                triplesScanned: triples.length,
+                triplesScanned: scannedTriples,
                 cacheHit,
                 queryResultCacheHit: false,
                 ...loaderMeta,
@@ -926,7 +972,7 @@ export function sparqlQueryCommand(): Command {
               itemCount: resultTriples.length,
               loadDurationMs: loadDuration,
               execDurationMs: execDuration,
-              triplesScanned: triples.length,
+              triplesScanned: scannedTriples,
               cacheHit,
               queryResultCacheHit: false,
               ...loaderMeta,
@@ -967,6 +1013,12 @@ export function sparqlQueryCommand(): Command {
           progressIndicator?.stop();
           const totalDuration = Date.now() - startTime;
 
+          // req a38c0b2f — how many values SUM / AVG skipped: stderr only, after the answer,
+          // so stdout stays the same document; stored with the cached answer for a hit.
+          const skipNotice = formatAggregateSkipNotice(executed.aggregateSkips);
+          const uidNotice = await shortUidValuesNotice(ast, tripleStore);
+          const notices = [skipNotice, uidNotice].filter((notice): notice is string => notice !== null);
+
           // Cache the SELECT result for future queries
           const bindings = results.map((r) => r.toJSON());
           if (useQueryResultCache) {
@@ -976,7 +1028,14 @@ export function sparqlQueryCommand(): Command {
               bindings,
             };
             const queryResultCache = new QueryResultCache();
-            await queryResultCache.set(cacheKeyQuery, cacheableResult, cacheTtlSeconds, vaultSignature, pruneStats?.recorded);
+            await queryResultCache.set(
+              cacheKeyQuery,
+              cacheableResult,
+              cacheTtlSeconds,
+              vaultSignature,
+              pruneStats?.recorded,
+              notices.length === 0 ? undefined : notices,
+            );
           }
 
           if (outputFormat === "json") {
@@ -992,7 +1051,7 @@ export function sparqlQueryCommand(): Command {
               itemCount: results.length,
               loadDurationMs: loadDuration,
               execDurationMs: execDuration,
-              triplesScanned: triples.length,
+              triplesScanned: scannedTriples,
               cacheHit,
               queryResultCacheHit: false,
               ...loaderMeta,
@@ -1027,6 +1086,8 @@ export function sparqlQueryCommand(): Command {
               }
             }
           }
+          if (skipNotice !== null) console.error(skipNotice);
+          if (uidNotice !== null) console.error(uidNotice);
         }
       } catch (error) {
         handleSparqlError(error as Error, queryString, outputFormat, querySourceFile);

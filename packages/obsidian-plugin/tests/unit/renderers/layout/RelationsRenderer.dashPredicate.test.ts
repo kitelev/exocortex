@@ -26,10 +26,14 @@
  * Revert-verify: dropping the second hop turns both axes RED; the symbolic and
  * unresolvable axes stay GREEN in both states.
  */
-import { RelationsRenderer } from "@plugin/presentation/renderers/layout/RelationsRenderer";
 import { InMemoryTripleStore } from "@kitelev/exocortex-core";
-import { Triple, IRI, Namespace } from "@kitelev/exocortex-core";
-import type { TFile } from "obsidian";
+import {
+  Triple,
+  IRI,
+  Namespace,
+  mergeReifiedRelations,
+  type CollectedRelation,
+} from "@kitelev/exocortex-core";
 
 const VAULT_IRI_PREFIX = "obsidian://vault/";
 const iriOf = (path: string) => new IRI(VAULT_IRI_PREFIX + path);
@@ -83,37 +87,13 @@ describe("Issue #4011: a dash-prefixed reified predicate resolves to its key", (
     await store.add(new Triple(subj, predicate, obj));
   }
 
-  function makeRenderer(store: InMemoryTripleStore): RelationsRenderer {
-    const vaultAdapter = {
-      getAbstractFileByPath: (p: string) =>
-        fmByPath.has(p) ? ({ path: p } as never) : null,
-      getFrontmatter: (f: { path: string } | null) =>
-        (f ? (fmByPath.get(f.path) ?? null) : null) as never,
-    };
-    const metadataService = { getAssetLabel: () => null };
-    return new RelationsRenderer(
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      metadataService as never,
-      {} as never,
-      (() => {}) as never,
-      vaultAdapter as never,
-      store,
-      () => true,
-      ((p: string) => iriOf(p)) as never,
-    );
-  }
-
-  /** Runs the private merge and returns the reified relations it appended. */
+  /** Runs the core merge and returns the reified relations it appended. */
   async function merged(
     predicate: IRI,
     seedInline: boolean,
   ): Promise<{ propertyName?: string; provenance?: string }[]> {
     const store = new InMemoryTripleStore();
     await seed(store, predicate, seedInline);
-    const renderer = makeRenderer(store);
     const relations: Record<string, unknown>[] = seedInline
       ? [
           {
@@ -124,11 +104,20 @@ describe("Issue #4011: a dash-prefixed reified predicate resolves to its key", (
           },
         ]
       : [];
-    await (
-      renderer as unknown as {
-        mergeReifiedRelations: (f: TFile, r: unknown[]) => Promise<void>;
-      }
-    ).mergeReifiedRelations({ path: A_PATH } as TFile, relations);
+    // RFC 40ac205a phase 1 — the merge moved to the core with the rest of the
+    // relation collection; it reads the vault through the same port the
+    // plugin's RelationsRenderer builds from its adapter.
+    await mergeReifiedRelations(
+      { path: A_PATH, basename: A_PATH.split("/").pop()!.replace(/\.md$/, "") },
+      {
+        backlinks: () => [],
+        file: (p: string) => (fmByPath.has(p) ? {} : null),
+        frontmatter: (p: string) => fmByPath.get(p) ?? null,
+        label: () => null,
+      },
+      { store, notePathToIRI: (p: string) => iriOf(p), isReady: () => true },
+      relations as unknown as CollectedRelation[],
+    );
     return relations as { propertyName?: string; provenance?: string }[];
   }
 

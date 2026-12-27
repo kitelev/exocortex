@@ -1,0 +1,162 @@
+{
+  "_doc": "Revert-verify for reqs afc17753-8fc2-49c0-adb5-70a06d458bc7 (apply-profile --offline) and 9000c1d8-9d32-47e3-848e-55f1c2cff8c1 (removal only without unsent edits), RFC daa1988f Ч2; axes O1-O10 in tests/integration/apply-profile-offline.integration.test.ts, U1-U7 in tests/integration/commands/apply-profile.integration.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/CliApplyProfileService.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts -t '(O|U)[0-9]+[a-z]? @req' --maxWorkers=2 --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "mutants": {
+    "CA1_removal_guard_off": {
+      "from": "      if (reason !== null) reasons.push(reason);\n      else if",
+      "to": "      if ((false as boolean)) reasons.push(reason);\n      else if",
+      "expect": [
+        "U1",
+        "U11",
+        "U12",
+        "U12b",
+        "U13",
+        "U14b",
+        "U14c",
+        "U16",
+        "U2",
+        "U20b",
+        "U21",
+        "U22",
+        "U23",
+        "U23b",
+        "U24",
+        "U25",
+        "U25b",
+        "U31",
+        "U4",
+        "U5",
+        "U6",
+        "U7",
+        "U9b"
+      ],
+      "_note": "Measured by the driver 24.12 on 05c20f21: a refused folder gets no stored check, so its removal stops as not checked instead of the refusal — every axis that asserts a `remove-refused` text goes red: the review-r1 set plus U4 (its first run is a refusal), U20b-U25b and U31. (The first form deleted the line and left a dangling else: BROKEN, run of 24.12.)"
+    },
+    "CA2_offline_preflight_off": {
+      "from": "    if (this.offline) {\n      for (const target of diff.toMaterialize) {",
+      "to": "    if ((false as boolean)) {\n      for (const target of diff.toMaterialize) {",
+      "expect": ["O12", "O12b", "O3"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: the offline preflight is the only check that the stored revision is there and whole — O3 (not stored), O12 (its directory gone) and O12b (a file of another size) go red."
+    },
+    "CA3_unpark_checked_offline": {
+      "from": "        if (target.source !== \"pull\") continue;\n",
+      "to": "",
+      "expect": ["O9"]
+    },
+    "CA7_execute_skips_preflight": {
+      "from": "    await this.preflight(diff);\n",
+      "to": "",
+      "expect": [
+        "O12",
+        "O12b",
+        "O3",
+        "O6",
+        "U1",
+        "U10",
+        "U11",
+        "U12",
+        "U12b",
+        "U13",
+        "U14",
+        "U14b",
+        "U14c",
+        "U15",
+        "U16",
+        "U17",
+        "U18",
+        "U19",
+        "U19b",
+        "U2",
+        "U20",
+        "U20b",
+        "U21",
+        "U22",
+        "U23",
+        "U23b",
+        "U24",
+        "U25",
+        "U25b",
+        "U26",
+        "U28",
+        "U29",
+        "U3",
+        "U31",
+        "U32",
+        "U4",
+        "U5",
+        "U6",
+        "U7",
+        "U8",
+        "U9",
+        "U9b"
+      ],
+      "_note": "Measured by the driver 24.12 on 05c20f21: without the first check every removal stops as not checked and the offline store checks never run — every removal axis and O3, O6, O12, O12b go red. Green stay U15b (no later removal runs either way), U27 (the sweep) and U30 (the lock refusal comes first). Matrix 25.12 (b1886363, driver, load ≤31 and single-thread at load ~10): U32 (added after this expect) reds too: it asserts the switch removed testlib, which needs the check the skipped preflight makes."
+    },
+    "R4_offline_asks_the_remote": {
+      "from": "    this.remoteTrees = this.offline\n      ? null",
+      "to": "    this.remoteTrees = (false as boolean)\n      ? null",
+      "expect": ["U13"]
+    },
+    "R10_recheck_before_the_move_removed": {
+      "from": "      if (before.length > 0) {\n        stop(",
+      "to": "      if ((false as boolean)) {\n        stop(",
+      "expect": ["U15"]
+    },
+    "R13_removal_without_the_move": {
+      "from": "        staged = this.mount.stageRemoval(this.vaultPath, target.folderName);",
+      "to": "        staged = null;",
+      "expect": ["U17", "U18", "U19", "U19b", "U29"],
+      "_note": "Re-anchored after review r2 (the move sits in a try). Measured by the driver 24.12 on 05c20f21: U29 too — without the move there is no copy whose check a new folder could follow."
+    },
+    "R14_moved_copy_not_checked": {
+      "from": "        const after = await this.folderLosses(staged, check as RemovalCheck);",
+      "to": "        const after: FolderLoss[] = [];",
+      "expect": ["U19"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: U19b stays green since review r2 — with the moved copy unchecked the removal reaches finishRemoval, whose own check (a folder at the mount path stops it and keeps both, axis U29) gives U19b the same outcome. U19b still guards the restore path through R16."
+    },
+    "R15_not_moved_back": {
+      "from": "            this.mount.restoreRemoval(this.vaultPath, target.folderName, staged);",
+      "to": "            void staged;",
+      "expect": ["U19", "U19b"]
+    },
+    "R27_offline_tree_not_checked": {
+      "from": "          if (damage !== null) {",
+      "to": "          if ((false as boolean)) {",
+      "expect": ["O12", "O12b"]
+    },
+    "R29_damage_by_count_only": {
+      "from": "      if (size !== f.size) return",
+      "to": "      if ((false as boolean)) return",
+      "expect": ["O12b"]
+    },
+    "R31_removals_without_the_vault_lock": {
+      "from": "        await withVaultLock(\n          this.vaultPath,\n          \"apply-profile (remove)\",\n          () => this.removeAll(diff, destroyed),\n          this.lock,\n        );",
+      "to": "        await this.removeAll(diff, destroyed);",
+      "expect": ["U30"],
+      "_note": "Review r2 MEDIUM-4: the removals run beside a held vault lock (a sync reading the folder)."
+    },
+    "CA20_moved_back_said_not_removed": {
+      "from": "            \"nothing after it ran; run the switch again once the files are on the remote\",",
+      "to": "            NOT_REMOVED,",
+      "expect": ["U19"],
+      "_note": "LOW r3 of PR #4772, added in PR-2 review r2. Predicted, to be measured by the driver."
+    },
+    "CA21_reappeared_said_not_removed": {
+      "from": "            stop(`${lost}; ${messageOf(err)}`, \"nothing after it ran\");",
+      "to": "            stop(`${lost}; ${messageOf(err)}`, NOT_REMOVED);",
+      "expect": ["U19b"],
+      "_note": "LOW r3 of PR #4772, added in PR-2 review r2. Predicted, to be measured by the driver."
+    }
+  }
+}

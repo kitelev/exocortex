@@ -4,6 +4,8 @@ import { IRI } from "../../../domain/models/rdf/IRI";
 import { Literal } from "../../../domain/models/rdf/Literal";
 import type { Subject, Predicate, Object as RDFObject } from "../../../domain/models/rdf/Triple";
 
+const XSD_STRING = "http://www.w3.org/2001/XMLSchema#string";
+
 export class ValuesExecutorError extends Error {
   constructor(message: string, cause?: Error) {
     super(message, cause ? { cause } : undefined);
@@ -91,6 +93,11 @@ export class ValuesExecutor {
     if (term.type === "iri") {
       return new IRI(term.value);
     } else if (term.type === "literal") {
+      // VALUES ?x { "" } binds the empty string; `new Literal("")` refuses it and the whole
+      // query failed (ems__Bug 91bed780). `""@en` is refused still.
+      if (term.value === "" && !term.language && (!term.datatype || term.datatype === XSD_STRING)) {
+        return Literal.emptyString(term.datatype ? new IRI(term.datatype) : undefined);
+      }
       return new Literal(
         term.value,
         term.datatype ? new IRI(term.datatype) : undefined,

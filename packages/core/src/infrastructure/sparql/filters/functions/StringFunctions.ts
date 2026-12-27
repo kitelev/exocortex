@@ -353,7 +353,13 @@ export class StringFunctions {
    * - ENCODE_FOR_URI("Los Angeles") → "Los%20Angeles"
    */
   static encodeForUri(str: string): string {
-    return encodeURIComponent(str);
+    // encodeURIComponent leaves !'()* as they are, but they are not unreserved characters
+    // (RFC 3986 §2.3), so fn:encode-for-uri escapes them: "Hello World!" → "Hello%20World%21"
+    // (ems__Bug 7419bede).
+    return encodeURIComponent(str).replace(
+      /[!'()*]/g,
+      (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase()
+    );
   }
 
   // =========================================================================
@@ -426,7 +432,8 @@ export class StringFunctions {
     // Apply Unicode normalization
     const normalized = strValue.normalize(normForm as "NFC" | "NFD" | "NFKC" | "NFKD");
 
-    return new Literal(normalized, new IRI("http://www.w3.org/2001/XMLSchema#string"));
+    // NORMALIZE("") is "" (ems__Bug 91bed780: it threw «Literal value cannot be empty»).
+    return normalized.length > 0 ? new Literal(normalized, new IRI("http://www.w3.org/2001/XMLSchema#string")) : Literal.emptyString(new IRI("http://www.w3.org/2001/XMLSchema#string"));
   }
 
   // =========================================================================
@@ -537,7 +544,8 @@ export class StringFunctions {
     // Apply Unicode case folding
     const folded = StringFunctions.unicodeCaseFold(strValue);
 
-    return new Literal(folded, new IRI("http://www.w3.org/2001/XMLSchema#string"));
+    // FOLD("") is "" (ems__Bug 91bed780: it threw «Literal value cannot be empty»).
+    return folded.length > 0 ? new Literal(folded, new IRI("http://www.w3.org/2001/XMLSchema#string")) : Literal.emptyString(new IRI("http://www.w3.org/2001/XMLSchema#string"));
   }
 
   /**

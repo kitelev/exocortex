@@ -1,6 +1,7 @@
 import path from "path";
 import crypto from "crypto";
 import fs from "fs-extra";
+import { promises as fsPromises } from "fs";
 import {
   NoteToRDFConverter,
   Triple,
@@ -16,6 +17,7 @@ import {
   deserializeNode,
   type SerializedNode,
   type SerializedTriple,
+  isCanonicalSerializedTriple,
 } from "./tripleSerialization.js";
 import { materializeInferredTriples } from "./materializeInferred.js";
 import { PREFIX_PATTERN_SOURCE } from "../utils/namespacePrefix.js";
@@ -172,7 +174,18 @@ export interface CacheStats {
 /**
  * Result of loadOrBuild operation
  */
+export interface DemandReadPlan {
+  /** Raw AST predicates: conservative dense-cut rejection before declaration objects. */
+  directPredicates: ReadonlySet<string>;
+  analyze: (context: import("@kitelev/exocortex-core").PredicateAnalysisContext) =>
+    import("@kitelev/exocortex-core").PredicateAnalysis;
+  namespaceStillCurrent: () => boolean;
+}
+export type PrepareDemandRead = () => Promise<DemandReadPlan | null> | DemandReadPlan | null;
+
 export interface LoadOrBuildResult {
+  /** req 62f84af3: present only for admitted cut; count of all examined raw records. */
+  totalScanned?: number;
   /** The loaded or built triples */
   triples: Triple[];
   /**
@@ -288,7 +301,7 @@ export const DELTA_REBUILD_RATIO = 0.5;
 
 /**
  * A `triples.json.<pid>.<rand>.tmp` older than this is an orphan (the writer
- * was killed between `writeJson` and `rename`) and is removed before the next
+ * was killed between the write and `rename`) and is removed before the next
  * write / on invalidate; younger ones may belong to a live concurrent writer.
  */
 export const STALE_TMP_MAX_AGE_MS = 10 * 60 * 1000;
@@ -384,6 +397,132 @@ const INFERENCE_PREDICATE_SUFFIXES = [
   "#type",
   ASSET_PROTOTYPE_IRI_SUFFIX,
 ];
+
+/**
+ * ems__Bug 2f55af81 — the cache file is written and read ONE RECORD PER LINE.
+ *
+ * `fs.writeJson` serialized the whole cache into one string and `fs.readJson`
+ * decoded the whole file into one string. V8 caps a string at 2^29 − 24
+ * characters, so a vault whose cache outgrows ~512 MB could never persist it:
+ * `index` and every `--use-cache` rebuild failed with
+ * `RangeError: Invalid string length` (vault-exodev, 76 k files, 23.12.2026).
+ *
+ * The layout is still ONE valid JSON document, byte-for-byte the same value:
+ *
+ * ```
+ * {"metadata":{…},"files":[
+ * {…entry…},
+ * {…entry…}
+ * ],"inferred":[
+ * {…triple…}
+ * ]}
+ * ```
+ *
+ * so the format version does not change, an older CLI (`fs.readJson`) reads a
+ * small cache written here, and the metadata line is unchanged: the bot engine
+ * and `vteam-select.sh` read its first 4 KB for `"formatVersion":` and
+ * `"inferenceEnabled":true` — the latter follows the FileSpace arrays, so it
+ * stays inside 4 KB while those hold fewer than ~35 entries (≈500 bytes on the
+ * three vaults, 24.12.2026; the same as before this change). No string ever
+ * holds more than one record.
+ * `JSON.stringify` escapes CR and LF inside strings, so a record never spans
+ * two lines.
+ *
+ * Reading is byte-based (`Buffer`, split on `\n`) for the same reason. A file
+ * that does not open with the line header is the pre-fix single-line layout
+ * (or a test fixture written with `fs.writeJson`) and is parsed whole, as
+ * before — a corrupt or truncated file still throws and is rebuilt. A record
+ * missing its separating comma, or a comma after the last record, is refused
+ * too, so this reader accepts exactly what `fs.readJson` would. Limit, named:
+ * `readFile` refuses files over 2 GiB (`ERR_FS_FILE_TOO_LARGE`) — about four
+ * times the largest cache measured (564 MB, vault-exodev).
+ *
+ * Exported as an object so tests can spy on "the cache file was read /
+ * written" without depending on which fs call does it.
+ */
+const CACHE_LINE_HEAD = '{"metadata":';
+const CACHE_LINE_FILES = ',"files":[';
+const CACHE_LINE_INFERRED = '],"inferred":[';
+const CACHE_LINE_END = "]}";
+/** Flush threshold for the write buffer, in UTF-16 code units. */
+const CACHE_WRITE_CHUNK = 4 * 1024 * 1024;
+
+export const cacheFileIO = {
+  /** Flush threshold of {@link cacheFileIO.write}; tests lower it to cross several flushes. */
+  chunkChars: CACHE_WRITE_CHUNK,
+
+  async write(filePath: string, data: CacheData): Promise<void> {
+    const handle = await fsPromises.open(filePath, "w");
+    try {
+      let buf = CACHE_LINE_HEAD + JSON.stringify(data.metadata) + CACHE_LINE_FILES + "\n";
+      const records = async (items: readonly unknown[]): Promise<void> => {
+        for (let i = 0; i < items.length; i++) {
+          buf += JSON.stringify(items[i]) + (i < items.length - 1 ? ",\n" : "\n");
+          if (buf.length >= cacheFileIO.chunkChars) {
+            await handle.writeFile(buf, "utf-8");
+            buf = "";
+          }
+        }
+      };
+      await records(data.files);
+      buf += CACHE_LINE_INFERRED + "\n";
+      await records(data.inferred);
+      buf += CACHE_LINE_END + "\n";
+      await handle.writeFile(buf, "utf-8");
+    } finally {
+      await handle.close();
+    }
+  },
+
+  async read(filePath: string): Promise<unknown> {
+    const bytes = await fsPromises.readFile(filePath);
+    const head = Buffer.from(CACHE_LINE_HEAD, "utf-8");
+    const firstEnd = bytes.indexOf(0x0a);
+    const firstLine =
+      firstEnd < 0 ? "" : bytes.toString("utf-8", 0, firstEnd).replace(/\r$/, "");
+    if (
+      bytes.subarray(0, head.length).compare(head) !== 0 ||
+      !firstLine.endsWith(CACHE_LINE_FILES)
+    ) {
+      // Pre-fix layout: one JSON value, possibly larger than a string can hold
+      // (then this throws and the caller rebuilds — the old behaviour).
+      return JSON.parse(bytes.toString("utf-8"));
+    }
+    const metadata: unknown = JSON.parse(
+      firstLine.slice(CACHE_LINE_HEAD.length, firstLine.length - CACHE_LINE_FILES.length),
+    );
+    const files: unknown[] = [];
+    const inferred: unknown[] = [];
+    let section: "files" | "inferred" | "end" = "files";
+    // `true` once a record ended WITHOUT a comma: only a section marker may follow.
+    let closed = true;
+    let start = firstEnd + 1;
+    while (start < bytes.length) {
+      let end = bytes.indexOf(0x0a, start);
+      if (end < 0) end = bytes.length;
+      const line = bytes.toString("utf-8", start, end).replace(/\r$/, "");
+      start = end + 1;
+      if (section === "end") {
+        if (line.trim() !== "") throw new Error("triple cache: data after the end of the document");
+        continue;
+      }
+      const marker = section === "files" ? CACHE_LINE_INFERRED : CACHE_LINE_END;
+      if (line === marker) {
+        if (!closed) throw new Error("triple cache: comma after the last record");
+        section = section === "files" ? "inferred" : "end";
+        closed = true;
+        continue;
+      }
+      const empty = (section === "files" ? files : inferred).length === 0;
+      if (!empty && closed) throw new Error("triple cache: records without a separating comma");
+      closed = !line.endsWith(",");
+      const record = JSON.parse(closed ? line : line.slice(0, -1)) as unknown;
+      (section === "files" ? files : inferred).push(record);
+    }
+    if (section !== "end") throw new Error("triple cache: truncated file");
+    return { metadata, files, inferred };
+  },
+};
 
 /**
  * Manages persistent triple cache for SPARQL queries.
@@ -509,6 +648,90 @@ export class CacheManager {
       return this.loaded ?? null;
     })();
     return this.verifiedSnapshotLoad;
+  }
+
+  /**
+   * req 62f84af3 — opt-in fresh read only, no cache writes. One manager owns
+   * the snapshot so an ordinary fallback can reuse its unchanged read.
+   * A stale probe must not materialize a cut or silently drop corrupt terms.
+   */
+  private async loadFreshPredicateCut(
+    data: CacheData, startTime: number, request: DemandReadPlan,
+  ): Promise<(LoadOrBuildResult & { totalScanned: number }) | null> {
+    const { InMemoryTripleStore, SUB_PROPERTY_DECLARATION_SKELETON, computeSubPropertyIndex } =
+      await import("@kitelev/exocortex-core");
+    const counts = new Map<string, number>();
+    const skeleton = new Set(SUB_PROPERTY_DECLARATION_SKELETON);
+    const declarations: Triple[] = [];
+    const all = function* () {
+      for (const entry of data.files) yield* entry.triples;
+      yield* data.inferred;
+    };
+    let totalScanned = 0;
+    // Terms repeat across predicates, files and datatypes. Cache only successful
+    // canonical IRI checks, bounded independently of corpus size. A negative
+    // check always refuses the cut. No cross-request state or decoder change.
+    const validIris = new Set<string>();
+    const isValidIri = (value: string): boolean => {
+      if (validIris.has(value)) return true;
+      if (!IRI.isValidIRI(value)) return false;
+      if (validIris.size >= 8192) validIris.clear();
+      validIris.add(value);
+      return true;
+    };
+    // Count first. Dense queries should fall back without spending time
+    // validating every subject/object only to materialize the full graph.
+    // No answer is admitted until the second pass validates EVERY record.
+    for (const t of all()) {
+      if (!t || t.predicate?.type !== "IRI" || typeof t.predicate.value !== "string") return null;
+      totalScanned++;
+      const p = t.predicate.value;
+      counts.set(p, (counts.get(p) ?? 0) + 1);
+    }
+    if (data.metadata.tripleCount !== totalScanned || totalScanned < 32_000) return null;
+    let directCount = 0;
+    for (const p of request.directPredicates) directCount += counts.get(p) ?? 0;
+    if (directCount * 2 > totalScanned) return null;
+    // The full declaration skeleton is needed only after the cheap rejection.
+    for (const t of all()) {
+      if (skeleton.has(t.predicate.value)) {
+        if (!isCanonicalSerializedTriple(t, isValidIri)) return null;
+        declarations.push(this.deserializeTriple(t));
+      }
+    }
+    const store = new InMemoryTripleStore();
+    await store.addAll(declarations);
+    const analysis = request.analyze({
+      subPropertyIndex: await computeSubPropertyIndex(store),
+      storePredicates: counts.keys(),
+    });
+    if (analysis.mode !== "prune" || analysis.predicates.size === 0) return null;
+    let admitted = 0;
+    for (const predicate of analysis.predicates) admitted += counts.get(predicate) ?? 0;
+    if (admitted * 2 > totalScanned) return null;
+
+    const triples: Triple[] = [];
+    const admit = (t: SerializedTriple): boolean => {
+      // Including excluded records: malformed cache data cannot disappear
+      // from an opted-in answer. Discard the whole cut on any uncertainty.
+      if (!isCanonicalSerializedTriple(t, isValidIri)) return false;
+      if (analysis.predicates.has(t.predicate.value)) triples.push(this.deserializeTriple(t));
+      return true;
+    };
+    for (const entry of data.files) {
+      for (const t of entry.triples) {
+        if (!admit(t)) return null;
+      }
+    }
+    const explicitCount = triples.length;
+    for (const t of data.inferred) {
+      if (!admit(t)) return null;
+    }
+    return {
+      triples, explicitCount, zeroTriplePaths: CacheManager.zeroTriplePathsOf(data),
+      totalScanned, cacheHit: true, mode: "hit", reparsedFiles: 0,
+      durationMs: Date.now() - startTime,
+    };
   }
 
   /**
@@ -757,10 +980,10 @@ export class CacheManager {
    *
    * @returns LoadOrBuildResult with triples, cache hit status, mode and duration
    */
-  async loadOrBuild(): Promise<LoadOrBuildResult> {
+  async loadOrBuild(prepareDemandRead?: PrepareDemandRead): Promise<LoadOrBuildResult> {
     const startTime = Date.now();
 
-    const cached = await this.readCacheData();
+    let cached = await this.readCacheData();
     if (!cached) {
       return this.rebuild(startTime, "cache absent, corrupt or legacy format", null);
     }
@@ -772,6 +995,48 @@ export class CacheManager {
 
     const diff = diffManifest(cached.files, manifest);
     if (isEmptyDiff(diff)) {
+      // Preserve the ordinary read/delta/rebuild decision. Only a current,
+      // sufficiently large snapshot reaches query preparation and the cut.
+      // Invalid/missing/stale/small do NOT incur an additional cache read,
+      // parser or manifest walk. Existing callers pass no callback.
+      if (prepareDemandRead && Number.isSafeInteger(cached.metadata.tripleCount) &&
+          cached.metadata.tripleCount >= 32_000 &&
+          cached.metadata.fileCount === cached.files.length &&
+          cached.metadata.inferredCount === cached.inferred.length) {
+        let request: DemandReadPlan | null = null;
+        let cut: LoadOrBuildResult | null = null;
+        try {
+          request = await prepareDemandRead();
+          if (request) cut = await this.loadFreshPredicateCut(cached, startTime, request);
+        } catch {
+          // Failed proof is not an answer; preserve ordinary loader behavior.
+          cut = null;
+        }
+        // Revalidate after the optional planning window; even a rejected
+        // cut must not reuse an obsolete graph on the fallback path.
+        const current = this.computeFileManifest();
+        let namespaceCurrent = !request;
+        try {
+          if (request) namespaceCurrent = request.namespaceStillCurrent();
+        } catch {
+          namespaceCurrent = false;
+        }
+        if (!current || !isEmptyDiff(diffManifest(cached.files, current)) ||
+            !(await this.loadedIsCurrent()) || !namespaceCurrent) {
+          // A newer cache may have replaced this one. Drop old references
+          // before a second read; GC timing itself is not a memory guarantee.
+          if (!(await this.loadedIsCurrent())) {
+            this.loaded = null;
+            this.loadedStamp = null;
+            this.verifiedSnapshotLoad = undefined;
+          }
+          cached = null;
+          cut = null;
+          request = null;
+          return this.loadOrBuild();
+        }
+        if (cut) return cut;
+      }
       return {
         triples: this.materializeTriples(cached),
         explicitCount: CacheManager.explicitCountOf(cached),
@@ -975,7 +1240,7 @@ export class CacheManager {
       // safe direction. (Stat after the read could pair a NEWER stamp with
       // OLDER content and let a stale snapshot pass the guard.)
       const stamp = await this.statCache();
-      const raw = (await fs.readJson(this.cachePath)) as Partial<CacheData>;
+      const raw = (await cacheFileIO.read(this.cachePath)) as Partial<CacheData>;
       if (
         !raw.metadata ||
         raw.metadata.formatVersion !== CACHE_FORMAT_VERSION ||
@@ -1573,7 +1838,7 @@ export class CacheManager {
 
   /**
    * Remove `<cache>.*.tmp` siblings older than STALE_TMP_MAX_AGE_MS — orphans
-   * of a writer killed between `writeJson` and `rename` (each is a full copy
+   * of a writer killed between the write and `rename` (each is a full copy
    * of the cache). Younger ones are left alone: they may be a live concurrent
    * writer's, and it will rename or remove them itself.
    */
@@ -1708,7 +1973,7 @@ export class CacheManager {
     // processes forked in the same ms) must not race on the same temp name.
     const tmp = `${this.cachePath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
     try {
-      await fs.writeJson(tmp, data, { spaces: 0 });
+      await cacheFileIO.write(tmp, data);
       // #4264 — the stamp of what THIS process is about to publish, taken from
       // the temp file (rename keeps the inode: mtime and size survive it). Read
       // after the rename it could already belong to a concurrent writer's file.

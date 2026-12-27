@@ -4,6 +4,7 @@ import { resolve, relative, isAbsolute, sep as pathSep } from "path";
 import * as yaml from "js-yaml";
 import {
   InMemoryTripleStore,
+  Literal,
   FolderRepairService,
   CommandResolver,
   NullLogger,
@@ -14,7 +15,24 @@ import {
   matchFrontmatterBlock,
   vaultPathToIRI,
   liveClock,
+  collectAssetRelations,
+  buildAssetRelationsView,
+  ExoLayoutRepository,
+  LayoutSelector,
+  NamedQueryRunner,
+  WikiLinkHelpers,
+  DomainIRI,
+  iriToVaultPath,
+  labelToSymbolicIRI,
+  symbolicIriToPropertyKey,
+  formatAggregateSkipNotice,
+  Namespace,
+  type AssetRelationsPort,
+  type AssetRelationsView,
+  type LayoutBlock,
+  type RelationRowContext,
   type CommandButton,
+  type ExoQLEvalResult,
   type GroundingDefinition,
   type IClock,
   type IFile,
@@ -41,6 +59,8 @@ import {
   targetSkippedNotice,
 } from "../cache/loadVaultTriples.js";
 import { createDisplayNameComputer } from "./resolve-display-name.js";
+import { FsQueryBodyResolver } from "../services/FsQueryBodyResolver.js";
+import { NodeFsAdapter } from "../adapters/NodeFsAdapter.js";
 import { isDestructive } from "./apply.js";
 
 /**
@@ -59,7 +79,12 @@ import { isDestructive } from "./apply.js";
  *  - every displayName (the asset's and each link target's) is `resolve-display-name`'s
  *    computation (`createDisplayNameComputer`, req f17f7c57);
  *  - `destructive` is `apply`'s own `isDestructive` — the predicate that makes `apply`
- *    refuse without `--yes`.
+ *    refuse without `--yes`;
+ *  - `relations` is core's `buildAssetRelationsView` (req 66b5d674, RFC 40ac205a phase 2):
+ *    `collectAssetRelations`, `ExoLayoutRepository` + `LayoutSelector` and the query-table
+ *    rows of the named-query runner, all over the same loaded graph (req 48009c63 rules);
+ *  - `queries` (`--query`, req ab30f4c5) are rows of the same named-query runner over the same
+ *    explicit graph, with every cell in the shape of a property value.
  *
  * ⛔ ONE graph load per call (requirement item 10): the vault graph is loaded by the shared
  * `loadVaultTriples` exactly once and every block reads that store. The frontmatter walk the
@@ -147,6 +172,17 @@ export interface CardHiddenButton extends CardButton {
   reason: "precondition-false";
 }
 
+/** req ab30f4c5 — the rows of one `--query`, every cell in the shape of a property value. */
+export interface CardQuery {
+  uid: string;
+  /** The projected variables in the order the query declares them. */
+  columns: string[];
+  /** Every row has every column; an unbound one is `null`. */
+  rows: Array<Record<string, CardValue | null>>;
+  /** Why the query gave no rows; absent when it ran. */
+  problem?: string;
+}
+
 export interface AssetCard {
   asset: {
     uid: string | null;
@@ -160,6 +196,10 @@ export interface AssetCard {
     groups: Array<{ category: string; title: string; buttons: CardButton[] }>;
     hidden: CardHiddenButton[];
   };
+  /** req 66b5d674 — the asset's relations by its Layout (the core's `buildAssetRelationsView`). */
+  relations: AssetRelationsView;
+  /** req ab30f4c5 — one entry per `--query`, in flag order; absent without the flag. */
+  queries?: CardQuery[];
 }
 
 export interface BuildCardOptions {
@@ -169,6 +209,8 @@ export interface BuildCardOptions {
   showHidden?: boolean;
   /** `--use-cache`: load the graph from the persistent cache (read-only). */
   useCache?: boolean;
+  /** `--query` (req ab30f4c5): uids of the `query__NamedQuery` assets to run for the target. */
+  queries?: readonly string[];
   /** Receives the stderr notices (cache mode, skipped files, skipped target). */
   log?: (line: string) => void;
   clock?: IClock;
@@ -341,6 +383,12 @@ export async function buildCard(
   if (!Number.isSafeInteger(bodyChars) || bodyChars < 0) {
     throw new InvalidOptionValueError(`Invalid --body-chars: ${bodyChars} (expected an integer ≥ 0)`);
   }
+  const queryUids = options.queries ?? [];
+  for (const uid of queryUids) {
+    if (!UUID_ARG_RE.test(uid)) {
+      throw new InvalidOptionValueError(`Invalid --query: ${uid} (expected the 36-character uid of a named query)`);
+    }
+  }
   const resolvedVault = resolve(vaultPath);
   if (!existsSync(resolvedVault)) {
     throw new VaultNotFoundError(resolvedVault);
@@ -358,8 +406,34 @@ export async function buildCard(
     if (skippedNotice !== null) options.log?.(skippedNotice);
     const targetNotice = targetSkippedNotice(loaded, vaultRelative);
     if (targetNotice !== null) options.log?.(targetNotice);
+    // The store is filled in two steps: the relations (req 66b5d674) read the EXPLICIT graph,
+    // so they are computed after the first step. A cache built by `index` also carries an
+    // inferred layer (prototype inheritance); query blocks and reified relations over it would
+    // make the output depend on --use-cache (item 8). The second step adds that layer for the
+    // buttons — the same store a one-step fill gives (same triples, same order; `addAll`
+    // clears the store's query cache), without a second copy of the graph.
+    const explicitTriples = loaded.triples.slice(0, loaded.explicitCount);
     const tripleStore = new InMemoryTripleStore();
-    await tripleStore.addAll(loaded.triples);
+    await tripleStore.addAll(explicitTriples);
+
+    // ── relations (req 66b5d674) — over the graph loaded above, in this process ──
+    const relations = await buildCardRelations({
+      resolvedVault,
+      vaultAdapter,
+      vaultRelative,
+      tripleStore,
+      explicitTriples,
+    });
+    // ── named queries (req ab30f4c5) — before the inferred layer is added, as the relations ──
+    const queryResults = await runCardQueries(queryUids, {
+      resolvedVault,
+      vaultRelative,
+      tripleStore,
+      log: options.log,
+    });
+    if (loaded.explicitCount < loaded.triples.length) {
+      await tripleStore.addAll(loaded.triples.slice(loaded.explicitCount));
+    }
 
     // ── buttons (requirement items 7-9) ──
     const set = await resolveCommandButtonSet({
@@ -473,6 +547,7 @@ export async function buildCard(
       return typeof label === "string" && label.trim() !== "" ? label.trim() : text;
     });
 
+
     const self = displayNameOf(vaultRelative);
     const rawUid = typedFm["exo__Asset_uid"];
 
@@ -486,7 +561,337 @@ export async function buildCard(
       properties,
       body: cardBody(content, bodyChars),
       buttons: { groups, hidden },
+      relations,
+      ...(queryUids.length > 0
+        ? {
+            queries: cardQueries(queryResults, {
+              writtenDates: writtenDatesOf(typedFm, writtenFm),
+              symbolicPaths: symbolicPathsOf(
+                explicitTriples,
+                vaultAdapter.getAllFiles(),
+                linkedFilesOf(typedFm, (linkpath) => vaultAdapter.getFirstLinkpathDest(linkpath, vaultRelative)),
+                (file) => vaultAdapter.getFrontmatter(file)?.["exo__Asset_label"],
+              ),
+              assetAt: (path) => {
+                const target = vaultAdapter.getAbstractFileByPath(path);
+                if (target === null || !("basename" in target)) return null;
+                const named = displayNameOf(path);
+                return { uid: named.uid, displayName: named.displayName };
+              },
+            }),
+          }
+        : {}),
     };
+  });
+}
+
+type QueryOutcome = { uid: string; result: ExoQLEvalResult | null } | { uid: string; problem: string };
+
+/**
+ * req ab30f4c5 — run every `--query` for the target over the explicit graph the card loaded.
+ * A failure is that query's own `problem`: the card is printed whatever a query does.
+ */
+async function runCardQueries(
+  uids: readonly string[],
+  input: {
+    resolvedVault: string;
+    vaultRelative: string;
+    tripleStore: InMemoryTripleStore;
+    log?: (line: string) => void;
+  },
+): Promise<QueryOutcome[]> {
+  const outcomes: QueryOutcome[] = [];
+  if (uids.length === 0) return outcomes;
+  const runner = new NamedQueryRunner(
+    new FsQueryBodyResolver(input.tripleStore, new NodeFsAdapter(input.resolvedVault)),
+    input.tripleStore,
+  );
+  for (const uid of uids) {
+    try {
+      const result = await runner.run(
+        uid,
+        { currentAsset: vaultPathToIRI(input.vaultRelative) },
+        { refuseUnsetTokens: true },
+      );
+      if (result?.kind === "select") {
+        const notice = formatAggregateSkipNotice(result.aggregateSkips);
+        if (notice !== null) input.log?.(notice);
+      }
+      outcomes.push({ uid, result });
+    } catch (error) {
+      outcomes.push({ uid, problem: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  return outcomes;
+}
+
+interface CellContext {
+  /** A date as the graph holds it → the text the target's own frontmatter writes it with. */
+  writtenDates: ReadonlyMap<string, string>;
+  /** Symbolic IRI → path of the asset it names. */
+  symbolicPaths: ReadonlyMap<string, string>;
+  assetAt: (path: string) => { uid: string | null; displayName: string } | null;
+}
+
+function cardQueries(outcomes: readonly QueryOutcome[], ctx: CellContext): CardQuery[] {
+  return outcomes.map((outcome): CardQuery => {
+    const refused = (problem: string): CardQuery => ({ uid: outcome.uid, columns: [], rows: [], problem });
+    if ("problem" in outcome) return refused(outcome.problem);
+    const { result } = outcome;
+    if (result === null) return refused("query not found");
+    if (result.kind !== "select") return refused(`not a SELECT: ${result.kind}`);
+    const columns = [...result.variables];
+    const rows = result.rows.map((row) =>
+      Object.fromEntries(columns.map((column) => [column, cellValue(row.get(column), ctx)])),
+    );
+    return { uid: outcome.uid, columns, rows };
+  });
+}
+
+/** One bound term as a property value of the card; an unbound one is `null`. */
+function cellValue(term: unknown, ctx: CellContext): CardValue | null {
+  if (term === undefined || term === null) return null;
+  if (term instanceof DomainIRI) {
+    const path = iriToVaultPath(term.value) ?? ctx.symbolicPaths.get(term.value) ?? null;
+    const asset = path === null ? null : ctx.assetAt(path);
+    if (path !== null && asset !== null) {
+      return { kind: "link", text: asset.displayName, uid: asset.uid, path };
+    }
+    const name = path === null ? symbolicIriToPropertyKey(term.value) : iriLinkText(path);
+    return { kind: name === null ? "text" : "link", text: name ?? term.value, uid: null, path: null };
+  }
+  // A value the query computes comes back as a JS primitive, a stored one as a Literal. The
+  // converter keeps a link it could not resolve from its own note as the text `[[…]]`: the
+  // property rule prints it as an absent target. ⛔ Not resolved again: from the folder of the
+  // card's asset a relative link of another note would name a different file.
+  const held = term instanceof Literal ? term.value : String(term);
+  const text = ctx.writtenDates.get(held) ?? held;
+  return cardValue(text, text, { resolveLink: () => null });
+}
+
+/** The link text of a target that is not in the vault: its file name without `.md`. */
+function iriLinkText(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/, "");
+}
+
+/** Every item of every frontmatter value with its text as written in the file. */
+function writtenItems(
+  typedFm: Record<string, unknown>,
+  writtenFm: Record<string, unknown>,
+): Array<[unknown, unknown]> {
+  return Object.entries(typedFm).flatMap(([key, typed]): Array<[unknown, unknown]> => {
+    const written = writtenFm[key];
+    if (!Array.isArray(typed)) return [[typed, written]];
+    return typed.map((item, i) => [item, Array.isArray(written) ? written[i] : undefined]);
+  });
+}
+
+/**
+ * The YAML timestamps of the target's own frontmatter: the text the graph holds → the text of
+ * the file. The converter writes a timestamp with `toISOString`, so a date-time without a zone
+ * gets a `Z` and a plain date gets a time the file does not have. A moment the file writes in two
+ * ways has no single text and stays in the graph's form. ⛔ Keyed by the graph's text, not by
+ * moment: `new Date` reads a quoted date-time without a zone in the local zone, and it would
+ * collide with another key's timestamp. A quoted date is text in the graph too.
+ */
+function writtenDatesOf(
+  typedFm: Record<string, unknown>,
+  writtenFm: Record<string, unknown>,
+): Map<string, string> {
+  const texts = new Map<string, Set<string>>();
+  for (const [value, written] of writtenItems(typedFm, writtenFm)) {
+    if (!(value instanceof Date) || Number.isNaN(value.getTime())) continue;
+    const held = value.toISOString();
+    texts.set(held, (texts.get(held) ?? new Set<string>()).add(scalarText(value, written)));
+  }
+  return new Map([...texts].filter(([, t]) => t.size === 1).map(([held, t]) => [held, [...t][0]]));
+}
+
+/** The files the target's own frontmatter links to, in file order. */
+function linkedFilesOf(
+  typedFm: Record<string, unknown>,
+  resolveFile: (linkpath: string) => IFile | null,
+): IFile[] {
+  return Object.values(typedFm)
+    .flatMap(stringValues)
+    .flatMap((value) => {
+      const link = WIKILINK_RE.exec(value.trim());
+      const file = link ? resolveFile(link[1].trim()) : null;
+      return file ? [file] : [];
+    });
+}
+
+/**
+ * Symbolic IRI → vault path. The converter names an asset by such an IRI when its label — or, for
+ * a link written `[[prefix__Name]]`, its file name — is a `prefix__Name`; two assets can share
+ * one. First the files the target itself links to (their links are resolved exactly), then every
+ * label of the graph, then every file name; within a step the first path in path order.
+ */
+function symbolicPathsOf(
+  explicitTriples: readonly { subject: unknown; predicate: { value: string }; object: unknown }[],
+  files: readonly IFile[],
+  linked: readonly IFile[],
+  labelOf: (file: IFile) => unknown,
+): Map<string, string> {
+  const labelIri = Namespace.EXO.term("Asset_label").value;
+  const byLabel: Array<[string, string]> = [];
+  for (const t of explicitTriples) {
+    if (t.predicate.value !== labelIri || !(t.object instanceof DomainIRI)) continue;
+    const path = t.subject instanceof DomainIRI ? iriToVaultPath(t.subject.value) : null;
+    if (path !== null) byLabel.push([t.object.value, path]);
+  }
+  const named = (name: unknown, file: IFile): Array<[string, string]> => {
+    const iri = labelToSymbolicIRI(typeof name === "string" ? name.trim() : null);
+    return iri ? [[iri.value, file.path]] : [];
+  };
+  const inPathOrder = (entries: Array<[string, string]>): Array<[string, string]> =>
+    entries.sort(([, a], [, b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const paths = new Map<string, string>();
+  for (const [iri, path] of [
+    ...linked.flatMap((file) => [...named(labelOf(file), file), ...named(file.basename, file)]),
+    ...inPathOrder(byLabel),
+    ...inPathOrder(files.filter((f) => f.path.endsWith(".md")).flatMap((file) => named(file.basename, file))),
+  ]) {
+    if (!paths.has(iri)) paths.set(iri, path);
+  }
+  return paths;
+}
+
+/** The link target of a reference: `[[a|b]]` → `a`, `[[a#h]]` → `a`, `a` → `a`. */
+function linkTarget(ref: string): string {
+  const trimmed = ref.trim();
+  const inner = trimmed.startsWith("[[") && trimmed.endsWith("]]") ? trimmed.slice(2, -2) : trimmed;
+  const pipe = inner.indexOf("|");
+  const target = pipe >= 0 ? inner.slice(0, pipe) : inner;
+  const hash = target.indexOf("#");
+  return (hash >= 0 ? target.slice(0, hash) : target).trim();
+}
+
+function stringValues(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.filter((v): v is string => typeof v === "string");
+  return typeof raw === "string" ? [raw] : [];
+}
+
+interface CardRelationsInput {
+  resolvedVault: string;
+  vaultAdapter: FileSystemVaultAdapter;
+  vaultRelative: string;
+  tripleStore: InMemoryTripleStore;
+  /** The explicit layer of the loaded graph — what each note's own text states. */
+  explicitTriples: readonly { subject: unknown; object: unknown }[];
+}
+
+/**
+ * req 66b5d674 — the target's relations by its Layout. Every rule is the core's
+ * (`collectAssetRelations`, `LayoutSelector`, `ExoLayoutRepository`,
+ * `buildAssetRelationsView`, req 48009c63); this function only backs their ports with the
+ * vault and the graph the card already loaded — no second load, no second process.
+ */
+async function buildCardRelations(input: CardRelationsInput): Promise<AssetRelationsView> {
+  const { vaultAdapter, vaultRelative, tripleStore } = input;
+  const fileOf = (path: string): IFile | null => {
+    const node = vaultAdapter.getAbstractFileByPath(path);
+    return node !== null && "basename" in node ? (node as IFile) : null;
+  };
+  const frontmatterOf = (path: string): Record<string, unknown> | null => {
+    const file = fileOf(path);
+    return file ? ((vaultAdapter.getFrontmatter(file) as Record<string, unknown> | null) ?? null) : null;
+  };
+
+  // The notes whose OWN triples link to the target: the explicit layer only, so the
+  // inferred layer a cache may carry (prototype inheritance) adds no source.
+  const targetIris = new Set<string>([new DomainIRI(vaultPathToIRI(vaultRelative)).value]);
+  // A `prefix__Name` label — or file name, for a link written `[[prefix__Name]]` — is
+  // emitted as the target's symbolic IRI by the converter (dual-IRI).
+  const targetLabel = frontmatterOf(vaultRelative)?.["exo__Asset_label"];
+  const symbolic = labelToSymbolicIRI(typeof targetLabel === "string" ? targetLabel.trim() : null);
+  if (symbolic) targetIris.add(symbolic.value);
+  const targetFile = fileOf(vaultRelative);
+  const symbolicName = labelToSymbolicIRI(targetFile?.basename ?? null);
+  if (symbolicName) targetIris.add(symbolicName.value);
+  const sources = new Set<string>();
+  for (const t of input.explicitTriples) {
+    const object = t.object;
+    if (!(object instanceof DomainIRI) || !targetIris.has(object.value)) continue;
+    const subject = t.subject;
+    if (!(subject instanceof DomainIRI)) continue;
+    const path = iriToVaultPath(subject.value);
+    if (path !== null && path !== vaultRelative) sources.add(path);
+  }
+  const backlinks = [...sources];
+
+  const port: AssetRelationsPort = {
+    backlinks: (path) => (path === vaultRelative ? backlinks : []),
+    file: (path) => {
+      const file = fileOf(path);
+      return file ? { basename: file.basename } : null;
+    },
+    frontmatter: frontmatterOf,
+  };
+  const collected = await collectAssetRelations(
+    { path: vaultRelative, basename: targetFile?.basename ?? vaultRelative },
+    port,
+    { store: tripleStore, notePathToIRI: (p) => new DomainIRI(vaultPathToIRI(p)) },
+  );
+  // Path order (req 66b5d674 item 5): neither the vault walk (per directory) nor the
+  // store's insertion order (a delta cache appends) is path order. Stable: the
+  // relations of one source keep their order.
+  collected.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+
+  // Classes as the plugin reads them: a uid resolves to its asset's label; a reference's
+  // direct super classes are its `exo__Class_superClass` values.
+  const resolveUid = (uuid: string): string | null => {
+    // No alias fallback: the plugin's metadataCache does not resolve by alias either.
+    const file = vaultAdapter.getFirstLinkpathDest(uuid, "", { allowAliasFallback: false });
+    const label = file ? frontmatterOf(file.path)?.["exo__Asset_label"] : undefined;
+    return typeof label === "string" && label.length > 0 ? label : null;
+  };
+  const context: RelationRowContext = {
+    resolveUid,
+    superClassesOf: (classRef) => {
+      const target = linkTarget(classRef);
+      if (!target) return [];
+      const file = vaultAdapter.getFirstLinkpathDest(target, "", { allowAliasFallback: false });
+      return file ? stringValues(frontmatterOf(file.path)?.["exo__Class_superClass"]) : [];
+    },
+  };
+
+  const repository = new ExoLayoutRepository({
+    getAllMarkdownPaths: () =>
+      vaultAdapter
+        .getAllFiles()
+        .map((f) => f.path)
+        .filter((p) => p.endsWith(".md")),
+    getFrontmatter: frontmatterOf,
+    on: () => () => {},
+  });
+  repository.initialize();
+  const snapshot = repository.getSnapshot();
+  repository.dispose();
+  const layout = new LayoutSelector({ all: snapshot.layouts }, { resolveUid }).resolve(
+    stringValues(frontmatterOf(vaultRelative)?.["exo__Instance_class"]),
+  );
+  const resolveBlock = (ref: string): LayoutBlock | null => {
+    const normalized = WikiLinkHelpers.normalize(ref);
+    if (!normalized) return null;
+    return snapshot.blocksByUid.get(normalized) ?? snapshot.blocksByLabel.get(normalized) ?? null;
+  };
+
+  const bodyResolver = new FsQueryBodyResolver(tripleStore, new NodeFsAdapter(input.resolvedVault));
+  const runner = new NamedQueryRunner(bodyResolver, tripleStore);
+  return buildAssetRelationsView({
+    relations: collected,
+    layout,
+    resolveBlock,
+    context,
+    describeAsset: (path) => {
+      const file = fileOf(path);
+      if (!file) return null;
+      return { metadata: frontmatterOf(path) ?? {}, basename: file.basename };
+    },
+    runQuery: (block) =>
+      runner.run(block.query, { currentAsset: vaultPathToIRI(vaultRelative) }, { refuseUnsetTokens: true }),
+    queryBody: (queryUid) => bodyResolver.resolveSparql(queryUid),
   });
 }
 
@@ -554,6 +959,22 @@ function printHuman(card: AssetCard): void {
       console.log(`  ✗ ${b.label}${b.cliName ? `  (${b.cliName})` : ""}${note !== null ? `  ${note}` : ""}`);
     }
   }
+  const rel = card.relations;
+  console.log(`\nRelations${rel.layoutUid ? ` (layout ${rel.layoutUid})` : ""}:`);
+  if (rel.blocks.length === 0 && rel.groups.length === 0) console.log("  (none)");
+  const rowLine = (r: { name: string; closed: boolean }): string => `    ${r.closed ? "✓" : "·"} ${r.name}`;
+  for (const b of rel.blocks) {
+    console.log(`  ${b.title} (${b.total}${b.problem ? `, ${b.problem}` : ""}):`);
+    for (const r of b.rows) console.log(rowLine(r));
+  }
+  for (const g of rel.groups) {
+    console.log(`  ${g.property ?? "(body links)"}:`);
+    for (const r of g.rows) console.log(rowLine(r));
+  }
+  for (const q of card.queries ?? []) {
+    console.log(`\nQuery ${q.uid} (${q.problem ?? q.rows.length}):`);
+    for (const row of q.rows) console.log(`  ${q.columns.map((c) => row[c]?.text ?? "—").join(" | ")}`);
+  }
 }
 
 export interface CardCommandOptions {
@@ -562,15 +983,16 @@ export interface CardCommandOptions {
   useCache?: boolean;
   showHidden?: boolean;
   bodyChars?: string;
+  query: string[];
 }
 
-/** `exocortex card <target> [--vault <v>] [--json] [--use-cache] [--show-hidden] [--body-chars <n>]`. */
+/** `exocortex card <target> [--vault <v>] [--json] [--use-cache] [--show-hidden] [--body-chars <n>] [--query <uid>]…`. */
 export function cardCommand(): Command {
   return new Command("card")
     .description(
       "Print an asset's card as one document — properties with display labels and a " +
-        "service flag, the start of the body, and command buttons grouped by category " +
-        "(req 5a88440e). One graph load per call.",
+        "service flag, the start of the body, command buttons grouped by category " +
+        "(req 5a88440e) and the asset's relations by its Layout (req 66b5d674). One graph load per call.",
     )
     .argument(
       "<target>",
@@ -590,6 +1012,12 @@ export function cardCommand(): Command {
       "--body-chars <n>",
       `Length of the body start in Unicode code points (default ${DEFAULT_BODY_CHARS})`,
     )
+    .option(
+      "--query <uid>",
+      "Run a query__NamedQuery asset (SELECT) with $currentAsset = the target and add its rows as `queries`. Repeatable.",
+      (value: string, previous: string[]) => previous.concat([value]),
+      [] as string[],
+    )
     .action(async (targetArg: string, options: CardCommandOptions) => {
       ErrorHandler.setFormat((options.json ? "json" : "text") as OutputFormat);
       try {
@@ -598,6 +1026,7 @@ export function cardCommand(): Command {
           bodyChars,
           showHidden: options.showHidden ?? false,
           useCache: options.useCache ?? false,
+          queries: options.query,
           log: (line) => process.stderr.write(`${line}\n`),
         });
         if (options.json) {

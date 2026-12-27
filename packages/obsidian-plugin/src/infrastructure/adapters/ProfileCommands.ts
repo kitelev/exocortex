@@ -193,7 +193,7 @@ export class ProfileCommands {
    * panel passes `"starter"` so the recommended profile surfaces first
    * (RFC 0002 §3.1 step 3). The full list is still shown.
    */
-  async invokeApplyProfile(initialQuery?: string): Promise<void> {
+  async invokeApplyProfile(initialQuery?: string, opts?: { offline?: boolean }): Promise<void> {
     let profiles: ProfileChoice[];
     try {
       profiles = await this.profileLister();
@@ -213,9 +213,11 @@ export class ProfileCommands {
     const chosen = await this.pickProfileScoped(profiles, initialQuery);
     if (chosen === null) return; // user cancelled
 
-    this.notify(`Applying ${chosen.label}…`);
+    const offline = opts?.offline === true;
+    this.notify(offline ? `Applying ${chosen.label} from the device store…` : `Applying ${chosen.label}…`);
     try {
-      await this.switchMgr.applyProfile(chosen.uid);
+      if (offline) await this.switchMgr.applyProfile(chosen.uid, { offline: true });
+      else await this.switchMgr.applyProfile(chosen.uid);
     } catch (e) {
       if (e instanceof ApplyAbortedByUser) {
         this.notify("Apply profile cancelled.");

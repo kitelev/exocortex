@@ -1,0 +1,43 @@
+{
+  "_doc": "Revert-verify for req 41822a31-4539-461f-a1ae-7d4cd21c85f1 (Apply profile offline, RFC daa1988f Ч2 AC7); axes OF1-OF14 in tests/unit/ProfileApplyManager.offline.test.ts and OF7a-d in tests/unit/sync/OfflineSwitch.sync.integration.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec>",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/RestAssetSpaceMount.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ProfileApplyManager.offline.test.ts tests/unit/sync/OfflineSwitch.sync.integration.test.ts --verbose 2>&1",
+  "red_re": "› (OF\\d+[a-z]?) @req",
+  "mutants": {
+    "OR1_watermark_after_marker": {
+      "from": "    if (opts?.afterBase !== undefined) {\n      await opts.afterBase();",
+      "to": "    if (opts?.runId !== undefined) await this.dropMountMarker(safePath, opts.runId);\n    if (opts?.afterBase !== undefined) {\n      await opts.afterBase();",
+      "expect": [
+        "OF10a"
+      ],
+      "_note": "The marker goes before the watermark is replaced. Measured by the driver 2026-12-26: as predicted."
+    },
+    "OR2_revision_ignores_guard": {
+      "from": "    const fileCount = await this.fsPort(opts ?? {}).materialize(safePath, revision.files);",
+      "to": "    const fileCount = await this.fsPort().materialize(safePath, revision.files);",
+      "expect": [
+        "OF10a",
+        "OF10b"
+      ],
+      "_note": "The offline write takes no marker, no stop check. Measured 2026-12-26: OF10a too — with no guard the download writes no marker, and OF10a expects the marker of the abandoned run to stay."
+    },
+    "OR3_base_failure_swallowed": {
+      "from": "        if (opts?.afterBase !== undefined) throw err;",
+      "to": "",
+      "expect": [
+        "OF15d"
+      ],
+      "_note": "Review r1 H2: the offline mount base write failure is swallowed. Measured by the driver 2026-12-26: as predicted."
+    }
+  }
+}

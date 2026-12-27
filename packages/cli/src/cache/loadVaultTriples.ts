@@ -5,6 +5,7 @@ import {
   CacheManager,
   type CacheLoadMode,
   type WriteThroughResult,
+  type PrepareDemandRead,
 } from "./CacheManager.js";
 
 export interface LoadVaultTriplesOptions {
@@ -15,6 +16,8 @@ export interface LoadVaultTriplesOptions {
    * write — byte-for-byte the pre-#4263 no-flag path.
    */
   useCache: boolean;
+  /** req 62f84af3: optional preparation only after a verified fresh large cache hit. */
+  prepareDemandRead?: PrepareDemandRead;
   /**
    * #4264 — reuse a caller-owned `CacheManager` (ignored without `useCache`).
    * A command that will WRITE to the vault afterwards passes the instance it
@@ -34,6 +37,7 @@ export interface LoadVaultTriplesOptions {
 
 export interface LoadVaultTriplesResult {
   triples: Triple[];
+  totalScanned?: number;
   /** `true` when the full re-parse was avoided (cache hit or delta refresh) */
   cacheHit: boolean;
   /** `hit` / `delta` / `rebuild` with the cache, `full-parse` without it */
@@ -113,9 +117,12 @@ export async function loadVaultTriples(
         `loadVaultTriples: the given CacheManager belongs to ${cacheManager.getCachePath()}, not to vault ${vaultPath}`,
       );
     }
-    const cacheResult = await cacheManager.loadOrBuild();
+    const cacheResult = options.prepareDemandRead
+      ? await cacheManager.loadOrBuild(options.prepareDemandRead)
+      : await cacheManager.loadOrBuild();
     return {
       triples: cacheResult.triples,
+      ...(cacheResult.totalScanned !== undefined ? { totalScanned: cacheResult.totalScanned } : {}),
       cacheHit: cacheResult.cacheHit,
       mode: cacheResult.mode,
       reparsedFiles: cacheResult.reparsedFiles,

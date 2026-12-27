@@ -1,0 +1,42 @@
+{
+  "_doc": "Revert-verify for req f4d7a278: the audience rule of a repository. Subject = packages/core/src/services/store/repositoryAudience.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/store/repositoryAudience.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && node ../../node_modules/jest/bin/jest.js tests/unit/services/store/AssetSpaceStore.test.ts --verbose --forceExit 2>&1",
+  "red_re": "● .*› ([A-Z]+\\d+[a-z]?) ",
+  "mutants": {
+    "MR1_declared_never_checked": {
+      "from": "  if (allowed === null) return;",
+      "to": "  if (allowed === null || (true as boolean)) return;",
+      "expect": ["RA3", "RA3b"]
+    },
+    "MR2_vault_outside_store_passes": {
+      "from": "  if (audience !== null && allowed.includes(audience)) return;",
+      "to": "  if (audience === null || allowed.includes(audience)) return;",
+      "expect": ["RA3b"]
+    },
+    "MR3_default_port_kept": {
+      "from": "      .replace(/:443$/, \"\"),",
+      "to": "      .replace(/:443$/, \":443\"),",
+      "expect": ["RA2b", "RA3"]
+    },
+    "MR4_key_keeps_case": {
+      "from": "      .toLowerCase()\n      .replace",
+      "to": "      .toString()\n      .replace",
+      "expect": ["RA1", "RA3"]
+    },
+    "MR5_git_suffix_declared": {
+      "from": "  if (/\\.git$/i.test(repo)) {",
+      "to": "  if ((false as boolean) && /\\.git$/i.test(repo)) {",
+      "expect": ["RA2b", "RA4"]
+    }
+  }
+}

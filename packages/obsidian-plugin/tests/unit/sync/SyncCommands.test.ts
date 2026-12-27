@@ -194,6 +194,28 @@ describe("SyncCommands — notices masked by the built engine (req de7e45bc п. 
 });
 
 describe("SyncCommands", () => {
+  // RFC daa1988f Ч2 (review r2 of PR-2, decision 7) — a repository skipped
+  // because a profile switch left it unsettled is named to the user in one
+  // line; the ordinary "not mounted here" skip stays in the log only.
+  it("HS1 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 a skip the user must act on is one line of the summary; an ordinary skip is not", async () => {
+    const h = makeHarness({
+      specs: [spec("o/a"), spec("o/b"), spec("o/c")],
+      results: [
+        result("o/a", "synced"),
+        result("o/b", "skipped-not-materialized", {
+          skipNotice: "the download of o/b by a profile switch has not finished — the next switch (or a reload) settles it",
+        }),
+        result("o/c", "skipped-not-materialized"),
+      ],
+    });
+    await h.commands.invokeSync();
+    const summary = h.notices[h.notices.length - 1] ?? "";
+    expect(summary).toContain(
+      "\no/b was not synced: the download of o/b by a profile switch has not finished — the next switch (or a reload) settles it",
+    );
+    expect(summary).not.toContain("o/c was not synced");
+  });
+
   it("refuses a second invocation while one is running (D11 handler flag)", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {

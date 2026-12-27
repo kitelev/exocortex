@@ -34,14 +34,18 @@
  *  - PAT redaction on every error path
  */
 
-import { mkdirSync, writeFileSync, existsSync, renameSync, rmSync, readFileSync, readdirSync, appendFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, existsSync, renameSync, rmSync, rmdirSync, readFileSync, readdirSync, appendFileSync, type Dirent } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname, basename, resolve, sep } from "node:path";
 import {
+  GITHUB_API_BASE,
   GITHUB_HOST,
   GitHubRemoteRepository,
+  REMOVAL_TAIL,
+  REMOVING_ROOT,
   appendGitmodulesEntry,
+  gitHubRemovalTreeReader,
   redactTokens,
   stripGitmodulesEntry as coreStripGitmodulesEntry,
   parkedPathFor,
@@ -51,9 +55,12 @@ import {
   type MountFile,
   type RemoteRepository,
   type RestCommitTransport,
+  RepositoryAudienceError,
+  RepositoryAudiencesUnreadableError,
 } from "@kitelev/exocortex-core";
 import { RestPushService } from "./RestPushService.js";
-import { mountThroughStaging, type MountPipelineContext } from "./store/mountPipeline.js";
+import { OfflineMountError, mountThroughStaging, type MountPipelineContext } from "./store/mountPipeline.js";
+import { isProcessAlive } from "./store/cliStore.js";
 
 const REPO_URL_REGEX = /^https:\/\/github\.com\/([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?$/;
 
@@ -93,19 +100,88 @@ export interface BootstrapServiceOptions {
    * callers without a vault).
    */
   pipeline?: Omit<MountPipelineContext, "mountBaseStore">;
+  /**
+   * RFC daa1988f Ч2 — `apply-profile --offline`: every mount takes its
+   * revision from the store (the pipeline's), the remote is never asked.
+   * Without an injected `fetchImpl` the transport refuses every request —
+   * defence in depth: a path that still reached for the network fails loud
+   * instead of downloading.
+   */
+  offline?: boolean;
 }
+
+// RFC daa1988f Ч2 — where a removal moves a mount folder before deleting it,
+// and the tail of a moved copy's name: shared with the plugin through the core.
+export { REMOVING_ROOT };
+const PENDING_INFIX = ".pending-";
+const CHECKED_INFIX = ".checked-";
+
+/** RFC daa1988f Ч2 — a folder appeared at the mount path next to its moved copy. */
+function reappearedMessage(submodulePath: string, stagedRel: string): string {
+  return `a new folder appeared at ${submodulePath} while its copy at ${stagedRel} was being checked; both are kept — do not sync the vault until this is resolved by hand: a sync would delete on the remote every file the new folder lacks`;
+}
+
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Reads the blobs of one revision from the remote — paths and blob shas only,
+ * never an archive or a blob (RFC daa1988f Ч2: the removal check of
+ * `apply-profile` proves with it that a file sync never sends is on the
+ * remote as it is).
+ */
+export interface RemoteTreeReader {
+  /**
+   * Every blob of the revision `sha` — a full commit sha, or an abbreviated
+   * one that is first resolved through the commits API. `treeId`, when known
+   * (a watermark records it), saves the commit request. Throws on a failed
+   * request, a listing the remote truncated, or an abbreviated sha that does
+   * not resolve to one commit.
+   */
+  treeOf(sha: string, treeId?: string): Promise<Array<{ path: string; blobSha: string }>>;
+}
+
+/** The transport of an offline service: no request leaves the process. */
+const refuseNetwork: typeof fetch = async (input) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  throw new Error(`offline: network request refused (${redactTokens(url)})`);
+};
 
 export class BootstrapAssetSpaceService {
   private readonly fetchImpl: typeof fetch;
   private readonly token: string;
   private readonly mountBaseStore?: MountBaseStorePort;
   private readonly pipeline?: Omit<MountPipelineContext, "mountBaseStore">;
+  private readonly offline: boolean;
 
   constructor(opts: BootstrapServiceOptions = {}) {
-    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
+    this.offline = opts.offline === true;
+    this.fetchImpl = opts.fetchImpl ?? (this.offline ? refuseNetwork : globalThis.fetch);
     this.token = opts.token ?? "";
     this.mountBaseStore = opts.mountBaseStore;
     this.pipeline = opts.pipeline;
+  }
+
+  /**
+   * RFC daa1988f Ч2 — the reader of remote trees with which the removal check
+   * of `apply-profile` proves that a file sync never sends is on GitHub as it
+   * is: paths and blob shas of one revision through the git data API, an
+   * abbreviated sha first resolved through the commits API. Never built for
+   * a host other than github.com, so this service's GitHub token never leaves
+   * for another host.
+   */
+  remoteTreeReader(owner: string, repo: string): RemoteTreeReader {
+    return gitHubRemovalTreeReader({
+      remote: this.pipelineGitHubRemote(owner, repo),
+      transport: new RestPushService({
+        ...(this.token.length > 0 ? { token: this.token } : {}),
+        fetchImpl: this.fetchImpl,
+      }).transport(),
+      owner,
+      repo,
+      baseURL: GITHUB_API_BASE,
+    });
   }
 
   /**
@@ -140,9 +216,26 @@ export class BootstrapAssetSpaceService {
       ...(this.mountBaseStore !== undefined ? { mountBaseStore: this.mountBaseStore } : {}),
     };
     try {
-      const r = await mountThroughStaging(ctx, { remote, host, owner, repo, ref, targetDir, maxBytes: MAX_TARBALL_BYTES });
+      const r = await mountThroughStaging(ctx, {
+        remote,
+        host,
+        owner,
+        repo,
+        ref,
+        targetDir,
+        maxBytes: MAX_TARBALL_BYTES,
+        ...(this.offline ? { offline: true } : {}),
+      });
       return { sha: r.sha, fileCount: r.fileCount };
     } catch (err) {
+      if (err instanceof OfflineMountError) throw err;
+      // req f4d7a278 — a refusal by the audience rule keeps its type: it names
+      // no request and no token, only the repository and the vault.
+      if (
+        err instanceof RepositoryAudienceError ||
+        err instanceof RepositoryAudiencesUnreadableError
+      )
+        throw err;
       throw new Error(this.redact(err instanceof Error ? err.message : String(err)));
     }
   }
@@ -209,6 +302,12 @@ export class BootstrapAssetSpaceService {
       }
     }
 
+    if (this.offline && this.pipeline === undefined) {
+      throw new OfflineMountError(
+        `${GITHUB_HOST}/${owner}/${repo}`,
+        "no device store is wired for this mount, so nothing can be mounted without the network",
+      );
+    }
     if (this.pipeline !== undefined) {
       return this.mountViaPipeline(
         this.pipelineGitHubRemote(owner, repo),
@@ -549,6 +648,159 @@ export class BootstrapAssetSpaceService {
     if (existsSync(target)) {
       rmSync(target, { recursive: true, force: true });
     }
+  }
+
+  /**
+   * RFC daa1988f Ч2 — the first step of a removal: MOVE the mount folder to
+   * `.exocortex/removing/<owner>/<repo>.pending-<pid>-<time>` with one rename
+   * on the vault's volume. Neither a sync nor the vault loader looks there, so
+   * an interrupted removal can no longer leave a partial folder in place that
+   * a sync would read as deletions. The caller checks the moved copy, then
+   * {@link finishRemoval} or {@link restoreRemoval}.
+   *
+   * @returns the vault-relative path of the moved copy, or `null` when
+   *   nothing is mounted.
+   */
+  stageRemoval(vaultPath: string, submodulePath: string): string | null {
+    const target = this.assertSafeVaultTarget(vaultPath, submodulePath, "stageRemoval");
+    if (!existsSync(target)) return null;
+    const segments = submodulePath.split("/").filter((x) => x.length > 0);
+    const repo = segments[segments.length - 1];
+    const owner = segments[segments.length - 2];
+    const stagedRel = `${REMOVING_ROOT}/${owner}/${repo}${PENDING_INFIX}${process.pid}-${Date.now()}`;
+    const staged = this.assertSafeVaultTarget(vaultPath, stagedRel, "stageRemoval", {
+      requireAssetspacesRoot: false,
+    });
+    mkdirSync(dirname(staged), { recursive: true });
+    try {
+      renameSync(target, staged);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EXDEV") {
+        throw new Error(
+          `${submodulePath} cannot be moved to ${REMOVING_ROOT} with one rename: the two are on different volumes (EXDEV), and a removal needs both on the vault's volume`,
+        );
+      }
+      throw err;
+    }
+    return stagedRel;
+  }
+
+  /**
+   * RFC daa1988f Ч2 — undo {@link stageRemoval}: move the copy back onto its
+   * mount folder. Refuses — overwriting nothing — when a folder appeared at
+   * the mount path in the meantime: both are kept and named.
+   */
+  restoreRemoval(vaultPath: string, submodulePath: string, stagedRel: string): void {
+    const target = this.assertSafeVaultTarget(vaultPath, submodulePath, "restoreRemoval");
+    const staged = this.assertSafeVaultTarget(vaultPath, stagedRel, "restoreRemoval", {
+      requireAssetspacesRoot: false,
+    });
+    if (existsSync(target)) throw new Error(reappearedMessage(submodulePath, stagedRel));
+    renameSync(staged, target);
+  }
+
+  /**
+   * RFC daa1988f Ч2 — the last step of a removal whose moved copy passed its
+   * check: strip the `.gitmodules` stanza, mark the copy checked (a rename),
+   * then delete it. A delete that stops part-way leaves a checked copy, which
+   * the next {@link sweepRemovals} deletes. A folder that appeared at the
+   * mount path meanwhile stops it before any change: the copy stays pending.
+   */
+  finishRemoval(vaultPath: string, submodulePath: string, stagedRel: string): void {
+    const target = this.assertSafeVaultTarget(vaultPath, submodulePath, "finishRemoval");
+    const staged = this.assertSafeVaultTarget(vaultPath, stagedRel, "finishRemoval", {
+      requireAssetspacesRoot: false,
+    });
+    const tail = REMOVAL_TAIL.exec(basename(staged));
+    if (tail === null || tail[1] !== "pending") {
+      throw new Error(`finishRemoval: ${stagedRel} is not a copy moved for a removal`);
+    }
+    if (existsSync(target)) throw new Error(reappearedMessage(submodulePath, stagedRel));
+    this.removeGitmodulesEntry(vaultPath, submodulePath);
+    const checked = join(
+      dirname(staged),
+      `${basename(staged).slice(0, tail.index)}${CHECKED_INFIX}${tail[2]}-${tail[3]}`,
+    );
+    renameSync(staged, checked);
+    this.removeTree(checked);
+  }
+
+  /**
+   * RFC daa1988f Ч2 — what an interrupted removal left under
+   * `.exocortex/removing/`, and only there: a checked copy is deleted; a
+   * pending copy (moved, not yet checked) is kept and named — it may hold
+   * work the check did not see. A copy whose process still runs is a removal
+   * in progress and is left alone. A copy that cannot be deleted is named and
+   * the rest goes on. Returns one line per copy found.
+   */
+  sweepRemovals(vaultPath: string): string[] {
+    const root = join(vaultPath, REMOVING_ROOT);
+    const out: string[] = [];
+    if (!existsSync(root)) return out;
+    let owners: Dirent[];
+    try {
+      owners = readdirSync(root, { withFileTypes: true });
+    } catch (err) {
+      return [`could not read ${REMOVING_ROOT}: ${messageOf(err)}`];
+    }
+    for (const owner of owners) {
+      if (!owner.isDirectory()) continue;
+      let entries: Dirent[];
+      try {
+        entries = readdirSync(join(root, owner.name), { withFileTypes: true });
+      } catch (err) {
+        out.push(`could not read ${REMOVING_ROOT}/${owner.name}: ${messageOf(err)}`);
+        continue;
+      }
+      for (const e of entries) {
+        const tail = REMOVAL_TAIL.exec(e.name);
+        if (tail === null) continue;
+        const rel = `${REMOVING_ROOT}/${owner.name}/${e.name}`;
+        const pid = Number(tail[2]);
+        // The sweep runs before this process removes anything: a copy named
+        // with its own pid was left by an earlier process that had that pid.
+        if (pid !== process.pid && this.isRemoverAlive(pid)) {
+          out.push(`${rel} belongs to a removal still running (process ${pid}); it is left as it is`);
+          continue;
+        }
+        if (tail[1] === "checked") {
+          try {
+            this.removeTree(join(vaultPath, rel));
+            out.push(`removed the rest of an interrupted removal: ${rel}`);
+          } catch (err) {
+            out.push(`could not remove the rest of an interrupted removal ${rel} (${messageOf(err)}); it was checked before its removal — delete it by hand`);
+          }
+        } else {
+          const repo = e.name.slice(0, tail.index);
+          out.push(
+            `an interrupted removal left ${rel} unchecked — it was moved there before its last check; move it back to assetspaces/${owner.name}/${repo} or delete it by hand`,
+          );
+        }
+      }
+      // LOW r3 (c) of PR #4772 — an owner folder left empty goes.
+      try {
+        rmdirSync(join(root, owner.name));
+      } catch {
+        /* not empty, or gone */
+      }
+    }
+    // …and `.exocortex/removing` itself, so the next run has nothing to sweep.
+    try {
+      rmdirSync(root);
+    } catch {
+      /* not empty, or gone */
+    }
+    return out;
+  }
+
+  /** Whether the process that moved a copy still runs (a seam for tests). */
+  protected isRemoverAlive(pid: number): boolean {
+    return isProcessAlive(pid);
+  }
+
+  /** Delete a moved copy (a seam: tests interrupt a removal here). */
+  protected removeTree(abs: string): void {
+    rmSync(abs, { recursive: true, force: true });
   }
 
   /**

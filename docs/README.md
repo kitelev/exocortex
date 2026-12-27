@@ -52,6 +52,8 @@ docs kept at root) is in **[TAXONOMY.md](TAXONOMY.md)**.
 
 ## Explanation & Architecture
 
+- [onboarding-vision.md](explanation/onboarding-vision.md) — target user onboarding, own-server connection, starter configuration, and App Store distribution.
+
 - [../ARCHITECTURE.md](../spec/ARCHITECTURE.md) — layering, monorepo, clean architecture
 - [Concepts.md](explanation/Concepts.md) — **tester's glossary**: AssetSpace, Profile, mount-state, TS-floor, homoiconicity, co-location, UID-canon, PAT, ExoSync, FileSpace, BRAT (one-liners + deep-doc links)
 - [assetspace-sdk-topology.md](explanation/assetspace-sdk-topology.md) — exo-as-SDK: what an AssetSpace is, why there are many `exoas-*` repos, what a Profile is

@@ -577,7 +577,7 @@ describe("GitLab read chain — bootstrap, assetspace add, exosync on read (req 
     const storeRoot = mkdtempSync(path.join(tmpdir(), "gitlab-store-"));
     const v2 = mkdtempSync(path.join(tmpdir(), "gitlab-read-v2-"));
     try {
-      const reg = new StoreRegistry(storeRoot, nodeStoreFs());
+      const reg = new StoreRegistry(storeRoot, nodeStoreFs(), undefined, { pid: process.pid });
       await reg.bind(realpathSync(vault), "personal");
       await reg.bind(realpathSync(v2), "personal");
       const storeEnv = { ...env, EXOCORTEX_STORE_ROOT: storeRoot } as NodeJS.ProcessEnv;

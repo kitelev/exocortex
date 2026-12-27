@@ -1,0 +1,76 @@
+{
+  "_doc": "Revert-verify for reqs afc17753-8fc2-49c0-adb5-70a06d458bc7 (apply-profile --offline) and 9000c1d8-9d32-47e3-848e-55f1c2cff8c1 (removal only without unsent edits), RFC daa1988f Ч2; axes O1-O10 in tests/integration/apply-profile-offline.integration.test.ts, U1-U7 in tests/integration/commands/apply-profile.integration.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/store/mountStaging.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../cli\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/integration/commands/apply-profile.integration.test.ts -t '(O|U)[0-9]+[a-z]? @req' --maxWorkers=2 --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "mutants": {
+    "MS1_deletes_not_counted": {
+      "from": "  for (const p of base.keys()) {\n    if (!seen.has(p)) out.push({ path: p, kind: \"deleted\" });\n  }\n",
+      "to": "",
+      "expect": ["U2"]
+    },
+    "MS2_edits_not_counted": {
+      "from": "    if (f.blobSha.toLowerCase() !== baseSha) {",
+      "to": "    if ((false as boolean)) {",
+      "expect": ["U1", "U15", "U15b", "U19", "U22", "U4"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: every axis whose loss is an edit goes red — the review-r1 set plus U15b (its stop is an edit after the check), U19 (the file in the moved copy) and U22 (image.png edited)."
+    },
+    "MS3_adds_not_counted": {
+      "from": "      out.push({ path: f.path, kind: \"added\" });\n",
+      "to": "",
+      "expect": ["U2", "U7"]
+    },
+    "MS5_unsynced_base_entries_counted": {
+      "from": "    if (synced(e.path)) base.set(e.path, e.blobSha.toLowerCase());",
+      "to": "    base.set(e.path, e.blobSha.toLowerCase());",
+      "expect": ["U4"]
+    },
+    "MS4_non_synced_files_ignored": {
+      "from": "      if (REMOVAL_IGNORED_NAMES.has(name)) continue;",
+      "to": "      continue;",
+      "expect": [
+        "U10",
+        "U11",
+        "U12",
+        "U12b",
+        "U13",
+        "U14",
+        "U14b",
+        "U14c",
+        "U20b",
+        "U23",
+        "U23b",
+        "U31",
+        "U6",
+        "U9b"
+      ],
+      "_note": "Measured by the driver 24.12 on 05c20f21: every file sync never sends is skipped as litter, so every axis that needs such a file goes red: the refusals (U6, U9b, U11-U13, U14b, U14c, U20b, U23, U23b, U31) and the axes that assert the remote is asked for it (U10, U14)."
+    },
+    "MS6_litter_counted": {
+      "from": "      if (REMOVAL_IGNORED_NAMES.has(name)) continue;",
+      "to": "",
+      "expect": ["U8"]
+    },
+    "MS7_remote_proof_ignored": {
+      "from": "      if (!onRemote.has(`${f.path}\\0${sha}`)) {",
+      "to": "      if ((true as boolean)) {",
+      "expect": ["U10", "U11", "U14", "U9"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: U11 too — its remote tree also proves the untouched ci.yml, so with the proof ignored it counts 2 files instead of 1."
+    },
+    "MS8_remote_proof_by_path_only": {
+      "from": "      const sha = f.blobSha.toLowerCase();",
+      "to": "      const sha = [...onRemote].find((k) => k.startsWith(`${f.path}\\0`))?.split(\"\\0\")[1] ?? \"\";",
+      "expect": ["U11", "U14", "U14b", "U14c", "U9b"],
+      "_note": "Measured by the driver 24.12 on 05c20f21: U14 too — by path the base commit's tree 'proves' the changed LICENSE, the loop stops before the mount base's tree, and U14 asserts both trees are asked."
+    }
+  }
+}
