@@ -80,7 +80,7 @@
       "_note": "an authorised request announcing 100-continue is never invited to send its body. Re-anchored after A1 (2026-12-27): Two 100-continue sites after A1; target legacy/general handler site whose O88b axis specifies this requirement, not the separate protected route."
     },
     "S10_bearer_any_token": {
-      "from": "return this.store.verifyAccess(\n        match?.[1] ?? \"\",\n        this.resource,\n        this.profile,\n      );",
+      "from": "return this.store.verifyAccess(token, this.resource, this.profile);",
       "to": "return {client:\"mutant\", owner:null, profile:null};",
       "expect": [
         "O1",
@@ -114,7 +114,7 @@
         "O63",
         "O88"
       ],
-      "_note": "F2b (public URL with a path): also O134, O137c, O138, O143b (no token must be 401) and O135, O143 (a token for another resource must be refused under a path). Re-anchored for req bea88451 (realm views: the call carries the realm profile). Re-anchored after A1 (2026-12-27): Bearer parser now returns AccessGrant; replace validation with unconditional synthetic acceptance, same guard removal."
+      "_note": "F2b (public URL with a path): also O134, O137c, O138, O143b (no token must be 401) and O135, O143 (a token for another resource must be refused under a path). Re-anchored for req bea88451 (realm views: the call carries the realm profile). Re-anchored after A1 (2026-12-27): Bearer parser now returns AccessGrant; replace validation with unconditional synthetic acceptance, same guard removal. Native-read v1 separates its token namespace; this mutant still removes the same ordinary legacy/realm guard."
     },
     "S12_path_prefix": {
       "from": "    if (located.path === realm.mcpPath) {",

@@ -181,10 +181,10 @@
       "_note": "a refresh at a profile is judged as one at the legacy address: refreshes of the families of other profiles are refused (the axes that rotate a pair at a profile). The set is the one the driver measured on 2026-12-24."
     },
     "B22_bearer_drops_realm": {
-      "from": "return this.store.verifyAccess(\n        match?.[1] ?? \"\",\n        this.resource,\n        this.profile,\n      );",
-      "to": "return this.store.verifyAccess(match?.[1] ?? \"\", this.resource);",
+      "from": "return this.store.verifyAccess(token, this.resource, this.profile);",
+      "to": "return this.store.verifyAccess(token, this.resource);",
       "expect": ["P12", "P12b", "P3f", "P4", "P4b", "P5", "P6"],
-      "_note": "an access token at a profile is judged as one at the legacy address: the tokens of other profiles answer 401 where 503 is expected. The set is the one the driver measured on 2026-12-24. Re-anchored after A1 (2026-12-27): Same omitted realm argument on extracted currentGrant method."
+      "_note": "an access token at a profile is judged as one at the legacy address: the tokens of other profiles answer 401 where 503 is expected. The set is the one the driver measured on 2026-12-24. Re-anchored after A1 (2026-12-27): Same omitted realm argument on extracted currentGrant method. Native-read v1 separates its token namespace; this mutant still removes the same ordinary legacy/realm guard."
     },
     "B23_realm_resource_is_legacy": {
       "from": "      resource: { value: `${issuer}/mcp` },\n",

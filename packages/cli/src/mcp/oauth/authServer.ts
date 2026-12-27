@@ -845,11 +845,7 @@ export class OAuthServer {
     if (typeof resource !== "string") return undefined;
     if (createdAt + AUTHORIZATION_TTL_MS <= this.now()) return undefined;
     if (this.completedSignIns.has(nonce)) return undefined;
-    if (
-      (this.signInFailures.get(nonce)?.count ?? 0) >=
-      MAX_FAILURES_PER_AUTHORIZATION
-    )
-      return undefined;
+    if ((this.signInFailures.get(nonce)?.count ?? 0) >= MAX_FAILURES_PER_AUTHORIZATION) return undefined;
     if (fields.length === 9) {
       if (
         mode !== "native-read-v1" ||
@@ -1137,13 +1133,7 @@ export class OAuthServer {
     }
     this.store.updateSignCount(passkey.id, signCount);
     this.endTotpStreak();
-    this.journal({
-      event: "login",
-      method: "passkey",
-      client: pending.clientId,
-      outcome: "ok",
-      owner,
-    });
+    this.journal({ event: "login", method: "passkey", client: pending.clientId, outcome: "ok", owner });
     const location = this.issueCode(pending, this.grantFor(owner, policy));
     if (location === null) {
       sendJson(res, 400, { error: "Native read authorization refused." });
