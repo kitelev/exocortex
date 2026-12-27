@@ -301,7 +301,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     jest.clearAllMocks();
   });
 
-  it("S8c @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 replaces a Thesis edge after disk-only edit with stale nonempty metadataCache", async () => {
+  it("S8c @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 replaces a Thesis edge after disk-only edit with stale nonempty metadataCache", async () => {
     const harness = buildApp([...baseStatements, statement(A_UID), EXISTING_TASK]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
@@ -319,7 +319,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(clear).not.toHaveBeenCalled();
   });
 
-  it("S8d @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 removes a deleted Thesis even if registry and cache still contain it", async () => {
+  it("S8d @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 removes a deleted Thesis even if registry and cache still contain it", async () => {
     const harness = buildApp([...baseStatements, statement(A_UID)]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
@@ -329,7 +329,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(await statementObjects(service)).toEqual([]);
   });
 
-  it("S8h @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 preserves an independently asserted edge until its last source is removed", async () => {
+  it("S8h @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 preserves an independently asserted edge until its last source is removed", async () => {
     const harness = buildApp([...baseStatements, statement(A_UID), statement(A_UID, T2_UID)]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
@@ -342,7 +342,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(await statementObjects(service)).toEqual([iriOf(B_UID)]);
   });
 
-  it("S8j @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 retains a direct property after deleting an identical Statement", async () => {
+  it("S8j @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 retains a direct property after deleting an identical Statement", async () => {
     const direct = note(S_UID, { exo__Asset_label: "Concept S", test__Concept_leadsTo: `[[${A_UID}]]` });
     const harness = buildApp([...baseStatements.filter((f) => f.path !== direct.path), direct]);
     service = new SPARQLQueryService(harness.app);
@@ -359,7 +359,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(await statementObjects(service)).toEqual([]);
   });
 
-  it("S8e @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 also reindexes an exact Statement", async () => {
+  it("S8e @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 also reindexes an exact Statement", async () => {
     const harness = buildApp([...baseStatements, statement(A_UID, T_UID, STMT_UID)]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
@@ -369,7 +369,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(await statementObjects(service)).toEqual([iriOf(B_UID)]);
   });
 
-  it("S8f @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 removes an edge when a Thesis becomes an ordinary note", async () => {
+  it("S8f @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 removes an edge when a Thesis becomes an ordinary note", async () => {
     const harness = buildApp([...baseStatements, statement(A_UID)]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
@@ -380,7 +380,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(await labelsInStore(service)).toContain("No longer a Thesis");
   });
 
-  it("S8g @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 removes an obsolete edge when the Statement subject changes", async () => {
+  it("S8g @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 removes an obsolete edge when the Statement subject changes", async () => {
     const harness = buildApp([...baseStatements, statement(A_UID)]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
@@ -393,7 +393,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(objects.map((row) => lex(row.get("o")))).toEqual([iriOf(A_UID)]);
   });
 
-  it("S8m @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 does not overcount duplicate or repeated reindexes", async () => {
+  it("S8m @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 does not overcount duplicate or repeated reindexes", async () => {
     const harness = buildApp([...baseStatements, statement(A_UID)]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
@@ -406,7 +406,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(await statementObjects(service)).toEqual([]);
   });
 
-  it("S8n @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 lazy load cannot resurrect a replaced or deleted Statement", async () => {
+  it("S8n @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 lazy load cannot resurrect a replaced or deleted Statement", async () => {
     const harness = buildApp([...baseStatements, statement(A_UID)]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
@@ -427,7 +427,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(await statementObjects(service)).toEqual([]);
   });
 
-  it("S8o @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 sync waits for refresh and later cache-backed refresh cannot undo it", async () => {
+  it("S8o @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 sync waits for refresh and later cache-backed refresh cannot undo it", async () => {
     const harness = buildApp([...baseStatements, statement(A_UID)]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
@@ -439,7 +439,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(await statementObjects(service)).toEqual([iriOf(B_UID)]);
   });
 
-  it("S8p @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 invalidates inherited edges in both default and named inference graphs", async () => {
+  it("S8p @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 invalidates inherited edges in both default and named inference graphs", async () => {
     const child = note(T2_UID, { exo__Asset_prototype: `[[${S_UID}]]` });
     const harness = buildApp([...baseStatements, statement(A_UID), child]);
     service = new SPARQLQueryService(harness.app);
@@ -458,7 +458,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(await graphValues(new DomainIRI(INFERRED_GRAPH.value + "/1"))).toEqual([new DomainIRI(iriOf(B_UID)).toString()]);
   });
 
-  it("S8q @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 retains the previous fact when a present file cannot be read", async () => {
+  it("S8q @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 retains the previous fact when a present file cannot be read", async () => {
     const harness = buildApp([...baseStatements, statement(A_UID)]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
@@ -467,7 +467,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(await statementObjects(service)).toEqual([iriOf(A_UID)]);
   });
 
-  it("S8r @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 failed full refresh retains the last valid synced graph", async () => {
+  it("S8r @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 failed full refresh retains the last valid synced graph", async () => {
     const harness = buildApp([...baseStatements, statement(A_UID)]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
@@ -478,7 +478,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(await statementObjects(service)).toEqual([iriOf(B_UID)]);
   });
 
-  it("S8s @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 ordinary lazy reload reflects fresh metadata", async () => {
+  it("S8s @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 ordinary lazy reload reflects fresh metadata", async () => {
     const harness = buildApp([EXISTING_TASK]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
@@ -493,7 +493,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(await labelsInStore(service)).toEqual(["Updated Task"]);
   });
 
-  it("S8t @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 ordinary lazy loading preserves inherited edges", async () => {
+  it("S8t @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 ordinary lazy loading preserves inherited edges", async () => {
     const child = note(T2_UID, { exo__Asset_prototype: `[[${S_UID}]]` });
     const harness = buildApp([...baseStatements, statement(A_UID), child]);
     service = new SPARQLQueryService(harness.app);
@@ -509,7 +509,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(await values()).toEqual([iriOf(A_UID)]);
   });
 
-  it("S8u @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 cold lazy loading need not wait for the full walk", async () => {
+  it("S8u @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 cold lazy loading need not wait for the full walk", async () => {
     const harness = buildApp([EXISTING_TASK]);
     service = new SPARQLQueryService(harness.app);
     const adapter = new ObsidianVaultAdapter(harness.app.vault, harness.app.metadataCache, harness.app);
@@ -536,7 +536,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(await labelsInStore(service)).toEqual(["Existing Task"]);
   });
 
-  it("S8v @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 a live deletion of a previously synced statement removes inherited facts", async () => {
+  it("S8v @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 a live deletion of a previously synced statement removes inherited facts", async () => {
     const child = note(T2_UID, { exo__Asset_prototype: `[[${S_UID}]]` });
     const harness = buildApp([...baseStatements, statement(A_UID), child]);
     service = new SPARQLQueryService(harness.app);
@@ -553,7 +553,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     expect(await values()).toEqual([]);
   });
 
-  it("S8i @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 cold initial commit does not overwrite a newer early lazy contribution with its staged walk", async () => {
+  it("S8i @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 cold initial commit does not overwrite a newer early lazy contribution with its staged walk", async () => {
     const harness = buildApp([EXISTING_TASK]);
     service = new SPARQLQueryService(harness.app);
     const adapter = new ObsidianVaultAdapter(harness.app.vault, harness.app.metadataCache, harness.app);
@@ -586,7 +586,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     }
   });
 
-  it("S8l @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 cold early replay preserves the full-walk invalid-asset skip policy", async () => {
+  it("S8l @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 cold early replay preserves the full-walk invalid-asset skip policy", async () => {
     const harness = buildApp([EXISTING_TASK]);
     service = new SPARQLQueryService(harness.app);
     const adapter = new ObsidianVaultAdapter(harness.app.vault, harness.app.metadataCache, harness.app);
@@ -617,7 +617,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     }
   });
 
-  it("S8w @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 a queued invalidated lazy read cannot resurrect an ordinary deleted note", async () => {
+  it("S8w @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 a queued invalidated lazy read cannot resurrect an ordinary deleted note", async () => {
     const harness = buildApp([EXISTING_TASK, SYNCED_TASK]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
@@ -662,7 +662,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     }
   });
 
-  it("S8k @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 an invalidated in-flight lazy conversion cannot write through a newer same-path load mark", async () => {
+  it("S8k @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 an invalidated in-flight lazy conversion cannot write through a newer same-path load mark", async () => {
     const harness = buildApp([EXISTING_TASK]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
@@ -700,7 +700,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     }
   });
 
-  it("S8x @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 a live edit of a synced statement arriving after refresh replay is reapplied", async () => {
+  it("S8x @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 a live edit of a synced statement arriving after refresh replay is reapplied", async () => {
     const harness = buildApp([...baseStatements, statement(A_UID)]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
@@ -731,7 +731,7 @@ describe("ExoSync post-sync reindex (RFC 8f93ff95)", () => {
     }
   });
 
-  it("S8y @req:ebbe3db4-ab96-4e5c-ada1-198698c91570 a live rename of a synced statement during refresh migrates disk authority", async () => {
+  it("S8y @req:adb40e58-ebe7-4c08-b38c-e26d4298c129 a live rename of a synced statement during refresh migrates disk authority", async () => {
     const harness = buildApp([...baseStatements, statement(A_UID)]);
     service = new SPARQLQueryService(harness.app);
     await service.initialize();
