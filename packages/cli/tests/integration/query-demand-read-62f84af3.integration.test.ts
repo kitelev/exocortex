@@ -5,7 +5,7 @@ import path from "path";
 import os from "os";
 import { CacheManager, cacheFileIO } from "../../src/cache/CacheManager.js";
 import { loadVaultTriples } from "../../src/cache/loadVaultTriples.js";
-import { isDemandReadBGP, tryDemandRead } from "../../src/commands/query-demand-read.js";
+import { isDemandReadBGP, demandReadPlanForAst } from "../../src/commands/query-demand-read.js";
 import { sparqlQueryCommand } from "../../src/commands/sparql-query.js";
 import { ExoQLParser } from "@kitelev/exocortex-core";
 import { injectExocortexPrefixes, transformShorthandNotation } from "../../src/utils/QueryPrefixInjector.js";
@@ -22,6 +22,14 @@ const query = "PREFIX perf: <" + P + "> SELECT ?o WHERE { <" + s + "> perf:owner
 const askTrue = "ASK { <" + s + "> <" + p + '> "derived" }';
 const askFalse = "ASK { <" + s + "> <" + p + '> "missing" }';
 const flags = ["--read-only", "--use-cache", "--output", "json"];
+const cutSpy = () => jest.spyOn(CacheManager.prototype as unknown as {
+  loadFreshPredicateCut: (...args: unknown[]) => Promise<unknown>;
+}, "loadFreshPredicateCut");
+const materializeSpy = () => jest.spyOn(CacheManager.prototype as unknown as {
+  materializeTriples: (...args: unknown[]) => unknown;
+}, "materializeTriples");
+const demand = (q: string, ns = () => true) => () => demandReadPlanForAst(parse(q), ns);
+
 let root: string, vault: string, note: string, cache: string, seed: any;
 const stable = (doc: any) => {
   const { durationMs, loadDurationMs, execDurationMs, ...meta } = doc.meta ?? {};
@@ -75,16 +83,19 @@ describe("fresh demand read", () => {
 
   it("D1 " + REQ + " canonical actual command parses once, default is full, opt-in cut exact incl inferred and ordered binding", async () => {
     const load = jest.spyOn(CacheManager.prototype, "loadOrBuild");
-    const cut = jest.spyOn(CacheManager.prototype, "loadFreshPredicateCut");
+    const cut = cutSpy();
     const parser = jest.spyOn(ExoQLParser.prototype, "parse");
+    const full = materializeSpy();
     const bytes = fs.readFileSync(cache);
     const baseline = await cli(query);
     expect(load).toHaveBeenCalledTimes(1);
     expect(cut).not.toHaveBeenCalled();
-    parser.mockClear(); load.mockClear();
+    expect(full).toHaveBeenCalledTimes(1);
+    parser.mockClear(); load.mockClear(); full.mockClear();
     const actual = await cli(query, ["--demand-read"]);
     expect(cut).toHaveBeenCalledTimes(1);
-    expect(load).not.toHaveBeenCalled();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(full).not.toHaveBeenCalled();
     expect(parser).toHaveBeenCalledTimes(1);
     expect(stable(actual.doc)).toEqual(stable(baseline.doc));
     expect(actual.failure).toBeNull();
@@ -105,7 +116,7 @@ describe("fresh demand read", () => {
 
   it("D3 " + REQ + " invalid mode fails before loading; unsupported shape and refused forms retain ordinary behavior", async () => {
     const load = jest.spyOn(CacheManager.prototype, "loadOrBuild");
-    const cut = jest.spyOn(CacheManager.prototype, "loadFreshPredicateCut");
+    const cut = cutSpy();
     const invalid = await cli(query, ["--demand-read"], ["--read-only", "--output", "json"]);
     expect(invalid.doc.success).toBe(false);
     expect(load).not.toHaveBeenCalled();
@@ -115,6 +126,12 @@ describe("fresh demand read", () => {
       "INSERT DATA { <urn:synthetic:s> <urn:synthetic:p> <urn:synthetic:o> }"]) {
       const a = await cli(q);
       const b = await cli(q, ["--demand-read"]);
+      expect(stable(b.doc)).toEqual(stable(a.doc));
+      expect(b.failure).toEqual(a.failure);
+    }
+    for (const extra of [["--max-rows", "1"], ["--stats"]]) {
+      const a = await cli(query, extra);
+      const b = await cli(query, [...extra, "--demand-read"]);
       expect(stable(b.doc)).toEqual(stable(a.doc));
       expect(b.failure).toEqual(a.failure);
     }
@@ -145,30 +162,45 @@ describe("fresh demand read", () => {
   it("D5 " + REQ + " cost gate uses raw record count not predicates; inclusive half and 32000 boundaries", async () => {
     const manager = () => new CacheManager(vault);
     fixture(31_999);
-    expect(await tryDemandRead(manager(), parse(query), () => true)).toBeNull();
+    expect((await manager().loadOrBuild(demand(query))).totalScanned).toBeUndefined();
     const d = fixture();
     d.files[0].triples = [...Array.from({ length: 15_999 }, () => t(s, p, "explicit")),
       ...Array.from({ length: 16_000 }, () => t(s, filler, "unrelated"))];
     write(d);
-    expect((await tryDemandRead(manager(), parse(query), () => true))?.triples.length).toBe(16_000);
+    expect((await manager().loadOrBuild(demand(query))).triples.length).toBe(16_000);
     d.files[0].triples[16_000] = t(s, p, "extra");
     write(d);
-    expect(await tryDemandRead(manager(), parse(query), () => true)).toBeNull();
+    expect((await manager().loadOrBuild(demand(query))).totalScanned).toBeUndefined();
+    const child = P + "child";
+    const c = fixture();
+    c.files[0].triples = [t(s,p,"explicit"),
+      { subject: iri(child), predicate: iri("https://exocortex.my/ontology/exo#Property_superProperty"), object: iri(p) },
+      ...Array.from({length: 16_001}, () => t(s,child,"derived-child")),
+      ...Array.from({length: 15_996}, () => t(s,filler,"unrelated"))];
+    write(c);
+    expect((await manager().loadOrBuild(demand(query))).totalScanned).toBeUndefined();
   });
 
   it("D6 " + REQ + " same manager fallback reads one unchanged cache, including invalid format", async () => {
     const d = fixture();
     const read = jest.spyOn(cacheFileIO, "read");
     const m = new CacheManager(vault);
-    expect(await tryDemandRead(m, parse("SELECT ?o WHERE { <" + s + "> <" + filler + "> ?o }"), () => true)).toBeNull();
-    const full = await loadVaultTriples(vault, { useCache: true, cacheManager: m });
+    const full = await loadVaultTriples(vault, { useCache: true, cacheManager: m,
+      prepareDemandRead: demand("SELECT ?o WHERE { <" + s + "> <" + filler + "> ?o }") });
+    expect(full.totalScanned).toBeUndefined();
     expect(full.cacheManager).toBe(m);
     expect(read).toHaveBeenCalledTimes(1);
     d.metadata.formatVersion = -1; write(d); read.mockClear();
     const invalid = new CacheManager(vault);
-    expect(await tryDemandRead(invalid, parse(query), () => true)).toBeNull();
-    expect((await loadVaultTriples(vault, { useCache: true, cacheManager: invalid })).mode).toBe("rebuild");
+    const prepare = jest.fn(demand(query));
+    expect((await loadVaultTriples(vault, { useCache: true, cacheManager: invalid, prepareDemandRead: prepare })).mode).toBe("rebuild");
+    expect(prepare).not.toHaveBeenCalled();
     expect(read).toHaveBeenCalledTimes(1);
+    fs.removeSync(cache); read.mockClear(); prepare.mockClear();
+    const missing = await loadVaultTriples(vault, { useCache: true, prepareDemandRead: prepare });
+    expect(missing.mode).toBe("rebuild");
+    expect(prepare).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
   });
 
   it("D7 " + REQ + " malformed unrelated term cannot be hidden by a cut", async () => {
@@ -186,28 +218,30 @@ describe("fresh demand read", () => {
   });
 
   it("D8 " + REQ + " snapshot replacement, source modification and namespace drift discard cut", async () => {
-    const plan = (context: any) => ({ mode: "prune" as const, predicates: new Set([p]), sources: new Map() });
+    const plan = () => ({ mode: "prune" as const, predicates: new Set([p]), sources: new Map() });
+    const prepare = (analyze = plan, namespaceStillCurrent = () => true) =>
+      () => ({ directPredicates: new Set([p]), analyze, namespaceStillCurrent });
     const a = new CacheManager(vault);
-    expect(await a.loadFreshPredicateCut(ctx => {
-      // New file stamp/size; real cache may be replaced by another indexer.
+    const result = await a.loadOrBuild(prepare(() => {
       const changed = fs.readJsonSync(cache);
       changed.inferred.push(t(s, p, "new")); write(changed);
-      return plan(ctx);
-    }, () => true)).toBeNull();
-    expect((await loadVaultTriples(vault, { useCache: true, cacheManager: a })).triples.length).toBe(32_001);
+      return plan();
+    }));
+    expect(result.totalScanned).toBeUndefined();
+    expect(result.triples.length).toBe(32_001);
     fixture();
     const b = new CacheManager(vault);
     const old = fs.readFileSync(note), st = fs.statSync(note);
     try {
-      expect(await b.loadFreshPredicateCut(ctx => {
-        fs.appendFileSync(note, "\nchanged\n"); return plan(ctx);
-      }, () => true)).toBeNull();
+      expect((await b.loadOrBuild(prepare(() => {
+        fs.appendFileSync(note, "\nchanged\n"); return plan();
+      }))).totalScanned).toBeUndefined();
     } finally { fs.writeFileSync(note, old); fs.utimesSync(note, st.atime, st.mtime); }
-    // Restore cache's manifest to the exact now-observed file stamp.
     seed.files[0].mtimeMs = fs.statSync(note).mtimeMs;
     seed.files[0].size = fs.statSync(note).size;
     fixture();
-    expect(await new CacheManager(vault).loadFreshPredicateCut(plan, () => false)).toBeNull();
+    expect((await new CacheManager(vault).loadOrBuild(prepare(plan, () => false))).totalScanned).toBeUndefined();
+    expect((await new CacheManager(vault).loadOrBuild(prepare(plan, () => { throw new Error("namespace scan failed"); }))).totalScanned).toBeUndefined();
   });
 
   it("D9 " + REQ + " full declaration skeleton keeps transitive subproperties and class file/symbolic bridge", async () => {
@@ -229,14 +263,14 @@ describe("fresh demand read", () => {
       ["SELECT ?o WHERE { <" + s + "> <" + P + "parent> ?o }", '"deep-value"'],
       ["SELECT ?s WHERE { ?s <" + exo + "Instance_class> <" + P + "Gadget> }", s],
     ];
-    const cut = jest.spyOn(CacheManager.prototype, "loadFreshPredicateCut");
-    const load = jest.spyOn(CacheManager.prototype, "loadOrBuild");
+    const cut = cutSpy();
+    const full = materializeSpy();
     for (const [q, expected] of qs) {
       const a = await cli(q);
       expect({ query: q, count: a.doc.data.count }).toEqual({ query: q, count: 1 });
-      load.mockClear(); cut.mockClear();
+      full.mockClear(); cut.mockClear();
       const b = await cli(q, ["--demand-read"]);
-      expect(load).not.toHaveBeenCalled();
+      expect(full).not.toHaveBeenCalled();
       expect(cut).toHaveBeenCalledTimes(1);
       expect(stable(b.doc)).toEqual(stable(a.doc));
       expect(Object.values(b.doc.data.bindings[0])).toEqual([expected]);
@@ -254,15 +288,19 @@ describe("fresh demand read", () => {
     seed = fs.readJsonSync(cache);
     fixture();
     const m = new CacheManager(vault);
-    const read = jest.spyOn(cacheFileIO, "read");
     const second = path.join(vault, "62f84af3-0000-4000-8000-000000000002.md");
+    const originalRead = cacheFileIO.read;
+    const read = jest.spyOn(cacheFileIO, "read").mockImplementation(async (...args) => {
+      const data = await originalRead(...args);
+      // New source during the one cache read, before ordinary manifest walk.
+      fs.writeFileSync(second, '---\nexo__Asset_uid: 62f84af3-0000-4000-8000-000000000002\nexo__Instance_class: "[[ems__Task]]"\nexo__Asset_label: "Second source"\n---\n');
+      return data;
+    });
+    const prepare = jest.fn(demand(query));
     try {
       fs.appendFileSync(note, "\nstale change\n");
-      expect(await tryDemandRead(m, parse(query), () => true)).toBeNull();
-      // A second source arrives AFTER the initial stale probe. Reusing its
-      // old manifest would omit this file from the ordinary fallback/cache.
-      fs.writeFileSync(second, '---\nexo__Asset_uid: 62f84af3-0000-4000-8000-000000000002\nexo__Instance_class: "[[ems__Task]]"\nexo__Asset_label: "Second source"\n---\n');
-      const loaded = await loadVaultTriples(vault, { useCache: true, cacheManager: m });
+      const loaded = await loadVaultTriples(vault, { useCache: true, cacheManager: m, prepareDemandRead: prepare });
+      expect(prepare).not.toHaveBeenCalled();
       expect(loaded.mode).toBe("delta");
       expect(loaded.cacheManager).toBe(m);
       expect(read).toHaveBeenCalledTimes(1);
@@ -290,10 +328,24 @@ describe("fresh demand read", () => {
     write(d);
     const q = "SELECT ?s WHERE { ?s <" + y + "> ?o }";
     const a = await cli(q);
-    const load = jest.spyOn(CacheManager.prototype, "loadOrBuild");
+    const full = materializeSpy();
     const b = await cli(q, ["--demand-read"]);
-    expect(load).toHaveBeenCalledTimes(1);
+    expect(full).toHaveBeenCalledTimes(1);
     expect(a.doc.data.count).toBe(0);
     expect(stable(b.doc)).toEqual(stable(a.doc));
+  });
+
+  it("D12 " + REQ + " direct dense lower bound avoids declaration analysis, small cache avoids preparation", async () => {
+    fixture(31_999);
+    const prepare = jest.fn(demand(query));
+    expect((await new CacheManager(vault).loadOrBuild(prepare)).totalScanned).toBeUndefined();
+    expect(prepare).not.toHaveBeenCalled();
+    fixture();
+    const analyze = jest.fn(() => ({mode: "prune" as const,predicates: new Set([filler]),sources: new Map()}));
+    const result = await new CacheManager(vault).loadOrBuild(() => ({
+      directPredicates: new Set([filler]), analyze, namespaceStillCurrent: () => true,
+    }));
+    expect(result.totalScanned).toBeUndefined();
+    expect(analyze).not.toHaveBeenCalled();
   });
 });

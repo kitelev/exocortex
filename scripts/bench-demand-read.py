@@ -49,12 +49,18 @@ def build(vault,n):
  ]
 
 def child(argv):
+ pin=os.environ.get("DEMAND_BENCH_CPU")
+ if pin is not None:
+  os.sched_setaffinity(0,{int(pin)})
  start=time.monotonic()
  p=subprocess.run(argv,capture_output=True,text=True,timeout=85)
- rss=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
- print(json.dumps({"rc":p.returncode,"rssKiB":rss,"wallMs":round((time.monotonic()-start)*1000,2),"stdout":p.stdout,"stderr":p.stderr}))
+ usage=resource.getrusage(resource.RUSAGE_CHILDREN)
+ print(json.dumps({"rc":p.returncode,"rssKiB":usage.ru_maxrss,
+  "cpuMs":round((usage.ru_utime+usage.ru_stime)*1000,2),
+  "wallMs":round((time.monotonic()-start)*1000,2),"stdout":p.stdout,"stderr":p.stderr}))
 def run(bundle,root,vault,args):
  env={"PATH":os.environ["PATH"],"HOME":str(root/"home"),"XDG_CACHE_HOME":str(root/"home"/"cache")}
+ if "DEMAND_BENCH_CPU" in os.environ:env["DEMAND_BENCH_CPU"]=os.environ["DEMAND_BENCH_CPU"]
  p=subprocess.run([sys.executable,__file__,"--child","node","--max-old-space-size=384","--max-semi-space-size=16",
                    str(bundle),*args,"--vault",str(vault)],env=env,capture_output=True,text=True,timeout=90)
  if p.returncode: raise RuntimeError(p.stderr[-1000:])
@@ -62,14 +68,18 @@ def run(bundle,root,vault,args):
  if r["rc"]: raise RuntimeError(f"rc={r['rc']} {r['stderr'][-1000:]}")
  doc=json.loads(r["stdout"])
  assert doc["success"],doc
- return {"rssKiB":r["rssKiB"],"wallMs":r["wallMs"],"answer":doc}
+ return {"rssKiB":r["rssKiB"],"wallMs":r["wallMs"],"cpuMs":r["cpuMs"],"answer":doc}
 def stable(x):
  d=x["answer"].copy(); d["meta"]={k:v for k,v in d.get("meta",{}).items() if not k.endswith("Ms")}
  return d
 def main():
  a=argparse.ArgumentParser();a.add_argument("--baseline",type=pathlib.Path,required=True);a.add_argument("--candidate",type=pathlib.Path,required=True)
- a.add_argument("--notes",type=int,choices=[300,2000,4000,8000],required=True);a.add_argument("--reps",type=int,choices=[1,3],default=3);a.add_argument("--fallback",action="store_true")
+ a.add_argument("--notes",type=int,choices=[300,2000,4000,8000],required=True);a.add_argument("--reps",type=int,choices=[1,3,9],default=3);a.add_argument("--fallback",action="store_true");a.add_argument("--aa-control",action="store_true",help="both arms use ordinary loader, same executable required; diagnostic only");a.add_argument("--cpu-pin",type=int,help="pin both arms to one permitted Linux CPU for controlled diagnostic");a.add_argument("--scenario",help="run one named scenario as an explicitly reported diagnostic")
  a=a.parse_args();baseline=a.baseline.resolve();candidate=a.candidate.resolve()
+ if a.aa_control and baseline!=candidate:raise ValueError("A/A requires exactly the same executable")
+ if a.cpu_pin is not None:
+  if a.cpu_pin not in os.sched_getaffinity(0):raise ValueError("CPU pin not permitted")
+  os.environ["DEMAND_BENCH_CPU"]=str(a.cpu_pin)
  with tempfile.TemporaryDirectory(prefix="exo-demand-read-bench-") as temp:
   root=pathlib.Path(temp);vault=root/"vault";vault.mkdir();(root/"home").mkdir()
   entries=build(vault,a.notes)
@@ -85,10 +95,13 @@ def main():
     {"name":"invalid-format","sparql":q},
     {"name":"missing","sparql":q},
    ]
+  if a.scenario:
+   entries=[e for e in entries if e["name"]==a.scenario]
+   if not entries:raise ValueError("unknown scenario: "+a.scenario)
   indexed=run(baseline,root,vault,["index","--force","--output","json"])
   cache=vault/".exocortex/cache/triples.json";blob=cache.read_bytes()
   raw=indexed["answer"]["data"]["cache"]["tripleCount"]
-  print(json.dumps({"notes":a.notes,"rawTriples":raw,"cacheBytes":len(blob)}),flush=True)
+  print(json.dumps({"notes":a.notes,"rawTriples":raw,"cacheBytes":len(blob),"cpuPin":a.cpu_pin,"scenario":a.scenario}),flush=True)
   failures=[]
   target=vault/"synthetic"/(fixture.uid(0)+".md")
   orig=target.read_bytes()
@@ -118,7 +131,7 @@ def main():
     for bundle,candidateFlag in ab:
      if a.fallback:reset()
      args=["query",entry["sparql"],"--read-only","--use-cache","--output","json"]
-     if candidateFlag:args.append("--demand-read")
+     if candidateFlag and not a.aa_control:args.append("--demand-read")
      out[candidateFlag]=run(bundle,root,vault,args)
      if entry["name"] in {"stale","invalid-format","missing"}:
       cache_after[candidateFlag]=stable_cache()
@@ -126,13 +139,13 @@ def main():
     if cache_after:assert cache_after[False]==cache_after[True], "fallback cache parity failure"
     assert stable(out[False])==stable(out[True]), "exact answer mismatch"
     x,y=out[False],out[True]
-    row={"name":entry["name"],"rep":i,"baseRSSKiB":x["rssKiB"],"cutRSSKiB":y["rssKiB"],"baseMs":x["wallMs"],"cutMs":y["wallMs"],"exact":True}
+    row={"name":entry["name"],"rep":i,"baseRSSKiB":x["rssKiB"],"cutRSSKiB":y["rssKiB"],"baseMs":x["wallMs"],"cutMs":y["wallMs"],"baseCpuMs":x["cpuMs"],"cutCpuMs":y["cpuMs"],"exact":True}
     print(json.dumps(row),flush=True);results.append(row)
-   med={k:statistics.median(r[k] for r in results) for k in ("baseRSSKiB","cutRSSKiB","baseMs","cutMs")}
-   good=(med["cutRSSKiB"]<=med["baseRSSKiB"]*(0.85 if raw>=32000 and not a.fallback else 1.10) and med["cutMs"]<=med["baseMs"]*1.10)
+   med={k:statistics.median(r[k] for r in results) for k in ("baseRSSKiB","cutRSSKiB","baseMs","cutMs","baseCpuMs","cutCpuMs")}
+   good=(med["cutRSSKiB"]<=med["baseRSSKiB"]*(0.85 if raw>=32000 and not a.fallback and not a.aa_control else 1.10) and med["cutMs"]<=med["baseMs"]*1.10)
    print(json.dumps({"name":entry["name"],"median":med,"gatePassed":good}),flush=True)
    if not good:failures.append(entry["name"])
-  print(json.dumps({"failedGates":failures}),flush=True)
+  print(json.dumps({"failedGates":failures,"aaControl":a.aa_control}),flush=True)
   if failures:raise SystemExit(1)
 if __name__=="__main__":
  if len(sys.argv)>1 and sys.argv[1]=="--child":child(sys.argv[2:])

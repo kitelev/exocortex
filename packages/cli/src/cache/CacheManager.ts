@@ -174,7 +174,18 @@ export interface CacheStats {
 /**
  * Result of loadOrBuild operation
  */
+export interface DemandReadPlan {
+  /** Raw AST predicates: conservative dense-cut rejection before declaration objects. */
+  directPredicates: ReadonlySet<string>;
+  analyze: (context: import("@kitelev/exocortex-core").PredicateAnalysisContext) =>
+    import("@kitelev/exocortex-core").PredicateAnalysis;
+  namespaceStillCurrent: () => boolean;
+}
+export type PrepareDemandRead = () => Promise<DemandReadPlan | null> | DemandReadPlan | null;
+
 export interface LoadOrBuildResult {
+  /** req 62f84af3: present only for admitted cut; count of all examined raw records. */
+  totalScanned?: number;
   /** The loaded or built triples */
   triples: Triple[];
   /**
@@ -582,9 +593,6 @@ export class CacheManager {
    * write-through overwrite their result with this process's older snapshot.
    */
   private loadedStamp: FileStamp | null = null;
-  // One-shot read attempt only for a demand-read caller. A failed read of an
-  // unchanged file has the same outcome the ordinary loader would have seen.
-  private demandProbe: { failedStamp?: FileStamp } | null = null;
 
   constructor(vaultPath: string) {
     this.vaultPath = path.resolve(vaultPath);
@@ -647,28 +655,9 @@ export class CacheManager {
    * the snapshot so an ordinary fallback can reuse its unchanged read.
    * A stale probe must not materialize a cut or silently drop corrupt terms.
    */
-  async loadFreshPredicateCut(
-    plan: (context: import("@kitelev/exocortex-core").PredicateAnalysisContext) =>
-      import("@kitelev/exocortex-core").PredicateAnalysis,
-    namespaceStillCurrent: () => boolean,
+  private async loadFreshPredicateCut(
+    data: CacheData, startTime: number, request: DemandReadPlan,
   ): Promise<(LoadOrBuildResult & { totalScanned: number }) | null> {
-    const startTime = Date.now();
-    // Don't memoize a verified promise here: on a superseded snapshot it would
-    // retain the obsolete graph during the subsequent ordinary load.
-    this.demandProbe = {};
-    const initialStamp = await this.statCache();
-    const data = await this.readCacheData();
-    if (!data) {
-      if (initialStamp) this.demandProbe.failedStamp = initialStamp;
-      return null;
-    }
-    if (!Number.isSafeInteger(data.metadata.tripleCount) || data.metadata.tripleCount < 32_000 ||
-        data.metadata.fileCount !== data.files.length ||
-        data.metadata.inferredCount !== data.inferred.length) return null;
-    const manifest = this.computeFileManifest();
-    if (!manifest || !isEmptyDiff(diffManifest(data.files, manifest))) return null;
-    if (!(await this.loadedIsCurrent())) return null;
-
     const { InMemoryTripleStore, SUB_PROPERTY_DECLARATION_SKELETON, computeSubPropertyIndex } =
       await import("@kitelev/exocortex-core");
     const counts = new Map<string, number>();
@@ -698,15 +687,21 @@ export class CacheManager {
       totalScanned++;
       const p = t.predicate.value;
       counts.set(p, (counts.get(p) ?? 0) + 1);
-      if (skeleton.has(p)) {
+    }
+    if (data.metadata.tripleCount !== totalScanned || totalScanned < 32_000) return null;
+    let directCount = 0;
+    for (const p of request.directPredicates) directCount += counts.get(p) ?? 0;
+    if (directCount * 2 > totalScanned) return null;
+    // The full declaration skeleton is needed only after the cheap rejection.
+    for (const t of all()) {
+      if (skeleton.has(t.predicate.value)) {
         if (!isCanonicalSerializedTriple(t, isValidIri)) return null;
         declarations.push(this.deserializeTriple(t));
       }
     }
-    if (data.metadata.tripleCount !== totalScanned || totalScanned < 32_000) return null;
     const store = new InMemoryTripleStore();
     await store.addAll(declarations);
-    const analysis = plan({
+    const analysis = request.analyze({
       subPropertyIndex: await computeSubPropertyIndex(store),
       storePredicates: counts.keys(),
     });
@@ -731,11 +726,6 @@ export class CacheManager {
     const explicitCount = triples.length;
     for (const t of data.inferred) {
       if (!admit(t)) return null;
-    }
-    const current = this.computeFileManifest();
-    if (!current || !isEmptyDiff(diffManifest(data.files, current)) ||
-        !(await this.loadedIsCurrent()) || !namespaceStillCurrent()) {
-      return null;
     }
     return {
       triples, explicitCount, zeroTriplePaths: CacheManager.zeroTriplePathsOf(data),
@@ -990,23 +980,10 @@ export class CacheManager {
    *
    * @returns LoadOrBuildResult with triples, cache hit status, mode and duration
    */
-  async loadOrBuild(): Promise<LoadOrBuildResult> {
+  async loadOrBuild(prepareDemandRead?: PrepareDemandRead): Promise<LoadOrBuildResult> {
     const startTime = Date.now();
 
-    const probe = this.demandProbe;
-    this.demandProbe = null;
-    if (probe && this.loaded && !(await this.loadedIsCurrent())) {
-      // Drop obsolete serialized data before the ordinary fallback reads its
-      // replacement; never retain two whole snapshots on purpose.
-      this.loaded = null;
-      this.loadedStamp = null;
-      this.verifiedSnapshotLoad = undefined;
-    }
-    const failedStamp = probe?.failedStamp;
-    const currentStamp = failedStamp ? await this.statCache() : null;
-    const sameFailedRead = !!failedStamp && !!currentStamp &&
-      currentStamp.mtimeMs === failedStamp.mtimeMs && currentStamp.size === failedStamp.size;
-    const cached = sameFailedRead ? null : await this.readCacheData();
+    let cached = await this.readCacheData();
     if (!cached) {
       return this.rebuild(startTime, "cache absent, corrupt or legacy format", null);
     }
@@ -1018,6 +995,48 @@ export class CacheManager {
 
     const diff = diffManifest(cached.files, manifest);
     if (isEmptyDiff(diff)) {
+      // Preserve the ordinary read/delta/rebuild decision. Only a current,
+      // sufficiently large snapshot reaches query preparation and the cut.
+      // Invalid/missing/stale/small do NOT incur an additional cache read,
+      // parser or manifest walk. Existing callers pass no callback.
+      if (prepareDemandRead && Number.isSafeInteger(cached.metadata.tripleCount) &&
+          cached.metadata.tripleCount >= 32_000 &&
+          cached.metadata.fileCount === cached.files.length &&
+          cached.metadata.inferredCount === cached.inferred.length) {
+        let request: DemandReadPlan | null = null;
+        let cut: LoadOrBuildResult | null = null;
+        try {
+          request = await prepareDemandRead();
+          if (request) cut = await this.loadFreshPredicateCut(cached, startTime, request);
+        } catch {
+          // Failed proof is not an answer; preserve ordinary loader behavior.
+          cut = null;
+        }
+        // Revalidate after the optional planning window; even a rejected
+        // cut must not reuse an obsolete graph on the fallback path.
+        const current = this.computeFileManifest();
+        let namespaceCurrent = !request;
+        try {
+          if (request) namespaceCurrent = request.namespaceStillCurrent();
+        } catch {
+          namespaceCurrent = false;
+        }
+        if (!current || !isEmptyDiff(diffManifest(cached.files, current)) ||
+            !(await this.loadedIsCurrent()) || !namespaceCurrent) {
+          // A newer cache may have replaced this one. Drop old references
+          // before a second read; GC timing itself is not a memory guarantee.
+          if (!(await this.loadedIsCurrent())) {
+            this.loaded = null;
+            this.loadedStamp = null;
+            this.verifiedSnapshotLoad = undefined;
+          }
+          cached = null;
+          cut = null;
+          request = null;
+          return this.loadOrBuild();
+        }
+        if (cut) return cut;
+      }
       return {
         triples: this.materializeTriples(cached),
         explicitCount: CacheManager.explicitCountOf(cached),

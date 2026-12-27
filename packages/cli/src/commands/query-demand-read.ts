@@ -3,7 +3,7 @@
  * The command passes its own canonical AST, not query text or a second parser.
  */
 import { analyzeParsedQuery, ExoQLAlgebraTranslator } from "@kitelev/exocortex-core";
-import { CacheManager } from "../cache/CacheManager.js";
+import type { DemandReadPlan } from "../cache/CacheManager.js";
 
 function allowed(o: unknown, keys: string[]): boolean {
   return !!o && typeof o === "object" && Object.keys(o).every(k => keys.includes(k));
@@ -24,7 +24,8 @@ function term(t: unknown, types: string[]): boolean {
   return allowed(n, ["termType", "value"]);
 }
 
-export function isDemandReadBGP(input: unknown): boolean {
+type DemandBGP = { where: Array<{ triples: Array<{ predicate: { value: string } }> }> };
+export function isDemandReadBGP(input: unknown): input is DemandBGP {
   if (!allowed(input, ["type", "queryType", "variables", "where", "prefixes", "base"])) return false;
   const ast = input as { type?: string; queryType?: string; variables?: unknown[]; where?: unknown[] };
   if (ast.type !== "query" || !["SELECT", "ASK"].includes(ast.queryType ?? "")) return false;
@@ -42,20 +43,15 @@ export function isDemandReadBGP(input: unknown): boolean {
     });
 }
 
-export async function tryDemandRead(
-  manager: CacheManager,
+export function demandReadPlanForAst(
   ast: { type: string },
   namespaceStillCurrent: () => boolean,
-) {
+): DemandReadPlan | null {
   if (!isDemandReadBGP(ast)) return null;
-  try {
-    return await manager.loadFreshPredicateCut(
-      context => analyzeParsedQuery(ast, q => new ExoQLAlgebraTranslator().translate(q), context),
-      namespaceStillCurrent,
-    );
-  } catch {
-    // An unavailable proof is not a query answer. Ordinary loader retains the
-    // existing decoder/manifest and refusal/error behavior.
-    return null;
-  }
+  const bgp = ast;
+  return {
+    directPredicates: new Set(bgp.where[0].triples.map(t => t.predicate.value)),
+    analyze: context => analyzeParsedQuery(ast, q => new ExoQLAlgebraTranslator().translate(q), context),
+    namespaceStillCurrent,
+  };
 }

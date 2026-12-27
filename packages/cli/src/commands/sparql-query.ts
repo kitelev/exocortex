@@ -679,37 +679,37 @@ export function sparqlQueryCommand(): Command {
           return { ast: parser.parse(prepared), prepared, prefixes };
         };
         const namespaceStillCurrent = (prefixes: Map<string, string>): boolean => {
-          const current = filterOntologyPrefixes(scanVaultNamespaces(vaultPath));
-          return current.size === prefixes.size && [...prefixes].every(([p, iri]) => current.get(p) === iri);
+          try {
+            const current = filterOntologyPrefixes(scanVaultNamespaces(vaultPath));
+            return current.size === prefixes.size && [...prefixes].every(([p, iri]) => current.get(p) === iri);
+          } catch {
+            return false;
+          }
         };
         let preparedQuery: ReturnType<typeof parsePreparedSingleQuery> | undefined;
-        let demand: Awaited<ReturnType<typeof import("./query-demand-read.js").tryDemandRead>> = null;
-        let manager: import("../cache/CacheManager.js").CacheManager | undefined;
-        if (options.demandRead && readOnly !== null && maxRows === undefined &&
-            !options.stats && !options.explain) {
-          try {
-            const parsed = parsePreparedSingleQuery(prepareSingleQueryText(queryString));
-            readOnly.assertReadOnlyQuery(parsed.ast);
-            preparedQuery = parsed;
-            const { CacheManager } = await import("../cache/CacheManager.js");
-            const { tryDemandRead } = await import("./query-demand-read.js");
-            manager = new CacheManager(vaultPath);
-            demand = await tryDemandRead(manager, parsed.ast, () => namespaceStillCurrent(parsed.prefixes));
-          } catch {
-            // Refusal/parse errors use the existing command error path after
-            // ordinary loading, not a newly introduced fast-path error.
-            preparedQuery = undefined;
+        const prepareDemandRead = options.demandRead && readOnly !== null && maxRows === undefined &&
+          !options.stats && !options.explain
+          ? async () => {
+            try {
+              const parsed = parsePreparedSingleQuery(prepareSingleQueryText(queryString));
+              readOnly.assertReadOnlyQuery(parsed.ast);
+              preparedQuery = parsed;
+              const { demandReadPlanForAst } = await import("./query-demand-read.js");
+              return demandReadPlanForAst(parsed.ast, () => namespaceStillCurrent(parsed.prefixes));
+            } catch {
+              // Refusal/parse errors follow the ordinary command error path.
+              preparedQuery = undefined;
+              return null;
+            }
           }
-        }
-        const loaded: Awaited<ReturnType<typeof loadVaultTriples>> = demand ??
-          await loadVaultTriples(vaultPath, {
-            useCache: useCacheEffective, ...(manager ? { cacheManager: manager } : {}),
-          });
-        const scannedTriples = demand?.totalScanned ?? loaded.triples.length;
-        // Cut path has already revalidated namespaces at handoff. If the
-        // fallback loader observed a newer namespace, parse that input once
-        // for execution rather than using the discarded snapshot's AST.
-        if (!demand && preparedQuery && !namespaceStillCurrent(preparedQuery.prefixes)) {
+          : undefined;
+        const loaded = await loadVaultTriples(vaultPath, {
+          useCache: useCacheEffective, ...(prepareDemandRead ? { prepareDemandRead } : {}),
+        });
+        const scannedTriples = loaded.totalScanned ?? loaded.triples.length;
+        // Cut path has revalidated namespaces at handoff. If ordinary fallback
+        // saw a newer namespace, discard the non-executed provisional AST.
+        if (loaded.totalScanned === undefined && preparedQuery && !namespaceStillCurrent(preparedQuery.prefixes)) {
           preparedQuery = undefined;
         }
         triples = loaded.triples;
