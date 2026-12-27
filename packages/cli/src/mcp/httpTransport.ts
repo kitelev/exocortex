@@ -36,7 +36,7 @@ export interface McpHttpOptions {
   maxBodyBytes?: number;
   maxConcurrentCalls?: number;
   /** Trusted opt-in realm guard; rechecked before releasing any computed response. */
-  beforeResponse?: () => boolean;
+  beforeResponse?: () => boolean | Promise<boolean>;
 }
 
 /** Time allowed to receive a whole request (headers and body); the answer itself may take longer. */
@@ -186,7 +186,7 @@ export function createMcpHttpHandler(
     });
     try {
       const response = await server.handle(decoded, { signal: cancel.signal });
-      if (options.beforeResponse !== undefined && !options.beforeResponse()) {
+      if (options.beforeResponse !== undefined && !(await options.beforeResponse())) {
         sendJson(res, 403, { error: "authorized_read_unavailable" });
         return;
       }

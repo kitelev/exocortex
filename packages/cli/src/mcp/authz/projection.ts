@@ -126,6 +126,48 @@ export interface ProfileBoundary {
   folderMap: ReadonlyMap<string, string>;
 }
 
+/** All source paths remain server-private. The realm-local path is stable
+ * from the globally unique UID and never embeds private folders/other UIDs. */
+export function projectedPath(id: string): string {
+  return "assetspaces/authorized/projection/" + uid(id) + ".md";
+}
+
+function* verifiedSourceFiles(
+  source: string,
+  config: ReadRealmConfig,
+  boundary: ProfileBoundary,
+) {
+  let total = 0;
+  for (const file of readSourceManifest(config)) {
+    if (
+      !boundary.effective.has(file.space) ||
+      boundary.folderMap.get(folderOf(file.path)) !== file.space
+    )
+      return refused();
+    const raw = regularBytes(join(source, file.path), MAX_FILE, false);
+    total += raw.length;
+    if (total > MAX_TOTAL || sha256(raw) !== file.sha256) return refused();
+    yield { file, raw };
+  }
+}
+export function verifySourceSnapshot(
+  source: string,
+  config: ReadRealmConfig,
+  boundary: ProfileBoundary,
+): void {
+  for (const _ of verifiedSourceFiles(source, config, boundary)) {
+    /* verify each pinned file; no projection or output */
+  }
+}
+export function boundaryRevision(boundary: ProfileBoundary): string {
+  return sha256(
+    JSON.stringify([
+      [...boundary.effective].sort(),
+      [...boundary.folderMap].sort(([a], [b]) => a.localeCompare(b)),
+    ]),
+  );
+}
+
 export function prepareAuthorizedProjection(
   source: string,
   destination: string,
@@ -139,17 +181,7 @@ export function prepareAuthorizedProjection(
     config.realm,
   );
   const entries = new Map<string, Entry>();
-  let total = 0;
-  for (const file of readSourceManifest(config)) {
-    const folder = folderOf(file.path);
-    if (
-      !boundary.effective.has(file.space) ||
-      boundary.folderMap.get(folder) !== file.space
-    )
-      return refused();
-    const raw = regularBytes(join(source, file.path), MAX_FILE, false);
-    total += raw.length;
-    if (total > MAX_TOTAL || sha256(raw) !== file.sha256) return refused();
+  for (const { file, raw } of verifiedSourceFiles(source, config, boundary)) {
     const { m, body } = asset(raw);
     const id = uid(m.exo__Asset_uid);
     if (!file.path.endsWith("/" + id + ".md")) return refused();
@@ -228,7 +260,7 @@ export function prepareAuthorizedProjection(
       queryForm = checked.form;
     }
     entries.set(id, {
-      path: file.path,
+      path: projectedPath(id),
       target,
       kind,
       raw,

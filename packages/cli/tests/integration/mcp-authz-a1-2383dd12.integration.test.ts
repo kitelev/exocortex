@@ -138,7 +138,10 @@ describe("read realm graph policy @req:2383dd12-be64-5434-b995-546613b30bff", ()
 
 import { mkdirSync, existsSync, readFileSync } from "fs";
 import { request } from "http";
-import { prepareAuthorizedProjection } from "../../src/mcp/authz/projection.js";
+import {
+  prepareAuthorizedProjection,
+  projectedPath,
+} from "../../src/mcp/authz/projection.js";
 import { readRealmConfig } from "../../src/mcp/authz/config.js";
 import { sha256 } from "../../src/mcp/authz/policy.js";
 import {
@@ -229,14 +232,30 @@ function realmFixture() {
       asset(u, k, { exo__Asset_label: label, ...props }),
       Buffer.from(body),
     ]);
-    const path = "assetspaces/synthetic/" + folder + "/" + u + ".md";
-    mkdirSync(join(source, "assetspaces", "synthetic", folder), {
-      recursive: true,
-      mode: 0o700,
-    });
+    const path =
+      "assetspaces/synthetic/" +
+      folder +
+      "/" +
+      (u === X ? HIDDEN + "/" : "") +
+      u +
+      ".md";
+    mkdirSync(
+      join(
+        source,
+        "assetspaces",
+        "synthetic",
+        folder,
+        ...(u === X ? [HIDDEN] : []),
+      ),
+      {
+        recursive: true,
+        mode: 0o700,
+      },
+    );
     writeFileSync(join(source, path), bytes, { mode: 0o600 });
     files.push({ path, space, sha256: sha256(bytes) });
-    if (space === SHARED) packageRecords.set(u + ".md", bytes);
+    if ([LAYOUT, BLOCK, QUERY].includes(u))
+      packageRecords.set(u + ".md", bytes);
     return path;
   };
   const aPath = sourcePut(
@@ -285,6 +304,33 @@ function realmFixture() {
     {},
     '```sparql\nPREFIX exo: <https://exocortex.my/ontology/exo#>\nSELECT ?s ?label WHERE { ?s exo:Asset_label ?label . FILTER(CONTAINS(STR(?label), " task")) }\n```\n',
   );
+  const rdf = "PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>\n";
+  for (const [u, label, query] of [
+    [
+      "5ba1031d-2c6e-4528-ab81-fb768d8e061a",
+      "Count class",
+      "SELECT (COUNT(?instance) AS ?count) WHERE { ?instance rdf:type ?class . FILTER(CONTAINS(STR(?class), $className)) }",
+    ],
+    [
+      "efb7bb79-6378-44b0-b1ca-9a27e3eeb684",
+      "Class properties",
+      "SELECT ?property (COUNT(?value) AS ?usageCount) WHERE { ?instance rdf:type ?class . ?instance ?property ?value . FILTER(CONTAINS(STR(?class), $className)) FILTER(?property != rdf:type) } GROUP BY ?property ORDER BY DESC(?usageCount)",
+    ],
+    [
+      "b6aa1da9-96b9-4066-99a9-f81cc8b316aa",
+      "List classes",
+      "SELECT ?class (COUNT(?instance) AS ?count) WHERE { ?instance rdf:type ?class } GROUP BY ?class ORDER BY DESC(?count)",
+    ],
+  ])
+    sourcePut(
+      "shared",
+      SHARED,
+      u,
+      "query__NamedQuery",
+      label,
+      {},
+      "```sparql\n" + rdf + query + "\n```\n",
+    );
   const sourceManifest = join(root, "manifest.json"),
     configPath = join(root, "control.json");
   const manifest = Buffer.from(JSON.stringify({ version: 1, files }));
@@ -386,12 +432,14 @@ describe("actual isolated read projection, HTTP grant and portable View", () => 
         f.config.principals.get("bob")!,
         f.boundary,
       );
-      expect(existsSync(join(a, f.hiddenPath))).toBe(false);
-      expect(existsSync(join(a, f.bPath))).toBe(false);
-      expect(existsSync(join(b, f.aPath))).toBe(false);
-      expect(readFileSync(join(a, f.aPath), "utf8")).not.toContain(HIDDEN);
-      expect(left.bodyPaths.has(f.aPath)).toBe(true);
-      expect(right.bodyPaths.has(f.bPath)).toBe(false);
+      expect(existsSync(join(a, projectedPath(HIDDEN)))).toBe(false);
+      expect(existsSync(join(a, projectedPath(id(80))))).toBe(false);
+      expect(existsSync(join(b, projectedPath(X)))).toBe(false);
+      expect(readFileSync(join(a, projectedPath(X)), "utf8")).not.toContain(
+        HIDDEN,
+      );
+      expect(left.bodyPaths.has(projectedPath(X))).toBe(true);
+      expect(right.bodyPaths.has(projectedPath(id(80)))).toBe(false);
       expect(left.view?.block.query).toBe(QUERY);
       expect(left.view).toEqual(right.view);
       f.control.principals.alice.view = {
@@ -509,12 +557,86 @@ describe("actual isolated read projection, HTTP grant and portable View", () => 
       expect(response.text).toContain("Alice task");
       expect(response.text).not.toContain("Sentinel hidden");
       expect(response.text).not.toContain("Bob task");
+      expect(response.text).not.toContain(HIDDEN);
       const call = (name: string, args: Record<string, unknown>) => ({
         jsonrpc: "2.0",
         id: 3,
         method: "tools/call",
         params: { name, arguments: args },
       });
+      const rpc = async (name: string, args: Record<string, unknown>) => {
+        const answer = await post(
+          join(f.root, "sock"),
+          path,
+          alice.accessToken,
+          call(name, args),
+        );
+        expect(answer.status).toBe(200);
+        return JSON.parse(answer.text).result;
+      };
+      const seen = await rpc("search", { text: "task" });
+      expect(seen.content[0].text).toContain("Alice task");
+      expect(seen.content[0].text).not.toContain("Bob task");
+      const open = await rpc("asset_card", { target: X });
+      expect(open.content[0].text).toContain("Alice task");
+      const hiddenCard = await rpc("asset_card", { target: HIDDEN });
+      expect(hiddenCard.content[0].text).not.toContain("Sentinel hidden");
+      const resolved = await rpc("resolve", { uid: X });
+      expect(resolved.content[0].text).toContain(projectedPath(X));
+      expect(resolved.content[0].text).not.toContain(HIDDEN);
+      expect(resolved.content[0].text).not.toContain(f.aPath);
+      const missing = await rpc("resolve", { uid: HIDDEN });
+      expect(missing.content[0].text).not.toContain(f.hiddenPath);
+      const named = await rpc("run_named_query", { uid: QUERY });
+      expect(named.content[0].text).toContain("Alice task");
+      expect(named.content[0].text).not.toContain("Bob task");
+      const shortResolved = await rpc("resolve", { uid: X.slice(0, -1) });
+      expect(shortResolved.content[0].text).toContain(projectedPath(X));
+      expect(shortResolved.content[0].text).not.toContain(HIDDEN);
+      const declinedQuery = await rpc("run_named_query", {
+        uid: QUERY,
+        params: { unsafe: "x" },
+      });
+      expect(declinedQuery.isError).toBe(true);
+      const missingQuery = await rpc("run_named_query", { uid: HIDDEN });
+      expect(missingQuery.isError).toBe(true);
+      const oldBody = await rpc("get_body", { path: f.aPath });
+      expect(oldBody.isError).toBe(true);
+      const classes = await rpc("describe_class", { className: "ems__Task" });
+      expect(classes.content[0].text).not.toContain("Bob task");
+      expect(classes.content[0].text).not.toContain("Sentinel hidden");
+      expect(classes.isError).not.toBe(true);
+      const bobCard = await post(
+        join(f.root, "sock"),
+        path,
+        bob.accessToken,
+        call("asset_card", { target: projectedPath(id(80)), bodyChars: 100 }),
+      );
+      expect(bobCard.text).toContain("Bob task");
+      expect(bobCard.text).not.toContain("BOB BODY");
+      const askHidden = await rpc("sparql_query", {
+        query:
+          'PREFIX exo: <https://exocortex.my/ontology/exo#> ASK { ?s exo:Asset_label "Sentinel hidden" }',
+      });
+      expect(JSON.parse(askHidden.content[0].text).data.data).toMatchObject({
+        kind: "ask",
+        result: false,
+      });
+      const askOwn = await rpc("sparql_query", {
+        query:
+          'PREFIX exo: <https://exocortex.my/ontology/exo#> ASK { ?s exo:Asset_label "Alice task" }',
+      });
+      expect(JSON.parse(askOwn.content[0].text).data.data).toMatchObject({
+        kind: "ask",
+        result: true,
+      });
+      const count = await rpc("sparql_query", {
+        query:
+          'PREFIX exo: <https://exocortex.my/ontology/exo#> SELECT (COUNT(?s) AS ?n) WHERE { ?s exo:Asset_label ?label . FILTER(CONTAINS(STR(?label)," task")) }',
+      });
+      expect(JSON.parse(count.content[0].text).data.data.bindings).toEqual([
+        { n: '"1"^^<http://www.w3.org/2001/XMLSchema#integer>' },
+      ]);
       const bobView = await post(
         join(f.root, "sock"),
         path,
@@ -536,7 +658,7 @@ describe("actual isolated read projection, HTTP grant and portable View", () => 
         join(f.root, "sock"),
         path,
         alice.accessToken,
-        call("get_body", { path: f.aPath }),
+        call("get_body", { path: projectedPath(X) }),
       );
       expect(body.text).toContain("Safe body");
       const write = await post(
@@ -745,6 +867,7 @@ it("actual opt-in HTTP startup resolves the canonical Profile boundary and reser
   );
   let legacyCalls = 0,
     normalLaunches = 0;
+  let narrowCanonicalProfile = false;
   const proc = Object.assign(new EventEmitter(), {
     exit: () => {},
     umask: () => 0,
@@ -776,8 +899,21 @@ it("actual opt-in HTTP startup resolves the canonical Profile boundary and reser
           throw new Error("unexpected normal profile");
         },
       }),
-      makeAuthorizedRunner: () => () =>
-        createSelfCliRunner(resolve("dist/index.js")),
+      makeAuthorizedRunner: () => () => async (args, options) => {
+        const answer = await createSelfCliRunner(resolve("dist/index.js"))(
+          args,
+          options,
+        );
+        if (narrowCanonicalProfile)
+          writeFileSync(
+            join(registry, profileUid + ".md"),
+            asset(profileUid, "3de846cd-1f0e-4f98-8613-b8587aa15174", {
+              exo__Profile_includes: [ref(SB), ref(SHARED)],
+            }),
+            { mode: 0o600 },
+          );
+        return answer;
+      },
     },
   );
   try {
@@ -807,6 +943,23 @@ it("actual opt-in HTTP startup resolves the canonical Profile boundary and reser
     expect(answer.text).not.toContain("Bob task");
     expect(normalLaunches).toBe(0);
     expect(legacyCalls).toBe(0);
+    narrowCanonicalProfile = true;
+    const narrowed = await post(
+      socket,
+      "/p/projected/mcp",
+      t.accessToken,
+      query,
+    );
+    expect(narrowed.status).toBe(403);
+    expect(narrowed.text).not.toContain("Alice task");
+    narrowCanonicalProfile = false;
+    writeFileSync(
+      join(registry, profileUid + ".md"),
+      asset(profileUid, "3de846cd-1f0e-4f98-8613-b8587aa15174", {
+        exo__Profile_includes: [ref(SA), ref(SB), ref(SHARED)],
+      }),
+      { mode: 0o600 },
+    );
     const old = await post(socket, "/mcp", legacy.accessToken, query);
     expect(old.text).toContain("legacy-only");
     expect(legacyCalls).toBe(1);
@@ -831,3 +984,218 @@ it("actual opt-in HTTP startup resolves the canonical Profile boundary and reser
     f.clean();
   }
 }, 20000);
+
+it.each(["profile", "profile-otherwise-allowed", "source"])(
+  "in-flight %s drift refuses release even when pinned config/OAuth unchanged @req:2383dd12-be64-5434-b995-546613b30bff",
+  async (mode) => {
+    const f = realmFixture(),
+      auth = ensureStateDir(join(f.root, "auth")),
+      url = "https://mcp.example.test";
+    writeFileSync(
+      join(auth, STATE_FILES.access),
+      JSON.stringify({
+        version: 1,
+        owners: { alice: { name: "Alice" } },
+        profiles: {
+          legacy: { owners: ["alice"], sensitive: false },
+          projected: { owners: ["alice"], sensitive: false },
+        },
+        legacy: { owner: "alice", profile: "legacy" },
+      }),
+      { mode: 0o600 },
+    );
+    const store = new AuthStore(auth),
+      token = store.issueTokens("synthetic", url + "/p/projected/mcp", {
+        owner: "alice",
+        profile: "projected",
+        authenticatedAt: Date.now(),
+      }).accessToken;
+    let narrowed = false;
+    const realm = new AuthorizedReadRealm({
+      configPath: f.configPath,
+      initial: f.config,
+      source: f.source,
+      exoProfile: id(900),
+      copies: f.copies,
+      version: "test",
+      boundary: async () =>
+        narrowed
+          ? {
+              effective: new Set(
+                mode === "profile-otherwise-allowed"
+                  ? [SA, SB, SHARED, id(999)]
+                  : [SB, SHARED],
+              ),
+              folderMap: f.boundary.folderMap,
+            }
+          : f.boundary,
+      makeRunner: () => async (args, options) => {
+        const result = await createSelfCliRunner(resolve("dist/index.js"))(
+          args,
+          options,
+        );
+        expect(result.exitCode).toBe(0);
+        if (mode.startsWith("profile")) narrowed = true;
+        else
+          writeFileSync(
+            join(f.source, f.aPath),
+            Buffer.concat([
+              readFileSync(join(f.source, f.aPath)),
+              Buffer.from("changed"),
+            ]),
+          );
+        return result;
+      },
+    });
+    const socket = join(f.root, "sock");
+    const server = await listenOnSocket(
+      createOAuthRouter(
+        (_req, res) => res.end("legacy"),
+        new OAuthServer({ publicUrl: url, store }),
+        () => undefined,
+        realm,
+      ),
+      socket,
+    );
+    try {
+      const answer = await post(socket, "/p/projected/mcp", token, {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "view_read", arguments: {} },
+      });
+      expect(answer.status).toBe(403);
+      expect(answer.text).not.toContain("Alice task");
+    } finally {
+      await new Promise<void>((done) => server.close(() => done()));
+      f.clean();
+    }
+  },
+  20000,
+);
+
+import { createServer as createNetServer } from "net";
+macSandbox(
+  "production sandbox denies all protected file canaries, projected file writes and local network @req:2383dd12-be64-5434-b995-546613b30bff",
+  async () => {
+    const f = realmFixture();
+    const generation = join(f.copies, "g123456abcdee"),
+      other = join(f.copies, "other"),
+      auth = join(f.root, "auth"),
+      pkg = join(f.root, "probe-package"),
+      dest = join(generation, "vault");
+    for (const p of [
+      generation,
+      other,
+      auth,
+      pkg,
+      dest,
+      join(generation, "home"),
+      join(generation, "tmp"),
+      join(pkg, "dist"),
+    ])
+      mkdirSync(p, { mode: 0o700 });
+    mkdirSync(join(dest, ".exocortex", "cache"), {
+      recursive: true,
+      mode: 0o700,
+    });
+    const authCanary = join(auth, "secret"),
+      otherCanary = join(other, "asset"),
+      ownPath = join(dest, projectedPath(X));
+    writeFileSync(authCanary, "synthetic auth", { mode: 0o600 });
+    writeFileSync(otherCanary, "synthetic other generation", { mode: 0o600 });
+    prepareAuthorizedProjection(
+      f.source,
+      dest,
+      f.config,
+      f.config.principals.get("alice")!,
+      f.boundary,
+    );
+    const original = readFileSync(ownPath);
+    const script = join(pkg, "dist", "probe.cjs");
+    writeFileSync(
+      script,
+      `
+const fs=require("fs"),net=require("net");
+const p=JSON.parse(process.argv[2]);
+const results={};
+const check=(key,f)=>{try{f();results[key]="ALLOWED";}catch(e){results[key]=e.code||"refused";}};
+for(const [key,path] of Object.entries(p.paths))check(key,()=>fs.readFileSync(path));
+check("projectedWrite",()=>fs.writeFileSync(p.ownPath,"changed"));
+check("projectedDelete",()=>fs.unlinkSync(p.ownPath));
+check("cacheWrite",()=>fs.writeFileSync(p.cache,"test"));
+const socket=net.connect({host:"127.0.0.1",port:p.port});
+socket.once("connect",()=>{results.network="ALLOWED";socket.destroy();console.log(JSON.stringify(results));});
+socket.once("error",e=>{results.network=e.code||"refused";console.log(JSON.stringify(results));});
+setTimeout(()=>{if(!results.network){results.network="timeout";socket.destroy();console.log(JSON.stringify(results));}},1000).unref();
+`,
+      { mode: 0o600 },
+    );
+    let connections = 0;
+    const mock = createNetServer((socket) => {
+      connections++;
+      socket.destroy();
+    });
+    await new Promise<void>((done, reject) => {
+      mock.once("error", reject);
+      mock.listen(0, "127.0.0.1", done);
+    });
+    try {
+      const addr = mock.address();
+      if (!addr || typeof addr === "string") throw new Error("no mock port");
+      const runner = authorizedRunnerFactory(
+        script,
+        10_000,
+        [
+          f.copies,
+          f.source,
+          f.config.policyDir,
+          f.configPath,
+          f.config.sourceManifest,
+          auth,
+        ],
+        realpathSync.native(process.env.HOME!),
+        new Set(),
+      )(generation);
+      const answer = await runner([
+        JSON.stringify({
+          paths: {
+            source: join(f.source, f.aPath),
+            policy: join(f.config.policyDir, POLICY + ".md"),
+            config: f.configPath,
+            manifest: f.config.sourceManifest,
+            auth: authCanary,
+            other: otherCanary,
+          },
+          ownPath,
+          cache: join(dest, ".exocortex", "cache", "canary"),
+          port: addr.port,
+        }),
+      ]);
+      expect({ exitCode: answer.exitCode, stderr: answer.stderr }).toEqual({
+        exitCode: 0,
+        stderr: "",
+      });
+      const result = JSON.parse(answer.stdout);
+      for (const key of [
+        "source",
+        "policy",
+        "config",
+        "manifest",
+        "auth",
+        "other",
+        "projectedWrite",
+        "projectedDelete",
+        "network",
+      ])
+        expect(result[key]).toMatch(/EPERM|EACCES/);
+      expect(result.cacheWrite).toBe("ALLOWED");
+      expect(connections).toBe(0);
+      expect(readFileSync(ownPath)).toEqual(original);
+    } finally {
+      await new Promise<void>((done) => mock.close(() => done()));
+      f.clean();
+    }
+  },
+  15000,
+);

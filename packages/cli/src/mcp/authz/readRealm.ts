@@ -36,6 +36,8 @@ import {
 } from "./config.js";
 import {
   prepareAuthorizedProjection,
+  boundaryRevision,
+  verifySourceSnapshot,
   type ProfileBoundary,
 } from "./projection.js";
 
@@ -192,6 +194,18 @@ export class AuthorizedReadRealm implements AuthorizedRealmHandler {
     this.busy = true;
     let generation: string | undefined;
     let madeGeneration = false;
+    let capturedBoundary: string | undefined;
+    const releaseCurrent = async (): Promise<boolean> => {
+      try {
+        if (!current() || capturedBoundary === undefined) return false;
+        const boundary = await this.boundary();
+        if (boundaryRevision(boundary) !== capturedBoundary) return false;
+        verifySourceSnapshot(this.options.source, config, boundary);
+        return current();
+      } catch {
+        return false;
+      }
+    };
     try {
       // The existing HTTP parser handles body limits/malformed/notification
       // semantics before a generation is built. One read at a time in A1.
@@ -200,6 +214,7 @@ export class AuthorizedReadRealm implements AuthorizedRealmHandler {
           handle: async (message: JsonRpcMessage, context = {}) => {
             if (!current()) return refused();
             const boundary = await this.boundary();
+            capturedBoundary = boundaryRevision(boundary);
             if (!current()) return refused();
             mkdirSync(this.directory, { recursive: true, mode: 0o700 });
             privateDirectory(this.directory);
@@ -233,7 +248,7 @@ export class AuthorizedReadRealm implements AuthorizedRealmHandler {
             return server.handle(message, context);
           },
         },
-        { beforeResponse: current, maxConcurrentCalls: 1 },
+        { beforeResponse: releaseCurrent, maxConcurrentCalls: 1 },
       );
       await handler(req, res);
     } catch {
