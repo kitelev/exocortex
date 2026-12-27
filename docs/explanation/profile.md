@@ -498,8 +498,9 @@ would preview the package and explicitly activate supported capabilities against
 authorized graph. The package must not carry private numbers, credentials or permission grants.
 Imported queries and command declarations must be treated as untrusted until reviewed; the
 server must refuse unsupported or unauthorized effects. This is a product direction, not shipped
-portable-package functionality. A1 covers a bounded read-only slice (Approved requirements, code
-in review); see the [roadmap](../../spec/ROADMAP.md#8-personal-digital-gateway--target-a1-requirements-approved).
+portable-package functionality. A1 covers a bounded read-only slice (requirements Approved, not
+Active; code merged, no production activation or permission change); see the
+[roadmap](../../spec/ROADMAP.md#8-personal-digital-gateway--target-a1-requirements-approved).
 
 ---
 

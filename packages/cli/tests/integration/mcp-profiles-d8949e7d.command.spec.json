@@ -20,10 +20,10 @@
       "_note": "a served profile answers 503 profile_not_served: every axis that needs a profile process fails."
     },
     "MM2_unlisted_not_reported": {
-      "from": "    const served = pool.profiles().filter((name) => names.includes(name) && name !== legacy);",
-      "to": "    const served = pool.profiles();",
+      "from": "const served = pool.profiles().filter((name) => names.includes(name) && name !== legacy && name !== initial?.realm);",
+      "to": "const served = pool.profiles().filter((name) => name !== initial?.realm);",
       "expect": ["P17d"],
-      "_note": "entries the policy does not serve by a process are not named as ignored."
+      "_note": "entries the policy does not serve by a process are not named as ignored. Re-anchored after A1 (2026-12-27): Drop original access-policy/legacy admission filters while preserving new reserved realm exclusion; P17d is unchanged."
     },
     "MM3_store_unchecked": {
       "from": "    await sourceAudiences(prepared.sources, env);\n",

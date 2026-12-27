@@ -129,8 +129,10 @@ consent and trusted handoffs. Target unlisted App Store distribution requires Ap
 
 **Evidence.** Current read-only HTTP MCP and Layout/Profile engines are foundations.
 A1 protected read projection and portable task-table View requirements were approved
-([requirements PR #6](https://github.com/kitelev/exoas-exo-reqs/pull/6)); code remains a
-[draft PR #4811](https://github.com/kitelev/exocortex/pull/4811), not active or deployed.
+([requirements PR #6](https://github.com/kitelev/exoas-exo-reqs/pull/6)) and remain Approved,
+not Active. The implementation merged on 2026-12-27
+([PR #4811](https://github.com/kitelev/exocortex/pull/4811)); release, production activation,
+user permission changes and mobile deployment are not established by this merge.
 Remote writes, mobile OAuth, provisioning, native layout parity, App Store release and external
 service integration need separate specifications, consent and verification.
 

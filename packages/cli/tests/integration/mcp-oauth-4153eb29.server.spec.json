@@ -62,10 +62,10 @@
       "_note": "another path on the same loopback host matches."
     },
     "S9_bearer_no_header": {
-      "from": "    if (valid) return true;",
-      "to": "    if (valid || header === undefined) return true;",
+      "from": "if (grant !== null) return grant;",
+      "to": "if (grant !== null || req.headers.authorization === undefined) return grant ?? {client:\"mutant\", owner:null, profile:null};",
       "expect": ["O1", "O134", "O137c", "O138", "O143b", "O88"],
-      "_note": "F2b (public URL with a path): also O134, O137c, O138, O143b — each expects a request with no token to be 401 (under a path, under an origin, the first call of the discovery walk, under another path)."
+      "_note": "F2b (public URL with a path): also O134, O137c, O138, O143b — each expects a request with no token to be 401 (under a path, under an origin, the first call of the discovery walk, under another path). Re-anchored after A1 (2026-12-27): Bearer check now returns a trusted grant; synthesize one only for missing header, preserving original bypass semantics."
     },
     "S52_bearer_case": {
       "from": "+=*)$/i.exec(header)",
@@ -74,14 +74,14 @@
       "_note": "the bearer scheme is matched case-sensitively (review round 1, LOW)."
     },
     "S53_continue_skipped": {
-      "from": "      if (wantsContinue) res.writeContinue();\n",
-      "to": "",
+      "from": "      if (wantsContinue) res.writeContinue();\n      await handler(req, res);",
+      "to": "      await handler(req, res);",
       "expect": ["O88b"],
-      "_note": "an authorised request announcing 100-continue is never invited to send its body."
+      "_note": "an authorised request announcing 100-continue is never invited to send its body. Re-anchored after A1 (2026-12-27): Two 100-continue sites after A1; target legacy/general handler site whose O88b axis specifies this requirement, not the separate protected route."
     },
     "S10_bearer_any_token": {
-      "from": "      valid = this.store.verifyAccess(match?.[1] ?? \"\", this.resource, this.profile) !== null;",
-      "to": "      valid = this.store !== undefined;",
+      "from": "return this.store.verifyAccess(\n        match?.[1] ?? \"\",\n        this.resource,\n        this.profile,\n      );",
+      "to": "return {client:\"mutant\", owner:null, profile:null};",
       "expect": [
         "O1",
         "O105",
@@ -114,7 +114,7 @@
         "O63",
         "O88"
       ],
-      "_note": "F2b (public URL with a path): also O134, O137c, O138, O143b (no token must be 401) and O135, O143 (a token for another resource must be refused under a path). Re-anchored for req bea88451 (realm views: the call carries the realm profile)."
+      "_note": "F2b (public URL with a path): also O134, O137c, O138, O143b (no token must be 401) and O135, O143 (a token for another resource must be refused under a path). Re-anchored for req bea88451 (realm views: the call carries the realm profile). Re-anchored after A1 (2026-12-27): Bearer parser now returns AccessGrant; replace validation with unconditional synthetic acceptance, same guard removal."
     },
     "S12_path_prefix": {
       "from": "    if (located.path === realm.mcpPath) {",

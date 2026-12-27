@@ -47,11 +47,12 @@ flowchart TB
 
 The existing local CLI is a privileged local tool; the HTTP MCP surface is read-only and
 authenticated. Keep principal, resource, policy revision and data scope independent of the
-client's declarations. The proposed graph-authorized A1 realm is an opt-in bounded read projection
+client's declarations. The graph-authorized A1 realm implementation is an opt-in bounded read projection
 with fail-closed denial and revocation checks, plus one portable class-level Task table Layout.
 Its two requirements are Approved, not Active ([requirements PR #6](https://github.com/kitelev/exoas-exo-reqs/pull/6));
-the implementation is a [draft PR #4811](https://github.com/kitelev/exocortex/pull/4811), not a
-shipped or deployed service. It does not authorize remote semantic writes.
+the implementation merged via [PR #4811](https://github.com/kitelev/exocortex/pull/4811) on
+2026-12-27. Merged source is not evidence of release, production activation, user permission changes
+or mobile deployment. It does not authorize remote semantic writes.
 
 Target architecture: clients interpret one versioned graph-native Layout/queries/commands
 contract, adapting supported components to device capabilities. The server exposes authorized
