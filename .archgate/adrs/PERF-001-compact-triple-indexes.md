@@ -7,13 +7,13 @@ rules: false
 
 # Compact permutation indexes in InMemoryTripleStore
 
-Status: **Proposed** (review required before merge). Scope: a bounded, measured contribution to [#4592](https://github.com/kitelev/exocortex/issues/4592), not closure of the whole memory-pressure incident.
+Status: **Accepted** (owner-approved 2026-12-27). Scope: a bounded, measured contribution to [#4592](https://github.com/kitelev/exocortex/issues/4592), not closure of the whole memory-pressure incident.
 
 ## Context
 
 The report identifies the full in-memory graph per process as a major source of memory pressure, with triple-store indexes dominating the post-GC heap in the maintainer's prior measurement. At the current baseline `956adddfc`, the store maintains six nested Map/Set permutation indexes for every unique triple. OPS is never read. The SOP leaf `(subject, object) → predicates` duplicates the OSP leaf `(object, subject) → predicates`, and both are populated/removed in identical triple insertion order. OSP already serves `match(?, ?, object)`.
 
-## Proposed acceptance contract
+## Acceptance contract
 
 - When a unique triple is added or removed, maintain exactly four permutation indexes (SPO, PSO, POS, OSP), alongside the existing triple map, UUID index, named graph isolation and match cache. Do not allocate/write redundant SOP and OPS indexes. The structural resource budget is two fewer index updates per admitted/removed triple.
 - When matching any of the eight bound/wildcard masks, preserve the same exact triple identities and existing insertion/grouping order, including `match(subject, ?, object)`; that pair must use the existing OSP leaf directly, not scan a group or the graph.
