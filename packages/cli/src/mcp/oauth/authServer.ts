@@ -52,7 +52,7 @@
  * are the legacy realm, of the legacy profile. Without a policy nothing changes.
  */
 import type { IncomingMessage, ServerResponse } from "http";
-import { AuthStore, type JournalEntry } from "./authState.js";
+import { AuthStore, type JournalEntry, type AccessGrant } from "./authState.js";
 import { base64url, constantTimeEqual, fromBase64url, isPkceVerifier, pkceChallenge, randomToken, tokenHash } from "./crypto.js";
 import { verifyAssertion, verifyRegistration } from "./webauthn.js";
 import { POLICY_NAME, isAdmitted, type AccessPolicy } from "./accessPolicy.js";
@@ -376,27 +376,52 @@ export class OAuthServer {
    * before anything reads the body, and the connection is closed after it.
    */
   checkBearer(req: IncomingMessage, res: ServerResponse): boolean {
+    return this.authenticateBearer(req, res) !== null;
+  }
+
+  /** Obtain the trusted grant without sending any response; used to recheck
+   * an opt-in read projection just before output release. */
+  currentGrant(req: IncomingMessage): AccessGrant | null {
     const header = req.headers.authorization;
-    const match = typeof header === "string" ? /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/i.exec(header) : null;
-    // Every request is verified, a missing or malformed header as the empty
-    // token (no stored hash matches it): no request-controlled branch skips the check.
-    let valid = false;
+    const match =
+      typeof header === "string"
+        ? /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/i.exec(header)
+        : null;
     try {
-      valid = this.store.verifyAccess(match?.[1] ?? "", this.resource, this.profile) !== null;
+      return this.store.verifyAccess(
+        match?.[1] ?? "",
+        this.resource,
+        this.profile,
+      );
     } catch {
-      valid = false;
+      return null;
     }
-    if (valid) return true;
+  }
+
+  authenticateBearer(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): AccessGrant | null {
+    const grant = this.currentGrant(req);
+    if (grant !== null) return grant;
     const challenge =
-      header === undefined
+      req.headers.authorization === undefined
         ? `Bearer resource_metadata="${this.resourceMetadataUrl}"`
         : `Bearer error="invalid_token", resource_metadata="${this.resourceMetadataUrl}"`;
     res.once("finish", () => req.destroy());
-    sendJson(res, 401, { error: "invalid_token", error_description: "A valid access token for this resource is required" }, {
-      "WWW-Authenticate": challenge,
-      Connection: "close",
-    });
-    return false;
+    sendJson(
+      res,
+      401,
+      {
+        error: "invalid_token",
+        error_description: "A valid access token for this resource is required",
+      },
+      {
+        "WWW-Authenticate": challenge,
+        Connection: "close",
+      },
+    );
+    return null;
   }
 
   // ------------------------------------------------------------ routing
@@ -1171,10 +1196,21 @@ export type McpRequestHandler = (req: IncomingMessage, res: ServerResponse) => P
  * `profileHandler`, and answers 503 `profile_not_served` after the token check
  * when there is none (req bea88451).
  */
+export interface AuthorizedRealmHandler {
+  realm: string;
+  handle(
+    req: IncomingMessage,
+    res: ServerResponse,
+    grant: AccessGrant,
+    current: () => boolean,
+  ): Promise<void>;
+}
+
 export function createOAuthRouter(
   mcpHandler: McpRequestHandler,
   oauth: OAuthServer,
   profileHandler: (profile: string) => McpRequestHandler | undefined = () => undefined,
+  authorized?: AuthorizedRealmHandler,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   return async (req, res) => {
     const raw = req.url ?? "";
@@ -1198,7 +1234,41 @@ export function createOAuthRouter(
       return;
     }
     if (located.path === realm.mcpPath) {
-      if (!realm.checkBearer(req, res)) return;
+      // A configured protected realm never falls back to the old unfiltered
+      // handler, even if its policy or source becomes unavailable.
+      if (authorized !== undefined && realm.profile === authorized.realm) {
+        const grant = realm.authenticateBearer(req, res);
+        if (grant === null) return;
+        if (
+          realm.legacyProfile ||
+          grant.owner === null ||
+          grant.profile !== authorized.realm
+        ) {
+          req.resume();
+          sendJson(res, 403, { error: "authorized_read_unavailable" });
+          return;
+        }
+        if (wantsContinue) res.writeContinue();
+        await authorized.handle(req, res, grant, () => {
+          const current = realm.currentGrant(req);
+          return (
+            current !== null &&
+            current.owner === grant.owner &&
+            current.client === grant.client &&
+            current.profile === grant.profile
+          );
+        });
+        return;
+      }
+      if (authorized !== undefined) {
+        const grant = realm.authenticateBearer(req, res);
+        if (grant === null) return;
+        if (grant.profile === authorized.realm) {
+          req.resume();
+          sendJson(res, 403, { error: "authorized_read_unavailable" });
+          return;
+        }
+      } else if (!realm.checkBearer(req, res)) return;
       const handler = realm.legacyProfile ? mcpHandler : profileHandler(realm.profile ?? "");
       if (handler === undefined) {
         req.resume();
