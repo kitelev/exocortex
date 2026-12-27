@@ -114,27 +114,46 @@ describe("fresh demand read", () => {
     }
   });
 
-  it("D3 " + REQ + " invalid mode fails before loading; unsupported shape and refused forms retain ordinary behavior", async () => {
+  // Keep each ordinary/opt-in pair in one test and give it the same fresh
+  // fixture via beforeEach. D3 previously budgeted fifteen real CLI calls
+  // collectively against one Jest timeout, making coverage CI load a
+  // timing-dependent failure even when every case behaved correctly.
+  it("D3 " + REQ + " invalid mode fails before loading", async () => {
     const load = jest.spyOn(CacheManager.prototype, "loadOrBuild");
     const cut = cutSpy();
     const invalid = await cli(query, ["--demand-read"], ["--read-only", "--output", "json"]);
     expect(invalid.doc.success).toBe(false);
     expect(load).not.toHaveBeenCalled();
-    for (const q of [query + " LIMIT 1", "SELECT ?p WHERE { <" + s + "> ?p ?o }",
-      "SELECT ?s WHERE { SERVICE <http://127.0.0.1:9/sparql> { ?s ?p ?o } }",
-      "SELECT ?s FROM <urn:synthetic:g> WHERE { ?s ?p ?o }",
-      "INSERT DATA { <urn:synthetic:s> <urn:synthetic:p> <urn:synthetic:o> }"]) {
-      const a = await cli(q);
-      const b = await cli(q, ["--demand-read"]);
-      expect(stable(b.doc)).toEqual(stable(a.doc));
-      expect(b.failure).toEqual(a.failure);
-    }
-    for (const extra of [["--max-rows", "1"], ["--stats"]]) {
-      const a = await cli(query, extra);
-      const b = await cli(query, [...extra, "--demand-read"]);
-      expect(stable(b.doc)).toEqual(stable(a.doc));
-      expect(b.failure).toEqual(a.failure);
-    }
+    expect(cut).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["limit", query + " LIMIT 1", true],
+    ["variable predicate", "SELECT ?p WHERE { <" + s + "> ?p ?o }", true],
+    ["SERVICE", "SELECT ?s WHERE { SERVICE <http://127.0.0.1:9/sparql> { ?s ?p ?o } }", false],
+    ["FROM", "SELECT ?s FROM <urn:synthetic:g> WHERE { ?s ?p ?o }", false],
+    ["INSERT", "INSERT DATA { <urn:synthetic:s> <urn:synthetic:p> <urn:synthetic:o> }", false],
+  ] as const)("D3 " + REQ + " unsupported/refused %s retains ordinary behavior", async (_name, q, mustLoad) => {
+    const load = jest.spyOn(CacheManager.prototype, "loadOrBuild");
+    const cut = cutSpy();
+    const a = await cli(q);
+    const b = await cli(q, ["--demand-read"]);
+    expect(stable(b.doc)).toEqual(stable(a.doc));
+    expect(b.failure).toEqual(a.failure);
+    expect(cut).not.toHaveBeenCalled();
+    if (mustLoad) expect(load).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["max rows", ["--max-rows", "1"]],
+    ["stats", ["--stats"]],
+  ])("D3 " + REQ + " fallback flag %s retains ordinary behavior", async (_name, extra) => {
+    const load = jest.spyOn(CacheManager.prototype, "loadOrBuild");
+    const cut = cutSpy();
+    const a = await cli(query, extra);
+    const b = await cli(query, [...extra, "--demand-read"]);
+    expect(stable(b.doc)).toEqual(stable(a.doc));
+    expect(b.failure).toEqual(a.failure);
     expect(cut).not.toHaveBeenCalled();
     expect(load).toHaveBeenCalled();
   });
