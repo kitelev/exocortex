@@ -492,11 +492,14 @@ assumption that removal erases other copies.
 | Encryption             | Protect data under an appropriate key and threat model | Does not by itself prevent an authorized reader or screenshot from disclosing contents |
 | Explicit access policy | Authorize a principal, resource and operation          | Must be enforced at the boundary; composition does not grant authority                 |
 
-Portable Profiles and Layouts are configuration, not rights. For example, a CFO may publish a
-finance context with declared dependencies and a reporting view; a recipient can preview the
-package and activate supported capabilities against their own authorized graph. The package
-must not carry private numbers, credentials or permission grants. Imported queries and command
-declarations are untrusted until reviewed; unsupported or unauthorized effects are refused.
+Portable Profiles and Layouts are configuration, not rights. In the target sharing workflow, a CFO
+could publish a finance context with declared dependencies and a reporting view; the recipient
+would preview the package and explicitly activate supported capabilities against their own
+authorized graph. The package must not carry private numbers, credentials or permission grants.
+Imported queries and command declarations must be treated as untrusted until reviewed; the
+server must refuse unsupported or unauthorized effects. This is a product direction, not shipped
+portable-package functionality. A1 covers a bounded read-only slice (Approved requirements, code
+in review); see the [roadmap](../../spec/ROADMAP.md#8-personal-digital-gateway--target-a1-requirements-approved).
 
 ---
 

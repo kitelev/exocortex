@@ -33,9 +33,9 @@ product directions, not deployed offerings or demonstrated market adoption.
 
 ## Product direction
 
-The first useful experience is a graph-defined task or knowledge view within five minutes of
+The target is a first useful graph-defined task or knowledge view within five minutes of
 connecting to an available endpoint, or a first authorized action in a newly provisioned context.
-Self-hosted provisioning is measured separately. The user chooses where their data lives;
+Five minutes is a target, not a measured result. Self-hosted provisioning is measured separately. The user chooses where their data lives;
 an optional provisioning service is a future choice, not a dependency or a current hosted product.
 
 | Segment     | Intended value, not a current offering                                                                                                                                                                               |
