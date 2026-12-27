@@ -92,6 +92,8 @@ export interface GroupKillingRunnerOptions {
    * the server kills the profile process and its calls together; a timeout kills the call by its pid.
    */
   inProcessGroup?: boolean;
+  /** Trusted internal executable prefix for an isolated read projection. */
+  launch?: { executable: string; prefix: string[]; cwd: string };
 }
 
 /** Exit code a run reports when it was killed because its client went away or the server stopped. */
@@ -138,12 +140,17 @@ export function createGroupKillingCliRunner(entryPath: string, options: GroupKil
       const env: NodeJS.ProcessEnv = { ...(options.env ?? process.env) };
       delete env[SPARQL_SERVICE_ENV];
 
-      const child = spawn(process.execPath, [entryPath, ...args], {
-        detached: true,
-        stdio: ["ignore", "pipe", "pipe"],
-        env,
-        ...(options.inProcessGroup === true ? { detached: false } : {}),
-      });
+      const child = spawn(
+        options.launch?.executable ?? process.execPath,
+        [...(options.launch?.prefix ?? []), entryPath, ...args],
+        {
+          detached: true,
+          stdio: ["ignore", "pipe", "pipe"],
+          env,
+          ...(options.launch === undefined ? {} : { cwd: options.launch.cwd }),
+          ...(options.inProcessGroup === true ? { detached: false } : {}),
+        },
+      );
 
       const out: Buffer[] = [];
       const err: Buffer[] = [];

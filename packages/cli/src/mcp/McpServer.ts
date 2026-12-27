@@ -8,7 +8,8 @@ import {
   type CreateEffortInput,
 } from "./tools.js";
 import { READ_TOOLS, READ_ONLY_PROTOCOL_VERSION, buildReadToolCall, isReadToolName } from "./readTools.js";
-import { capAnswer } from "./answerCap.js";
+import { capAnswer, parseCliOutput, MAX_ANSWER_CHARS } from "./answerCap.js";
+import type { Projection } from "./authz/projection.js";
 
 /**
  * MCP revision this server speaks. The handshake echoes it back so a client can
@@ -55,10 +56,33 @@ export interface McpServerDeps {
    */
   readOnly?: {
     vault: string;
+    /** Opt-in A1 realm: the already authorized, private projection. */
+    authorized?: Projection;
     /** One journal line per tool call; never receives argument values. */
     log?: (entry: ReadCallLogEntry) => void;
   };
 }
+
+const AUTHORIZED_VIEW_TOOLS = [
+  {
+    name: "view_preview",
+    description: "Preview the selected read-only portable View package.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "view_read",
+    description: "Read the explicitly active authorized query-table View.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+] as const;
 
 /** What the journal records about one read tool call — no argument values. */
 export interface ReadCallLogEntry {
@@ -192,7 +216,10 @@ export class McpServer {
         return {
           jsonrpc: "2.0",
           id: responseId,
-          result: { tools: this.deps.readOnly ? READ_TOOLS : MCP_TOOLS },
+          result: { tools: this.deps.readOnly ? this.deps.readOnly.authorized
+                ? [...READ_TOOLS, ...AUTHORIZED_VIEW_TOOLS]
+                : READ_TOOLS : MCP_TOOLS,
+          },
         };
 
       case "tools/call":
@@ -238,14 +265,115 @@ export class McpServer {
       return result;
     };
 
+    if (readOnly.authorized) {
+      const projection = readOnly.authorized;
+      const a = params.arguments;
+      const obj =
+        a !== null && typeof a === "object" && !Array.isArray(a)
+          ? (a as Record<string, unknown>)
+          : {};
+      const deny = (): McpToolResult =>
+        record(textResult("authorized operation unavailable", true), "refused");
+      if (params.name === "view_preview" || params.name === "view_read") {
+        if (
+          (a !== undefined && a !== obj) ||
+          Object.keys(obj).length !== 0 ||
+          projection.view === undefined
+        )
+          return deny();
+        const view = projection.view;
+        const descriptor = {
+          protocol: "exo.view/1",
+          view,
+          policyRevision: projection.policyRevision,
+          capabilities: ["read.metadata", "query"],
+        };
+        if (params.name === "view_preview")
+          return record(
+            textResult(capAnswer(JSON.stringify(descriptor))),
+            "ok",
+          );
+        if (!view.active || !projection.queryUids.has(view.block.query))
+          return deny();
+        const q = buildReadToolCall(
+          "run_named_query",
+          { uid: view.block.query },
+          readOnly.vault,
+        );
+        if ("refusal" in q) return deny();
+        const result = await this.deps.runCli(q.argv, { signal });
+        if (result.exitCode !== 0) return deny();
+        const parsed = parseCliOutput(result.stdout) as {
+          success?: unknown;
+          data?: { kind?: unknown; rows?: unknown };
+        } | null;
+        const rows = parsed?.data?.rows;
+        if (
+          parsed?.success !== true ||
+          parsed.data?.kind !== "select" ||
+          !Array.isArray(rows)
+        )
+          return deny();
+        const limited = rows.slice(0, view.block.limit);
+        // Preserve a complete descriptor even when rows exceed answer budget.
+        let count = limited.length;
+        let response = JSON.stringify({
+          data: {
+            ...descriptor,
+            block: { ...view.block, rows: limited },
+            omitted: rows.length - count,
+          },
+          truncated: count < rows.length,
+        });
+        while (response.length > MAX_ANSWER_CHARS && count > 0) {
+          count = Math.floor(count / 2);
+          response = JSON.stringify({
+            data: {
+              ...descriptor,
+              block: { ...view.block, rows: limited.slice(0, count) },
+              omitted: rows.length - count,
+            },
+            truncated: true,
+          });
+        }
+        if (response.length > MAX_ANSWER_CHARS) return deny();
+        return record(textResult(response), "ok");
+      }
+      if (
+        params.name === "get_body" &&
+        (typeof obj.path !== "string" || !projection.bodyPaths.has(obj.path))
+      )
+        return deny();
+      if (
+        params.name === "run_named_query" &&
+        (typeof obj.uid !== "string" ||
+          !projection.queryUids.has(obj.uid) ||
+          (obj.params !== undefined &&
+            (obj.params === null ||
+              typeof obj.params !== "object" ||
+              Array.isArray(obj.params) ||
+              Object.keys(obj.params).length !== 0)))
+      )
+        return deny();
+    }
     const call = buildReadToolCall(params.name, params.arguments, readOnly.vault);
     if ("refusal" in call) {
       // Refusals echo client-supplied names only clipped (readTools `echo`), so they stay short.
-      return record(textResult(call.refusal, true), "refused");
+      return record(textResult(
+          readOnly.authorized
+            ? "authorized operation unavailable"
+            : call.refusal, true,
+        ), "refused",
+      );
     }
 
     const run = await this.deps.runCli(call.argv, { signal });
     if (run.exitCode !== 0) {
+      if (readOnly.authorized)
+        return record(
+          textResult("authorized operation unavailable", true),
+          "cli-error",
+        );
       const detail = run.stderr.trim() || run.stdout.trim() || "(no diagnostic output)";
       return record(textResult(capAnswer(`exocortex-cli exited ${run.exitCode}\n${detail}`), true), "cli-error");
     }
