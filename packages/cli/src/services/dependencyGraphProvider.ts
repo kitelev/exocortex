@@ -1,11 +1,11 @@
-import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, readdir } from "node:fs/promises";
+import { join, sep } from "node:path";
 import {
   extractAssetReference,
   frontmatterBlockBody,
   parseYamlFrontmatterTolerant,
 } from "@kitelev/exocortex-core";
-import { NodeFsAdapter } from "../adapters/NodeFsAdapter.js";
+import type { NodeFsAdapter } from "../adapters/NodeFsAdapter.js";
 import {
   isNodeModulesPath,
   isTemplatesPath,
@@ -68,6 +68,11 @@ function reference(value: unknown) {
     return "";
   return uuid.test(target) ? target.toLowerCase() : target;
 }
+// Only the native Windows separator is a separator. On POSIX a backslash
+// is a literal filename character, distinct from a nested slash path.
+function slashPath(path: string): string {
+  return sep === "\\" ? path.replace(/\\/g, "/") : path;
+}
 function asRef({ uid, label, path }: AssetRef): AssetRef {
   return { uid, label, path };
 }
@@ -114,14 +119,27 @@ class Snapshot {
   }
   resolve(ref: string) {
     if (uuid.test(ref)) return this.byUid.get(ref) ?? [];
-    const name = ref.replace(/^\//, "").replace(/\.md$/, "");
-    if (ref.includes("/") || ref.endsWith(".md")) {
+    const pathRef = slashPath(ref);
+    const name = pathRef.replace(/\.md$/, "");
+    if (pathRef.includes("/")) {
+      // A qualified path is an exact vault-relative declaration, not a
+      // hint to search for its basename elsewhere. Never canonicalize
+      // absolute, traversal or empty segments into another descriptor.
+      if (
+        pathRef
+          .split("/")
+          .some((part) => !part || part === "." || part === "..")
+      )
+        return [];
+      const exact = this.paths.get(name + ".md");
+      return exact ? [exact] : [];
+    }
+    if (pathRef.endsWith(".md")) {
       const exact = this.paths.get(name + ".md");
       if (exact) return [exact];
     }
-    return [
-      ...new Set(this.names.get(name.slice(name.lastIndexOf("/") + 1)) ?? []),
-    ];
+    // Bare labels, aliases and basenames keep the existing unique lookup.
+    return [...new Set(this.names.get(name) ?? [])];
   }
 }
 
@@ -134,11 +152,12 @@ type AuditReader = Pick<NodeFsAdapter, "getMarkdownFiles" | "readFile"> & {
 // beneath the selected root are incomplete evidence, not traversable inputs:
 // inspecting a link target to classify its type would cross that boundary.
 function auditReader(root: string): AuditReader {
-  const adapter = new NodeFsAdapter(root);
   const enumerationDiagnostics: Diagnostic[] = [];
   return {
     enumerationDiagnostics,
-    readFile: (path: string) => adapter.readFile(path),
+    // The enumeration yields literal root-relative paths; avoid the shared
+    // adapter's compatibility heuristic for stripped absolute paths.
+    readFile: (path: string) => readFile(join(root, path), "utf8"),
     async getMarkdownFiles() {
       enumerationDiagnostics.length = 0;
       const files: string[] = [];
@@ -176,9 +195,7 @@ async function load(adapter: AuditReader) {
   const snapshot = new Snapshot();
   const markdownFiles = await adapter.getMarkdownFiles();
   snapshot.diagnostics.push(...(adapter.enumerationDiagnostics ?? []));
-  for (const path of [
-    ...new Set(markdownFiles.map((p) => p.replace(/\\/g, "/"))),
-  ].sort()) {
+  for (const path of [...new Set(markdownFiles.map(slashPath))].sort()) {
     if (isTemplatesPath(path) || isNodeModulesPath(path)) continue;
     let content: string;
     try {

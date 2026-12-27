@@ -16,9 +16,10 @@ import {
   mkdirSync,
   symlinkSync,
   unlinkSync,
+  renameSync,
 } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { buildSync } from "esbuild";
@@ -230,6 +231,110 @@ describe("audit cycles #4755", () => {
     write(1, "Profile", []);
     expect(report(0, ...args).clean).toBe(true);
   }, 30000);
+  (process.platform === "win32" ? it.skip : it)(
+    "keeps POSIX literal backslashes distinct from directory separators @req:8be3b3c4-c048-568a-9e33-b8f03a76083b",
+    () => {
+      const args = ["--level", "profile"];
+      mkdirSync(join(vault, "a"));
+      write(1, "Profile", []);
+      renameSync(join(vault, uid(1) + ".md"), join(vault, "a", "b.md"));
+      write(2, "Profile", [2]);
+      renameSync(join(vault, uid(2) + ".md"), join(vault, "a\\b.md"));
+      const result = report(1, ...args);
+      expect(result.levels[0]).toMatchObject({
+        nodeCount: 2,
+        edgeCount: 1,
+        components: [
+          {
+            members: [{ uid: uid(2), path: "a\\b.md" }],
+            witness: [uid(2), uid(2)],
+          },
+        ],
+      });
+      // Removing only the closing declaration, not the colliding path, must
+      // restore a populated clean graph with BOTH identities included.
+      writeFileSync(
+        join(vault, "a\\b.md"),
+        [
+          "---",
+          "exo__Asset_uid: " + uid(2),
+          'exo__Instance_class: "[[exo__Profile]]"',
+          "---",
+        ].join("\n"),
+      );
+      expect(report(0, ...args).levels[0].nodeCount).toBe(2);
+    },
+    20000,
+  );
+  (process.platform === "win32" ? it.skip : it)(
+    "reads literal enumerated path even if it resembles the stripped absolute root @req:8be3b3c4-c048-568a-9e33-b8f03a76083b",
+    () => {
+      const args = ["--level", "profile"];
+      write(1, "Profile", []);
+      write(2, "Profile", [2]);
+      const nested = vault.replace(/^\/+/, "") + "/shadow.md";
+      mkdirSync(dirname(join(vault, nested)), { recursive: true });
+      renameSync(join(vault, uid(2) + ".md"), join(vault, nested));
+      writeFileSync(join(vault, "shadow.md"), "ordinary Markdown");
+      const result = report(1, ...args);
+      expect(result.levels[0]).toMatchObject({
+        nodeCount: 2,
+        edgeCount: 1,
+        components: [
+          {
+            members: [{ uid: uid(2), path: nested }],
+            witness: [uid(2), uid(2)],
+          },
+        ],
+      });
+    },
+    20000,
+  );
+  it("resolves qualified paths exactly without basename fallback @req:8be3b3c4-c048-568a-9e33-b8f03a76083b", () => {
+    const args = ["--level", "profile"];
+    mkdirSync(join(vault, "other"));
+    write(2, "Profile", []);
+    renameSync(join(vault, uid(2) + ".md"), join(vault, "other", "B.md"));
+    function source(ref: string) {
+      writeFileSync(
+        join(vault, "source.md"),
+        [
+          "---",
+          "exo__Asset_uid: " + uid(1),
+          'exo__Instance_class: "[[exo__Profile]]"',
+          "exo__Profile_imports: " + JSON.stringify("[[" + ref + "]]"),
+          "---",
+        ].join("\n"),
+      );
+    }
+    // A matching basename elsewhere cannot repair a missing qualified path.
+    for (const ref of [
+      "missing/B.md",
+      "missing/B",
+      "/other/B.md",
+      "./other/B.md",
+      "../other/B.md",
+      "other//B.md",
+      "other/B.md/",
+    ]) {
+      source(ref);
+      const result = report(2, ...args);
+      expect(result.levels[0]).toMatchObject({
+        edgeCount: 0,
+        diagnostics: [{ code: "unresolved", path: "source.md" }],
+      });
+    }
+    // Exact relative paths and ordinary unqualified unique basename forms
+    // keep their old behavior, including the optional .md suffix.
+    for (const ref of ["other/B.md", "other/B", "B", "B.md"]) {
+      source(ref);
+      expect(report(0, ...args).levels[0].edgeCount).toBe(1);
+    }
+    if (process.platform === "win32") {
+      source("other\\B.md");
+      expect(report(0, ...args).levels[0].edgeCount).toBe(1);
+    }
+  }, 25000);
   it("separates empty populations, malformed input and invocation errors", () => {
     write(1, "Profile", []);
     expect(report(2).verdict).toBe("BROKEN");
