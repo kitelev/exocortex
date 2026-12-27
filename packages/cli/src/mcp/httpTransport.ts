@@ -35,6 +35,8 @@ export const JSON_RPC_BUSY = -32000;
 export interface McpHttpOptions {
   maxBodyBytes?: number;
   maxConcurrentCalls?: number;
+  /** Trusted opt-in realm guard; rechecked before releasing any computed response. */
+  beforeResponse?: () => boolean | Promise<boolean>;
 }
 
 /** Time allowed to receive a whole request (headers and body); the answer itself may take longer. */
@@ -95,7 +97,7 @@ function readBody(req: IncomingMessage, limit: number): Promise<Buffer | null> {
 
 /** Build the request handler of the HTTP transport around a read-only {@link McpServer}. */
 export function createMcpHttpHandler(
-  server: McpServer,
+  server: Pick<McpServer, "handle">,
   options: McpHttpOptions = {},
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
@@ -184,6 +186,10 @@ export function createMcpHttpHandler(
     });
     try {
       const response = await server.handle(decoded, { signal: cancel.signal });
+      if (options.beforeResponse !== undefined && !(await options.beforeResponse())) {
+        sendJson(res, 403, { error: "authorized_read_unavailable" });
+        return;
+      }
       if (response === null) {
         sendEmpty(res, 202);
       } else {
@@ -193,7 +199,12 @@ export function createMcpHttpHandler(
       sendJson(
         res,
         500,
-        errorBody(JSON_RPC_INTERNAL_ERROR, `Internal error: ${error instanceof Error ? error.message : String(error)}`, requestId),
+        errorBody(JSON_RPC_INTERNAL_ERROR,
+          options.beforeResponse
+            ? "authorized read unavailable"
+            : `Internal error: ${error instanceof Error ? error.message : String(error)}`,
+          requestId,
+        ),
       );
     } finally {
       if (isToolCall) callsInFlight--;

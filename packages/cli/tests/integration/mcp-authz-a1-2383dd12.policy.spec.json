@@ -1,0 +1,52 @@
+{
+  "_doc": "Revert-verify A1 graph authorization and portable View, reqs 2383dd12-be64-5434-b995-546613b30bff and d04b0449-30be-5a00-947b-36220a698572. Suite builds the actual CLI once from canonical workspace source into a temporary package, independent of cwd/prebuilt dist; tests use only synthetic disposable source/HTTP. A5/A10 are macOS-only. All expected axes measured on standalone macOS Node; skips are explicit on other platforms.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/services/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules"
+  ],
+  "red_re": "● (?:.*› )?(A\\d+) ",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/mcp/authz/policy.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/mcp-authz-a1-2383dd12.integration.test.ts --runInBand --verbose --forceExit 2>&1",
+  "mutants": {
+    "G1_deny_override_removed": {
+      "from": "if (rule.effect === \"Deny\") return false;",
+      "to": "if (rule.effect === \"Deny\") continue;",
+      "expect": [
+        "A1",
+        "A3",
+        "A4"
+      ],
+      "_note": "Explicit deny must override matching allow; otherwise denied rows enter projection. Measured exact red axes on 2026-12-27, complete 10-axis Mac suite."
+    },
+    "G2_policy_digest_ignored": {
+      "from": "if (digestPolicyRecords(records) !== revision) return refused();",
+      "to": "if (false) return refused();",
+      "expect": [
+        "A2"
+      ],
+      "_note": "A newly added valid Allow cannot self-authorize without pinned digest approval. Measured exact red axes on 2026-12-27, complete 10-axis Mac suite."
+    },
+    "G10_hardlink_guard_removed": {
+      "from": "      a.nlink !== 1 ||",
+      "to": "      false ||",
+      "expect": [
+        "A2"
+      ],
+      "_note": "Descriptor-based regular-file guard must reject multi-link aliases before reading even when the path is canonical. Measured exact red axes on 2026-12-27, complete Mac suite."
+    },
+    "G11_partial_closing_fence_allowed": {
+      "from": "if (remainder !== \"\" && !/^(?:\\r\\n|\\r|\\n)/.test(remainder)) return refused();",
+      "to": "if (false) return refused();",
+      "expect": [
+        "A2"
+      ],
+      "_note": "Strict A1 graph policy cannot parse a partial closing fence followed by trailing characters, even with the canonical frontmatter predicate. Measured exact red axes on 2026-12-27, complete Mac suite."
+    }
+  }
+}

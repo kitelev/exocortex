@@ -181,10 +181,10 @@
       "_note": "a refresh at a profile is judged as one at the legacy address: refreshes of the families of other profiles are refused (the axes that rotate a pair at a profile). The set is the one the driver measured on 2026-12-24."
     },
     "B22_bearer_drops_realm": {
-      "from": "this.store.verifyAccess(match?.[1] ?? \"\", this.resource, this.profile)",
-      "to": "this.store.verifyAccess(match?.[1] ?? \"\", this.resource)",
+      "from": "return this.store.verifyAccess(\n        match?.[1] ?? \"\",\n        this.resource,\n        this.profile,\n      );",
+      "to": "return this.store.verifyAccess(match?.[1] ?? \"\", this.resource);",
       "expect": ["P12", "P12b", "P3f", "P4", "P4b", "P5", "P6"],
-      "_note": "an access token at a profile is judged as one at the legacy address: the tokens of other profiles answer 401 where 503 is expected. The set is the one the driver measured on 2026-12-24."
+      "_note": "an access token at a profile is judged as one at the legacy address: the tokens of other profiles answer 401 where 503 is expected. The set is the one the driver measured on 2026-12-24. Re-anchored after A1 (2026-12-27): Same omitted realm argument on extracted currentGrant method."
     },
     "B23_realm_resource_is_legacy": {
       "from": "      resource: { value: `${issuer}/mcp` },\n",
@@ -256,10 +256,10 @@
       "_note": "/token at a profile issues for a resource parameter naming another realm."
     },
     "B29_profiles_skip_bearer": {
-      "from": "      if (!realm.checkBearer(req, res)) return;\n      const handler",
-      "to": "      if (realm.legacyProfile && !realm.checkBearer(req, res)) return;\n      const handler",
+      "from": "} else if (!realm.checkBearer(req, res)) return;\n      const handler",
+      "to": "} else if (realm.legacyProfile && !realm.checkBearer(req, res)) return;\n      const handler",
       "expect": ["P12", "P2", "P4b", "P5", "P6"],
-      "_note": "the MCP endpoint of a profile this process does not serve answers before the token is checked: no 401 challenge without a token (P2), refused tokens answer 503 (P4b, P5, P6). The set is the one the driver measured on 2026-12-24."
+      "_note": "the MCP endpoint of a profile this process does not serve answers before the token is checked: no 401 challenge without a token (P2), refused tokens answer 503 (P4b, P5, P6). The set is the one the driver measured on 2026-12-24. Re-anchored after A1 (2026-12-27): Same missing bearer guard on the ordinary profile path, separate from A1 protected realm."
     },
     "B24_txn_seals_no_resource": {
       "from": "this.sealSignIn([nonce, clientId, redirectUri, state, codeChallenge, createdAt, this.resource])",

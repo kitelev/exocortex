@@ -15,6 +15,8 @@ import { sandboxPathProblem, readProfilesConfig, prepareCopies, ProfilesConfigEr
 import { sourceAudiences } from "../mcp/profiles/profileCopy.js";
 import { GENERATION_SECRET_HEADER, ProfilePool } from "../mcp/profiles/profilePool.js";
 import { sandboxLauncher, type ProfileLauncher, type SandboxGuard } from "../mcp/profiles/profileSandbox.js";
+import { readRealmConfig, type ReadRealmConfig } from "../mcp/authz/config.js";
+import { AuthorizedReadRealm, authorizedRunnerFactory, generationName, validateControlPlane } from "../mcp/authz/readRealm.js";
 import { resolveStoreRoot } from "../services/store/cliStore.js";
 import { timingSafeEqual } from "crypto";
 import { existsSync, readdirSync, realpathSync, statSync } from "fs";
@@ -31,6 +33,7 @@ interface McpCommandOptions {
   publicUrl?: string;
   authState?: string;
   profiles?: string;
+  authzRead?: string;
   profileProcess?: boolean;
   profileName?: string;
 }
@@ -47,6 +50,7 @@ export interface HttpModeSettings {
   authState: string;
   /** The profiles file (req d8949e7d); absent — no profile processes. */
   profiles?: string;
+  authzRead?: string;
 }
 
 /**
@@ -78,6 +82,7 @@ export function httpModeSettings(options: McpCommandOptions): HttpModeSettings {
   if (options.profiles !== undefined && options.profiles.trim() === "") {
     throw new Error("--profiles requires a path to the profiles file (req d8949e7d)");
   }
+  if (options.authzRead !== undefined && (!options.profiles || !options.authzRead.trim())) throw new Error("--authz-read requires --profiles and a control file");
   return {
     socket: resolve(options.socket),
     vault,
@@ -85,6 +90,7 @@ export function httpModeSettings(options: McpCommandOptions): HttpModeSettings {
     publicUrl,
     authState: resolve(options.authState),
     ...(options.profiles === undefined ? {} : { profiles: resolve(options.profiles) }),
+    ...(options.authzRead === undefined ? {} : { authzRead: resolve(options.authzRead) }),
   };
 }
 
@@ -330,7 +336,7 @@ export async function startProfileProcess(
  * writes files) are not seen.
  */
 export async function startHttpMode(
-  settings: { socket: string; vault: string; publicUrl: string; authState: string; profiles?: string },
+  settings: { socket: string; vault: string; publicUrl: string; authState: string; profiles?: string; authzRead?: string },
   deps: {
     version: string;
     makeRunner: (running: Set<number>) => CliRunner;
@@ -340,6 +346,7 @@ export async function startHttpMode(
     makeProfileLauncher?: (guard: SandboxGuard) => ProfileLauncher;
     /** Environment the server's store is resolved from (`process.env` by default). */
     env?: NodeJS.ProcessEnv;
+    makeAuthorizedRunner?: (guard: SandboxGuard, running: Set<number>) => (generation: string) => CliRunner;
   },
 ): Promise<Server> {
   const links = findSymlinks(settings.vault);
@@ -351,6 +358,9 @@ export async function startHttpMode(
   // A broken access policy (req bea88451) stops the start: the server never runs on a policy it cannot read.
   const policy = store.policy();
   // A broken profiles file, a source outside the server's store or an unusable copies directory stops the start too (req d8949e7d).
+  const running = new Set<number>();
+  let authorized: AuthorizedReadRealm | undefined;
+  if (settings.authzRead && !settings.profiles) throw new Error("--authz-read requires --profiles");
   let profiles: { pool: ProfilePool; served: string[]; ignored: string[] } | null = null;
   if (settings.profiles !== undefined) {
     if (deps.makeProfileLauncher === undefined) throw new ProfilesConfigError("no profile launcher");
@@ -375,13 +385,55 @@ export async function startHttpMode(
     await sourceAudiences(prepared.sources, env);
     const denied = [prepared.copies, ...prepared.sources.values(), authReal, vaultReal, profilesReal];
     if (existsSync(storeRoot)) denied.push(storeReal);
+    let initial: ReadRealmConfig | undefined;
+    if (settings.authzRead !== undefined) {
+      const configPath = realpathSync.native(settings.authzRead);
+      if (configPath !== settings.authzRead)
+        throw new Error("authorized control path must be canonical");
+      initial = readRealmConfig(configPath);
+      validateControlPlane(configPath, initial, [
+        prepared.copies,
+        ...prepared.sources.values(),
+        vaultReal,
+        storeReal,
+      ]);
+      const profile = config.profiles.get(initial.realm);
+      const source = prepared.sources.get(initial.realm);
+      if (
+        !policy.explicit ||
+        !Object.prototype.hasOwnProperty.call(policy.profiles, initial.realm) ||
+        policy.legacy?.profile === initial.realm ||
+        !profile ||
+        !source ||
+        config.profiles.has(generationName(initial.realm)) ||
+        !deps.makeAuthorizedRunner
+      ) {
+        throw new Error("authorized realm unavailable");
+      }
+      denied.push(configPath, initial.policyDir, initial.sourceManifest);
+      const guard = {
+        denied: [...new Set(denied)],
+        home: realpathSync.native(
+          env.HOME !== undefined && env.HOME !== "" ? env.HOME : homedir(),
+        ),
+      };
+      authorized = new AuthorizedReadRealm({
+        configPath,
+        initial,
+        source,
+        exoProfile: profile.exoProfile,
+        copies: prepared.copies,
+        version: deps.version,
+        makeRunner: deps.makeAuthorizedRunner(guard, running),
+      });
+    }
     const launcher = deps.makeProfileLauncher({ denied: [...new Set(denied)], home: realpathSync.native(env.HOME !== undefined && env.HOME !== "" ? env.HOME : homedir()) });
     const log = (line: string): void => void deps.proc.stderr.write(line + "\n");
     const pool = new ProfilePool({ config, copies: prepared.copies, sources: prepared.sources, launcher, log, now: deps.now });
     const names = Object.keys(policy.profiles);
     const legacy = policy.legacy?.profile ?? null;
-    const served = pool.profiles().filter((name) => names.includes(name) && name !== legacy);
-    const ignored = pool.profiles().filter((name) => !served.includes(name));
+    const served = pool.profiles().filter((name) => names.includes(name) && name !== legacy && name !== initial?.realm);
+    const ignored = pool.profiles().filter((name) => !served.includes(name) && name !== initial?.realm);
     profiles = { pool, served, ignored };
   }
   const releaseLock = await acquireServerLock(store.dir);
@@ -395,7 +447,6 @@ export async function startHttpMode(
     }
   }
   const oauth = new OAuthServer({ publicUrl: settings.publicUrl, store, now: deps.now });
-  const running = new Set<number>();
   const server = new McpServer({
     runCli: deps.makeRunner(running),
     version: deps.version,
@@ -407,7 +458,7 @@ export async function startHttpMode(
   const pool = profiles?.pool;
   const served = new Set(profiles?.served ?? []);
   const profileHandler = (name: string) => (served.has(name) ? pool?.handler(name) : undefined);
-  const listening = await listenOnSocket(createOAuthRouter(createMcpHttpHandler(server), oauth, profileHandler), settings.socket).catch((error: unknown) => {
+  const listening = await listenOnSocket(createOAuthRouter(createMcpHttpHandler(server), oauth, profileHandler, authorized), settings.socket).catch((error: unknown) => {
     releaseLock();
     throw error;
   });
@@ -476,6 +527,7 @@ export function mcpCommand(version?: string): Command {
     .option("--public-url <url>", "Public base URL of the HTTP mode: an https origin (the protected resource is <url>/mcp), or an origin with a path behind a proxy that removes it (the resource is <url> itself) (req 4153eb29)")
     .option("--auth-state <dir>", "Owner-only directory (0700) of the OAuth state of the HTTP mode; see `exocortex mcp-auth`")
     .option("--profiles <file>", "Profiles file of the HTTP mode: profiles of the access policy served each by a process of its own under sandbox-exec (macOS) from a copy of a vault of the server's store (req d8949e7d)")
+    .option("--authz-read <file>", "Opt-in A1 graph-authorized read realm (requires --profiles; never falls back to legacy)")
     .option("--profile-process", "Internal: the process of one profile generation, started by the HTTP mode under sandbox-exec (req d8949e7d)")
     .option("--profile-name <name>", "Internal: the profile a --profile-process serves (journal lines name it)")
     .option(
@@ -484,6 +536,11 @@ export function mcpCommand(version?: string): Command {
     )
     .action(async (options: McpCommandOptions) => {
       const entryPath = options.entry ?? process.argv[1];
+      if (options.authzRead !== undefined && (!options.http || options.profileProcess)) {
+        process.stderr.write("--authz-read requires --http\n");
+        process.exit(2);
+        return;
+      }
       if (options.profileProcess) {
         try {
           const settings = profileProcessSettings(options);
@@ -507,6 +564,7 @@ export function mcpCommand(version?: string): Command {
             makeRunner: (running) => createGroupKillingCliRunner(entryPath, { timeoutMs: settings.timeoutMs, running }),
             proc: process,
             makeProfileLauncher: (guard) => sandboxLauncher(entryPath, settings.timeoutMs / 1000, guard),
+            makeAuthorizedRunner: (guard, running) => authorizedRunnerFactory(entryPath, settings.timeoutMs, guard.denied, guard.home, running),
           });
         } catch (error) {
           process.stderr.write(`exocortex mcp: ${error instanceof Error ? error.message : String(error)}\n`);
