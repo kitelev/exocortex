@@ -25,12 +25,14 @@ const DEFAULT_GRAPH_KEY = "__default__";
 
 export class InMemoryTripleStore implements ITripleStore {
   private triples: Map<TripleKey, Triple> = new Map();
+  // PERF-001 / #4592: four permutations cover all lookup masks without a
+  // scan. OSP serves both O and SO; SOP would duplicate its leaf sets in
+  // reverse first-two-key order. OPS has no reader. Keep PSO and POS to
+  // preserve predicate-only grouping order as well as direct P+O lookup.
   private spo: Map<NodeKey, Map<NodeKey, Set<NodeKey>>> = new Map();
-  private sop: Map<NodeKey, Map<NodeKey, Set<NodeKey>>> = new Map();
   private pso: Map<NodeKey, Map<NodeKey, Set<NodeKey>>> = new Map();
   private pos: Map<NodeKey, Map<NodeKey, Set<NodeKey>>> = new Map();
   private osp: Map<NodeKey, Map<NodeKey, Set<NodeKey>>> = new Map();
-  private ops: Map<NodeKey, Map<NodeKey, Set<NodeKey>>> = new Map();
   private queryCache: LRUCache<string, Triple[]> = new LRUCache(1000);
 
   /**
@@ -60,11 +62,9 @@ export class InMemoryTripleStore implements ITripleStore {
     const o = this.getNodeKey(triple.object);
 
     this.addToIndex(this.spo, s, p, o);
-    this.addToIndex(this.sop, s, o, p);
     this.addToIndex(this.pso, p, s, o);
     this.addToIndex(this.pos, p, o, s);
     this.addToIndex(this.osp, o, s, p);
-    this.addToIndex(this.ops, o, p, s);
 
     // Update UUID index for subject IRIs
     this.addToUUIDIndex(triple.subject);
@@ -86,11 +86,9 @@ export class InMemoryTripleStore implements ITripleStore {
     const o = this.getNodeKey(triple.object);
 
     this.removeFromIndex(this.spo, s, p, o);
-    this.removeFromIndex(this.sop, s, o, p);
     this.removeFromIndex(this.pso, p, s, o);
     this.removeFromIndex(this.pos, p, o, s);
     this.removeFromIndex(this.osp, o, s, p);
-    this.removeFromIndex(this.ops, o, p, s);
 
     // Update UUID index - note: we don't remove from UUID index since
     // the same subject might be referenced in other triples
@@ -163,11 +161,9 @@ export class InMemoryTripleStore implements ITripleStore {
   async clear(): Promise<void> {
     this.triples.clear();
     this.spo.clear();
-    this.sop.clear();
     this.pso.clear();
     this.pos.clear();
     this.osp.clear();
-    this.ops.clear();
     this.uuidIndex.clear();
     this.queryCache.clear();
   }
@@ -304,10 +300,12 @@ export class InMemoryTripleStore implements ITripleStore {
     const sKey = this.getNodeKey(s);
     const oKey = this.getNodeKey(o);
 
-    const oMap = this.sop.get(sKey);
-    if (!oMap) return [];
+    // Same (s, o) predicate set and insertion order as the former SOP
+    // index, addressed through OSP in the opposite first-two-key order.
+    const sMap = this.osp.get(oKey);
+    if (!sMap) return [];
 
-    const pSet = oMap.get(oKey);
+    const pSet = sMap.get(sKey);
     if (!pSet) return [];
 
     return this.getTriplesByKeys(Array.from(pSet).map((p) => this.buildTripleKey(sKey, p, oKey)));
