@@ -212,12 +212,20 @@ npx @kitelev/exocortex-cli query "SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 10" -
 | `--stats`               | off     | Show execution statistics, incl. the predicate-pruning line (also on a result-cache hit)     |
 | `--no-optimize`         | —       | Disable query optimization                                                                   |
 | `--use-cache`           | off     | Use the persistent triple cache (faster vault loading)                                       |
+| `--demand-read`         | off     | Opt in to a verified fresh-cache predicate cut with `--read-only --use-cache --output json` |
 | `--cache-ttl <seconds>` | `300`   | Query result cache TTL in seconds                                                            |
 | `--no-cache`            | —       | Bypass the query result cache                                                                |
 | `--template <name>`     | —       | Use a predefined query template                                                              |
 | `--param <params>`      | —       | Template parameters (`key=value,key2=value2`)                                                |
 | `--strict`              | off     | Fail on unresolved label-form wikilinks in property paths (sets `EXOCORTEX_SPARQL_STRICT=1`) |
 | `--batch <file>`        | —       | Many named queries from a JSON file over ONE graph load — see [Batch mode](#batch-mode)      |
+
+**Fresh-cache demand read (opt-in).** For a single basic-pattern read-only SELECT or ASK with named predicates, `--demand-read` may reduce peak memory by materializing only the verified predicate closure. It requires `--read-only --use-cache --output json`; otherwise the option is refused. Small caches (fewer than 32,000 raw records), dense cuts (over 50% of raw records), unsupported query forms/options or unreliable caches use the ordinary loader. The ordinary default is unchanged. The JSON `triplesScanned` remains the logical count of all raw explicit and inferred records inspected, not the materialized subset. This is not a memory bound or a fix for every stale-cache/index workload.
+
+```bash
+npx @kitelev/exocortex-cli query 'SELECT ?l WHERE { ?s exo:Asset_uid "00000000-0000-0000-0000-000000000001"; exo:Asset_label ?l }' \
+  --vault /path/to/vault --read-only --use-cache --output json --demand-read
+```
 
 **Built-in templates:** `tasks-by-date`, `tasks-by-status`, `projects-active`, `concepts-by-domain`, `sleep-analysis`.
 

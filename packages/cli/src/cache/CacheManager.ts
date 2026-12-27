@@ -17,6 +17,7 @@ import {
   deserializeNode,
   type SerializedNode,
   type SerializedTriple,
+  isCanonicalSerializedTriple,
 } from "./tripleSerialization.js";
 import { materializeInferredTriples } from "./materializeInferred.js";
 import { PREFIX_PATTERN_SOURCE } from "../utils/namespacePrefix.js";
@@ -581,6 +582,9 @@ export class CacheManager {
    * write-through overwrite their result with this process's older snapshot.
    */
   private loadedStamp: FileStamp | null = null;
+  // One-shot read attempt only for a demand-read caller. A failed read of an
+  // unchanged file has the same outcome the ordinary loader would have seen.
+  private demandProbe: { failedStamp?: FileStamp } | null = null;
 
   constructor(vaultPath: string) {
     this.vaultPath = path.resolve(vaultPath);
@@ -636,6 +640,108 @@ export class CacheManager {
       return this.loaded ?? null;
     })();
     return this.verifiedSnapshotLoad;
+  }
+
+  /**
+   * req 62f84af3 — opt-in fresh read only, no cache writes. One manager owns
+   * the snapshot so an ordinary fallback can reuse its unchanged read.
+   * A stale probe must not materialize a cut or silently drop corrupt terms.
+   */
+  async loadFreshPredicateCut(
+    plan: (context: import("@kitelev/exocortex-core").PredicateAnalysisContext) =>
+      import("@kitelev/exocortex-core").PredicateAnalysis,
+    namespaceStillCurrent: () => boolean,
+  ): Promise<(LoadOrBuildResult & { totalScanned: number }) | null> {
+    const startTime = Date.now();
+    // Don't memoize a verified promise here: on a superseded snapshot it would
+    // retain the obsolete graph during the subsequent ordinary load.
+    this.demandProbe = {};
+    const initialStamp = await this.statCache();
+    const data = await this.readCacheData();
+    if (!data) {
+      if (initialStamp) this.demandProbe.failedStamp = initialStamp;
+      return null;
+    }
+    if (!Number.isSafeInteger(data.metadata.tripleCount) || data.metadata.tripleCount < 32_000 ||
+        data.metadata.fileCount !== data.files.length ||
+        data.metadata.inferredCount !== data.inferred.length) return null;
+    const manifest = this.computeFileManifest();
+    if (!manifest || !isEmptyDiff(diffManifest(data.files, manifest))) return null;
+    if (!(await this.loadedIsCurrent())) return null;
+
+    const { InMemoryTripleStore, SUB_PROPERTY_DECLARATION_SKELETON, computeSubPropertyIndex } =
+      await import("@kitelev/exocortex-core");
+    const counts = new Map<string, number>();
+    const skeleton = new Set(SUB_PROPERTY_DECLARATION_SKELETON);
+    const declarations: Triple[] = [];
+    const all = function* () {
+      for (const entry of data.files) yield* entry.triples;
+      yield* data.inferred;
+    };
+    let totalScanned = 0;
+    // Terms repeat across predicates, files and datatypes. Cache only successful
+    // canonical IRI checks, bounded independently of corpus size. A negative
+    // check always refuses the cut. No cross-request state or decoder change.
+    const validIris = new Set<string>();
+    const isValidIri = (value: string): boolean => {
+      if (validIris.has(value)) return true;
+      if (!IRI.isValidIRI(value)) return false;
+      if (validIris.size >= 8192) validIris.clear();
+      validIris.add(value);
+      return true;
+    };
+    // Count first. Dense queries should fall back without spending time
+    // validating every subject/object only to materialize the full graph.
+    // No answer is admitted until the second pass validates EVERY record.
+    for (const t of all()) {
+      if (!t || t.predicate?.type !== "IRI" || typeof t.predicate.value !== "string") return null;
+      totalScanned++;
+      const p = t.predicate.value;
+      counts.set(p, (counts.get(p) ?? 0) + 1);
+      if (skeleton.has(p)) {
+        if (!isCanonicalSerializedTriple(t, isValidIri)) return null;
+        declarations.push(this.deserializeTriple(t));
+      }
+    }
+    if (data.metadata.tripleCount !== totalScanned || totalScanned < 32_000) return null;
+    const store = new InMemoryTripleStore();
+    await store.addAll(declarations);
+    const analysis = plan({
+      subPropertyIndex: await computeSubPropertyIndex(store),
+      storePredicates: counts.keys(),
+    });
+    if (analysis.mode !== "prune" || analysis.predicates.size === 0) return null;
+    let admitted = 0;
+    for (const predicate of analysis.predicates) admitted += counts.get(predicate) ?? 0;
+    if (admitted * 2 > totalScanned) return null;
+
+    const triples: Triple[] = [];
+    const admit = (t: SerializedTriple): boolean => {
+      // Including excluded records: malformed cache data cannot disappear
+      // from an opted-in answer. Discard the whole cut on any uncertainty.
+      if (!isCanonicalSerializedTriple(t, isValidIri)) return false;
+      if (analysis.predicates.has(t.predicate.value)) triples.push(this.deserializeTriple(t));
+      return true;
+    };
+    for (const entry of data.files) {
+      for (const t of entry.triples) {
+        if (!admit(t)) return null;
+      }
+    }
+    const explicitCount = triples.length;
+    for (const t of data.inferred) {
+      if (!admit(t)) return null;
+    }
+    const current = this.computeFileManifest();
+    if (!current || !isEmptyDiff(diffManifest(data.files, current)) ||
+        !(await this.loadedIsCurrent()) || !namespaceStillCurrent()) {
+      return null;
+    }
+    return {
+      triples, explicitCount, zeroTriplePaths: CacheManager.zeroTriplePathsOf(data),
+      totalScanned, cacheHit: true, mode: "hit", reparsedFiles: 0,
+      durationMs: Date.now() - startTime,
+    };
   }
 
   /**
@@ -887,7 +993,20 @@ export class CacheManager {
   async loadOrBuild(): Promise<LoadOrBuildResult> {
     const startTime = Date.now();
 
-    const cached = await this.readCacheData();
+    const probe = this.demandProbe;
+    this.demandProbe = null;
+    if (probe && this.loaded && !(await this.loadedIsCurrent())) {
+      // Drop obsolete serialized data before the ordinary fallback reads its
+      // replacement; never retain two whole snapshots on purpose.
+      this.loaded = null;
+      this.loadedStamp = null;
+      this.verifiedSnapshotLoad = undefined;
+    }
+    const failedStamp = probe?.failedStamp;
+    const currentStamp = failedStamp ? await this.statCache() : null;
+    const sameFailedRead = !!failedStamp && !!currentStamp &&
+      currentStamp.mtimeMs === failedStamp.mtimeMs && currentStamp.size === failedStamp.size;
+    const cached = sameFailedRead ? null : await this.readCacheData();
     if (!cached) {
       return this.rebuild(startTime, "cache absent, corrupt or legacy format", null);
     }

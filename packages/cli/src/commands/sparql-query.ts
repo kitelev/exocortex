@@ -82,6 +82,8 @@ export interface SparqlQueryOptions {
   readOnly?: boolean;
   /** req cfbc7a44: with --read-only — cap a SELECT at N rows and report `limited`. */
   maxRows?: string;
+  /** req 62f84af3: opt-in verified fresh-cache predicate cut. */
+  demandRead?: boolean;
 }
 
 /** Default TTL for query result cache in seconds */
@@ -370,6 +372,7 @@ export function sparqlQueryCommand(): Command {
       "Answer only SELECT and ASK (CONSTRUCT, DESCRIBE, UPDATE, LOAD, FROM, SERVICE refused before execution); the argument is query text, never a file; the query result cache is bypassed (req cfbc7a44)",
     )
     .option("--max-rows <n>", "With --read-only: cap a SELECT at N rows; the JSON answer carries limited: true when more matched (req cfbc7a44)")
+    .option("--demand-read", "With --read-only --use-cache --output json: use a verified fresh cache predicate cut when safe, otherwise full load (req 62f84af3)")
     .action(async (queryArg: string | undefined, options: SparqlQueryOptions) => {
       const outputFormat = (options.output || "text") as OutputFormat;
       ErrorHandler.setFormat(outputFormat);
@@ -412,6 +415,12 @@ export function sparqlQueryCommand(): Command {
         // req cfbc7a44 — the read-only mode: flags that do not fit it are refused before
         // anything is loaded; the module is loaded lazily, only in this mode.
         const readOnly = options.readOnly === true ? await import("./query-read-only.js") : null;
+        if (options.demandRead && (readOnly === null || options.useCache !== true || outputFormat !== "json")) {
+          throw new InvalidArgumentsError(
+            "--demand-read requires --read-only --use-cache --output json.",
+            'exocortex query --read-only --use-cache --output json --demand-read "SELECT ?s WHERE { ?s exo:Asset_label ?l }" --vault <path>',
+          );
+        }
         if (options.maxRows !== undefined && readOnly === null) {
           throw new InvalidArgumentsError(
             "--max-rows requires --read-only.",
@@ -659,7 +668,50 @@ export function sparqlQueryCommand(): Command {
 
         // #4263: one shared loader for every --use-cache command (see
         // loadVaultTriples.ts); the cache path is hit / delta / rebuild.
-        const loaded = await loadVaultTriples(vaultPath, { useCache: useCacheEffective });
+        // For explicit opt-in, the very AST used by query execution is also
+        // used for admission and analysis. Default commands still parse after
+        // loading, and refused/uncertain opt-in queries take ordinary loading.
+        const prepareSingleQueryText = (text: string) => injectExocortexPrefixes(transformShorthandNotation(text));
+        const parsePreparedSingleQuery = (prepared: string) => {
+          const parser = new ExoQLParser();
+          const prefixes = filterOntologyPrefixes(scanVaultNamespaces(vaultPath));
+          if (prefixes.size > 0) parser.setVaultPrefixes(prefixes);
+          return { ast: parser.parse(prepared), prepared, prefixes };
+        };
+        const namespaceStillCurrent = (prefixes: Map<string, string>): boolean => {
+          const current = filterOntologyPrefixes(scanVaultNamespaces(vaultPath));
+          return current.size === prefixes.size && [...prefixes].every(([p, iri]) => current.get(p) === iri);
+        };
+        let preparedQuery: ReturnType<typeof parsePreparedSingleQuery> | undefined;
+        let demand: Awaited<ReturnType<typeof import("./query-demand-read.js").tryDemandRead>> = null;
+        let manager: import("../cache/CacheManager.js").CacheManager | undefined;
+        if (options.demandRead && readOnly !== null && maxRows === undefined &&
+            !options.stats && !options.explain) {
+          try {
+            const parsed = parsePreparedSingleQuery(prepareSingleQueryText(queryString));
+            readOnly.assertReadOnlyQuery(parsed.ast);
+            preparedQuery = parsed;
+            const { CacheManager } = await import("../cache/CacheManager.js");
+            const { tryDemandRead } = await import("./query-demand-read.js");
+            manager = new CacheManager(vaultPath);
+            demand = await tryDemandRead(manager, parsed.ast, () => namespaceStillCurrent(parsed.prefixes));
+          } catch {
+            // Refusal/parse errors use the existing command error path after
+            // ordinary loading, not a newly introduced fast-path error.
+            preparedQuery = undefined;
+          }
+        }
+        const loaded: Awaited<ReturnType<typeof loadVaultTriples>> = demand ??
+          await loadVaultTriples(vaultPath, {
+            useCache: useCacheEffective, ...(manager ? { cacheManager: manager } : {}),
+          });
+        const scannedTriples = demand?.totalScanned ?? loaded.triples.length;
+        // Cut path has already revalidated namespaces at handoff. If the
+        // fallback loader observed a newer namespace, parse that input once
+        // for execution rather than using the discarded snapshot's AST.
+        if (!demand && preparedQuery && !namespaceStillCurrent(preparedQuery.prefixes)) {
+          preparedQuery = undefined;
+        }
         triples = loaded.triples;
         cacheHit = loaded.cacheHit;
 
@@ -751,23 +803,10 @@ export function sparqlQueryCommand(): Command {
           console.log(`🔍 Parsing SPARQL query...`);
         }
 
-        const parser = new ExoQLParser();
-
-        // Transform shorthand notation: <exo__Property> → exo:Property
-        queryString = transformShorthandNotation(queryString);
-
-        // Auto-inject missing Exocortex PREFIX declarations
-        queryString = injectExocortexPrefixes(queryString);
-
-        // Scan vault for namespace directories and auto-register prefixes
-        // Filter out ontology prefixes to avoid collision (exo/, ems/ dirs vs ontology IRIs)
-        const vaultPrefixes = filterOntologyPrefixes(scanVaultNamespaces(vaultPath));
-        if (vaultPrefixes.size > 0) {
-          parser.setVaultPrefixes(vaultPrefixes);
-        }
-
-        const ast = parser.parse(queryString);
-
+        // Preserve the command's prepared query for response/error text. The
+        // canonical parsed result is shared by analyzer and executor.
+        queryString = preparedQuery?.prepared ?? prepareSingleQueryText(queryString);
+        const ast = preparedQuery?.ast ?? parsePreparedSingleQuery(queryString).ast;
         // req cfbc7a44 — judged after the pipeline, before anything is executed.
         if (readOnly !== null) readOnly.assertReadOnlyQuery(ast);
 
@@ -803,7 +842,7 @@ export function sparqlQueryCommand(): Command {
               itemCount: updateResults.length,
               loadDurationMs: loadDuration,
               execDurationMs: execDuration,
-              triplesScanned: triples.length,
+              triplesScanned: scannedTriples,
               cacheHit,
               ...loaderMeta,
             });
@@ -883,7 +922,7 @@ export function sparqlQueryCommand(): Command {
                 durationMs: Date.now() - startTime,
                 loadDurationMs: loadDuration,
                 execDurationMs: execDuration,
-                triplesScanned: triples.length,
+                triplesScanned: scannedTriples,
                 cacheHit,
                 queryResultCacheHit: false,
                 ...loaderMeta,
@@ -933,7 +972,7 @@ export function sparqlQueryCommand(): Command {
               itemCount: resultTriples.length,
               loadDurationMs: loadDuration,
               execDurationMs: execDuration,
-              triplesScanned: triples.length,
+              triplesScanned: scannedTriples,
               cacheHit,
               queryResultCacheHit: false,
               ...loaderMeta,
@@ -1012,7 +1051,7 @@ export function sparqlQueryCommand(): Command {
               itemCount: results.length,
               loadDurationMs: loadDuration,
               execDurationMs: execDuration,
-              triplesScanned: triples.length,
+              triplesScanned: scannedTriples,
               cacheHit,
               queryResultCacheHit: false,
               ...loaderMeta,

@@ -1,0 +1,66 @@
+{
+  "_doc": "Requirement 62f84af3 targeted revert-verify; see named axes. Individual mutations only, restore source after each.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "\u25cf .*\u203a (D\\d+) ",
+  "harness": "cd \"$(dirname {subject})/../../../..//packages/cli\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --runInBand tests/integration/query-demand-read-62f84af3.integration.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/cache/CacheManager.ts",
+  "mutants": {
+    "M1_drop_inferred_materialization": {
+      "from": "    for (const t of data.inferred) {\n      if (!admit(t)) return null;\n    }",
+      "to": "    // MUTANT drops inferred materialization",
+      "expect": [
+        "D1",
+        "D2"
+      ]
+    },
+    "M2_disable_cost_share_guard": {
+      "from": "    if (admitted * 2 > totalScanned) return null;",
+      "to": "    // MUTANT admits dense graph cuts",
+      "expect": [
+        "D5"
+      ]
+    },
+    "M3_ignore_invalid_records": {
+      "from": "      if (!isCanonicalSerializedTriple(t, isValidIri)) return false;",
+      "to": "      // MUTANT ignores malformed excluded triples",
+      "expect": [
+        "D7"
+      ]
+    },
+    "M4_omit_final_recheck": {
+      "from": "    if (!current || !isEmptyDiff(diffManifest(data.files, current)) ||\n        !(await this.loadedIsCurrent()) || !namespaceStillCurrent()) {\n      return null;\n    }",
+      "to": "    // MUTANT ignores replacement or source and namespace drift",
+      "expect": [
+        "D8"
+      ]
+    },
+    "M5_skip_declarations": {
+      "from": "        declarations.push(this.deserializeTriple(t));",
+      "to": "      // MUTANT loses declaration context",
+      "expect": [
+        "D9"
+      ]
+    },
+    "M6_repeat_failed_cache_read": {
+      "from": "    const cached = sameFailedRead ? null : await this.readCacheData();",
+      "to": "    const cached = await this.readCacheData();",
+      "expect": [
+        "D6"
+      ]
+    },
+    "M13_drop_new_source_on_fallback": {
+      "from": "    const manifest = this.computeFileManifest();\n    if (!manifest) {\n      return this.rebuild(startTime, \"vault could not be walked\", cached);\n    }",
+      "to": "    const manifest = this.computeFileManifest();\n    if (!manifest) {\n      return this.rebuild(startTime, \"vault could not be walked\", cached);\n    }\n    if (probe) for (const key of manifest.keys()) if (!cached.files.some(f => f.path === key)) manifest.delete(key);",
+      "expect": [
+        "D10"
+      ],
+      "_note": "Mimics stale manifest reuse: a new source absent in captured cache fails the second-source race axis."
+    }
+  }
+}
