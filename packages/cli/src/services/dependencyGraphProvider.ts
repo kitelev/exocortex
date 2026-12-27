@@ -125,14 +125,22 @@ class Snapshot {
   }
 }
 
-// Match NodeFsAdapter's **/*.md scope (no dot entries or descent through
-// directory symlinks). Glob suppresses unreadable subdirectories and treats
-// metacharacters in the vault path as patterns, both unsafe for a CI gate.
-function auditReader(root: string) {
+type AuditReader = Pick<NodeFsAdapter, "getMarkdownFiles" | "readFile"> & {
+  enumerationDiagnostics?: Diagnostic[];
+};
+
+// Match the shared hidden/template/node_modules exclusions. Explicit directory
+// enumeration surfaces access errors and treats vault paths literally. Links
+// beneath the selected root are incomplete evidence, not traversable inputs:
+// inspecting a link target to classify its type would cross that boundary.
+function auditReader(root: string): AuditReader {
   const adapter = new NodeFsAdapter(root);
+  const enumerationDiagnostics: Diagnostic[] = [];
   return {
+    enumerationDiagnostics,
     readFile: (path: string) => adapter.readFile(path),
     async getMarkdownFiles() {
+      enumerationDiagnostics.length = 0;
       const files: string[] = [];
       const pending = [""];
       while (pending.length) {
@@ -142,14 +150,19 @@ function auditReader(root: string) {
         })) {
           if (entry.name.startsWith(".")) continue;
           const path = dir ? dir + "/" + entry.name : entry.name;
-          if (entry.isDirectory()) {
-            if (!isTemplatesPath(path) && !isNodeModulesPath(path))
-              pending.push(path);
-          } else if (
-            (entry.isFile() || entry.isSymbolicLink()) &&
-            entry.name.endsWith(".md")
-          )
+          if (isTemplatesPath(path) || isNodeModulesPath(path)) continue;
+          if (entry.isSymbolicLink()) {
+            enumerationDiagnostics.push({
+              code: "symbolic-link",
+              path,
+              message:
+                "Cannot audit symbolic link without following its target",
+            });
+          } else if (entry.isDirectory()) {
+            pending.push(path);
+          } else if (entry.isFile() && entry.name.endsWith(".md")) {
             files.push(path);
+          }
         }
       }
       return files;
@@ -157,16 +170,14 @@ function auditReader(root: string) {
   };
 }
 
-async function load(
-  adapter: Pick<NodeFsAdapter, "getMarkdownFiles" | "readFile">,
-) {
+async function load(adapter: AuditReader) {
   // The caching adapter discards read and parse failures. Keep these
   // separate from ordinary Markdown that has no frontmatter.
   const snapshot = new Snapshot();
+  const markdownFiles = await adapter.getMarkdownFiles();
+  snapshot.diagnostics.push(...(adapter.enumerationDiagnostics ?? []));
   for (const path of [
-    ...new Set(
-      (await adapter.getMarkdownFiles()).map((p) => p.replace(/\\/g, "/")),
-    ),
+    ...new Set(markdownFiles.map((p) => p.replace(/\\/g, "/"))),
   ].sort()) {
     if (isTemplatesPath(path) || isNodeModulesPath(path)) continue;
     let content: string;
@@ -205,6 +216,16 @@ async function load(
     }
     snapshot.index(path, metadata);
   }
+  // Enumeration order varies with the filesystem. Keep a stable report
+  // without reading targets, including when ordinary files also fail.
+  snapshot.diagnostics.sort((a, b) => {
+    for (const field of ["path", "code", "ref"] as const) {
+      const x = a[field] ?? "";
+      const y = b[field] ?? "";
+      if (x !== y) return x < y ? -1 : 1;
+    }
+    return 0;
+  });
   return snapshot;
 }
 
@@ -309,9 +330,7 @@ function analyze(snapshot: Snapshot, level: Level) {
 export async function scanCycles(
   vaultPath: string,
   selection: Level | "all" = "all",
-  adapter: Pick<NodeFsAdapter, "getMarkdownFiles" | "readFile"> = auditReader(
-    vaultPath,
-  ),
+  adapter: AuditReader = auditReader(vaultPath),
 ) {
   const snapshot = await load(adapter);
   const results = levels

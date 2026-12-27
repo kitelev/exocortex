@@ -662,7 +662,7 @@ exocortex-cli audit cycles --vault ./registry --level assetspace --check
 exocortex-cli audit cycles --vault ~/vault --level profile --output json
 ```
 
-Each level uses its own predicate. The default `all` checks `assetspace` (`exo__AssetSpace_dependsOn`), `profile` (`exo__Profile_imports`) and `ontology` (`exo__Ontology_imports`) in order. Every declared import counts, including self-imports. Body links and derived dependencies are ignored. This command reads local Markdown only and makes no repairs.
+Each level uses its own predicate. The default `all` checks `assetspace` (`exo__AssetSpace_dependsOn`), `profile` (`exo__Profile_imports`) and `ontology` (`exo__Ontology_imports`) in order. Every declared import counts, including self-imports. Body links and derived dependencies are ignored. This command reads local Markdown only and makes no repairs. Hidden entries, template paths and node_modules are excluded. Every other symbolic link beneath the selected root (file, directory, dangling, any extension) is reported by relative path as a symbolic-link diagnostic, making the audit BROKEN without following, reading or enumerating the target. Known cycles from ordinary files remain visible. The selected root itself may be a path alias; this is a static snapshot check, not a sandbox against concurrent filesystem replacement.
 
 The report shows one real closed path per cyclic strongly connected component. The members and internal edges identify the entire group even when the path visits a subset. Use `--check` for compact text in CI. It preserves the verdict and JSON. Successful text goes to stdout, failures to stderr. `--output json` writes one document to stdout with `schemaVersion: 1`, `vaultPath`, `verdict`, `clean`, `levels` and `diagnostics`. Each level includes counts, diagnostics and components with UID/label/path members, UID witnesses and source/target edges.
 
@@ -670,7 +670,7 @@ The report shows one real closed path per cyclic strongly connected component. T
 | --- | --- |
 | 0 | OK. Every selected level has descriptors and is acyclic. |
 | 1 | FAIL. At least one cycle was found in a complete audit. |
-| 2 | BROKEN. A selected population is empty, a declaration cannot be resolved uniquely, or input could not be read or parsed. Known cycles remain visible. |
+| 2 | BROKEN. A selected population is empty, a declaration cannot be resolved uniquely, or input could not be read or parsed, including an in-scope symbolic link. Known cycles remain visible. |
 | 3 / 4 / 5 | Fatal vault path, access or operation error respectively. |
 
 Invalid option values exit 2. Usage errors can exit before an audit starts. Gate CI on zero and inspect the JSON verdict for completed audits.

@@ -14,6 +14,8 @@ import {
   readdirSync,
   readFileSync,
   mkdirSync,
+  symlinkSync,
+  unlinkSync,
 } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join, resolve } from "node:path";
@@ -148,6 +150,86 @@ describe("audit cycles #4755", () => {
       levels: [{ verdict: "FAIL" }, { verdict: "FAIL" }, { verdict: "BROKEN" }],
     });
   }, 20000);
+  it("refuses symbolic links without reading targets and preserves known cycles @req:8be3b3c4-c048-568a-9e33-b8f03a76083b", () => {
+    const args = ["--level", "profile"];
+    write(1, "Profile", []);
+    const outside = mkdtempSync(join(root, "external-only-"));
+    const target = join(outside, "external.md");
+    const externalContent = [
+      "---",
+      "exo__Asset_uid: " + uid(99),
+      'exo__Instance_class: "[[exo__Profile]]"',
+      "exo__Asset_label: EXTERNAL_CANARY_DO_NOT_READ",
+      'exo__Profile_imports: "[[' + uid(99) + ']]"',
+      "---",
+    ].join("\n");
+    writeFileSync(target, externalContent);
+    const links = [
+      ["directory-link", outside, "dir"],
+      ["file-link.md", target, "file"],
+      ["dangling-no-extension", join(outside, "missing"), "file"],
+      ["directory-link.md", outside, "dir"],
+    ] as const;
+    // Individually exercise each link on an otherwise populated clean vault.
+    // In particular a non-Markdown directory link must not be silently skipped.
+    for (const [name, destination, kind] of links) {
+      symlinkSync(destination, join(vault, name), kind);
+      const result = report(2, ...args);
+      expect(result).toMatchObject({
+        verdict: "BROKEN",
+        clean: false,
+        diagnostics: [{ code: "symbolic-link", path: name }],
+        levels: [{ verdict: "OK", nodeCount: 1, edgeCount: 0, components: [] }],
+      });
+      expect(JSON.stringify(result)).not.toContain(outside);
+      expect(JSON.stringify(result)).not.toContain(
+        "EXTERNAL_CANARY_DO_NOT_READ",
+      );
+      unlinkSync(join(vault, name));
+      expect(report(0, ...args).clean).toBe(true);
+    }
+    // A known cycle remains visible with all symlinks present. Excluded
+    // directory names are ignored before type inspection, including aliases
+    // named templates, node_modules, a dot name, and nested excluded entries.
+    write(1, "Profile", [1]);
+    for (const [name, destination, kind] of links)
+      symlinkSync(destination, join(vault, name), kind);
+    for (const name of ["templates", "node_modules", ".hidden"])
+      symlinkSync(outside, join(vault, name), "dir");
+    mkdirSync(join(vault, "ordinary"));
+    symlinkSync(outside, join(vault, "ordinary", "09 Templates"), "dir");
+    symlinkSync(outside, join(vault, "ordinary", ".hidden"), "dir");
+    const result = report(2, ...args);
+    expect(
+      result.diagnostics.map((d: { code: string; path: string }) => [
+        d.code,
+        d.path,
+      ]),
+    ).toEqual(
+      links
+        .map(([name]) => ["symbolic-link", name])
+        .sort((a, b) => a[1].localeCompare(b[1])),
+    );
+    expect(result.levels[0]).toMatchObject({
+      verdict: "FAIL",
+      nodeCount: 1,
+      edgeCount: 1,
+      components: [{ witness: [uid(1), uid(1)] }],
+    });
+    expect(JSON.stringify(result)).not.toContain(outside);
+    expect(JSON.stringify(result)).not.toContain("EXTERNAL_CANARY_DO_NOT_READ");
+    expect(run("--output", "json", "--check", ...args).stdout).toEqual(
+      run("--output", "json", ...args).stdout,
+    );
+    const text = run("--check", ...args);
+    expect(text.status).toBe(2);
+    expect(text.stderr).toContain("directory-link");
+    expect(text.stderr).toContain("Profile1 -> Profile1");
+    expect(readFileSync(target, "utf8")).toBe(externalContent);
+    for (const [name] of links) unlinkSync(join(vault, name));
+    write(1, "Profile", []);
+    expect(report(0, ...args).clean).toBe(true);
+  }, 30000);
   it("separates empty populations, malformed input and invocation errors", () => {
     write(1, "Profile", []);
     expect(report(2).verdict).toBe("BROKEN");
