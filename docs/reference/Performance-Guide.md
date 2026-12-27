@@ -8,7 +8,7 @@
 
 ### Indexed triple store
 
-`InMemoryTripleStore` (`packages/core/src/infrastructure/rdf/InMemoryTripleStore.ts`) maintains six permutation indexes (SPO, SOP, PSO, POS, OSP, OPS), so any combination of bound subject / predicate / object is answered by index lookup instead of a full scan:
+`InMemoryTripleStore` (`packages/core/src/infrastructure/rdf/InMemoryTripleStore.ts`) maintains four permutation indexes (SPO, PSO, POS, OSP), so any combination of bound subject / predicate / object is answered by index lookup instead of a full scan. OSP serves both object-only and bound subject+object lookups; SOP would duplicate the same predicate sets and OPS is unused. PSO retains predicate-only result grouping, while POS supports direct predicate+object lookup. The unbound pattern enumerates the triple map. See [PERF-001](../../.archgate/adrs/PERF-001-compact-triple-indexes.md) for the scoped memory reduction (#4592).
 
 ```typescript
 import { Namespace } from "@kitelev/exocortex-core";

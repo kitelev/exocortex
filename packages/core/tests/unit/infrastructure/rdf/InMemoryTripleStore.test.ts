@@ -47,7 +47,7 @@ describe("InMemoryTripleStore", () => {
       expect(count).toBe(1);
     });
 
-    it("should update all 6 indexes", async () => {
+    it("should update the lookup indexes", async () => {
       await store.add(triple1);
 
       const bySubject = await store.match(alice);
@@ -143,7 +143,7 @@ describe("InMemoryTripleStore", () => {
       expect(results).toContainEqual(triple2);
     });
 
-    it("should match by subject and object (using SOP index)", async () => {
+    it("should match by subject and object (using OSP index)", async () => {
       const results = await store.match(alice, undefined, bob);
 
       expect(results.length).toBe(1);
@@ -499,7 +499,7 @@ describe("InMemoryTripleStore", () => {
       expect(results).toContainEqual(triple1);
     });
 
-    it("should use SOP index for (s,?,o) pattern", async () => {
+    it("should use OSP index for (s,?,o) pattern", async () => {
       await store.addAll([triple1, triple2, triple3]);
 
       const results = await store.match(alice, undefined, bob);
