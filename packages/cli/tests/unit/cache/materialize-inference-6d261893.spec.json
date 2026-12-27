@@ -1,0 +1,84 @@
+{
+  "_doc": "Revert-verify req 6d261893 (#4592 phase 3). Full independent legacy oracle; each mutation must break its named working-set or correctness axis. Use isolated checkout only.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/cache/materializeInferred.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../../../packages/cli\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --runInBand tests/unit/cache/materialize-inference-6d261893.test.ts 2>&1",
+  "red_re": "\u203a @req:6d261893-b778-4c51-ab20-d57d45d38447 (I\\d+) ",
+  "mutants": {
+    "M1_omit_prototype_endpoint_properties": {
+      "from": "(t.subject instanceof IRI && endpoints.has(t.subject.value));",
+      "to": "false;",
+      "expect": [
+        "I01"
+      ]
+    },
+    "M2_omit_cardinality_family": {
+      "from": "  \"Property_cardinality\",",
+      "to": "  \"Unrelated_cardinality\",",
+      "expect": [
+        "I01"
+      ]
+    },
+    "M3_allow_ambiguous_fuzzy_family": {
+      "from": "&& ++families > 1) return explicit;",
+      "to": "&& ++families > 2) return explicit;",
+      "expect": [
+        "I01"
+      ]
+    },
+    "M4_allow_invalid_runtime_subject": {
+      "from": "      !(t.subject instanceof IRI || t.subject instanceof BlankNode) ||",
+      "to": "      false ||",
+      "expect": [
+        "I01"
+      ]
+    },
+    "M5_admit_delimiter_blank_node": {
+      "from": "if (node instanceof BlankNode) return !node.id.includes(\"|\");",
+      "to": "if (node instanceof BlankNode) return true;",
+      "expect": [
+        "I01"
+      ]
+    },
+    "M6_reverse_input_order": {
+      "from": "return explicit.filter(include);",
+      "to": "return explicit.filter(include).reverse();",
+      "expect": [
+        "I03"
+      ]
+    },
+    "M7_omit_structural_key_filter": {
+      "from": "candidateKeys.delete(tripleKey(t));",
+      "to": "candidateKeys.has(tripleKey(t));",
+      "expect": [
+        "I02"
+      ]
+    },
+    "M8_refuse_exact_dense_boundary": {
+      "from": "++count * 4 > explicit.length * 3",
+      "to": "++count * 4 >= explicit.length * 3",
+      "expect": [
+        "I01"
+      ]
+    },
+    "M9_revert_full_store_allocation": {
+      "from": "await tripleStore.addAll(input);",
+      "to": "await tripleStore.addAll(explicit);",
+      "expect": [
+        "I01"
+      ]
+    },
+    "M10_ignore_dense_output_threshold": {
+      "from": "inferredCount * 4 <= explicit.length",
+      "to": "inferredCount * 4 <= explicit.length * 2",
+      "expect": [
+        "I02"
+      ]
+    }
+  }
+}
