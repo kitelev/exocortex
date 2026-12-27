@@ -38,6 +38,29 @@ graph; each client receives only what its identity and current policy allow.
 This is a target for data and command parity, not an instruction to implement a parallel
 mobile database, a Telegram dependency, or a hardcoded mobile task schema.
 
+## One everyday interface: the Exocortex gateway
+
+The long-horizon vision extends beyond knowledge management: **Exocortex becomes the user's
+single everyday mobile application and gateway to other digital services.** The user expresses
+intent, receives relevant information, and performs authorized actions through Exocortex, rather
+than switching between a different app for every provider. The ideal is that no additional
+provider apps need to remain installed on the phone.
+
+Underlying services remain independent systems of record and authority. The gateway discovers
+their capabilities, invokes supported operations through reviewed integrations, and presents
+the outcome in the user's graph-defined interface. It must preserve service-specific consent,
+account boundaries, confirmation, auditability, and the distinction between requested and
+confirmed execution. Authentication and authorization are not removed: where providers support
+them, federated OAuth, passkeys, or managed identity can use the gateway or system browser and
+OS security UI instead of a separately installed provider app.
+
+This is an aspiration, not current functionality or a recommendation to uninstall apps today.
+Some services may lack suitable APIs, require native apps or security interactions, or impose
+platform, legal, or safety constraints. Exocortex should explain the limitation and hand off to
+the required trusted interface without bypassing permissions or safeguards. Coverage expands
+by verified, authorized integrations; success means more useful workflows completed in
+Exocortex without an unnecessary app switch, not removing essential security controls.
+
 ## Graph-native configuration and access
 
 | Concern            | Target model                                                                                                                                                                                                                                                                                                                                          |
