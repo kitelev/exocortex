@@ -110,6 +110,12 @@ export interface StoreFsPort {
   setFilesWritable(dir: string, writable: boolean): Promise<void>;
   /** A short random suffix for temp names. */
   randomSuffix(): string;
+  /**
+   * Create `p` holding `text` only when it does not exist yet — whole or not
+   * at all (the store registry's lock, req 842520ce). `false` when the file
+   * already exists. Parent directories are created.
+   */
+  createExclusive(p: string, text: string): Promise<boolean>;
 }
 
 /** Injected SHA-1 over raw bytes, lower-case hex (blob sha computation). */
@@ -128,6 +134,30 @@ export class StoreWriteError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "StoreWriteError";
+  }
+}
+
+/**
+ * RFC daa1988f Ч2 (requirement 41822a31) — a stored tree does not match its
+ * manifest: a file is missing, extra, of another size or content, or an entry
+ * is not a regular file (a link). Nothing read from it may be written.
+ */
+export class StoreCorruptError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StoreCorruptError";
+  }
+}
+
+/**
+ * RFC daa1988f Ч2 — a revision held incomplete was not replaced with the
+ * complete one because another live process is reading it. A mount takes the
+ * archive without storing it instead; `store fetch` asks for a retry.
+ */
+export class StoreRevisionBusyError extends StoreWriteError {
+  constructor(message: string) {
+    super(message);
+    this.name = "StoreRevisionBusyError";
   }
 }
 

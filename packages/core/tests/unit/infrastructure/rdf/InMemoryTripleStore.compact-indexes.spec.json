@@ -1,0 +1,29 @@
+{
+  "_doc": "PERF-001 regression axes: structural resource budget, pair lookup and removal/clear. Original baseline (six indexes) separately reddens M1.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../\" && CI=true NODE_OPTIONS=--max-old-space-size=512 node ../../node_modules/jest/bin/jest.js --config jest.config.js --runInBand tests/unit/infrastructure/rdf/InMemoryTripleStore.compact-indexes.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/rdf/InMemoryTripleStore.ts",
+  "mutants": {
+    "SO_key_reversed": {
+      "from": "const sMap = this.osp.get(oKey);\n    if (!sMap) return [];\n\n    const pSet = sMap.get(sKey);",
+      "to": "const sMap = this.osp.get(sKey);\n    if (!sMap) return [];\n\n    const pSet = sMap.get(sKey);",
+      "expect": ["M2", "M3", "M4", "M5"]
+    },
+    "OSP_remove_missing": {
+      "from": "this.removeFromIndex(this.osp, o, s, p);",
+      "to": "void this.osp;",
+      "expect": ["M1", "M3", "M4"]
+    },
+    "index_clear_missing": {
+      "from": "this.osp.clear();",
+      "to": "void this.osp;",
+      "expect": ["M1"]
+    }
+  }
+}

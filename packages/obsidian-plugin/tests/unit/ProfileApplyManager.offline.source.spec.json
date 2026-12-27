@@ -1,0 +1,50 @@
+{
+  "_doc": "Revert-verify for req 41822a31-4539-461f-a1ae-7d4cd21c85f1 (Apply profile offline, RFC daa1988f Ч2 AC7); axes OF1-OF14 in tests/unit/ProfileApplyManager.offline.test.ts and OF7a-d in tests/unit/sync/OfflineSwitch.sync.integration.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec>",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/infrastructure/adapters/OfflineStoreSource.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ProfileApplyManager.offline.test.ts tests/unit/sync/OfflineSwitch.sync.integration.test.ts --verbose 2>&1",
+  "red_re": "› (OF\\d+[a-z]?) @req",
+  "mutants": {
+    "OS1_audience_unchecked": {
+      "from": "          allowed: await registry.repositoryAudiences(r.host, r.owner, r.repo),",
+      "to": "          allowed: null,",
+      "expect": [
+        "OF8c"
+      ],
+      "_note": "A repository declared for another audience is mounted. Measured by the driver 2026-12-26: as predicted."
+    },
+    "OS2_tree_shape_unchecked": {
+      "from": "          await store.checkRevisionTree(key);",
+      "to": "",
+      "expect": [
+        "OF8e"
+      ],
+      "_note": "The stored tree is not checked before the card. Measured by the driver 2026-12-26: as predicted."
+    },
+    "OS3_empty_tree_id_allowed": {
+      "from": "chosen.treeId.length === 0",
+      "to": "false",
+      "expect": [
+        "OF8f"
+      ],
+      "_note": "A revision with no tree id replaces the watermark. Measured by the driver 2026-12-26: as predicted."
+    },
+    "OS4_unreadable_watermark_file_allowed": {
+      "from": "        if (problem !== null) throw new OfflineMountError(name, `the watermark file of this vault ${problem}`);",
+      "to": "",
+      "expect": [
+        "OF15e"
+      ],
+      "_note": "Review r2 A6: a watermark file that cannot be read reads as «no record» at the plan. Measured by the driver 2026-12-26: as predicted."
+    }
+  }
+}

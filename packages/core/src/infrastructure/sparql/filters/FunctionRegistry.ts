@@ -255,6 +255,24 @@ const iriHandler: FunctionHandler = (args, ctx) => {
 functionHandlers.set("iri", iriHandler);
 functionHandlers.set("uri", iriHandler);
 
+// SPARQL 1.1 §17.4.2.9 BNODE, §17.4.3.12 STRDT, §17.4.3.13 STRLANG (ems__Bug e739587b). The
+// implementations existed (RDFTermFunctions) but were never registered: every call threw
+// «Unknown function», and the projection left the variable unbound. A string function
+// (STR, CONCAT …) yields a plain JS string here, so that is read as a simple literal.
+const termArgument = (expr: Expression, ctx: FunctionContext): RDFTerm | undefined => {
+  const value = ctx.evaluateExpression(expr, ctx.solution);
+  return typeof value === "string" ? new Literal(value) : (value as RDFTerm | undefined);
+};
+functionHandlers.set("bnode", (args, ctx) =>
+  BuiltInFunctions.bnode(args.length === 0 ? undefined : termArgument(args[0], ctx))
+);
+functionHandlers.set("strdt", (args, ctx) =>
+  BuiltInFunctions.strdt(termArgument(args[0], ctx), termArgument(args[1], ctx))
+);
+functionHandlers.set("strlang", (args, ctx) =>
+  BuiltInFunctions.strlang(termArgument(args[0], ctx), termArgument(args[1], ctx))
+);
+
 functionHandlers.set("isblank", (args, ctx) => {
   const term = ctx.getTermFromExpression(args[0], ctx.solution) as
     | RDFTerm
@@ -601,6 +619,23 @@ const decimalHandler: FunctionHandler = (args, ctx) => {
 };
 functionHandlers.set("decimal", decimalHandler);
 functionHandlers.set("xsd:decimal", decimalHandler);
+
+// double, float, boolean, string — XPath constructor functions of SPARQL 1.1 §17.5 (ems__Bug ecb79d14).
+// Голое имя обязательно: вызов `xsd:double(…)` приходит IRI-функцией, и extractFunctionName
+// (FilterExecutor) оставляет от неё локальное имя «double» — так же, как у integer/decimal выше.
+const castHandler = (cast: (v: string) => unknown): FunctionHandler => (args, ctx) => {
+  const value = ctx.evaluateExpression(args[0], ctx.solution);
+  return cast(ctx.getStringValue(value));
+};
+for (const [name, cast] of [
+  ["double", (v: string) => BuiltInFunctions.xsdDouble(v)],
+  ["float", (v: string) => BuiltInFunctions.xsdFloat(v)],
+  ["boolean", (v: string) => BuiltInFunctions.xsdBoolean(v)],
+  ["string", (v: string) => BuiltInFunctions.xsdString(v)],
+] as const) {
+  functionHandlers.set(name, castHandler(cast));
+  functionHandlers.set(`xsd:${name}`, castHandler(cast));
+}
 
 // daytimeduration/xsd:daytimeduration
 const dayTimeDurationHandler: FunctionHandler = (args, ctx) => {

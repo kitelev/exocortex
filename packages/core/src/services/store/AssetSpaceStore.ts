@@ -12,8 +12,10 @@
  *    only the files whose blob differs are written (dedup across revisions);
  *  - a build (from the rename until its manifest is written) and a
  *    materialisation (from before it reads the manifest until the clone is
- *    verified) hold a lease `<sha>.lease-<pid>`; `gc` keeps a revision under a
- *    live lease and re-checks the lease after removing the manifest;
+ *    verified) hold a lease `<sha>.lease-<pid>-<random>` — one per holder, so
+ *    the end of one materialisation never drops another's lease (req
+ *    842520ce); `gc` keeps a revision under a live lease and re-checks the
+ *    lease after removing the manifest;
  *  - host, owner and repository are lower-cased in every key (the platforms
  *    treat them case-insensitively, and so may the file system);
  *  - a stored tree holds regular files and directories only — a symbolic link
@@ -21,6 +23,7 @@
  */
 
 import { gitBlobSha } from "../sync/gitBlobSha";
+import { REMOVAL_IGNORED_NAMES } from "./mountStaging";
 import {
   assertAudience,
   assertRevisionKey,
@@ -28,6 +31,8 @@ import {
   isFullSha,
   parseRevisionManifest,
   StoreMissError,
+  StoreCorruptError,
+  StoreRevisionBusyError,
   StoreWriteError,
   type ManifestFile,
   type RevisionKey,
@@ -67,6 +72,13 @@ export interface MaterializeResult {
   fileCount: number;
   /** `true` — a copy-on-write clone; `false` — a byte copy. */
   cloned: boolean;
+}
+
+/** The files of a stored revision, as {@link AssetSpaceStore.readRevision} read them. */
+export interface ReadRevisionResult {
+  manifest: RevisionManifest;
+  /** Every file of the manifest, in its order, with the stored bytes. */
+  files: Array<{ path: string; content: Uint8Array }>;
 }
 
 /** One revision's verification. */
@@ -135,6 +147,27 @@ export interface AssetSpaceStoreOptions {
 
 const TEMP_PREFIX = ".tmp-";
 const LEASE_INFIX = ".lease-";
+
+/**
+ * The holder's pid of a lease name tail: `<pid>-<random>` (any suffix the
+ * port's `randomSuffix` gives, short of a dot), or the earlier `<pid>` alone
+ * (leases written before req 842520ce's unique form). `NaN` for anything
+ * else — a temp file of a lease being published included.
+ */
+function leasePid(tail: string): number {
+  const m = /^([0-9]+)(?:-[^.]+)?$/.exec(tail);
+  return m === null ? NaN : Number(m[1]);
+}
+
+/**
+ * RFC daa1988f Ч2 — whether a revision already held stays as it is: a
+ * complete one always does; an incomplete one gives way only to a complete
+ * build (req 842520ce). One rule for the early check and the one after the
+ * build, so the two can never disagree.
+ */
+function heldRevisionStays(held: RevisionManifest, meta: PutRevisionMeta): boolean {
+  return held.complete || !meta.complete;
+}
 
 function assertTreePath(p: string): void {
   if (
@@ -288,7 +321,9 @@ export class AssetSpaceStore {
 
   /**
    * Store the revision `key` from its files (an archive). Idempotent: a
-   * revision already held is returned untouched.
+   * revision already held is returned untouched — except a revision held
+   * INCOMPLETE (stored from a vault folder: its synced files only) when this
+   * build is complete: the complete tree replaces it (RFC daa1988f Ч2).
    */
   async putFiles(
     input: RevisionKey,
@@ -298,7 +333,8 @@ export class AssetSpaceStore {
     const key = canonicalKey(input);
     assertRevisionKey(key);
     const held = await this.readManifest(key);
-    if (held !== null) return { manifest: held, created: false, written: 0 };
+    if (held !== null && heldRevisionStays(held, meta))
+      return { manifest: held, created: false, written: 0 };
 
     const wanted = new Map<
       string,
@@ -472,6 +508,96 @@ export class AssetSpaceStore {
     }
   }
 
+  /**
+   * RFC daa1988f Ч2 (requirement 41822a31) — the files of the stored tree of
+   * `key` as bytes, for a writer that is not this file system (the plugin
+   * writes through `vault.adapter`). Under the same lease as
+   * {@link materialize}; every file is checked against the manifest — blob sha
+   * and size — and the tree must hold exactly the manifest's files and nothing
+   * that is not a regular file or a directory (a link refuses).
+   *
+   * @throws {StoreMissError} when the store does not hold `key`.
+   * @throws {StoreCorruptError} when the tree does not match the manifest.
+   */
+  async readRevision(input: RevisionKey): Promise<ReadRevisionResult> {
+    const key = canonicalKey(input);
+    const name = formatRevisionKey(key);
+    const miss = (): StoreMissError =>
+      new StoreMissError(`store: ${name} is not in the "${this.audience}" store`);
+    const corrupt = (what: string): StoreCorruptError =>
+      new StoreCorruptError(
+        `store: ${name} does not match its manifest (${what}) — run "exocortex-cli store verify"`,
+      );
+    if ((await this.readManifest(key)) === null) throw miss();
+    const lease = this.leasePath(key);
+    await this.fs.writeTextAtomic(lease, this.now().toISOString());
+    try {
+      const manifest = await this.readManifest(key);
+      if (manifest === null) throw miss();
+      const dir = this.treeDir(key);
+      const problem = await this.treeShapeProblem(dir, manifest);
+      if (problem !== null) throw corrupt(problem);
+      const files: ReadRevisionResult["files"] = [];
+      for (const f of manifest.files) {
+        const content = await this.fs.readBytes(this.fs.join(dir, f.path));
+        if (
+          content.byteLength !== f.size ||
+          (await gitBlobSha(content, this.sha1)) !== f.blobSha
+        ) {
+          throw corrupt(`file "${f.path}" differs`);
+        }
+        files.push({ path: f.path, content });
+      }
+      return { manifest, files };
+    } finally {
+      await this.fs.remove(lease).catch(() => undefined);
+    }
+  }
+
+  /**
+   * RFC daa1988f Ч2 (requirement 41822a31) — the shape of the stored tree of
+   * `key` against its manifest, with no file read: exactly the manifest's
+   * files, each of its size, and nothing that is not a regular file or a
+   * directory (a link). The offline switch asks it before its confirm card;
+   * {@link readRevision} checks the bytes when the folder is written.
+   *
+   * @throws {StoreMissError} when the store does not hold `key`.
+   * @throws {StoreCorruptError} when the tree does not match the manifest.
+   */
+  async checkRevisionTree(input: RevisionKey): Promise<void> {
+    const key = canonicalKey(input);
+    const name = formatRevisionKey(key);
+    const manifest = await this.readManifest(key);
+    if (manifest === null) {
+      throw new StoreMissError(`store: ${name} is not in the "${this.audience}" store`);
+    }
+    const problem = await this.treeShapeProblem(this.treeDir(key), manifest);
+    if (problem !== null) {
+      throw new StoreCorruptError(
+        `store: ${name} does not match its manifest (${problem}) — run "exocortex-cli store verify"`,
+      );
+    }
+  }
+
+  /** What makes `dir` differ in shape from `manifest`, or `null`. */
+  private async treeShapeProblem(dir: string, manifest: RevisionManifest): Promise<string | null> {
+    const walked = await this.walkEntries(dir);
+    if (walked.special.length > 0) {
+      return `"${walked.special.sort()[0]}" is not a regular file`;
+    }
+    const listed = new Set(manifest.files.map((f) => f.path));
+    const extra = [...walked.sizes.keys()]
+      .filter((p) => !listed.has(p) && !REMOVAL_IGNORED_NAMES.has(p.slice(p.lastIndexOf("/") + 1)))
+      .sort();
+    if (extra.length > 0) return `extra file "${extra[0]}"`;
+    for (const f of manifest.files) {
+      const size = walked.sizes.get(f.path);
+      if (size === undefined) return `missing file "${f.path}"`;
+      if (size !== f.size) return `file "${f.path}" differs`;
+    }
+    return null;
+  }
+
   /** Re-hash a stored revision against its manifest. */
   async verify(input: RevisionKey): Promise<VerifyReport> {
     const key = canonicalKey(input);
@@ -593,7 +719,7 @@ export class AssetSpaceStore {
         const abs = this.fs.join(dir, e.name);
         const leaseAt = e.name.indexOf(LEASE_INFIX);
         if (leaseAt > 0) {
-          const pid = Number(e.name.slice(leaseAt + LEASE_INFIX.length));
+          const pid = leasePid(e.name.slice(leaseAt + LEASE_INFIX.length));
           if (Number.isInteger(pid) && pid > 0 && this.isProcessAlive(pid))
             continue;
           report.leasesRemoved.push(abs);
@@ -649,28 +775,45 @@ export class AssetSpaceStore {
   ): Promise<{ manifest: RevisionManifest; created: boolean }> {
     await this.fs.setFilesWritable(tmp, false);
     const final = this.treeDir(key);
+    let replaced: string | null = null;
     if (await this.fs.exists(final)) {
       const raced = await this.readManifest(key);
-      if (raced !== null) {
+      if (raced !== null && heldRevisionStays(raced, meta)) {
         await this.fs.remove(tmp);
         return { manifest: raced, created: false };
       }
-      if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {
-        // Another live process is between its rename and its manifest.
-        throw new StoreWriteError(
-          `store: ${formatRevisionKey(key)} is being stored by another process — retry`,
-        );
+      if (raced !== null) {
+        // Held incomplete, built complete: the complete tree replaces it. A
+        // live lease means a materialisation (or a build) is reading it.
+        if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {
+          await this.fs.remove(tmp);
+          throw new StoreRevisionBusyError(
+            `store: ${formatRevisionKey(key)} is being read by another process — retry`,
+          );
+        }
+        replaced = await this.newTempDir(key);
+      } else {
+        if (await this.hasLiveLeaseIn(this.repoDir(key), key.sha)) {
+          // Another live process is between its rename and its manifest.
+          throw new StoreWriteError(
+            `store: ${formatRevisionKey(key)} is being stored by another process — retry`,
+          );
+        }
+        // A tree without a manifest: an earlier commit stopped between the
+        // rename and the manifest — never readable, safe to replace.
+        await this.fs.remove(final);
       }
-      // A tree without a manifest: an earlier commit stopped between the
-      // rename and the manifest — never readable, safe to replace.
-      await this.fs.remove(final);
     }
     // The build holds a lease from the rename until the manifest exists, so
     // a concurrent gc never takes the fresh tree for an orphan.
     const lease = this.leasePath(key);
     await this.fs.writeTextAtomic(lease, this.now().toISOString());
     try {
-      await this.fs.rename(tmp, final);
+      // The incomplete tree moves aside under a temp name (gc reclaims it if
+      // this process stops), the complete one takes its place, the manifest
+      // follows. A failed rename or manifest write puts the held tree back:
+      // its manifest was never replaced and still describes it.
+      if (replaced !== null) await this.fs.rename(final, replaced);
       const manifest: RevisionManifest = {
         version: 1,
         host: key.host,
@@ -683,10 +826,21 @@ export class AssetSpaceStore {
         storedAt: this.now().toISOString(),
         files: [...files].sort(byPath),
       };
-      await this.fs.writeTextAtomic(
-        this.manifestPath(key),
-        JSON.stringify(manifest),
-      );
+      try {
+        await this.fs.rename(tmp, final);
+        await this.fs.writeTextAtomic(
+          this.manifestPath(key),
+          JSON.stringify(manifest),
+        );
+      } catch (err) {
+        if (replaced !== null) {
+          if (await this.fs.exists(final)) await this.fs.remove(final);
+          await this.fs.rename(replaced, final);
+          await this.fs.remove(tmp).catch(() => undefined);
+        }
+        throw err;
+      }
+      if (replaced !== null) await this.fs.remove(replaced).catch(() => undefined);
       return { manifest, created: true };
     } finally {
       await this.fs.remove(lease).catch(() => undefined);
@@ -825,10 +979,11 @@ export class AssetSpaceStore {
     return out;
   }
 
+  /** A new lease name of this process for `key` — unique per call. */
   private leasePath(key: RevisionKey): string {
     return this.fs.join(
       this.repoDir(key),
-      `${key.sha}${LEASE_INFIX}${this.pid}`,
+      `${key.sha}${LEASE_INFIX}${this.pid}-${this.fs.randomSuffix()}`,
     );
   }
 
@@ -840,7 +995,7 @@ export class AssetSpaceStore {
     const prefix = `${sha}${LEASE_INFIX}`;
     for (const e of await this.fs.list(repoDir)) {
       if (!e.name.startsWith(prefix)) continue;
-      const pid = Number(e.name.slice(prefix.length));
+      const pid = leasePid(e.name.slice(prefix.length));
       if (Number.isInteger(pid) && pid > 0 && this.isProcessAlive(pid))
         return true;
     }

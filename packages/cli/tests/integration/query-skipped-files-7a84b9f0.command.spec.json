@@ -18,8 +18,8 @@
     },
     "M3_select_meta_drops_the_loader_fields": {
       "_note": "The JSON surface alone. Anchored on `itemCount: results.length` because the construct branch is otherwise byte-identical; the SELECT query these axes run takes this branch. ⛤ С req b9394291 этот мутант краснит ТАКЖЕ Z1 и Z2 (они читают тот же `loaderMeta`). В `expect` они НЕ внесены намеренно: `expect` — предикат «эти оси обязаны покраснеть», и вписать туда чужие оси значило бы сделать ЭТОТ мутант зависимым от жизни req b9394291 (снимут его оси — мутант станет rc=2 без всякого дефекта).",
-      "from": "              itemCount: results.length,\n              loadDurationMs: loadDuration,\n              execDurationMs: execDuration,\n              triplesScanned: triples.length,\n              cacheHit,\n              queryResultCacheHit: false,\n              ...loaderMeta,",
-      "to": "              itemCount: results.length,\n              loadDurationMs: loadDuration,\n              execDurationMs: execDuration,\n              triplesScanned: triples.length,\n              cacheHit,\n              queryResultCacheHit: false,",
+      "from": "              itemCount: results.length,\n              loadDurationMs: loadDuration,\n              execDurationMs: execDuration,\n              triplesScanned: scannedTriples,\n              cacheHit,\n              queryResultCacheHit: false,\n              ...loaderMeta,",
+      "to": "              itemCount: results.length,\n              loadDurationMs: loadDuration,\n              execDurationMs: execDuration,\n              triplesScanned: scannedTriples,\n              cacheHit,\n              queryResultCacheHit: false,",
       "expect": ["S1", "S7", "S8", "S9"]
     },
     "MZ1_cache_path_claims_an_empty_list_instead_of_disclaiming_it": {

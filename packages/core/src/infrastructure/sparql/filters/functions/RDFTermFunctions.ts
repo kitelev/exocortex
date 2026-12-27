@@ -206,10 +206,17 @@ export class RDFTermFunctions {
    * @returns Literal with xsd:integer datatype
    */
   static xsdInteger(value: string): Literal {
-    const num = parseInt(value, 10);
-    if (isNaN(num)) {
-      throw new Error(`xsd:integer: cannot convert '${value}' to integer`);
-    }
+    // ⛔ Not parseInt: it takes the numeric PREFIX, so xsd:integer("2026-11-11 Сводка") answered
+    // 2026 instead of a cast error (ems__Bug f4821091). The whole text must be an integer or a
+    // decimal lexical form or a boolean (true → 1, false → 0); anything else is a cast error ⇒
+    // unbound. ⚠ Softer than XPath for a STRING argument ("42.9" → 42, "true" → 1): the handler
+    // only sees the lexical value, not the source datatype, and both forms worked before.
+    const v = String(value).trim();
+    let num: number;
+    if (v === "true") num = 1;
+    else if (v === "false") num = 0;
+    else if (/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(v)) num = Math.trunc(Number(v));
+    else throw new Error(`xsd:integer: cannot convert '${value}' to integer`);
     return new Literal(String(num), new IRI("http://www.w3.org/2001/XMLSchema#integer"));
   }
 
@@ -221,11 +228,74 @@ export class RDFTermFunctions {
    * @returns Literal with xsd:decimal datatype
    */
   static xsdDecimal(value: string): Literal {
-    const num = parseFloat(value);
-    if (isNaN(num)) {
+    // ⛔ Not parseFloat: it takes the numeric PREFIX, so xsd:decimal("12кг") answered 12 instead of
+    // a cast error (ems__Bug 8e8f7662; xsd:integer had the same defect, f4821091). The whole text,
+    // surrounding whitespace aside, must be a numeric lexical form; anything else is a cast error ⇒
+    // unbound. The exponent stays accepted: the handler sees only the lexical value, so a double
+    // argument ("1.5e3"^^xsd:double → 1500, an XPath double → decimal cast) cannot be told from a
+    // string. Every text this accepts, parseFloat accepted with the same value — the fix only
+    // rejects. A value that is not finite (INF, NaN, an overflow such as "1e400", which parseFloat
+    // turned into the lexical form "Infinity") is an error too: xsd:decimal has no such values.
+    const v = String(value).trim();
+    const num = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(v) ? Number(v) : NaN;
+    if (!Number.isFinite(num)) {
       throw new Error(`xsd:decimal: cannot convert '${value}' to decimal`);
     }
     return new Literal(String(num), new IRI("http://www.w3.org/2001/XMLSchema#decimal"));
+  }
+
+  /**
+   * XSD double constructor/cast function (SPARQL 1.1 §17.5, XPath casting).
+   * Accepts a numeric lexical form, `INF`, `-INF`, `NaN`, and the boolean lexical forms
+   * (`true` → 1, `false` → 0). Anything else is a cast error ⇒ the variable stays unbound.
+   */
+  static xsdDouble(value: string): Literal {
+    return new Literal(RDFTermFunctions.floatingLexical("xsd:double", value), new IRI("http://www.w3.org/2001/XMLSchema#double"));
+  }
+
+  /** XSD float constructor/cast function — same lexical rules as {@link xsdDouble}. */
+  static xsdFloat(value: string): Literal {
+    return new Literal(RDFTermFunctions.floatingLexical("xsd:float", value), new IRI("http://www.w3.org/2001/XMLSchema#float"));
+  }
+
+  private static floatingLexical(name: string, value: string): string {
+    const v = String(value).trim();
+    if (v === "INF" || v === "+INF" || v === "-INF" || v === "NaN") return v === "+INF" ? "INF" : v;
+    if (v === "true") return "1";
+    if (v === "false") return "0";
+    // ⛔ Number(), а не parseFloat: «1.5abc» — ошибка приведения, а не 1.5 (ems__Bug ecb79d14).
+    if (v === "" || !/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(v)) {
+      throw new Error(`${name}: cannot convert '${value}'`);
+    }
+    const n = Number(v);
+    // XSD spellings, not JavaScript's: an overflow is INF/-INF ("1e400" → INF, never "Infinity"),
+    // and negative zero keeps its sign.
+    if (n === Infinity) return "INF";
+    if (n === -Infinity) return "-INF";
+    if (Object.is(n, -0)) return "-0";
+    return String(n);
+  }
+
+  /**
+   * XSD boolean constructor/cast function. `true`/`1` → true, `false`/`0` → false; another numeric
+   * lexical form → false for 0 and NaN, otherwise true (XPath numeric → boolean); anything else is
+   * a cast error. Returns a JS boolean, like the engine's comparison operators.
+   */
+  static xsdBoolean(value: string): boolean {
+    const v = String(value).trim();
+    if (v === "true" || v === "1") return true;
+    if (v === "false" || v === "0") return false;
+    if (v === "NaN") return false;
+    if (/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(v) || v === "INF" || v === "-INF") {
+      const n = Number(v === "INF" ? Infinity : v === "-INF" ? -Infinity : v);
+      return n !== 0;
+    }
+    throw new Error(`xsd:boolean: cannot convert '${value}'`);
+  }
+
+  /** XSD string constructor/cast function — the lexical form, like STR(). */
+  static xsdString(value: string): string {
+    return String(value);
   }
 
   // SPARQL 1.1 RDF Term Functions
@@ -328,8 +398,8 @@ export class RDFTermFunctions {
   private static primitiveAsLiteral(value: unknown): Literal | undefined {
     const XSD = "http://www.w3.org/2001/XMLSchema#";
     if (typeof value === "string") {
-      // The engine's Literal cannot be empty, so "" is the same term as no literal.
-      return value.length > 0 ? new Literal(value) : undefined;
+      // "" stands for the empty literal, the term a bound "" is (ems__Bug 91bed780).
+      return value.length > 0 ? new Literal(value) : Literal.emptyString();
     }
     if (typeof value === "number") {
       return new Literal(String(value), new IRI(XSD + (Number.isInteger(value) ? "integer" : "decimal")));

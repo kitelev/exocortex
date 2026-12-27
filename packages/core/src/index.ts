@@ -481,6 +481,8 @@ export { UnionExecutor } from "./infrastructure/sparql/executors/UnionExecutor";
 export { ConstructExecutor } from "./infrastructure/sparql/executors/ConstructExecutor";
 export { DescribeExecutor, type DescribeExecutorOptions } from "./infrastructure/sparql/executors/DescribeExecutor";
 export { ExoQLQueryExecutor, QueryExecutor } from "./infrastructure/sparql/executors/QueryExecutor";
+export type { AggregateSkip } from "./infrastructure/sparql/executors/AggregateExecutor";
+export { formatAggregateSkipNotice, aggregateSkipNoticeForEntry } from "./infrastructure/sparql/executors/aggregateSkipNotice";
 export { UpdateExecutor, UpdateExecutorError, type UpdateResult } from "./infrastructure/sparql/executors/UpdateExecutor";
 export { SolutionMapping } from "./infrastructure/sparql/SolutionMapping";
 export { BuiltInFunctions } from "./infrastructure/sparql/filters/BuiltInFunctions";
@@ -719,6 +721,86 @@ export {
   type LayoutSelectorSource,
 } from "./application/services/LayoutSelector";
 
+// RFC 40ac205a phase 1 (req 48009c63) — an asset's relations by its Layout,
+// computed in the core; the plugin draws them, the CLI returns them.
+export {
+  ExoLayoutRepository,
+  type ExoLayoutEventHandler,
+  type ExoLayoutLogger,
+  type ExoLayoutRepositoryOptions,
+  type ExoLayoutSnapshot,
+  type ExoLayoutVaultAdapter,
+} from "./application/services/ExoLayoutRepository";
+export {
+  getReifiedRelations,
+  labelToSymbolicIRI,
+  symbolicIriToPropertyKey,
+  predicateKeyFromLabelObjects,
+  reifiedPredicateFrontmatterKey,
+  type ReifiedRelation,
+  type ReifiedRelationsAsset,
+  type GetReifiedRelationsParams,
+} from "./application/relations/reifiedRelations";
+export {
+  collectAssetRelations,
+  getReifiedRelationsGated,
+  isNonRelationPredicate,
+  mergeReifiedRelations,
+  predicateIriToKey,
+  referencingPropertiesByName,
+  REIFICATION_PLUMBING_KEYS,
+  type AssetRelationsPort,
+  type CollectAssetRelationsTarget,
+  type CollectedRelation,
+  type ReifiedRelationsSource,
+  type RelationsPortFile,
+} from "./application/relations/collectAssetRelations";
+export {
+  RELATION_STATUS_CANCELLED,
+  RELATION_STATUS_DONE,
+  RELATION_STATUS_TRASHED,
+  DEFAULT_CLOSED_RELATION_STATUSES,
+  DEFAULT_HIDDEN_RELATION_STATUSES,
+  DEFAULT_RELATION_STATUS_POLICY,
+  canonicalRelationRef,
+  classifyRelationStatus,
+  isHiddenInDefaultView,
+  referencesAny,
+  type RelationStatusPolicy,
+  type RelationStatusRef,
+  type RelationStatusVerdict,
+  type RelationUidResolver,
+} from "./application/relations/relationStatus";
+export {
+  MAX_SUPERCLASS_DEPTH,
+  backlinksBlockStatusPolicy,
+  buildAssetRelationsView,
+  computeRelationsRemainder,
+  firstValueVaultPath,
+  layoutRemainderExclusions,
+  matchesRowClass,
+  queryPropertiesBoundToCurrentAsset,
+  relationRowKey,
+  resolveLayoutBlocks,
+  rowClasses,
+  selectBacklinksBlockRows,
+  selectQueryBlockRows,
+  type AssetRelationsView,
+  type AssetRelationsViewInput,
+  type BacklinksBlockSelection,
+  type QueryBlockSelection,
+  type QueryRowAssetView,
+  type QuerySelectedRow,
+  type RelationRowAsset,
+  type RelationRowContext,
+  type RelationRowLike,
+  type RelationsViewBlock,
+  type RelationsViewGroup,
+  type RelationsViewRow,
+  type RemainderExclusions,
+  type SelectedRelationRow,
+} from "./application/relations/layoutRelations";
+
 // Error exports
 export * from "./domain/errors";
 
@@ -804,6 +886,7 @@ export {
   type PutRevisionMeta,
   type PutRevisionResult,
   type MaterializeResult,
+  type ReadRevisionResult,
   type VerifyReport,
   type StoreStats,
   type GcRoot,
@@ -814,9 +897,25 @@ export {
 export {
   StoreRegistry,
   AudienceMismatchError,
+  StoreRegistryBusyError,
   STORE_REGISTRY_FILENAME,
+  STORE_REGISTRY_LOCK_FILENAME,
+  STORE_REGISTRY_LOCK_DEFAULT_WAIT_MS,
+  STORE_REGISTRY_LOCK_STALE_MS,
+  STORE_REGISTRY_LOCK_MAX_WAIT_MS,
   type RegisteredVault,
+  type DeclaredRepository,
+  type StoreRegistryOptions,
 } from "./services/store/StoreRegistry";
+// RFC a9bfd970 §7 L12 — the audience rule of a repository (req f4d7a278).
+export {
+  REPOSITORY_AUDIENCES_FILENAME,
+  RepositoryAudienceError,
+  RepositoryAudiencesUnreadableError,
+  canonicalDeclarationKey,
+  checkRepositoryAudience,
+  repositoryAudienceKey,
+} from "./services/store/repositoryAudience";
 export {
   createNodeStoreFs,
   type NodeFsPromisesLike,
@@ -826,6 +925,8 @@ export {
 export {
   StoreMissError,
   StoreWriteError,
+  StoreRevisionBusyError,
+  StoreCorruptError,
   DEFAULT_STORE_HOST,
   isFullSha,
   assertAudience,
@@ -841,6 +942,12 @@ export {
   type StoreFsPort,
   type StoreSha1,
 } from "./services/store/storeTypes";
+// RFC daa1988f Ч2 — the revision an offline mount places (CLI and plugin).
+export {
+  OfflineMountError,
+  chooseOfflineRevision,
+  type OfflineRevision,
+} from "./services/store/offlineRevision";
 // RFC daa1988f Ф1 (req 5822b8f4) — mounting through a staging folder: the
 // vault-relative staging / in-progress marker paths both sync gates read, and
 // the watermark a mount records last.
@@ -850,9 +957,39 @@ export {
   mountMarkerPath,
   parseMountMarker,
   watermarkForMountedTree,
+  unsentLocalChanges,
+  REMOVAL_IGNORED_NAMES,
   type MountMarker,
   type MountedTreeFile,
+  type UnsentLocalChange,
 } from "./services/store/mountStaging";
+// RFC daa1988f Ч2 — the removal check of a profile switch, shared by the CLI
+// and the plugin (desktop and iPhone).
+export {
+  REMOVAL_TAIL,
+  REMOVING_ROOT,
+  PLUGIN_MOUNTS_ROOT,
+  pluginMountMarkerPath,
+  UNSENT_PATHS_SHOWN,
+  checkRemoval,
+  gitHubRemovalTreeReader,
+  removalCopyPath,
+  describeRemovalLosses,
+  formatRemovalRefusal,
+  hashRemovalFolder,
+  removalFolderLosses,
+  removalLossesOf,
+  removalOwnerRepoOf,
+  type HashedFolder,
+  type RemovalCheck,
+  type RemovalCheckPorts,
+  type RemovalFolderEntry,
+  type RemovalFolderPort,
+  type RemovalLoss,
+  type RemovalRefusal,
+  type RemovalRemoteTreeReader,
+  type RemovalWording,
+} from "./services/store/removalCheck";
 
 // ExoSync A1 — platform-free sync core (RFC 4e4dc453): ChangeDetector
 // (uid-keyed diff vs per-device watermark, D8/D18/D22) + SyncEngine

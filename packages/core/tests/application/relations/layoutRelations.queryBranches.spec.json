@@ -1,0 +1,28 @@
+{
+  "_doc": "Revert-verify mutants for req 48009c63-78fa-402b-80f2-c7782b4994ee (RFC 40ac205a phase 1): relations of an asset by its Layout computed in the core and drawn by the plugin. Axes R1-R16 (core, layoutRelations.test.ts), P1-P3 (plugin parity, relationsByLayout.parity.test.ts) and P4-P10 (the Relations table below a coexisting Layout, UniversalLayoutRenderer.relationsRemainder.test.ts).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/tests/application/relations/layoutRelations.test.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../..\" && CI=true node --experimental-vm-modules node_modules/jest/bin/jest.js --config packages/core/jest.config.js packages/core/tests/application/relations/layoutRelations.test.ts --verbose 2>&1; cd packages/obsidian-plugin && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/presentation/renderers/layout/relationsByLayout.parity.test.ts tests/unit/presentation/renderers/UniversalLayoutRenderer.relationsRemainder.test.ts --verbose 2>&1",
+  "mutants": {
+    "QB1_contribution_branch_removed": {
+      "from": "    ?contribution demo:Contribution_effort ?task .\n",
+      "to": "    ?contribution demo:Contribution_effort ?nothing .\n",
+      "expect": ["R6a"]
+    },
+    "QB2_effort_parent_branch_removed": {
+      "from": "    ?task ems:Effort_parent $currentAsset .\n",
+      "to": "    ?nothing ems:Effort_parent $currentAsset .\n",
+      "expect": ["R6b"]
+    }
+  }
+}

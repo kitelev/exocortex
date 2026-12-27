@@ -1,0 +1,63 @@
+{
+  "_doc": "Mutants on the xsd:decimal cast (ems__Bug 8e8f7662); harness = the axes D1–D6 of XsdDecimalCast.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/unit/infrastructure/sparql/filters/XsdDecimalCast.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/filters/functions/RDFTermFunctions.ts",
+  "mutants": {
+    "M1_parseFloat_prefix": {
+      "_note": "The base: the numeric prefix of the text is taken (parseFloat). The text with a unit is accepted again.",
+      "from": "const num = /^[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?$/.test(v) ? Number(v) : NaN;",
+      "to": "const num = parseFloat(v);",
+      "expect": [
+        "D1",
+        "D3",
+        "D5"
+      ]
+    },
+    "M2_no_end_anchor": {
+      "_note": "Without the end anchor a prefix matches the pattern; Number() still rejects most junk, but \"0x10\" becomes 16 — a value parseFloat never gave (0). D1 holds \"0x10\"; D6 holds it in its fixed corpus and compares with parseFloat.",
+      "from": "const num = /^[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?$/.test(v) ? Number(v) : NaN;",
+      "to": "const num = /^[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?/.test(v) ? Number(v) : NaN;",
+      "expect": [
+        "D1",
+        "D6"
+      ]
+    },
+    "M3_finite_check_dropped": {
+      "_note": "Only NaN rejected: \"1e400\" casts to the lexical form \"Infinity\" (D1b). D6 reds too: its fixed corpus holds \"1e400\", now accepted while parseFloat's value is not finite.",
+      "from": "if (!Number.isFinite(num)) {\n      throw new Error(`xsd:decimal:",
+      "to": "if (Number.isNaN(num)) {\n      throw new Error(`xsd:decimal:",
+      "expect": [
+        "D1b",
+        "D6"
+      ]
+    },
+    "M4_no_trim": {
+      "_note": "Surrounding whitespace becomes a cast error.",
+      "from": "const v = String(value).trim();\n    const num = /",
+      "to": "const v = String(value);\n    const num = /",
+      "expect": [
+        "D2",
+        "D3"
+      ]
+    },
+    "M5_no_exponent": {
+      "_note": "The exponent form is rejected: a double argument (\"1.5e0\"^^xsd:double) no longer casts.",
+      "from": "const num = /^[+-]?(\\d+(\\.\\d*)?|\\.\\d+)([eE][+-]?\\d+)?$/.test(v) ? Number(v) : NaN;",
+      "to": "const num = /^[+-]?(\\d+(\\.\\d*)?|\\.\\d+)$/.test(v) ? Number(v) : NaN;",
+      "expect": [
+        "D2",
+        "D4"
+      ]
+    }
+  }
+}

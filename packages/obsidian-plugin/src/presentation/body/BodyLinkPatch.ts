@@ -127,6 +127,11 @@ export class BodyLinkPatch {
     this.disable();
   }
 
+  /** Redraw after the display-name rules changed without a "changed" event for the drawn files. */
+  refresh(): void {
+    this.patchAllBodyLinks();
+  }
+
   /**
    * Patch all body links in visible views
    */

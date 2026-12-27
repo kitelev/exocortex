@@ -1,0 +1,34 @@
+{
+  "_doc": "Revert-verify for ems__Bug ff2a15b7 / d14bb852 — a 2xx GET whose body breaks mid-read throws the transport-failure shape; a non-2xx keeps its status, a write keeps the empty answer. Axes B1-B3.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/RestPushService.ts",
+  "harness": "cd \"$(dirname {subject})/../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/unit/services/RestPushService.broken-body.test.ts --bail=0 --verbose 2>&1",
+  "red_re": "● .*› (B\\d+) ",
+  "mutants": {
+    "H1_break_swallowed": {
+      "_note": "The base behaviour: a broken body is an empty answer.",
+      "from": "        if (req.method === \"GET\" && resp.status >= 200 && resp.status < 300) {\n",
+      "to": "        if (false) {\n",
+      "expect": ["B1"]
+    },
+    "H2_status_lost": {
+      "_note": "A non-2xx whose body breaks loses its status.",
+      "from": "        if (req.method === \"GET\" && resp.status >= 200 && resp.status < 300) {\n",
+      "to": "        if (req.method === \"GET\") {\n",
+      "expect": ["B2"]
+    },
+    "H3_write_throws": {
+      "_note": "A landed write is reported as a transport failure.",
+      "from": "        if (req.method === \"GET\" && resp.status >= 200 && resp.status < 300) {\n",
+      "to": "        if (resp.status >= 200 && resp.status < 300) {\n",
+      "expect": ["B3"]
+    }
+  }
+}

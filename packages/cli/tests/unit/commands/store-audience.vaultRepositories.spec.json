@@ -1,0 +1,77 @@
+{
+  "_doc": "Revert-verify for req f4d7a278: a vault holding a repository declared for other audiences is not bound to another one. Subject = packages/cli/src/services/store/vaultRepositories.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec> after setting `tree` and `subject` to YOUR checkout.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/store/vaultRepositories.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/store-mount-5822b8f4.integration.test.ts tests/unit/commands/exosync-store-5822b8f4.test.ts tests/unit/commands/store.command.test.ts tests/integration/apply-profile-offline.integration.test.ts -t 'f4d7a278|842520ce' --verbose 2>&1",
+  "red_re": "● .*› ([A-Z]+\\d+[a-z]?) ",
+  "mutants": {
+    "MV1_parked_copies_ignored": {
+      "from": "  for (const base of [\"assetspaces\", PARKED_ROOT]) {",
+      "to": "  for (const base of [\"assetspaces\"]) {",
+      "expect": ["FA3b"]
+    },
+    "MV2_watermark_host_ignored": {
+      "from": "        const host = fromWatermark.get(pair) ?? null;",
+      "to": "        const host = null as string | null;",
+      "expect": ["FA4b"]
+    },
+    "MV3_folders_ignored": {
+      "from": "    if (!existsSync(join(vault, base))) continue;",
+      "to": "    if (base !== PARKED_ROOT || !existsSync(join(vault, base))) continue;",
+      "expect": ["FA10", "FA11b", "FA3", "FA4", "FA6"]
+    },
+    "MV4_gitmodules_unread": {
+      "from": "  for (const e of gitmodulesEntries(vault)) {",
+      "to": "  for (const e of gitmodulesEntries(vault).slice(0, 0)) {",
+      "expect": ["FA11", "FA11d", "FA9"]
+    },
+    "MV5_unknown_host_github_only": {
+      "from": "      keys = declarations.map((d) => d.repository).filter((k) => k.endsWith(tail));",
+      "to": "      keys = [repositoryAudienceKey(\"github.com\", r.owner, r.repo)];",
+      "expect": ["FA6"]
+    },
+    "MV6_links_not_followed": {
+      "from": "        if (!e.isSymbolicLink()) return false;",
+      "to": "        if (!e.isSymbolicLink() || e.isSymbolicLink()) return false;",
+      "expect": ["FA10"]
+    },
+    "MV7_watermark_error_swallowed": {
+      "from": "    } catch (err) {\n      throw new Error(\n        `store: the watermark",
+      "to": "    } catch (err) {\n      if (String(err).length >= 0) continue;\n      throw new Error(\n        `store: the watermark",
+      "expect": ["FA5"]
+    },
+    "MV8_gone_entry_held": {
+      "from": "    if (where === null) continue; // unmounted: the entry stays as an address book",
+      "to": "    if (where === null && e.path === \"\") continue; // unmounted: the entry stays as an address book",
+      "expect": ["FA9b"]
+    },
+    "MV9_github_host_not_normalised": {
+      "from": "  return name === GITHUB_HOST || name.endsWith(`.${GITHUB_HOST}`) ? GITHUB_HOST : h;",
+      "to": "  return name === GITHUB_HOST && name !== name ? GITHUB_HOST : h;",
+      "expect": ["FA11"]
+    },
+    "MV10_folder_hidden_by_its_entry": {
+      "from": "        const rel = `${base}/${owner}/${repo}`;\n        const pair",
+      "to": "        const rel = `${base}/${owner}/${repo}`;\n        if (held.size > 0 && rel !== \"\") continue;\n        const pair",
+      "expect": ["FA11b"]
+    },
+    "MV11_unreadable_gitmodules_ignored": {
+      "from": "    if ((err as NodeJS.ErrnoException).code === \"ENOENT\") return [];",
+      "to": "    if ((err as NodeJS.ErrnoException).code !== \"\") return [];",
+      "expect": ["FA11c"]
+    },
+    "MV12_quoted_values_unread": {
+      "from": "    const u = /^\\s*url\\s*=\\s*\"?([^\"\\s;#]+)\"?/m.exec(section);",
+      "to": "    const u = /^\\s*url\\s*=\\s*(\\S+)\\s*$/m.exec(section);",
+      "expect": ["FA11d"]
+    }
+  }
+}

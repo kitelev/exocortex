@@ -1,0 +1,42 @@
+{
+  "_doc": "Revert-verify for req 41822a31-4539-461f-a1ae-7d4cd21c85f1 (Apply profile offline, RFC daa1988f Ч2 AC7); axes OF1-OF14 in tests/unit/ProfileApplyManager.offline.test.ts and OF7a-d in tests/unit/sync/OfflineSwitch.sync.integration.test.ts. Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py <this spec>",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/store/AssetSpaceStore.ts",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "harness": "cd \"$(dirname {subject})/../../..\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/unit/services/store/AssetSpaceStore.test.ts -t \"SR[0-9]+ @req\" --maxWorkers=2 --verbose 2>&1",
+  "red_re": "› (SR\\d+) ",
+  "mutants": {
+    "SRM1_bytes_unchecked": {
+      "from": "          (await gitBlobSha(content, this.sha1)) !== f.blobSha",
+      "to": "          false",
+      "expect": [
+        "SR2"
+      ],
+      "_note": "readRevision does not compare the bytes. Measured by the driver 2026-12-26: as predicted."
+    },
+    "SRM2_link_allowed": {
+      "from": "    if (walked.special.length > 0) {\n      return `\"${walked.special.sort()[0]}\" is not a regular file`;",
+      "to": "    if (false) {\n      return `\"${walked.special.sort()[0]}\" is not a regular file`;",
+      "expect": [
+        "SR3"
+      ],
+      "_note": "A link in the stored tree passes. Measured by the driver 2026-12-26: as predicted."
+    },
+    "SRM3_ignored_names_extra": {
+      "from": "      .filter((p) => !listed.has(p) && !REMOVAL_IGNORED_NAMES.has(p.slice(p.lastIndexOf(\"/\") + 1)))",
+      "to": "      .filter((p) => !listed.has(p))",
+      "expect": [
+        "SR5"
+      ],
+      "_note": "Review r1 LOW: .DS_Store in a stored tree refuses it. Measured by the driver 2026-12-26: as predicted."
+    }
+  }
+}

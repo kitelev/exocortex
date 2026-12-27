@@ -8,6 +8,7 @@ import {
   type NamedQueryContext,
   type NamedQueryParam,
   type ExoQLEvalResult,
+  formatAggregateSkipNotice,
 } from "@kitelev/exocortex-core";
 import { TableFormatter } from "../formatters/TableFormatter.js";
 import { ErrorHandler, type OutputFormat } from "../utils/ErrorHandler.js";
@@ -178,6 +179,9 @@ export function runQueryCommand(): Command {
         }
 
         printResult(result, asJson);
+        // req a38c0b2f — skipped SUM / AVG values: one stderr line, stdout unchanged.
+        const skipNotice = result.kind === "select" ? formatAggregateSkipNotice(result.aggregateSkips) : null;
+        if (skipNotice !== null) console.error(skipNotice);
       } catch (error) {
         ErrorHandler.handle(error as Error);
       }

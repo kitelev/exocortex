@@ -39,7 +39,10 @@ import {
   ExoQLParser,
   SPARQLParseError,
   type AlgebraOperation,
+  type AggregateSkip,
   type Triple,
+  formatAggregateSkipNotice,
+  aggregateSkipNoticeForEntry,
 } from "@kitelev/exocortex-core";
 import { TriplesFormatter } from "../formatters/TriplesFormatter.js";
 import { ErrorHandler } from "../utils/ErrorHandler.js";
@@ -58,6 +61,7 @@ import {
 } from "../cache/loadVaultTriples.js";
 import { QueryResultCache } from "../cache/QueryResultCache.js";
 import { computeVaultSignature } from "../cache/vaultSignature.js";
+import { shortUidValuesNotice, shortUidNoticeForEntry } from "../utils/shortUidValuesNotice.js";
 import { scanVaultNamespaces } from "../utils/VaultNamespaceScanner.js";
 import {
   injectExocortexPrefixes,
@@ -371,7 +375,15 @@ export interface SparqlBatchOptions {
     algebra: AlgebraOperation,
     timeoutMs: number,
     startTime: number,
-  ) => Promise<{ kind: "construct"; triples: Triple[] } | { kind: "select"; results: Array<{ toJSON(): Record<string, string> }> }>;
+  ) => Promise<
+    | { kind: "construct"; triples: Triple[] }
+    | { kind: "select"; results: Array<{ toJSON(): Record<string, string> }>; aggregateSkips?: AggregateSkip[] }
+  >;
+}
+
+/** The stderr lines stored with a cached answer (req a38c0b2f); anything else in the file reads as none. */
+export function cachedNoticeLines(stored: unknown): string[] {
+  return Array.isArray(stored) ? stored.filter((line): line is string => typeof line === "string" && line.length > 0) : [];
 }
 
 /** Error type from the exception CLASS, never from its message (bcc041d8 / review #4550). */
@@ -403,8 +415,12 @@ export async function runSparqlBatch(
   const cache = options.useQueryResultCache ? new QueryResultCache() : null;
   const signature = cache ? await computeVaultSignature(vaultPath) : null;
   const cached: Array<unknown | null> = [];
+  /** req a38c0b2f — the stderr lines each cached answer was printed with. */
+  const cachedLines: string[][] = [];
   for (const entry of entries) {
-    cached.push(cache ? await cache.get(entry.sparql, options.cacheTtlSeconds, signature) : null);
+    const hit = cache ? await cache.getEntry(entry.sparql, options.cacheTtlSeconds, signature) : null;
+    cached.push(hit === null ? null : hit.result);
+    cachedLines.push(hit === null ? [] : cachedNoticeLines(hit.notices));
   }
 
   // Shared once per batch: vault prefixes are a property of the vault, not of a query.
@@ -412,10 +428,10 @@ export async function runSparqlBatch(
   let failed = 0;
   let cacheHits = 0;
   /** Best-effort: a failed cache write must not turn a computed answer into an error. */
-  const remember = async (entry: SparqlBatchEntry, value: unknown): Promise<void> => {
+  const remember = async (entry: SparqlBatchEntry, value: unknown, notices?: string[]): Promise<void> => {
     if (!cache) return;
     try {
-      await cache.set(entry.sparql, value, options.cacheTtlSeconds, signature);
+      await cache.set(entry.sparql, value, options.cacheTtlSeconds, signature, undefined, notices);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code ?? "unknown";
       sink.progress(`⚠️  query result cache not written for "${entry.name}" (${code}); the answer is unaffected`);
@@ -437,6 +453,7 @@ export async function runSparqlBatch(
             : { type: "result", name: entry.name, ok: true, kind: "select", count: hit.bindings?.length ?? 0, bindings: hit.bindings ?? [] };
         record.queryResultCacheHit = true;
         cacheHits += 1;
+        for (const line of cachedLines[i]) sink.progress(shortUidNoticeForEntry(aggregateSkipNoticeForEntry(line, entry.name), entry.name));
       } else {
         const queryString = injectExocortexPrefixes(transformShorthandNotation(entry.sparql));
         const parser = new ExoQLParser();
@@ -462,7 +479,15 @@ export async function runSparqlBatch(
         } else {
           const bindings = executed.results.map((r) => r.toJSON());
           record = { type: "result", name: entry.name, ok: true, kind: "select", count: bindings.length, bindings };
-          await remember(entry, { type: "select", count: bindings.length, bindings });
+          // req a38c0b2f — skipped SUM / AVG values: stderr, named by the entry; NDJSON unchanged.
+          // Stored WITHOUT the name: the cache key is the query text, shared by `query` and
+          // every entry with that text.
+          const skipNotice = formatAggregateSkipNotice(executed.aggregateSkips);
+          if (skipNotice !== null) sink.progress(aggregateSkipNoticeForEntry(skipNotice, entry.name));
+          const uidNotice = await shortUidValuesNotice(ast, store);
+          if (uidNotice !== null) sink.progress(shortUidNoticeForEntry(uidNotice, entry.name));
+          const notices = [skipNotice, uidNotice].filter((notice): notice is string => notice !== null);
+          await remember(entry, { type: "select", count: bindings.length, bindings }, notices.length === 0 ? undefined : notices);
         }
         record.queryResultCacheHit = false;
       }

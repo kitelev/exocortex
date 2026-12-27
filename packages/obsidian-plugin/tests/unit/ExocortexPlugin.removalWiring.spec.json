@@ -1,0 +1,44 @@
+{
+  "_doc": "Revert-verify for RFC daa1988f Ч2 (req 9000c1d8): the removal check and the editor closer are wired into the profile switch on BOTH platforms (Desktop↔Mobile parity), and the load sweeps .exocortex/removing/. Axes WR1..WR4 (ExocortexPlugin.test.ts); WR4 — unloading abandons the runs (review r3 C2). Run: python3 -I ~/.claude/bin/mutant-driver.py <a copy of this spec with tree/subject set to YOUR checkout>.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/services/node_modules"
+  ],
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/obsidian-plugin/src/ExocortexPlugin.ts",
+  "harness": "cd \"$(dirname {subject})/..\" && CI=true node ../../node_modules/jest/bin/jest.js --config jest.config.js --maxWorkers=2 --bail=0 tests/unit/ExocortexPlugin.test.ts -t \"WR\\\\d @req\" --verbose 2>&1",
+  "red_re": "› (WR\\d) ",
+  "mutants": {
+    "E1_check_not_wired": {
+      "from": "      removalCheckPorts: () => buildRemovalCheckPorts({ app: this.app }),\n",
+      "to": "",
+      "expect": ["WR1", "WR2"]
+    },
+    "E2_check_not_wired_on_mobile": {
+      "from": "      removalCheckPorts: () => buildRemovalCheckPorts({ app: this.app }),\n",
+      "to": "      ...(Platform.isMobile ? {} : { removalCheckPorts: () => buildRemovalCheckPorts({ app: this.app }) }),\n",
+      "expect": ["WR2"],
+      "_note": "Matrix 25.12 (b1886363, driver, load ≤31 and single-thread at load ~10): the expect named W2 (a layout axis of the same file) by mistake; the axis that reds is WR2, \"wires the removal check on mobile (no Platform gating)\"."
+    },
+    "E4_no_load_sweep": {
+      "from": "    await switchMgr.sweepRemovalLeftovers();\n",
+      "to": "",
+      "expect": ["WR3"]
+    },
+    "E6_runs_not_abandoned_on_unload": {
+      "from": "    this.profileApplyManager?.abandonRuns();\n",
+      "to": "",
+      "expect": ["WR4"]
+    },
+    "E5_editors_not_wired": {
+      "from": "      closeEditorsUnder: (folders) => closeEditorsUnder(this.app, folders),\n",
+      "to": "",
+      "expect": ["WR1", "WR2"]
+    }
+  }
+}

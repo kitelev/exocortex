@@ -199,11 +199,12 @@ describe("Built-in Aggregates", () => {
       expect(parseFloat(result.value)).toBe(2);
     });
 
-    it("should return space for empty group", () => {
+    it("should return the empty string for an empty group (ems__Bug 91bed780)", () => {
       const state = modeAggregate.init();
       const result = modeAggregate.finalize(state);
-      // Returns space because Literal cannot be empty
-      expect(result.value).toBe(" ");
+      // It was a lone space, the stand-in for a Literal that could not be empty.
+      expect(result.value).toBe("");
+      expect(result.datatype?.value).toBe("http://www.w3.org/2001/XMLSchema#string");
     });
 
     it("should skip null/undefined values", () => {

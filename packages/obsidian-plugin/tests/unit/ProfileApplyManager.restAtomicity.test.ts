@@ -193,7 +193,17 @@ class FakeRestMount {
     >,
   ) {}
 
-  async mount(gitUrl: string, submodulePath: string, ref: string) {
+  async mount(
+    gitUrl: string,
+    submodulePath: string,
+    ref: string,
+    _onProgress?: (step: string) => void,
+    opts?: { onWriteStart?: () => void },
+  ) {
+    // The real mount calls `onWriteStart` right before its first write; the
+    // apply reads it to know that a failed mount began writing and is its own
+    // to roll back (bug 48199d43, review rounds 1–2).
+    opts?.onWriteStart?.();
     if (this.failMountOn.has(submodulePath)) {
       if (this.partialFolderOnFailedMount) {
         // Partial materialize: files written, folder exists, but the mount
@@ -215,6 +225,16 @@ class FakeRestMount {
     return { sha: "abc1234", fileCount: 1 };
   }
 
+  // RFC daa1988f Ч2 — the sweep of `.exocortex/removing/` before a switch:
+  // this fake never leaves a moved copy behind.
+  async listRemovalCopies(): Promise<[]> {
+    return [];
+  }
+  async pruneRemovingRoot(): Promise<void> {}
+  async dropMountMarker(): Promise<void> {}
+  async settleInterruptedDownloads(): Promise<string[]> {
+    return [];
+  }
   async unmount(submodulePath: string): Promise<void> {
     if (this.failUnmountOn.has(submodulePath)) {
       this.ops.push({ op: "unmount", path: submodulePath });

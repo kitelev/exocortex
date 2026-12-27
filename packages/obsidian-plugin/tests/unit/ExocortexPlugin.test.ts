@@ -12,6 +12,7 @@ import { TaskTrackingService } from "../../src/application/services/TaskTracking
 import { AliasSyncService } from "../../src/application/services/AliasSyncService";
 import { ExocortexSettingTab } from "../../src/presentation/settings/ExocortexSettingTab";
 import { DEFAULT_SETTINGS } from "../../src/domain/settings/ExocortexSettings";
+import { type BurstThrottle, RESOLVED_RESCAN_INTERVAL_MS } from "../../src/infrastructure/timer";
 import { ProfileApplyManager } from "../../src/infrastructure/adapters/ProfileApplyManager";
 
 // Mock all dependencies
@@ -541,6 +542,69 @@ describe("ExocortexPlugin", () => {
       try {
         await plugin.onload();
         expect(registeredIds(addCommandSpy)).toContain("open-logs");
+      } finally {
+        platform.isMobile = originalIsMobile;
+        platform.isDesktop = originalIsDesktop;
+      }
+    });
+  });
+
+  // RFC daa1988f Ч2 (req 9000c1d8) — the removal check of a profile switch is
+  // wired on BOTH platforms (Desktop↔Mobile parity): its ports read
+  // `vault.adapter` and `requestUrl`, nothing platform-only.
+  describe("RFC daa1988f Ч2 — the removal check is wired into the profile switch", () => {
+    const wired = (): { ports: unknown; editors: unknown } => {
+      const mgr = plugin.profileApplyManager as unknown as {
+        removalCheckPorts?: unknown;
+        closeEditorsUnder?: unknown;
+      } | null;
+      return {
+        ports: typeof mgr?.removalCheckPorts,
+        editors: typeof mgr?.closeEditorsUnder,
+      };
+    };
+
+    it("WR1 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 wires the removal check on desktop", async () => {
+      await plugin.onload();
+      expect(wired()).toEqual({ ports: "function", editors: "function" });
+    });
+
+    it("WR3 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 sweeps .exocortex/removing/ on load", async () => {
+      const sweep = jest.spyOn(ProfileApplyManager.prototype, "sweepRemovalLeftovers");
+      try {
+        await plugin.onload();
+        expect(sweep).toHaveBeenCalled();
+      } finally {
+        sweep.mockRestore();
+      }
+    });
+
+    it("WR4 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 unloading abandons the runs of the profile switch (review r3 C2)", async () => {
+      const abandon = jest.spyOn(ProfileApplyManager.prototype, "abandonRuns");
+      try {
+        await plugin.onload();
+        expect(abandon).not.toHaveBeenCalled();
+        plugin.onunload();
+        expect(abandon).toHaveBeenCalledTimes(1);
+      } finally {
+        abandon.mockRestore();
+      }
+    });
+
+    it("WR2 @req:9000c1d8-9d32-47e3-848e-55f1c2cff8c1 wires the removal check on mobile (no Platform gating)", async () => {
+      const obsidianMock = await import("obsidian");
+      const platform = (
+        obsidianMock as unknown as {
+          Platform: { isMobile: boolean; isDesktop: boolean };
+        }
+      ).Platform;
+      const originalIsMobile = platform.isMobile;
+      const originalIsDesktop = platform.isDesktop;
+      platform.isMobile = true;
+      platform.isDesktop = false;
+      try {
+        await plugin.onload();
+        expect(wired()).toEqual({ ports: "function", editors: "function" });
       } finally {
         platform.isMobile = originalIsMobile;
         platform.isDesktop = originalIsDesktop;
@@ -2142,6 +2206,8 @@ describe("ExocortexPlugin", () => {
     });
 
     afterEach(() => {
+      // A waiting rescan must not fire inside a later test (ems__Bug 351f95fe).
+      (plugin as unknown as { resolvedRescan: BurstThrottle | null }).resolvedRescan?.cancel();
       refreshSpy?.mockRestore();
       querySpy?.mockRestore();
     });
@@ -2200,6 +2266,161 @@ describe("ExocortexPlugin", () => {
       // Post-fix: firing "resolved" re-scans the vault display-name specs.
       // Pre-fix (refresh not wired into the resolved handler): 0 calls → RED.
       expect(refreshRuleSpy).toHaveBeenCalledTimes(1);
+    });
+
+    // ems__Bug 351f95fe — Obsidian fires "resolved" after almost every written
+    // file. The two full-vault rescans on it must not run once per file.
+    describe("full-vault rescans on a burst of 'resolved' (ems__Bug 351f95fe)", () => {
+      /** onload with real timers, then fake ones for the throttle interval. */
+      async function loaded() {
+        await plugin.onload();
+        await flushPromises();
+        const layouts = jest.spyOn(
+          (plugin as unknown as { exoLayoutRepository: { rebuildNow(): void } }).exoLayoutRepository,
+          "rebuildNow",
+        );
+        const names = jest.spyOn(plugin.printNameRuleService, "refresh");
+        return { layouts, names, both: () => [layouts.mock.calls.length, names.mock.calls.length] };
+      }
+      afterEach(() => jest.useRealTimers());
+
+      it("RB1 the first event rescans synchronously, 150 more in the burst do not", async () => {
+        const { both } = await loaded();
+        jest.useFakeTimers();
+        resolvedHandler!();
+        expect(both()).toEqual([1, 1]);
+        for (let i = 0; i < 150; i++) resolvedHandler!();
+        expect(both()).toEqual([1, 1]);
+      });
+
+      it("RB2 the last event of the burst is rescanned after the interval, and then nothing more", async () => {
+        const { both } = await loaded();
+        jest.useFakeTimers();
+        resolvedHandler!();
+        resolvedHandler!();
+        resolvedHandler!();
+        jest.advanceTimersByTime(RESOLVED_RESCAN_INTERVAL_MS);
+        expect(both()).toEqual([2, 2]);
+        jest.advanceTimersByTime(RESOLVED_RESCAN_INTERVAL_MS * 5);
+        expect(both()).toEqual([2, 2]);
+      });
+
+      it("RB3 the first layout render after the cold start sees a second 'resolved' (#3368)", async () => {
+        const { layouts } = await loaded();
+        const render = jest.spyOn(plugin as unknown as { autoRenderLayout(): void }, "autoRenderLayout");
+        resolvedHandler!();
+        resolvedHandler!();
+        expect(layouts).toHaveBeenCalledTimes(1);
+        await flushPromises();
+        expect(render).toHaveBeenCalled();
+        const drawn = render.mock.calls.length;
+        await new Promise((r) => setTimeout(r, 200));
+        expect(render).toHaveBeenCalledTimes(drawn); // that render is the redraw
+        expect(layouts).toHaveBeenCalledTimes(2);
+        expect(layouts.mock.invocationCallOrder[1]).toBeLessThan(render.mock.invocationCallOrder.at(-1)!);
+      });
+
+      it.each(["file-open", "active-leaf-change", "layout-change"])(
+        "RB4 %s during a burst rescans synchronously, before the title and link patches read the rules",
+        async (event) => {
+          const { both } = await loaded();
+          resolvedHandler!();
+          await flushPromises();
+          const handler = mockWorkspace.on.mock.calls.find((c: unknown[]) => c[0] === event)![1];
+          jest.useFakeTimers();
+          handler({ path: "note.md" });
+          expect(both()).toEqual([1, 1]); // nothing waits — nothing to rescan
+          resolvedHandler!();
+          expect(both()).toEqual([1, 1]);
+          handler({ path: "note.md" });
+          expect(both()).toEqual([2, 2]);
+        },
+      );
+
+      it("RB6 what was drawn while the rescan waited is redrawn after it; a lone event redraws nothing", async () => {
+        const { names } = await loaded();
+        const p = plugin as unknown as Record<string, { refresh(): void }>;
+        const redraws = ["tabTitlePatch", "inlineTitlePatch", "propertiesLinkPatch", "bodyLinkPatch"].map((k) =>
+          jest.spyOn(p[k], "refresh"),
+        );
+        resolvedHandler!();
+        await flushPromises();
+        const render = jest.spyOn(plugin as unknown as { autoRenderLayout(): void }, "autoRenderLayout");
+        for (const r of redraws) expect(r).not.toHaveBeenCalled();
+        jest.useFakeTimers();
+        resolvedHandler!();
+        // The throttle's own timer started before the fake clock: serve the waiting event by hand.
+        (plugin as unknown as { resolvedRescan: BurstThrottle }).resolvedRescan.flush();
+        for (const r of redraws) {
+          expect(r).toHaveBeenCalledTimes(1);
+          expect(r.mock.invocationCallOrder[0]).toBeGreaterThan(names.mock.invocationCallOrder[1]);
+        }
+        expect(render).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(150);
+        expect(render).toHaveBeenCalledTimes(1);
+      });
+
+      it("RB7 a failing rescan does not cancel the first layout render", async () => {
+        const { layouts } = await loaded();
+        layouts.mockImplementationOnce(() => undefined).mockImplementationOnce(() => {
+          throw new Error("scan failed");
+        });
+        const render = jest.spyOn(plugin as unknown as { autoRenderLayout(): void }, "autoRenderLayout");
+        resolvedHandler!();
+        resolvedHandler!();
+        await flushPromises();
+        expect(layouts).toHaveBeenCalledTimes(2);
+        expect(render).toHaveBeenCalled();
+      });
+
+      it("RB8 a rescan that keeps failing is reported once, and again after a success", async () => {
+        const { layouts } = await loaded();
+        const error = jest.spyOn((plugin as unknown as { logger: { error(...a: unknown[]): void } }).logger, "error");
+        const reported = () => error.mock.calls.filter((c) => String(c[0]).startsWith("Failed to rescan")).length;
+        const throttle = (plugin as unknown as { resolvedRescan: BurstThrottle }).resolvedRescan;
+        const signal = () => {
+          throttle.trigger();
+          throttle.flush();
+        };
+        layouts.mockImplementation(() => {
+          throw new Error("scan failed");
+        });
+        signal();
+        signal();
+        signal();
+        expect(reported()).toBe(1);
+        layouts.mockImplementation(() => undefined);
+        signal();
+        layouts.mockImplementation(() => {
+          throw new Error("scan failed");
+        });
+        signal();
+        expect(reported()).toBe(2);
+      });
+
+      it("RB9 one failing label patch does not keep the others from redrawing", async () => {
+        await loaded();
+        const p = plugin as unknown as Record<string, { refresh(): void }>;
+        jest.spyOn(p.tabTitlePatch, "refresh").mockImplementation(() => {
+          throw new Error("redraw failed");
+        });
+        const last = jest.spyOn(p.bodyLinkPatch, "refresh");
+        const throttle = (plugin as unknown as { resolvedRescan: BurstThrottle }).resolvedRescan;
+        throttle.trigger();
+        throttle.trigger();
+        expect(() => throttle.flush()).not.toThrow();
+        expect(last).toHaveBeenCalledTimes(1);
+      });
+
+      it("RB5 unloading drops the waiting rescan", async () => {
+        const { names } = await loaded();
+        jest.useFakeTimers();
+        resolvedHandler!();
+        resolvedHandler!();
+        plugin.onunload();
+        jest.advanceTimersByTime(RESOLVED_RESCAN_INTERVAL_MS * 2);
+        expect(names).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("re-index is one-shot: subsequent 'resolved' events do not trigger another refresh", async () => {

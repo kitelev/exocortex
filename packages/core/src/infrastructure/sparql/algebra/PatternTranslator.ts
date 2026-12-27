@@ -65,8 +65,11 @@ export class PatternTranslator {
   }
 
   translateWhere(patterns: SparqljsPattern[]): AlgebraOperation {
+    // An empty group pattern — top level `WHERE {}` or nested `{ }`, `OPTIONAL { }`,
+    // `MINUS { }`, `UNION { }`, `EXISTS { }` — is one empty solution (SPARQL 1.1 §18.2.2):
+    // the empty BGP, which BGPExecutor answers with exactly that (ems__Bug 38f11cb4).
     if (patterns.length === 0) {
-      throw new AlgebraTranslatorError("Empty WHERE clause");
+      return { type: "bgp", triples: [] } as BGPOperation;
     }
 
     // FILTERs are collected and applied to the WHOLE group at the end (SPARQL 1.1
@@ -206,16 +209,13 @@ export class PatternTranslator {
   }
 
   private translateOptional(pattern: OptionalPattern): LeftJoinOperation {
-    if (!pattern.patterns || pattern.patterns.length === 0) {
-      throw new AlgebraTranslatorError("OPTIONAL pattern must have patterns");
-    }
-
+    // `OPTIONAL { }` is legal: the empty group is one empty solution (ems__Bug 38f11cb4).
     const optExpr = (pattern as unknown as Record<string, unknown>).expression as SparqljsExpression | undefined;
 
     return {
       type: "leftjoin",
       left: { type: "bgp", triples: [] },
-      right: this.translateWhere(pattern.patterns),
+      right: this.translateWhere(pattern.patterns ?? []),
       expression: optExpr ? this.translateExpressionFn(optExpr) : undefined,
     };
   }
@@ -252,14 +252,12 @@ export class PatternTranslator {
   }
 
   private translateMinus(pattern: MinusPattern): MinusOperation {
-    if (!pattern.patterns || pattern.patterns.length === 0) {
-      throw new AlgebraTranslatorError("MINUS pattern must have patterns");
-    }
-
+    // `MINUS { }` is legal: nothing shares a variable with the empty solution, so nothing is
+    // removed (ems__Bug 38f11cb4; review of #4766 — a group that starts with it was refused).
     return {
       type: "minus",
       left: { type: "bgp", triples: [] },
-      right: this.translateWhere(pattern.patterns),
+      right: this.translateWhere(pattern.patterns ?? []),
     };
   }
 

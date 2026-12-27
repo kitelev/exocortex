@@ -61,8 +61,10 @@ jest.mock("../../src/presentation/components/AssetRelationsTable", () => ({
   AssetRelationsTableWithToggle: jest.fn(() => null),
 }));
 
-jest.mock("@kitelev/exocortex-core", () => ({
-  ...jest.requireActual("@kitelev/exocortex-core"),
+// RFC 40ac205a phase 1 — the relations are collected in the core now
+// (`collectAssetRelations`), which imports MetadataHelpers from its own module,
+// not through the barrel; the seam is that module, so the core sees the mock too.
+jest.mock("@kitelev/exocortex-core/utilities/MetadataHelpers", () => ({
   MetadataHelpers: {
     isAssetArchived: jest.fn().mockImplementation((metadata) => {
       return metadata?.exo__Asset_isArchived === true || metadata?.archived === true;

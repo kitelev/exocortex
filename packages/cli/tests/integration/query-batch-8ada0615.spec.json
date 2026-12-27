@@ -69,9 +69,10 @@
       "expect": ["B9"]
     },
     "M11_signature_per_entry": {
-      "from": "    cached.push(cache ? await cache.get(entry.sparql, options.cacheTtlSeconds, signature) : null);\n",
-      "to": "    cached.push(cache ? await cache.get(entry.sparql, options.cacheTtlSeconds, await computeVaultSignature(vaultPath)) : null);\n",
-      "expect": ["B12"]
+      "from": "    const hit = cache ? await cache.getEntry(entry.sparql, options.cacheTtlSeconds, signature) : null;",
+      "to": "    const hit = cache ? await cache.getEntry(entry.sparql, options.cacheTtlSeconds, await computeVaultSignature(vaultPath)) : null;",
+      "expect": ["B12"],
+      "_note": " Re-anchored for req a38c0b2f: the batch now reads the cache entry (getEntry, the stored stderr notice too) and stores the notice with the answer; the guarded behaviour is unchanged."
     },
     "M12_signature_under_no_cache": {
       "from": "  const signature = cache ? await computeVaultSignature(vaultPath) : null;\n",
@@ -100,16 +101,16 @@
       "expect": ["B14d", "B14f", "B14g"]
     },
     "RV03_cache_keyed_by_name": {
-      "from": "    cached.push(cache ? await cache.get(entry.sparql, options.cacheTtlSeconds, signature) : null);",
-      "to": "    cached.push(cache ? await cache.get(entry.name, options.cacheTtlSeconds, signature) : null);",
+      "from": "    const hit = cache ? await cache.getEntry(entry.sparql, options.cacheTtlSeconds, signature) : null;",
+      "to": "    const hit = cache ? await cache.getEntry(entry.name, options.cacheTtlSeconds, signature) : null;",
       "expect": ["B11b", "B14", "B14c", "B14d", "B14e", "B14f", "B14g"],
-      "_note": "Here only the READ is keyed by name (the write stays keyed by text), so nothing ever hits: every cache axis that expects a hit is red. Extra after review round 2: the cache is written by TEXT and read by NAME, so the cached entry of B11b misses and answers load instead of ok."
+      "_note": "Here only the READ is keyed by name (the write stays keyed by text), so nothing ever hits: every cache axis that expects a hit is red. Extra after review round 2: the cache is written by TEXT and read by NAME, so the cached entry of B11b misses and answers load instead of ok. Re-anchored for req a38c0b2f: the batch now reads the cache entry (getEntry, the stored stderr notice too) and stores the notice with the answer; the guarded behaviour is unchanged."
     },
     "RV04_signature_not_used_on_get": {
-      "from": "    cached.push(cache ? await cache.get(entry.sparql, options.cacheTtlSeconds, signature) : null);",
-      "to": "    cached.push(cache ? await cache.get(entry.sparql, options.cacheTtlSeconds) : null);",
+      "from": "    const hit = cache ? await cache.getEntry(entry.sparql, options.cacheTtlSeconds, signature) : null;",
+      "to": "    const hit = cache ? await cache.getEntry(entry.sparql, options.cacheTtlSeconds) : null;",
       "expect": ["B14b"],
-      "_note": "Equivalent pair with RV14: one guarantee (the signature is enforced), two points (get / set); either alone serves a stale answer after an edit — B14b."
+      "_note": "Equivalent pair with RV14: one guarantee (the signature is enforced), two points (get / set); either alone serves a stale answer after an edit — B14b. Re-anchored for req a38c0b2f: the batch now reads the cache entry (getEntry, the stored stderr notice too) and stores the notice with the answer; the guarded behaviour is unchanged."
     },
     "RV05_graphLoads_hardcoded_1": {
       "from": "    graphLoads: state.graphLoads,",
@@ -143,10 +144,10 @@
       "expect": ["B17b"]
     },
     "RV14_cache_set_without_signature": {
-      "from": "      await cache.set(entry.sparql, value, options.cacheTtlSeconds, signature);",
-      "to": "      await cache.set(entry.sparql, value, options.cacheTtlSeconds, null);",
+      "from": "      await cache.set(entry.sparql, value, options.cacheTtlSeconds, signature, undefined, notices);",
+      "to": "      await cache.set(entry.sparql, value, options.cacheTtlSeconds, null, undefined, notices);",
       "expect": ["B14b"],
-      "_note": "Equivalent pair with RV04 (see there)."
+      "_note": "Equivalent pair with RV04 (see there). Re-anchored for req a38c0b2f: the batch now reads the cache entry (getEntry, the stored stderr notice too) and stores the notice with the answer; the guarded behaviour is unchanged."
     },
     "RV15_cached_construct_served_as_select": {
       "from": "          hit.type === \"construct\"",
@@ -159,9 +160,10 @@
       "expect": ["B14"]
     },
     "M18_cache_write_failure_discards_answer": {
-      "from": "    try {\n      await cache.set(entry.sparql, value, options.cacheTtlSeconds, signature);\n    } catch (error) {",
-      "to": "    {\n      await cache.set(entry.sparql, value, options.cacheTtlSeconds, signature);\n    } if (false as boolean) { const error: unknown = null;",
-      "expect": ["B15"]
+      "from": "    try {\n      await cache.set(entry.sparql, value, options.cacheTtlSeconds, signature, undefined, notices);\n    } catch (error) {",
+      "to": "    {\n      await cache.set(entry.sparql, value, options.cacheTtlSeconds, signature, undefined, notices);\n    } if (false as boolean) { const error: unknown = null;",
+      "expect": ["B15"],
+      "_note": " Re-anchored for req a38c0b2f: the batch now reads the cache entry (getEntry, the stored stderr notice too) and stores the notice with the answer; the guarded behaviour is unchanged."
     },
     "M19_line_separators_not_escaped": {
       "from": "    /[\\u2028\\u2029\\u0085]/g,",

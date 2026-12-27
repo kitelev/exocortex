@@ -119,6 +119,10 @@ export class BuiltInFunctions {
   static xsdDateTime(...args: Parameters<typeof RDFTermFunctions.xsdDateTime>) { return RDFTermFunctions.xsdDateTime(...args); }
   static xsdInteger(...args: Parameters<typeof RDFTermFunctions.xsdInteger>) { return RDFTermFunctions.xsdInteger(...args); }
   static xsdDecimal(...args: Parameters<typeof RDFTermFunctions.xsdDecimal>) { return RDFTermFunctions.xsdDecimal(...args); }
+  static xsdDouble(...args: Parameters<typeof RDFTermFunctions.xsdDouble>) { return RDFTermFunctions.xsdDouble(...args); }
+  static xsdFloat(...args: Parameters<typeof RDFTermFunctions.xsdFloat>) { return RDFTermFunctions.xsdFloat(...args); }
+  static xsdBoolean(...args: Parameters<typeof RDFTermFunctions.xsdBoolean>) { return RDFTermFunctions.xsdBoolean(...args); }
+  static xsdString(...args: Parameters<typeof RDFTermFunctions.xsdString>) { return RDFTermFunctions.xsdString(...args); }
   static triple(...args: Parameters<typeof RDFTermFunctions.triple>) { return RDFTermFunctions.triple(...args); }
   static subject(...args: Parameters<typeof RDFTermFunctions.subject>) { return RDFTermFunctions.subject(...args); }
   static predicate(...args: Parameters<typeof RDFTermFunctions.predicate>) { return RDFTermFunctions.predicate(...args); }

@@ -334,6 +334,60 @@ export function missingRequiredInputError(key: string): string {
 }
 
 /**
+ * ems__Bug d849f92c — input keys a registered service reads as the same slot
+ * as another key (`createAsset`: `prototypeUID ?? prototype`). A payload that
+ * fixes one of them is overridden by an input carrying the other, so the
+ * override guard treats them as one key. Keep in sync with the services'
+ * `userInput.a ?? userInput.b` reads (`packages/services`). Priority chains
+ * that fall back across DIFFERENT meanings (createAsset: input `isDefinedBy`
+ * → parent's isDefinedBy → `ownerIdentity`) are not synonyms and are not
+ * covered — no live payload fixes those keys.
+ */
+const PAYLOAD_KEY_SYNONYMS: Readonly<Record<string, readonly string[]>> = {
+  prototype: ["prototypeUID"],
+  prototypeUID: ["prototype"],
+};
+
+/**
+ * ems__Bug d849f92c — see the call site in `executeServiceCall`: returns the
+ * first `userInput` key that would override a key hard-wired by the
+ * `serviceCallPayload` (after substitution), unless the grounding's own
+ * `inputSchema` declares that key or the input repeats the payload's value.
+ * Exported for the unit axes.
+ */
+export function findPayloadKeyOverride(
+  defaults: Record<string, unknown>,
+  userInput: UserInput | undefined,
+  inputSchema: readonly InputSchemaField[] | undefined,
+): string | null {
+  if (!userInput) return null;
+  const declared = new Set((inputSchema ?? []).map((f) => f.name));
+  const provided = userInput as Record<string, unknown>;
+  for (const key of Object.keys(provided)) {
+    if (declared.has(key)) continue;
+    const value = provided[key];
+    // Defensive: JSON input never carries `undefined`, a programmatic caller
+    // may — an absent value overrides nothing.
+    if (value === undefined) continue;
+    // The key itself and every synonym a service reads it under (review of
+    // #4761: createAsset takes `prototypeUID ?? prototype`, so an input
+    // `prototypeUID` overrode a payload `prototype` without colliding by name).
+    // Own-property lookup: `constructor` / `__proto__` as an input key must
+    // not resolve to Object.prototype members.
+    const synonyms = Object.prototype.hasOwnProperty.call(PAYLOAD_KEY_SYNONYMS, key)
+      ? PAYLOAD_KEY_SYNONYMS[key]
+      : [];
+    const names = [key, ...synonyms];
+    for (const name of names) {
+      if (!Object.prototype.hasOwnProperty.call(defaults, name)) continue;
+      if (JSON.stringify(value) === JSON.stringify(defaults[name])) continue;
+      return key;
+    }
+  }
+  return null;
+}
+
+/**
  * req 656bd2d9 — pre-flight a call against the command's OWN declared input
  * contract (`exocmd__Grounding_inputSchema`), WITHOUT executing it.
  *
@@ -753,8 +807,9 @@ const EMPTY_TARGET_REREAD_DELAYS_MS: readonly number[] = [10, 40, 150];
  *
  * Substitution applies to `property_set` raw values and to `service_call`
  * JSON `serviceCallPayload` defaults (Issue #2999 / RFC 5a61a359 Phase C.0,
- * service_call the substitution is performed before `JSON.parse`, so any
- * string position inside the JSON object can reference a token, e.g.
+ * service_call the template is parsed first and every string value is
+ * substituted (ems__Bug cb0e8c14; keys never), so any string position inside
+ * the JSON object can reference a token, e.g.
  * `{"prototype":"$target"}` resolves to `{prototype: <targetIRI>}`.
  *
  * Issue #2430, #2999
@@ -2128,16 +2183,15 @@ export class GroundingExecutor {
     // Merge grounding.serviceCallPayload (JSON) as defaults into userInput.
     //
     // Issue #2999 (RFC 5a61a359 Phase C.0) + RFC 918a2b65 Phase 4: apply
-    // substituteVariables BEFORE JSON.parse so vault groundings can reference
+    // substituteVariables to the payload's string values so vault groundings can reference
     // $target / $now / $today / $nowLocal / $input / $value inside JSON
     // string values. This unlocks the create-instance-from-prototype pattern:
     // a Grounding with
     //   serviceCallPayload: '{"prototype":"$target"}'
     // resolves $target to the current asset IRI, which `createAsset` then
     // writes as exo__Asset_prototype on the new instance. Substitution is
-    // identical to the property_set path (substituteVariables already escapes
-    // nothing — JSON safety relies on caller-supplied IRIs being safe; UUID
-    // and URL IRIs in the vault contain no `"` or `\\`).
+    // identical to the property_set path; JSON safety comes from substituting
+    // into parsed string values, not into the JSON text (ems__Bug cb0e8c14).
     let mergedInput = userInput;
     // Standalone `Grounding_isDefinedBy` wikilink: inject as a default so
     // `createAsset` (or any service_call that consumes userInput.isDefinedBy)
@@ -2149,14 +2203,93 @@ export class GroundingExecutor {
       mergedInput = { isDefinedBy: grounding.isDefinedBy, ...(mergedInput ?? {}) };
     }
     if (grounding.serviceCallPayload) {
+      // ems__Bug cb0e8c14 — parse the TEMPLATE first and substitute inside
+      // its string values only. Substituting into the raw JSON text let a
+      // `$input.<key>` value carrying `"` rewrite the payload structure:
+      // `x","property":"ems__Bug_filedInTurn` turned
+      // `{"property":"A","value":"$input.start"}` into a second `property`
+      // key (JSON.parse keeps the last one), so the service wrote a property
+      // the grounding never named. Keys are never substituted.
+      let template: unknown;
+      let templateParsed = true;
       try {
-        const substituted = this.substituteVariables(
-          grounding.serviceCallPayload,
-          targetIRI,
-          userInput,
-        );
-        const defaults = JSON.parse(substituted);
+        template = JSON.parse(grounding.serviceCallPayload);
+      } catch {
+        templateParsed = false;
+      }
+      // A template that is not valid JSON on its own puts a token outside a
+      // string position; the text path is kept for vault/clock tokens, but a
+      // user-supplied value (`$input…` / `$value`) there would still rewrite
+      // the structure — refuse loudly instead of injecting or silently
+      // dropping the defaults (review of PR #4758).
+      if (!templateParsed && /\$(?:input|value)\b/.test(grounding.serviceCallPayload)) {
+        return {
+          success: false,
+          error:
+            "service_call payload is not valid JSON before substitution and it " +
+            "references $input/$value; a template with user tokens must parse as " +
+            "JSON on its own, with each token inside a quoted string value",
+        };
+      }
+      try {
+        let defaults: unknown;
+        if (templateParsed) {
+          defaults = this.substitutePayloadStrings(template, (s) =>
+            this.substituteVariables(s, targetIRI, userInput),
+          );
+        } else {
+          defaults = JSON.parse(
+            this.substituteVariables(
+              grounding.serviceCallPayload,
+              targetIRI,
+              userInput,
+            ),
+          );
+        }
         if (typeof defaults === "object" && defaults !== null) {
+          // ems__Bug d849f92c — a key the payload hard-wires (`property` of
+          // updateProperty, `folder` / `prototype` of createAsset) is the
+          // command's ADDRESS, not an input: `--input '{"property":…}'` used to
+          // win the spread below and re-point set-scheduled-date & co. at any
+          // property, guarded ones included (ems__Effort_status), bypassing
+          // set-property's refusal. An input key colliding with a payload key
+          // is refused unless the grounding's own inputSchema declares it (the
+          // author opted into overriding) or it carries the very same value.
+          // Only the STEP's schema counts: a composite root declaring a key
+          // does not license a step to have its fixed payload overridden (no
+          // live composite does; on refusal the composite restores the click
+          // target and removes files created by create_instance steps — a file
+          // an earlier service_call step created is not removed). It is checked against the caller's
+          // `userInput`, not `mergedInput`, which already carries the
+          // grounding's own `isDefinedBy` default.
+          // Fail CLOSED: the surrounding catch swallows any throw and drops
+          // the payload defaults, which would hand the service the raw input —
+          // exactly the bypass this guard exists for (review of #4761: a
+          // BigInt value made JSON.stringify throw).
+          let override: string | null;
+          try {
+            override = findPayloadKeyOverride(
+              defaults as Record<string, unknown>,
+              userInput,
+              grounding.inputSchema,
+            );
+          } catch (e) {
+            return {
+              success: false,
+              error: `service_call input could not be checked against the payload: ${
+                e instanceof Error ? e.message : String(e)
+              }`,
+            };
+          }
+          if (override) {
+            return {
+              success: false,
+              error:
+                `service_call input key "${override}" overrides a value the ` +
+                `command's payload fixes; it is not declared in the command's ` +
+                `inputSchema — drop it from the input`,
+            };
+          }
           // Spread the already-merged `mergedInput` (which may carry the
           // standalone `Grounding_isDefinedBy` default from the block above),
           // so JSON-derived defaults stack on top without erasing it.
@@ -4058,6 +4191,38 @@ export class GroundingExecutor {
   }
 
   // -- Private: Variable Substitution --
+
+  /**
+   * ems__Bug cb0e8c14 — apply `substitute` to every STRING value of a parsed
+   * JSON template (recursively through arrays and objects). Object keys and
+   * non-string scalars are returned unchanged, so a substituted value can never
+   * add, rename or drop a key of the payload.
+   */
+  private substitutePayloadStrings(
+    node: unknown,
+    substitute: (s: string) => string,
+  ): unknown {
+    if (typeof node === "string") return substitute(node);
+    if (Array.isArray(node)) {
+      return node.map((item) => this.substitutePayloadStrings(item, substitute));
+    }
+    if (node !== null && typeof node === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries(node as Record<string, unknown>)) {
+        // defineProperty, not assignment: a `__proto__` key from JSON.parse is
+        // an own data property and must stay one (assignment would set the
+        // prototype instead).
+        Object.defineProperty(out, key, {
+          value: this.substitutePayloadStrings(item, substitute),
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+      return out;
+    }
+    return node;
+  }
 
   /**
    * Substitute custom variables in grounding values.

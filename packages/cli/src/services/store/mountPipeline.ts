@@ -3,7 +3,10 @@
  * vault's lock (RFC daa1988f Ч1, req 5822b8f4).
  *
  * Order — every step exists for a failure it closes:
- *   1. the target folder must be absent or empty (refused before any request);
+ *   1. the target folder must be absent or empty, and the repository's
+ *      audience rule must allow the vault (req f4d7a278 — one check for the
+ *      store, network and offline paths of step 4) — both refused before the
+ *      lock and before any request;
  *   2. take the vault lock, the one `exosync sync|pull|push` take; finish or
  *      roll back any interrupted mount found under it;
  *   3. read the vault's watermark of the repository (it survives an unmount);
@@ -31,14 +34,18 @@ import { existsSync, readdirSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import {
+  OfflineMountError,
   SYNC_BRANCH,
+  chooseOfflineRevision,
   isFullSha,
+  type OfflineRevision,
   mountMarkerPath,
   parkedPathFor,
   mountStagingPath,
   parseMountMarker,
   watermarkForMountedTree,
   type AssetSpaceStore,
+  StoreRevisionBusyError,
   type MountBaseStorePort,
   type MountFile,
   type MountMarker,
@@ -56,13 +63,32 @@ import {
 } from "./cliStore.js";
 import { withVaultLock, type VaultLockOptions } from "./vaultLock.js";
 
+/**
+ * The repository audience rule of the vault (RFC a9bfd970 §7 L12, req
+ * f4d7a278): `check` throws when `host/owner/repo` may not be mounted into
+ * the vault. A port, so a pipeline moved into core carries it.
+ */
+export interface MountAudienceGate {
+  check(host: string, owner: string, repo: string): Promise<void>;
+}
+
 /** Where a mount happens and what it may use. */
 export interface MountPipelineContext {
   vaultPath: string;
   /** The vault's device-local ExoSync watermark store. */
   watermarkStore: WatermarkStorePort;
+  /**
+   * Throws when the watermark file exists and cannot be read: the store
+   * answers `null` for a failed read, as for a vault with no record.
+   */
+  assertWatermarksReadable?: () => Promise<void>;
   /** The store of the vault's audience; `null` — the vault is outside the store. */
   store: AssetSpaceStore | null;
+  /**
+   * The audience rule every mount checks first; a mount without it refuses
+   * (an unchecked rule is never "no rule"). Recovery does not need it.
+   */
+  audienceGate?: MountAudienceGate;
   mountBaseStore?: MountBaseStorePort;
   sha1: Sha1Fn;
   lock?: VaultLockOptions;
@@ -79,6 +105,12 @@ export interface PipelineMountRequest {
   /** Absolute mount folder (inside the vault). */
   targetDir: string;
   maxBytes: number;
+  /**
+   * RFC daa1988f Ч2 — no network at all: the revision comes from the store,
+   * chosen by {@link chooseOfflineRevision}; the remote is never asked
+   * (no branch head, no commit, no archive). `ref` is not used.
+   */
+  offline?: boolean;
 }
 
 export interface PipelineMountResult {
@@ -147,7 +179,7 @@ async function pruneEmptyParents(dir: string, stop: string): Promise<void> {
  */
 async function recordMountedRevision(
   ctx: MountPipelineContext,
-  marker: Pick<MountMarker, "sha" | "repoKey" | "watermark">,
+  marker: Pick<MountMarker, "sha" | "repoKey" | "watermark" | "offline">,
 ): Promise<boolean> {
   let replaced = false;
   if (marker.watermark !== undefined) {
@@ -157,7 +189,10 @@ async function recordMountedRevision(
   if (ctx.mountBaseStore !== undefined) {
     try {
       await ctx.mountBaseStore.set(marker.repoKey, marker.sha);
-    } catch {
+    } catch (err) {
+      // Offline the folder may be OLDER than the recorded base: a first sync
+      // against it would send old versions. The marker stays, sync skips.
+      if (marker.offline === true) throw err;
       /* best-effort, as at every mount: first-sync falls back to full-conflict */
     }
   }
@@ -205,6 +240,10 @@ async function plannedWatermark(
     sha1: ctx.sha1,
   });
 }
+
+// RFC daa1988f Ч2 — the choice of an offline revision lives in core (the
+// plugin's offline switch takes the same revision); re-exported for the CLI.
+export { OfflineMountError, chooseOfflineRevision, type OfflineRevision };
 
 /**
  * Finish or roll back mounts interrupted on this vault. MUST run under the
@@ -292,6 +331,16 @@ export async function mountThroughStaging(
     );
   }
   const repoKey = `${req.owner}/${req.repo}#${SYNC_BRANCH}`;
+  // L12 (req f4d7a278) — before the lock and any request, the same for the
+  // store, network and offline paths below: a vault outside the store has no
+  // audience, so the archive path is no way around the rule.
+  if (ctx.audienceGate === undefined) {
+    throw new Error(
+      `mount: ${req.owner}/${req.repo}: no repository audience rule is wired into this mount — refusing`,
+    );
+  }
+  const gate = ctx.audienceGate;
+  await gate.check(req.host, req.owner, req.repo);
 
   return withVaultLock(
     ctx.vaultPath,
@@ -299,36 +348,72 @@ export async function mountThroughStaging(
     async () => {
       await recoverInterruptedMounts(ctx);
       assertTargetFree();
-      const previous = await ctx.watermarkStore.get(repoKey);
+      // A declaration made while this mount waited for the lock applies to
+      // it too (reads only; still before any request).
+      await gate.check(req.host, req.owner, req.repo); // again, under the lock
+      let previous = await ctx.watermarkStore.get(repoKey);
+      if (previous === null && req.offline === true) {
+        await ctx.assertWatermarksReadable?.();
+        previous = await ctx.watermarkStore.get(repoKey);
+      }
 
       // Step 4 — the files (nothing is written into the vault yet).
       let resolved: ResolvedRevision | null = null;
       let archiveFiles: MountFile[] | null = null;
       let viaStore = false;
       let downloaded = false;
-      if (ctx.store !== null) {
-        resolved = await resolveRevision(req.remote, req.ref);
-        const fetched = await fetchIntoStore({
+      if (req.offline === true) {
+        // RFC daa1988f Ч2 — the store only; the remote is never asked.
+        const chosen = await chooseOfflineRevision({
           store: ctx.store,
-          remote: req.remote,
+          watermarkStore: ctx.watermarkStore,
+          ...(ctx.mountBaseStore !== undefined
+            ? { mountBaseStore: ctx.mountBaseStore }
+            : {}),
           host: req.host,
           owner: req.owner,
           repo: req.repo,
-          ref: resolved.sha,
-          maxBytes: req.maxBytes,
-          resolved,
         });
+        resolved = { sha: chosen.sha, treeId: chosen.treeId };
         viaStore = true;
-        downloaded = fetched.downloaded;
-        if (!fetched.manifest.complete) {
-          // Stored from a vault folder after a pull: its synced files only.
-          // A mount takes the whole revision, so it comes from the archive.
+        ctx.log?.(
+          `[mount] offline: ${req.owner}/${req.repo}@${chosen.sha.slice(0, 12)} from the store (${chosen.chosenBy})`,
+        );
+        if (chosen.chosenBy !== "watermark") {
+          ctx.log?.(
+            `[mount] warning: ${req.owner}/${req.repo}@${chosen.sha.slice(0, 12)} is ${chosen.chosenBy === "mount-base" ? "the revision the vault's mount base records" : "the most recently stored revision"}, not the one its watermark records — the copy may be older than the remote; run \`exocortex-cli exosync sync\` once online`,
+          );
+        }
+      } else if (ctx.store !== null) {
+        resolved = await resolveRevision(req.remote, req.ref);
+        try {
+          // A revision held incomplete (stored from a vault folder) is
+          // replaced with the complete one here (req 842520ce).
+          const fetched = await fetchIntoStore({
+            store: ctx.store,
+            remote: req.remote,
+            host: req.host,
+            owner: req.owner,
+            repo: req.repo,
+            ref: resolved.sha,
+            maxBytes: req.maxBytes,
+            resolved,
+          });
+          viaStore = true;
+          downloaded = fetched.downloaded;
+        } catch (err) {
+          if (!(err instanceof StoreRevisionBusyError)) throw err;
+          // RFC daa1988f Ч2 — another live process reads the incomplete
+          // revision, so it is not replaced: the mount takes the archive and
+          // stores nothing, as before the store could upgrade a revision.
           const archive = await req.remote.archive(resolved.sha, {
             maxBytes: req.maxBytes,
           });
           archiveFiles = archive.files;
-          viaStore = false;
           downloaded = true;
+          ctx.log?.(
+            `[mount] ${req.owner}/${req.repo}@${resolved.sha.slice(0, 12)}: the store holds this revision incomplete and another process reads it — mounting from the archive without storing it`,
+          );
         }
       } else {
         if (previous !== null)
@@ -361,6 +446,7 @@ export async function mountThroughStaging(
         target: targetRel,
         repoKey,
         startedAt: new Date().toISOString(),
+        ...(req.offline === true ? { offline: true } : {}),
         pid: process.pid,
       };
       await fsp.mkdir(dirname(markerAbs), { recursive: true });
@@ -368,6 +454,7 @@ export async function mountThroughStaging(
 
       // Step 6 — staging, then one rename.
       let fileCount = 0;
+      let renaming = false;
       try {
         await fsp.rm(stagingAbs, { recursive: true, force: true });
         if (viaStore && ctx.store !== null) {
@@ -406,8 +493,13 @@ export async function mountThroughStaging(
         }
         await fsp.mkdir(dirname(req.targetDir), { recursive: true });
         if (existsSync(req.targetDir)) await fsp.rmdir(req.targetDir);
+        renaming = true;
         await fsp.rename(stagingAbs, req.targetDir);
       } catch (err) {
+        // The rename took effect and still reported a failure: the marker
+        // stays, and the recovery records the revision. Not before the rename:
+        // a target filled by someone else is not the mounted revision.
+        if (renaming && !existsSync(stagingAbs) && nonEmptyDir(req.targetDir)) throw err;
         // Nothing reached the mount folder: roll the staging back and drop
         // the marker — the watermark was never touched.
         await fsp.rm(stagingAbs, { recursive: true, force: true });

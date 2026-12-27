@@ -1,0 +1,58 @@
+{
+  "_doc": "Revert-verify for req afc17753-8fc2-49c0-adb5-70a06d458bc7 (apply-profile --offline) under a failing watermark or mount base file — review r2 of PR #4798, decision of the founder 2026-12-26 (fix in the same release). Axes CL1-CL3 in tests/integration/apply-profile-offline.integration.test.ts. The staging rename point: axes CL4/CL5 in tests/unit/mountPipeline.renameEffect.test.ts (review r3, node:fs/promises replaced before the import).",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/store/mountPipeline.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/unit/mountPipeline.renameEffect.test.ts -t 'CL[0-9]+ @req' --maxWorkers=2 --verbose 2>&1",
+  "red_re": "› (CL\\d+) @req",
+  "mutants": {
+    "CM1_null_previous_not_checked": {
+      "from": "      if (previous === null && req.offline === true) {",
+      "to": "      if (false) {",
+      "expect": [
+        "CL1",
+        "CL2"
+      ],
+      "_note": "An offline read of the watermark that answered null is neither checked nor read again. Measured by the driver 2026-12-26: as predicted."
+    },
+    "CM2_offline_base_failure_swallowed": {
+      "from": "      if (marker.offline === true) throw err;",
+      "to": "",
+      "expect": [
+        "CL3"
+      ],
+      "_note": "The offline mount base write failure is swallowed. Measured by the driver 2026-12-26: as predicted."
+    },
+    "CM3_marker_not_offline": {
+      "from": "        ...(req.offline === true ? { offline: true } : {}),",
+      "to": "",
+      "expect": [
+        "CL3"
+      ],
+      "_note": "The marker of an offline mount does not say so. Measured by the driver 2026-12-26: as predicted."
+    },
+    "CM4_rename_condition_without_renaming": {
+      "from": "        if (renaming && !existsSync(stagingAbs) && nonEmptyDir(req.targetDir)) throw err;",
+      "to": "        if (!existsSync(stagingAbs) && nonEmptyDir(req.targetDir)) throw err;",
+      "expect": [
+        "CL5"
+      ],
+      "_note": "Review r3: the «rename took effect» check fires before the rename too. Measured by the driver 2026-12-26: as predicted."
+    },
+    "CM5_rename_effect_dropped": {
+      "from": "        if (renaming && !existsSync(stagingAbs) && nonEmptyDir(req.targetDir)) throw err;",
+      "to": "",
+      "expect": [
+        "CL4"
+      ],
+      "_note": "Review r3: a rename that took effect and reported a failure drops the marker. Measured by the driver 2026-12-26: as predicted."
+    }
+  },
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ]
+}

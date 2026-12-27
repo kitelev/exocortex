@@ -26,10 +26,10 @@
       "_note": "under a path the resource is <url>/mcp, so a token for the address the user enters is refused. Same set as A1 and A3: H40 is the only axis of this harness on the path layout, and each of the three breaks it."
     },
     "A3_router_literal_mcp": {
-      "from": "    if (path === oauth.mcpPath) {",
-      "to": "    if (path === \"/mcp\") {",
+      "from": "    if (located.path === realm.mcpPath) {",
+      "to": "    if (located.path === \"/mcp\") {",
       "expect": ["H40"],
-      "_note": "the router ignores the layout and serves the MCP endpoint at /mcp only. Same set as A1 by construction: both keep the endpoint at /mcp, one in the constructor, one in the router."
+      "_note": "the router ignores the layout and serves the MCP endpoint at /mcp only. Same set as A1 by construction: both keep the endpoint at /mcp, one in the constructor, one in the router. Re-anchored for req bea88451 (realm views: the call carries the realm profile)."
     }
   }
 }

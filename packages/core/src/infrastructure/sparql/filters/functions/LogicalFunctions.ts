@@ -99,8 +99,14 @@ export class LogicalFunctions {
 
     if (value instanceof Literal) {
       const datatype = value.datatype?.value;
-      if (datatype?.includes("#integer") || datatype?.includes("#decimal") || datatype?.includes("#double")) {
-        const num = parseFloat(value.value);
+      if (datatype?.includes("#integer") || datatype?.includes("#decimal") || datatype?.includes("#double") || datatype?.includes("#float")) {
+        // xsd:float ranks with xsd:double (ems__Bug ecb79d14: the xsd:float() cast produced the
+        // first such values, and `xsd:float("2.5") = 2.5` compared the text "2.5" with 2.5).
+        // INF / -INF are the XSD spellings of the infinities; parseFloat reads neither.
+        const lexical = value.value.trim();
+        if (lexical === "INF" || lexical === "+INF") return Infinity;
+        if (lexical === "-INF") return -Infinity;
+        const num = parseFloat(lexical);
         if (!isNaN(num)) {
           return num;
         }

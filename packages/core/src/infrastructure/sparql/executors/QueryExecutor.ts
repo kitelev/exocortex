@@ -30,7 +30,7 @@ import { OptionalExecutor } from "./OptionalExecutor";
 import { UnionExecutor } from "./UnionExecutor";
 import { MinusExecutor } from "./MinusExecutor";
 import { ValuesExecutor } from "./ValuesExecutor";
-import { AggregateExecutor } from "./AggregateExecutor";
+import { AggregateExecutor, type AggregateSkip } from "./AggregateExecutor";
 import { ConstructExecutor } from "./ConstructExecutor";
 import { ServiceExecutor, ServiceExecutorConfig } from "./ServiceExecutor";
 import { GraphExecutor } from "./GraphExecutor";
@@ -223,9 +223,22 @@ export class ExoQLQueryExecutor {
   }
 
   /**
+   * The SUM / AVG of the last query this executor ran (executeAll / executeConstruct / executeAsk) that
+   * skipped at least one value — not a number, infinite, or a failed argument — with how
+   * many (req a38c0b2f). The CLI names them on stderr; an empty list means nothing was
+   * skipped. One query at a time per executor: a concurrent second query resets it.
+   */
+  aggregateSkips(): AggregateSkip[] {
+    return this.aggregateExecutor.aggregateSkips();
+  }
+
+  /**
    * Execute an algebra operation and return solution mappings.
    */
   async executeAll(operation: AlgebraOperation): Promise<SolutionMapping[]> {
+    // req a38c0b2f — a new query starts a new skipped-values record (the plugin keeps one
+    // executor for the whole session). executeConstruct runs its WHERE through here too.
+    this.aggregateExecutor.resetAggregateSkips();
     const results: SolutionMapping[] = [];
     for await (const solution of this.execute(operation)) {
       results.push(solution);
@@ -914,7 +927,15 @@ export class ExoQLQueryExecutor {
     if (element && element.type === 'variable') {
       // In TRIPLE position the variable name lives in `.value`; in EXPRESSION
       // position it lives in `.name` (see substituteInExpression).
-      const asTerm = this.termToAlgebraNode(bindings.get(element.value as string));
+      const bound = bindings.get(element.value as string);
+      // A BIND value is no RDF term in a pattern: the JS primitive never was substituted
+      // here, and the plain empty literal a computed "" is bound as keeps that — a LATERAL
+      // subquery that does not project ?x keeps its own ?x, a subject-position ?x under
+      // EXISTS raises no literal guard (ems__Bug 91bed780).
+      if (this.isBindPrimitive(bound)) {
+        return element;
+      }
+      const asTerm = this.termToAlgebraNode(bound);
       if (asTerm !== null) {
         return asTerm;
       }
@@ -928,7 +949,11 @@ export class ExoQLQueryExecutor {
    * primitive (a literal node carries its JS value). ems__Bug 37c80e59.
    */
   private isBindPrimitive(value: unknown): boolean {
-    return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return true;
+    // A computed "" is bound as the plain empty literal (SolutionMapping.set) — it is still the
+    // value a BIND computed, so the bind join keeps it out of the right operand as before
+    // (ems__Bug 91bed780). GROUP_CONCAT's empty result is ""^^xsd:string, a term, as its " " was.
+    return value instanceof Literal && value.value === "" && !value.datatype && !value.language;
   }
 
   private primitiveToExpressionNode(value: unknown): Record<string, unknown> | null {
@@ -1301,6 +1326,8 @@ export class ExoQLQueryExecutor {
     if (operation.type !== "ask") {
       throw new QueryExecutorError("executeAsk requires an ASK operation");
     }
+    // req a38c0b2f — an ASK is a query of its own: it starts a new skipped-values record.
+    this.aggregateExecutor.resetAggregateSkips();
 
     // Execute the WHERE clause and check if any solution is found
     // Early termination: we only need to know if at least one solution exists

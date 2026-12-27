@@ -1,0 +1,41 @@
+{
+  "_doc": "Mutants on AlgebraTranslator.extendGroupExpressions (ems__Bug 38328fc): GROUP BY by an expression is evaluated as an Extend before grouping, in SELECT and in ASK. The harness runs the bug's own axes (E*) and the aggregation-step axes (A*) that the explicit-flag guard used to carry before it turned defensive.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/group-by-expression-38328fc.test.ts tests/integration/sparql/aggregation-step-2653916f.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/algebra/AlgebraTranslator.ts",
+  "mutants": {
+    "GE1_expression_key_not_grouped": {
+      "_note": "The expression key is extended but not added to the group variables: everything falls into one group again.",
+      "from": "      operation = { type: \"extend\", variable: name, expression: keyExpression, input: operation };\n      variables.push(name);",
+      "to": "      operation = { type: \"extend\", variable: name, expression: keyExpression, input: operation };",
+      "expect": ["E1", "E2", "E3", "E4", "E5"]
+    },
+    "GE2_select_key_not_extended": {
+      "_note": "SELECT groups by the key variable without the Extend that binds it.",
+      "from": "    const grouped = this.extendGroupExpressions(query.group, operation);\n    operation = grouped.input;",
+      "to": "    const grouped = this.extendGroupExpressions(query.group, operation);",
+      "expect": ["A21", "E1", "E2", "E3", "E4"]
+    },
+    "GE3_ask_key_not_extended": {
+      "_note": "The same for ASK: the two grouping blocks are separate code.",
+      "from": "    const grouped = this.extendGroupExpressions(modifiers.group, where);\n    where = grouped.input;",
+      "to": "    const grouped = this.extendGroupExpressions(modifiers.group, where);",
+      "expect": ["A21", "E5"]
+    },
+    "GE4_as_name_ignored": {
+      "_note": "The AS name is ignored and every key gets the hidden name: ?k stays unbound in the answer.",
+      "from": "      const name = (g as { variable?: { value: string } }).variable?.value ?? `__group${index}`;",
+      "to": "      const name = `__group${index}`;",
+      "expect": ["E1", "E3", "E4"]
+    }
+  }
+}

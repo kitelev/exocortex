@@ -13,12 +13,12 @@
 
 Phase 0 of RFC-CI-Tests ran four prototype gates (0a strategy ladder, 0b mutation predictor, 0c wall-time benchmark, 0d coverage-delta pilot) to de-risk Phase 1 before the full 44-Command integration suite is written. **All four gates now PASS** after one Phase-1-entry migration (Option C, shipped as [`exocortex-starter-kit#81`](https://github.com/kitelev/exocortex-starter-kit/pull/81)).
 
-| Gate | Criterion | Measurement | Verdict | Evidence |
-|------|-----------|-------------|:-------:|----------|
-| 0a — ladder | S5 fallback ≤ 30% | 22.73% (post-migration) | ✅ PASS | §1 + `phase0-extract-target-class-ladder-2026-04-20.md` + `phase1-post-migration-ladder-2026-04-20.md` |
-| 0b — predictor | ≤ 5 per-command branches | 3 / 5 | ✅ PASS (2 headroom) | §2 + `phase0-predict-mutation-prototype-2026-04-20.md` |
-| 0c — wall-time | suite ≤ 180 000 ms on GHA | 613 ms projected | ✅ PASS (99.66% headroom) | §3 + `phase0-benchmark-wall-time-2026-04-20.md` + PR #2884 |
-| 0d — coverage | ≤ 1 pp drop per metric | +0.04 pp branches, 0 others | ✅ PASS (tautological) | §4 + `phase0-coverage-delta-2026-04-20.md` |
+| Gate           | Criterion                 | Measurement                 |          Verdict          | Evidence                                                                                               |
+| -------------- | ------------------------- | --------------------------- | :-----------------------: | ------------------------------------------------------------------------------------------------------ |
+| 0a — ladder    | S5 fallback ≤ 30%         | 22.73% (post-migration)     |          ✅ PASS          | §1 + `phase0-extract-target-class-ladder-2026-04-20.md` + `phase1-post-migration-ladder-2026-04-20.md` |
+| 0b — predictor | ≤ 5 per-command branches  | 3 / 5                       |   ✅ PASS (2 headroom)    | §2 + `phase0-predict-mutation-prototype-2026-04-20.md`                                                 |
+| 0c — wall-time | suite ≤ 180 000 ms on GHA | 613 ms projected            | ✅ PASS (99.66% headroom) | §3 + `phase0-benchmark-wall-time-2026-04-20.md` + PR #2884                                             |
+| 0d — coverage  | ≤ 1 pp drop per metric    | +0.04 pp branches, 0 others |  ✅ PASS (tautological)   | §4 + `phase0-coverage-delta-2026-04-20.md`                                                             |
 
 **Overall verdict: PROCEED to Phase 1.** No re-scope required. One scope expansion captured: RFC §12 PR-readiness gate now codifies the Phase-1 helper-coverage commitment (§4 findings made this an enforcement-level concern, not just aspiration — see §7).
 
@@ -43,14 +43,14 @@ The `extractTargetClassFromCommand(cmd)` ladder resolves each Command's host cla
 
 ### 1.1 Pre-migration baseline (2026-04-20, starter-kit commit `eda3b8c`)
 
-| Strategy | Count | Percentage | Interpretation |
-|----------|------:|-----------:|----------------|
-| S1 — explicit `Command_targetClass` | 0 | 0.0% | Not populated on any Command |
-| S2 — precondition `$target` triple | 19 | 43.2% | Status/criticality/maintenance preconditions |
-| S3 — grounding `targetProperty` domain | 5 | 11.4% | `Set Planned Start`, `Set Scheduled Date`, etc. |
-| S4 — class-flip from `Grounding_targetValue` | 2 | 4.5% | `Convert to Task`, `Convert to Project` |
-| S5 — fallback `ems__Task` | **18** | **40.9%** | Creation (8) + `service_call` (9) + host-function (1) |
-| Total | 44 | 100.0% | |
+| Strategy                                     |  Count | Percentage | Interpretation                                        |
+| -------------------------------------------- | -----: | ---------: | ----------------------------------------------------- |
+| S1 — explicit `Command_targetClass`          |      0 |       0.0% | Not populated on any Command                          |
+| S2 — precondition `$target` triple           |     19 |      43.2% | Status/criticality/maintenance preconditions          |
+| S3 — grounding `targetProperty` domain       |      5 |      11.4% | `Set Planned Start`, `Set Scheduled Date`, etc.       |
+| S4 — class-flip from `Grounding_targetValue` |      2 |       4.5% | `Convert to Task`, `Convert to Project`               |
+| S5 — fallback `ems__Task`                    | **18** |  **40.9%** | Creation (8) + `service_call` (9) + host-function (1) |
+| Total                                        |     44 |     100.0% |                                                       |
 
 Dataset discrepancy: RFC v1/v2 stated **51 Commands**; SPARQL-authoritative count is **44**. The 7-item gap is ontology assets that reference the Command class UUID but are not Command instances themselves (property / class stubs). Reconciled in RFC v3 §4.0 + §4.0a.
 
@@ -68,13 +68,13 @@ Option C was the classifier-author recommendation and the user's selection. Rati
 
 ### 1.3 Post-migration (Phase-1 entry task `1894db7c`)
 
-| Strategy | Pre | Post | Δ |
-|----------|----:|-----:|--:|
-| S1 | 0 (0.0%) | **8 (18.2%)** | +8 |
-| S2 | 19 (43.2%) | 19 (43.2%) | 0 |
-| S3 | 5 (11.4%) | 5 (11.4%) | 0 |
-| S4 | 2 (4.5%) | 2 (4.5%) | 0 |
-| S5 | 18 (40.9%) | **10 (22.7%)** | −8 |
+| Strategy |        Pre |           Post |   Δ |
+| -------- | ---------: | -------------: | --: |
+| S1       |   0 (0.0%) |  **8 (18.2%)** |  +8 |
+| S2       | 19 (43.2%) |     19 (43.2%) |   0 |
+| S3       |  5 (11.4%) |      5 (11.4%) |   0 |
+| S4       |   2 (4.5%) |       2 (4.5%) |   0 |
+| S5       | 18 (40.9%) | **10 (22.7%)** |  −8 |
 
 **Post-migration gate: PASS — S5 = 22.73% ≤ 30%.** Headroom = 7.27 pp; coverage-matrix improvement (S1+S2+S3+S4 = P-mutation candidates) 26 → 34 (77.3%).
 
@@ -140,7 +140,7 @@ Attempted end-to-end validation via `dyncommand exec` against in-vault fixtures 
 **Prototype task:** `dd3bdaaa-c873-4763-9e55-4471124bd663` — Done 2026-04-20.
 **Report:** `/Users/kitelev/Developer/phase0-benchmark-wall-time-2026-04-20.md`
 **Authoritative PR:** [`kitelev/exocortex#2884`](https://github.com/kitelev/exocortex/pull/2884) (merged, released as v15.113.1).
-**GHA run:** [`24663123355`](https://github.com/kitelev/exocortex/actions/runs/24663123355)
+**GHA run:** `24663123355` (GitHub no longer keeps this run)
 
 Phase 0 gate: projected 132-scenario Phase 1 suite on GHA `ubuntu-latest` must stay under the 180 000 ms (3 min) `test-unit` budget (RFC v3 §9).
 
@@ -153,24 +153,24 @@ Two independent measurements on GHA (Node 22, linux-x64):
 
 ### 3.2 Measurements
 
-| Metric | Jest-amortized | Subprocess |
-|--------|---------------:|-----------:|
-| Avg per scenario / invocation | **2.96 ms** | 313 ms |
-| `buildTripleStore` one-shot | 222.95 ms | (rebuilt every invocation) |
-| 132-scenario projection | **613 ms** | 41 316 ms |
-| Gate threshold (RFC v3 §9) | 180 000 ms | (not gated) |
-| Headroom | **99.66%** | — |
+| Metric                        | Jest-amortized |                 Subprocess |
+| ----------------------------- | -------------: | -------------------------: |
+| Avg per scenario / invocation |    **2.96 ms** |                     313 ms |
+| `buildTripleStore` one-shot   |      222.95 ms | (rebuilt every invocation) |
+| 132-scenario projection       |     **613 ms** |                  41 316 ms |
+| Gate threshold (RFC v3 §9)    |     180 000 ms |                (not gated) |
+| Headroom                      |     **99.66%** |                          — |
 
 Composite groundings (Set Status Doing, Set Status Done) dominate the in-process cost (~5–7 ms avg) because they perform multiple frontmatter writes + `$nowLocal` substitution. The 67× ratio between jest-amortized and subprocess (613 ms vs 41 s) quantifies the value of RFC §7.1's in-process choice.
 
 ### 3.3 Sensitivity analysis
 
-| Per-scenario cost multiplier | Projected suite | Verdict |
-|-----------------------------:|----------------:|:-------:|
-| 1× (measured) | 613 ms | PASS (99.7% headroom) |
-| 10× (full frontmatter diffs) | 4.1 s | PASS (97.7% headroom) |
-| 100× (pathological) | 39.3 s | PASS (78.2% headroom) |
-| 454× | ≈ 180 s | boundary |
+| Per-scenario cost multiplier | Projected suite |        Verdict        |
+| ---------------------------: | --------------: | :-------------------: |
+|                1× (measured) |          613 ms | PASS (99.7% headroom) |
+| 10× (full frontmatter diffs) |           4.1 s | PASS (97.7% headroom) |
+|          100× (pathological) |          39.3 s | PASS (78.2% headroom) |
+|                         454× |         ≈ 180 s |       boundary        |
 
 **Gate verdict: PASS — 613 ms projected, 99.66% headroom.** Even under a 100× pessimistic cost, the suite finishes in 40 s.
 
@@ -191,12 +191,12 @@ Phase 0 gate: ≤ 1 pp drop in any of {statements, branches, functions, lines} o
 
 ### 4.1 Measurements
 
-| Metric | Pre (`942c057d`) | Post (`6cdafb7d`) | Δ | Gate (≤ 1 pp drop) |
-|--------|------:|-------:|---:|:------------------:|
-| statements | 71.32% | 71.32% | **0.00 pp** | ✅ PASS |
-| branches | 61.50% | 61.54% | **+0.04 pp** | ✅ PASS |
-| functions | 83.70% | 83.70% | **0.00 pp** | ✅ PASS |
-| lines | 71.66% | 71.66% | **0.00 pp** | ✅ PASS |
+| Metric     | Pre (`942c057d`) | Post (`6cdafb7d`) |            Δ | Gate (≤ 1 pp drop) |
+| ---------- | ---------------: | ----------------: | -----------: | :----------------: |
+| statements |           71.32% |            71.32% |  **0.00 pp** |      ✅ PASS       |
+| branches   |           61.50% |            61.54% | **+0.04 pp** |      ✅ PASS       |
+| functions  |           83.70% |            83.70% |  **0.00 pp** |      ✅ PASS       |
+| lines      |           71.66% |            71.66% |  **0.00 pp** |      ✅ PASS       |
 
 ### 4.2 Verdict is tautological (acknowledged)
 
@@ -232,11 +232,11 @@ That is **3.5 pp below the 65% CI threshold**, below the floor hard-enforced in 
 
 ### 5.2 Coverage-matrix outcome
 
-| Measure | Pre-migration | Post-migration |
-|---------|--------------:|---------------:|
+| Measure                                |   Pre-migration |      Post-migration |
+| -------------------------------------- | --------------: | ------------------: |
 | S1-S4 commands (P-mutation candidates) | 26 / 44 (59.1%) | **34 / 44 (77.3%)** |
-| S5 dispatch-only commands | 18 / 44 (40.9%) | **10 / 44 (22.7%)** |
-| Phase 0 §7.1a gate | FAIL | **PASS** |
+| S5 dispatch-only commands              | 18 / 44 (40.9%) | **10 / 44 (22.7%)** |
+| Phase 0 §7.1a gate                     |            FAIL |            **PASS** |
 
 ### 5.3 Cross-repo decision — single-source convention
 
@@ -252,11 +252,11 @@ The 8 creation commands are tagged with the primary host binding (derived from `
 
 Enumerated to steer Phase 1 prep; none blocks Phase 0 → Phase 1 transition.
 
-| # | Item | Severity | Phase 1 impact | Owner |
-|--:|------|:--------:|----------------|-------|
-| 1 | [`kitelev/exocortex#2883`](https://github.com/kitelev/exocortex/issues/2883) — CLI `dyncommand exec` derives `targetIRI` as vault-relative path; triple-store indexes `obsidian://vault/<encodeURI(path)>` | P1 | Positive-precondition CLI commands silently return `precondition_failed`. Phase 1 jest harness bypasses via direct IRI construction. Subprocess path and end-user CLI inherit the bug. | Phase 1 prep |
-| 2 | `updateProperty` CLI service stub | P2 | ≈ 52% of starter-kit groundings use `service_call updateProperty`. Currently throws `CliServiceNotImplementedError`. Phase 1 suite will go red on ~23 commands until wired (≤ 50 LOC; plugin service already exists for reuse). | Phase 1 prep |
-| 3 | `Create Area` host-binding anomaly | P3 | `Create Area` binds to `ems__Task` instead of `ems__Area` / root. Ladder honors current binding. Cleanup deferred to post-Phase-1 starter-kit PR. | Future |
+|   # | Item                                                                                                                                                                                                       | Severity | Phase 1 impact                                                                                                                                                                                                                  | Owner        |
+| --: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+|   1 | [`kitelev/exocortex#2883`](https://github.com/kitelev/exocortex/issues/2883) — CLI `dyncommand exec` derives `targetIRI` as vault-relative path; triple-store indexes `obsidian://vault/<encodeURI(path)>` |    P1    | Positive-precondition CLI commands silently return `precondition_failed`. Phase 1 jest harness bypasses via direct IRI construction. Subprocess path and end-user CLI inherit the bug.                                          | Phase 1 prep |
+|   2 | `updateProperty` CLI service stub                                                                                                                                                                          |    P2    | ≈ 52% of starter-kit groundings use `service_call updateProperty`. Currently throws `CliServiceNotImplementedError`. Phase 1 suite will go red on ~23 commands until wired (≤ 50 LOC; plugin service already exists for reuse). | Phase 1 prep |
+|   3 | `Create Area` host-binding anomaly                                                                                                                                                                         |    P3    | `Create Area` binds to `ems__Task` instead of `ems__Area` / root. Ladder honors current binding. Cleanup deferred to post-Phase-1 starter-kit PR.                                                                               | Future       |
 
 All three items already recorded in memory (`reference_orchestrator_pattern_2026_04_20`, `feedback_cli_service_call_silent_success`, `feedback_dynamic_command_targetiri_path_not_obsidian_iri`).
 
@@ -289,17 +289,17 @@ Phase 1 (build CLI test harness against 34 migrated Commands + 10 dispatch-only)
 
 ## Appendix — Artifact Index
 
-| Artifact | Path / URL |
-|----------|------------|
-| This synthesis doc | `/Users/kitelev/Developer/Phase-0-prototype-report.md` |
-| RFC v3→v4 source | `/Users/kitelev/Developer/rfc-ci-button-testing-2026-04-20.md` |
-| Phase 0 — ladder (0a) | `/Users/kitelev/Developer/phase0-extract-target-class-ladder-2026-04-20.md` |
-| Phase 0 — predictor (0b) | `/Users/kitelev/Developer/phase0-predict-mutation-prototype-2026-04-20.md` |
-| Phase 0 — benchmark (0c) | `/Users/kitelev/Developer/phase0-benchmark-wall-time-2026-04-20.md` |
-| Phase 0 — coverage (0d) | `/Users/kitelev/Developer/phase0-coverage-delta-2026-04-20.md` |
-| Phase 1 — Option C plan | `/Users/kitelev/Developer/option-c-migration-plan-2026-04-20.md` |
-| Phase 1 — post-migration ladder | `/Users/kitelev/Developer/phase1-post-migration-ladder-2026-04-20.md` |
-| Benchmark harness PR | [`kitelev/exocortex#2884`](https://github.com/kitelev/exocortex/pull/2884) (merged, v15.113.1) |
-| Migration PR | [`kitelev/exocortex-starter-kit#81`](https://github.com/kitelev/exocortex-starter-kit/pull/81) (merged) |
-| Predictor prototype | `/tmp/phase0-predictor-test/predictor.mjs` |
-| Runnable benchmark workflow | `.github/workflows/benchmark-phase0.yml` (exocortex main) |
+| Artifact                        | Path / URL                                                                                              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| This synthesis doc              | `/Users/kitelev/Developer/Phase-0-prototype-report.md`                                                  |
+| RFC v3→v4 source                | `/Users/kitelev/Developer/rfc-ci-button-testing-2026-04-20.md`                                          |
+| Phase 0 — ladder (0a)           | `/Users/kitelev/Developer/phase0-extract-target-class-ladder-2026-04-20.md`                             |
+| Phase 0 — predictor (0b)        | `/Users/kitelev/Developer/phase0-predict-mutation-prototype-2026-04-20.md`                              |
+| Phase 0 — benchmark (0c)        | `/Users/kitelev/Developer/phase0-benchmark-wall-time-2026-04-20.md`                                     |
+| Phase 0 — coverage (0d)         | `/Users/kitelev/Developer/phase0-coverage-delta-2026-04-20.md`                                          |
+| Phase 1 — Option C plan         | `/Users/kitelev/Developer/option-c-migration-plan-2026-04-20.md`                                        |
+| Phase 1 — post-migration ladder | `/Users/kitelev/Developer/phase1-post-migration-ladder-2026-04-20.md`                                   |
+| Benchmark harness PR            | [`kitelev/exocortex#2884`](https://github.com/kitelev/exocortex/pull/2884) (merged, v15.113.1)          |
+| Migration PR                    | [`kitelev/exocortex-starter-kit#81`](https://github.com/kitelev/exocortex-starter-kit/pull/81) (merged) |
+| Predictor prototype             | `/tmp/phase0-predictor-test/predictor.mjs`                                                              |
+| Runnable benchmark workflow     | `.github/workflows/benchmark-phase0.yml` (exocortex main)                                               |

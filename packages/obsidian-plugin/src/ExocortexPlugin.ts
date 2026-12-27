@@ -119,7 +119,7 @@ import {
   createAliasIconExtension,
   createWikilinkLabelExtension,
 } from "./presentation/editor-extensions";
-import { TimerManager } from "./infrastructure/timer";
+import { BurstThrottle, RESOLVED_RESCAN_INTERVAL_MS, TimerManager } from "./infrastructure/timer";
 import { LRUCache } from "./infrastructure/cache";
 import { TabTitlePatch } from "./presentation/tab-titles/TabTitlePatch";
 import { InlineTitlePatch } from "./presentation/tab-titles/InlineTitlePatch";
@@ -223,7 +223,10 @@ import {
   buildRestAssetSpaceMount,
   type ApplyDeps,
 } from "./infrastructure/adapters/ApplyDepsFactory";
+import { buildRemovalCheckPorts } from "./infrastructure/adapters/RemovalCheckPortsFactory";
+import { closeEditorsUnder } from "./infrastructure/adapters/closeEditorsUnder";
 import { StoreSnapshotCacheLayer } from "./infrastructure/adapters/StoreSnapshotCacheLayer";
+import { desktopOfflineSource } from "./infrastructure/adapters/OfflineStoreSource";
 import {
   checkGitHubMountHost,
   pinnedGitLabHost,
@@ -408,6 +411,8 @@ export default class ExocortexPlugin extends Plugin {
   private exoLayoutRepository: ExoLayoutRepository | null = null;
   private layoutSelector: LayoutSelector | null = null;
   private timerManager!: TimerManager;
+  /** ems__Bug 351f95fe — the full-vault rescans done on `metadataCache` "resolved". */
+  private resolvedRescan: BurstThrottle | null = null;
   // MutationObserver to detect when layout is removed by Obsidian re-renders (e.g., when processing embeds)
   private layoutPersistenceObserver: MutationObserver | null = null;
   private tabTitlePatch!: TabTitlePatch;
@@ -1323,6 +1328,25 @@ export default class ExocortexPlugin extends Plugin {
       // a full reindex. The one-shot flag keeps this to a single refresh per
       // plugin load; per-file mutations still go through `vault.on("modify")`.
       let postResolveReindexDone = false;
+      let rescanFailureReported = false;
+      this.resolvedRescan = new BurstThrottle((waited) => {
+        // Caught here: the rescan also runs from a timer and right before a
+        // render, and its failure must not cancel that render.
+        try {
+          this.exoLayoutRepository?.rebuildNow();
+          this.printNameRuleService.refresh();
+          rescanFailureReported = false;
+        } catch (err) {
+          // Once per failure streak: an error is also shown as a notice.
+          if (!rescanFailureReported) {
+            this.logger.error("Failed to rescan layouts and display-name rules", err as Error);
+          }
+          rescanFailureReported = true;
+        }
+        // What was drawn while the rescan waited used the older rules, and no
+        // later event redraws it.
+        if (waited) this.redrawAfterRescan();
+      }, RESOLVED_RESCAN_INTERVAL_MS);
       this.registerEvent(
         this.app.metadataCache.on("resolved", () => {
           // RFC c7da0bca Phase 3c-2 — deleted the `flipBootstrapResolved()`
@@ -1359,16 +1383,16 @@ export default class ExocortexPlugin extends Plugin {
           // `autoRenderLayout()` call at the end of the async chain
           // below, which resolves layouts via the published snapshot).
           // Intentionally outside the `postResolveReindexDone` one-shot
-          // guard — "resolved" is rare and the rebuild is cheap
-          // (microseconds for typical vault sizes; bounded by
-          // `getFrontmatter` calls against an already-warm metadataCache),
-          // so re-emissions after large vault-level reindexes correctly
-          // refresh the snapshot too.
+          // guard, so re-emissions after large vault-level reindexes refresh
+          // the snapshot too. ⛔ "resolved" is NOT rare: Obsidian fires it
+          // after almost every written file, and the rebuild walks the whole
+          // vault — hence the burst throttle (ems__Bug 351f95fe). The first
+          // event is still served synchronously, as the race above requires.
           //
           // Optional chaining: `exoLayoutRepository` is nulled in
           // `onunload()`; guards the unload race where a queued
           // "resolved" event fires post-dispose.
-          this.exoLayoutRepository?.rebuildNow();
+          // (Both rescans run from `resolvedRescan`, created above.)
 
           // Issue #3842 — re-scan vault `exo__DisplayNameSpec` rules on the
           // authoritative "metadata fully parsed" signal. The onload
@@ -1382,11 +1406,10 @@ export default class ExocortexPlugin extends Plugin {
           // synced without a subsequent edit stayed invisible until a manual
           // refresh. `refresh()` re-runs `scanVault()` against the now-warm
           // cache. Kept outside the `postResolveReindexDone` one-shot guard
-          // (like `rebuildNow()` above): "resolved" is rare and `scanVault`
-          // is cheap + idempotent (a bounded `getFileCache` sweep), so
-          // re-emissions after large vault-level reindexes correctly refresh
-          // the rules too.
-          this.printNameRuleService.refresh();
+          // (like `rebuildNow()` above), so re-emissions after large
+          // vault-level reindexes refresh the rules too; it shares the burst
+          // throttle, because `scanVault` walks the whole vault as well.
+          this.resolvedRescan?.trigger();
 
           if (postResolveReindexDone) return;
           postResolveReindexDone = true;
@@ -1471,6 +1494,11 @@ export default class ExocortexPlugin extends Plugin {
               // overwrites by id, so this is safe even if the first
               // attempt registered nothing.
               await initExocmdPalette();
+              // A "resolved" that came after the first one may still be waiting
+              // for its turn; the render below resolves layouts via the snapshot.
+              this.resolvedRescan?.flush();
+              // The render below is that rescan's layout redraw: no second one.
+              this.timerManager.clearTimeout("auto-layout-rescan");
               // RFC 9821a379 decision 7 — the authoritative initial index is
               // complete (the same moment the #3472 notice below reports).
               this.indexStability.markInitialIndexComplete();
@@ -1540,6 +1568,9 @@ export default class ExocortexPlugin extends Plugin {
       this.registerEvent(
         this.app.workspace.on("file-open", (file) => {
           if (file) {
+            // Synchronously: the title and link patches read the display-name
+            // rules in their own handlers of the same events, after this one.
+            this.resolvedRescan?.flush();
             this.timerManager.setTimeout(
               "auto-layout-file-open",
               () => this.autoRenderLayout(),
@@ -1551,6 +1582,7 @@ export default class ExocortexPlugin extends Plugin {
 
       this.registerEvent(
         this.app.workspace.on("active-leaf-change", () => {
+          this.resolvedRescan?.flush();
           this.timerManager.setTimeout(
             "auto-layout-leaf-change",
             () => this.autoRenderLayout(),
@@ -1561,6 +1593,7 @@ export default class ExocortexPlugin extends Plugin {
 
       this.registerEvent(
         this.app.workspace.on("layout-change", () => {
+          this.resolvedRescan?.flush();
           this.timerManager.setTimeout(
             "auto-layout-change",
             () => this.autoRenderLayout(),
@@ -2087,10 +2120,16 @@ export default class ExocortexPlugin extends Plugin {
     // reloaded plugin's notifications don't fan into this (now-stale) buffer.
     setDefaultNotificationActivityRecorder(undefined);
 
+    // RFC daa1988f Ч2 (review r3 C2 of PR-2) — a profile switch still in
+    // flight stops before its next write.
+    this.profileApplyManager?.abandonRuns();
+
     // Dispose timer manager first to prevent any more timer callbacks from firing
     if (this.timerManager) {
       this.timerManager.dispose();
     }
+    this.resolvedRescan?.cancel();
+    this.resolvedRescan = null;
 
     // Disconnect MutationObserver for layout persistence
     if (this.layoutPersistenceObserver) {
@@ -2599,6 +2638,19 @@ export default class ExocortexPlugin extends Plugin {
       this.graphViewPatch.disable();
       this.graphViewPatch.enable();
     }
+  }
+
+  /** ems__Bug 351f95fe — redraw what a waiting rescan may have left on older rules. */
+  private redrawAfterRescan(): void {
+    for (const patch of [this.tabTitlePatch, this.inlineTitlePatch, this.propertiesLinkPatch, this.bodyLinkPatch]) {
+      try {
+        patch?.refresh();
+      } catch (err) {
+        // One patch must not keep the others and the caller's render from running.
+        this.logger.debug("Failed to redraw labels after a delayed rescan", err);
+      }
+    }
+    this.timerManager.setTimeout("auto-layout-rescan", () => this.autoRenderLayout(), 150);
   }
 
   private autoRenderLayout(): void {
@@ -3569,6 +3621,14 @@ export default class ExocortexPlugin extends Plugin {
           notifier: this.notifier,
         }),
       uncommittedGuard: applyDeps?.uncommittedGuard,
+      // RFC daa1988f Ч2 (req 9000c1d8) — the removal check, on BOTH platforms:
+      // everything it reads goes through `vault.adapter` / `requestUrl`.
+      removalCheckPorts: () => buildRemovalCheckPorts({ app: this.app }),
+      // RFC daa1988f Ч2 AC7 (requirement 41822a31) — "Apply profile offline"
+      // reads the device store on the desktop; the iPhone has none.
+      offlineSource: async () =>
+        applyDeps === null ? null : desktopOfflineSource(this.app, applyDeps.vaultRootPath),
+      closeEditorsUnder: (folders) => closeEditorsUnder(this.app, folders),
       confirmGate,
       // RFC daa1988f Ф1 (req 76106713): recovery copies are snapshots in the
       // device store; the archive cache of an earlier version (the wired
@@ -3875,6 +3935,18 @@ export default class ExocortexPlugin extends Plugin {
         name: "Apply profile",
         callback: () => {
           refreshIndicatorAfter(commandsHandler.invokeApplyProfile());
+        },
+      });
+
+      // RFC daa1988f Ч2 AC7 (requirement 41822a31) — the same switch with no
+      // network request: downloads come from the device store. Registered on
+      // both platforms (Desktop↔Mobile Command Parity); on the iPhone, with no
+      // store, a switch that needs a download refuses before any change.
+      this.addCommand({
+        id: "apply-profile-offline",
+        name: "Apply profile offline",
+        callback: () => {
+          refreshIndicatorAfter(commandsHandler.invokeApplyProfile(undefined, { offline: true }));
         },
       });
 
@@ -4269,6 +4341,10 @@ export default class ExocortexPlugin extends Plugin {
     // soft recoverIfNeeded() would (pre-fix) re-trigger a no-op refresh + leave
     // the vault filesystem partial-applied while prematurely declaring it
     // Applied.
+    // RFC daa1988f Ч2 — settle what an interrupted removal left under
+    // `.exocortex/removing/` before the recovery reads the mount state (both
+    // platforms; never throws).
+    await switchMgr.sweepRemovalLeftovers();
     try {
       const result = await switchMgr.recoverIncompleteSwitch();
       if (result.resumed) {
@@ -4831,7 +4907,12 @@ export default class ExocortexPlugin extends Plugin {
         );
         return formatUnmountRiskWarning(risk, chosen.label);
       },
-      unmount: (submodulePath) => restMount.unmount(submodulePath),
+      // The removal goes through `.exocortex/removing/` (RFC daa1988f Ч2); this
+      // command does not check for edits not on the remote (outside req 9000c1d8).
+      unmount: async (submodulePath) => {
+        // Review r1 LOW-5 of PR-2 — under the switch lock, like a switch.
+        await switchMgr.withSwitchLock("unmount-assetspace", () => restMount.unmount(submodulePath));
+      },
       // #3540 follow-up — toast auto-records into the activity log via notifier.
       notify: (message) => this.notifier.info(message),
       onUnmounted: () => {

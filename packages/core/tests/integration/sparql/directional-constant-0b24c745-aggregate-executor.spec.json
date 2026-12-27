@@ -14,10 +14,10 @@
   "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/executors/AggregateExecutor.ts",
   "mutants": {
     "AG1_tagged_literal_passed_on": {
-      "_note": "GROUP_CONCAT / SAMPLE receive the Literal and print it as \"a\"@en.",
+      "_note": "A custom aggregate receives the Literal instead of its text (T17b); GROUP_CONCAT / SAMPLE unwrap terms themselves since PR #4765. Since PR #4765 (bug 2da02a2a) GROUP_CONCAT / SAMPLE unwrap terms themselves, so T17 no longer depends on this guard; it is carried by the custom-aggregate path, locked by T17b (ems__Bug dc6a4d34).",
       "from": "      if (value instanceof Literal && value.language) return value.value;",
       "to": "      void value;",
-      "expect": ["T17"]
+      "expect": ["T17b"]
     }
   }
 }

@@ -534,6 +534,74 @@ export class CommandResolver {
   }
 
   /**
+   * ems__Bug 6537d181 — is `commandUID` among the commands
+   * {@link resolveForAssetMulti} would surface on this asset, decided WITHOUT
+   * loading every bound command?
+   *
+   * `resolveForAssetMulti` fully loads each bound command (grounding tree
+   * included) because its callers render buttons. The `apply` binding gate only
+   * needs membership, and loading the neighbours printed their grounding
+   * warnings on every `apply` — e.g. 4 × "targetProperty wikilink UID … is not
+   * resolvable … grounding skipped" in every vault without `exoas-flow`, from
+   * the founder-acceptance commands bound to ems__Task / ems__Project.
+   *
+   * Same class/prototype expansion and binding match, same absolute
+   * `overrides` removal. The one place the full path's loading changes the
+   * answer is kept exact: a binding whose command does not load never enters
+   * the merged set, so its `overrides` edges must not count — only those rare
+   * overriding bindings are loaded, plus the invoked command's own matching
+   * bindings (resolveForAsset drops a binding whose command does not load).
+   */
+  async isCommandBoundToAsset(
+    commandUID: string,
+    subjectIRI: string,
+    assetClasses: string[],
+    prototypeIRI?: string,
+  ): Promise<boolean> {
+    if (assetClasses.length === 0) return false;
+    const prototypeChain = prototypeIRI
+      ? await this.expandPrototypeChain(prototypeIRI)
+      : undefined;
+    const classDepths = await this.expandClassHierarchy(assetClasses);
+    const byBindingId = new Map<string, CommandBindingDefinition>();
+    for (const cls of classDepths.keys()) {
+      for (const binding of await this.findBindings(
+        cls,
+        prototypeChain,
+        subjectIRI,
+      )) {
+        if (!byBindingId.has(binding.id)) byBindingId.set(binding.id, binding);
+      }
+    }
+    const loads = new Map<string, boolean>();
+    const commandLoads = async (b: CommandBindingDefinition): Promise<boolean> => {
+      const key = `${b.commandRef}\u0000${b.targetClass ?? ""}`;
+      let ok = loads.get(key);
+      if (ok === undefined) {
+        ok =
+          (await this.loadCommand(b.commandRef, { targetClass: b.targetClass })) !==
+          null;
+        loads.set(key, ok);
+      }
+      return ok;
+    };
+    const overridden = new Set<string>();
+    for (const binding of byBindingId.values()) {
+      if (!binding.overrides || binding.overrides.length === 0) continue;
+      if (!(await commandLoads(binding))) continue;
+      for (const target of binding.overrides) overridden.add(target);
+    }
+    for (const binding of byBindingId.values()) {
+      if (binding.commandRef !== commandUID || overridden.has(binding.id)) continue;
+      // Mirrors resolveForAsset, which drops a binding whose command does not
+      // load in that binding's targetClass context. Only the invoked command
+      // is loaded here — its own warnings are the ones relevant to this call.
+      if (await commandLoads(binding)) return true;
+    }
+    return false;
+  }
+
+  /**
    * Fields in which two resolved entries of the SAME command would act
    * differently on an asset (ems__Bug 0cae1d41): the grounding picked by the
    * binding's `targetClass`, the effective precondition (a binding-level one

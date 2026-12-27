@@ -1,0 +1,25 @@
+{
+  "_doc": "Mutants on the empty-string literal of the SPARQL engine (ems__Bug 91bed780); harness = the axes E0–E20b of empty-string-literal-91bed780.test.ts.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js tests/integration/sparql/empty-string-literal-91bed780.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/infrastructure/sparql/aggregates/BuiltInAggregates.ts",
+  "mutants": {
+    "B1_mode_empty_gives_space": {
+      "_note": "MODE of an empty group answers a lone space again.",
+      "from": "return Literal.emptyString(new IRI(\"http://www.w3.org/2001/XMLSchema#string\"));",
+      "to": "return new Literal(\" \", new IRI(\"http://www.w3.org/2001/XMLSchema#string\"));",
+      "expect": [
+        "E6"
+      ]
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "_doc": "Revert-verify for req afc17753-8fc2-49c0-adb5-70a06d458bc7 (apply-profile --offline) under a failing watermark or mount base file — review r2 of PR #4798, decision of the founder 2026-12-26 (fix in the same release). Axes CL1-CL3 in tests/integration/apply-profile-offline.integration.test.ts. The fourth point of the fix (the staging rename took effect and still reported a failure) has no axis: node:fs/promises cannot be spied in this ESM suite — named in Known limits of the PR.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/services/store/mountContext.ts",
+  "harness": "cd \"$(dirname {subject})/../../..\" && node --experimental-vm-modules ../../node_modules/jest/bin/jest.js tests/integration/apply-profile-offline.integration.test.ts tests/unit/mountPipeline.renameEffect.test.ts -t 'CL[0-9]+ @req' --maxWorkers=2 --verbose 2>&1",
+  "red_re": "› (CL\\d+) @req",
+  "mutants": {
+    "CC1_unreadable_file_allowed": {
+      "from": "        if ((err as NodeJS.ErrnoException).code === \"ENOENT\") return;",
+      "to": "        return;",
+      "expect": [
+        "CL1"
+      ],
+      "_note": "A watermark file that cannot be read reads as an absent one. Measured by the driver 2026-12-26: as predicted."
+    }
+  },
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/req-audit/node_modules",
+    "packages/test-utils/node_modules"
+  ]
+}

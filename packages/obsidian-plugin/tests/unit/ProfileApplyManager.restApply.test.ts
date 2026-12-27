@@ -165,6 +165,16 @@ class FakeRestMount {
     this.mounted.push({ gitUrl, submodulePath, ref });
     return { sha: "abc1234", fileCount: 1 };
   }
+  // RFC daa1988f Ч2 — the sweep of `.exocortex/removing/` before a switch:
+  // this fake never leaves a moved copy behind.
+  async listRemovalCopies(): Promise<[]> {
+    return [];
+  }
+  async pruneRemovingRoot(): Promise<void> {}
+  async dropMountMarker(): Promise<void> {}
+  async settleInterruptedDownloads(): Promise<string[]> {
+    return [];
+  }
   async unmount(submodulePath: string): Promise<void> {
     this.unmounted.push(submodulePath);
   }

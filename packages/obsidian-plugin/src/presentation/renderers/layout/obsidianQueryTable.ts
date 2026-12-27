@@ -12,6 +12,8 @@ import { TFile } from "obsidian";
 import type { ExocortexPluginInterface, ObsidianApp } from "@plugin/types";
 import { DisplayNameResolver } from "@plugin/domain/display-name/DisplayNameResolver";
 import { DEFAULT_DISPLAY_NAME_SETTINGS } from "@plugin/domain/settings/ExocortexSettings";
+import type { RelationRowAsset } from "@kitelev/exocortex-core";
+import { createRelationRowContext } from "./relationRowContext";
 import {
   createQueryTableProvider,
   type QueryTableLinkText,
@@ -69,5 +71,21 @@ export function createObsidianQueryTableProvider(deps: {
     queryLabel: (uid) => deps.queryLabels.resolveLabel(uid),
     createLinkText: () =>
       createObsidianQueryTableLinkText(deps.app, deps.plugin),
+    // RFC 40ac205a phase 1 (req 48009c63) — the row contract of the core: the
+    // first value's asset read from metadataCache.
+    describeAsset: (vaultPath) => describeVaultAsset(deps.app, vaultPath),
+    relationContext: createRelationRowContext(deps.app),
   });
+}
+
+/** The asset at a vault path as the core row contract reads it, `null` when absent. */
+export function describeVaultAsset(
+  app: ObsidianApp,
+  vaultPath: string,
+): RelationRowAsset | null {
+  const file = app.vault.getAbstractFileByPath(vaultPath);
+  if (!(file instanceof TFile)) return null;
+  const metadata = (app.metadataCache.getFileCache(file)?.frontmatter ??
+    {}) as Record<string, unknown>;
+  return { metadata, basename: file.basename };
 }

@@ -415,7 +415,7 @@ describe("BootstrapAssetSpaceService", () => {
       ]);
       const svc = new BootstrapAssetSpaceService({ fetchImpl: fakeFetch(tarball) });
       const target = path.join(tempBase, "target-dots");
-      const result = await svc.pullAssetSpace("https://github.com/x/y", "main", target);
+      const result = await svc.pullAssetSpace("https://github.com/kitelev/test", "main", target);
       expect(result.fileCount).toBe(1);
       expect(existsSync(path.join(target, "foo..bar.md"))).toBe(true);
     });

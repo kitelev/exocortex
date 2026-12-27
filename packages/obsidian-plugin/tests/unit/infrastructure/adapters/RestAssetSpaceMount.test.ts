@@ -445,7 +445,7 @@ describe("RestAssetSpaceMount.unmount", () => {
   it("is idempotent when the folder + stanza are already absent", async () => {
     const adapter = new InMemoryAdapter();
     const mount = makeMount(adapter, makeFakeClient(new ArrayBuffer(0)));
-    await expect(mount.unmount(PATH_OK)).resolves.toBeUndefined();
+    await expect(mount.unmount(PATH_OK)).resolves.toEqual({ leftCopy: null });
   });
 
   it("rejects a traversal submodule path", async () => {

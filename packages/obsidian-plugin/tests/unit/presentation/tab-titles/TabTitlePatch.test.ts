@@ -293,4 +293,35 @@ describe("TabTitlePatch", () => {
       }).not.toThrow();
     });
   });
+
+  // ems__Bug 351f95fe — called after a delayed rescan of the display-name rules.
+  it("RF1 refresh() redraws what is already drawn; after disable() it does nothing", () => {
+      const mockFile = new TFile();
+      Object.defineProperty(mockFile, "extension", { value: "md" });
+      Object.defineProperty(mockFile, "basename", { value: "test-file" });
+      Object.defineProperty(mockFile, "path", { value: "test-file.md" });
+      Object.defineProperty(mockFile, "stat", { value: { ctime: Date.now() } });
+      mockMarkdownView.file = mockFile;
+      const title = document.createElement("div");
+      title.className = "workspace-tab-header-inner-title";
+      mockWorkspaceLeaf.tabHeaderEl = document.createElement("div");
+      mockWorkspaceLeaf.tabHeaderEl.appendChild(title);
+      title.textContent = "Initial Label (ems__Task)";
+      mockApp.metadataCache.getFileCache.mockReturnValue({
+        frontmatter: { exo__Asset_label: "Initial Label", exo__Instance_class: ["[[ems__Task]]"] },
+      });
+      patch.enable();
+      expect(title.textContent).toBe("Initial Label (ems__Task)");
+      mockApp.metadataCache.getFileCache.mockReturnValue({
+        frontmatter: { exo__Asset_label: "Updated Label", exo__Instance_class: ["[[ems__Task]]"] },
+      });
+      patch.refresh();
+      expect(title.textContent).toBe("Updated Label (ems__Task)");
+      patch.disable();
+      mockApp.metadataCache.getFileCache.mockReturnValue({
+        frontmatter: { exo__Asset_label: "Third Label", exo__Instance_class: ["[[ems__Task]]"] },
+      });
+      patch.refresh();
+      expect(title.textContent).not.toContain("Third Label");
+  });
 });

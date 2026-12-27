@@ -1,0 +1,42 @@
+{
+  "_doc": "Revert-verify for req fbd18308 (#4712): diagnostic-only, exact SPARQL semantics and real single/batch entry-point wiring. Run on a copy with tree/subject substituted.",
+  "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
+  "symlink_node_modules": [
+    "node_modules",
+    "packages/cli/node_modules",
+    "packages/core/node_modules",
+    "packages/test-utils/node_modules",
+    "packages/obsidian-plugin/node_modules",
+    "packages/services/node_modules"
+  ],
+  "red_re": "● .*› ([A-Z]\\d+[a-z]?) ",
+  "harness": "cd \"$(dirname {subject})/../../\" && CI=true node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --config jest.config.js --runInBand tests/integration/query-short-uid-fbd18308.integration.test.ts --verbose 2>&1",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/utils/shortUidValuesNotice.ts",
+  "mutants": {
+    "M1_positive_off": {
+      "from": "matchedPrefixes.has(candidate.toLowerCase())) return NOTICE;",
+      "to": "matchedPrefixes.has(candidate.toLowerCase())) return null;",
+      "expect": ["U1", "U2", "U4", "U5", "U6", "U7"]
+    },
+    "M2_non_uid_predicate": {
+      "from": "&& predicate.value === UID_IRI && object.termType === \"Variable\")",
+      "to": "&& object.termType === \"Variable\")",
+      "expect": ["U3"]
+    },
+    "M3_numeric_literal": {
+      "from": "term?.termType !== \"Literal\" || term.datatype.value !== XSD_STRING",
+      "to": "term?.termType !== \"Literal\"",
+      "expect": ["U3"]
+    },
+    "M4_nested_group_ignored": {
+      "from": "        visit(pattern.patterns);",
+      "to": "        void pattern;",
+      "expect": ["U5"]
+    },
+    "M5_case_sensitive_prefix": {
+      "from": "      if (lower.has(prefix)) matchedPrefixes.add(prefix);",
+      "to": "      if (candidates.has(prefix)) matchedPrefixes.add(prefix);",
+      "expect": ["U2"]
+    }
+  }
+}
