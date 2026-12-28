@@ -43,6 +43,14 @@ Beyond storing relationships, Exocortex uses its graph to describe how to interp
 what actions are available, and how to present them. AssetSpaces let users compose and version
 knowledge and behaviour, rather than depend on a model's memory or a fixed application schema.
 
+**Composition without forced disclosure.** A proposed next step is to attach independently managed
+knowledge aspects to the same canonical asset UIDs. An aspect can add a relation, rule or view
+without copying the underlying asset or requiring its base ontology to know about that aspect.
+Semantic statements can be shared separately from provenance that is intended to remain private;
+a private provenance reference must not be necessary to resolve the public semantic graph.
+AssetSpace composition and access authorization remain distinct. This is a design direction and
+pilot, not a shipped universal capability.
+
 Local storage is under your control; optional integrations have their own data flows and trust
 boundaries. The longer-term vision is to reuse and share digital competencies, and eventually
 enable voluntary commercial access to selected knowledge on the owner's terms. This is not a

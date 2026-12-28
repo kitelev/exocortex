@@ -33,6 +33,27 @@ This approach gives four advantages over "as Code":
 3. **Accessibility** — requires domain expertise, not programming skills
 4. **Foundation for reasoning** — SPARQL queries today, OWL inference potential tomorrow
 
+### Independently attachable knowledge aspects
+
+An asset's canonical identity is intended to remain independent of which aspects are loaded.
+A reusable aspect should declare
+its dependencies and express additional associations against canonical UIDs, rather than duplicate
+the entities or embed knowledge of every extension into the base model. A relation can itself be an
+asset (reification), allowing it to have its own type, properties, evidence and lifecycle. This
+improves separation of concerns, independent versioning and selective reuse; it is not a claim that
+graph size or triple count decreases.
+
+A shared semantic statement need not expose the private record documenting who produced it or under
+what circumstances. Where provenance is required, its visibility, linkage and review are explicit:
+private references remain in the authorized private graph, and a public graph must not rely on
+private identifiers or disclose them. Unmounted provenance means the provenance is unavailable,
+not that the claim is true or false or the asset has no author. Composition chooses what is loaded;
+independently enforced policy chooses who can read or modify it.
+
+The pilot should verify stable identity across aspect combinations, dependency and conflict handling,
+isolated authorization and absence of private references in public output before claiming this model
+works generally.
+
 ### Historical Context
 
 Exocortex builds on ideas from the Semantic Web community. [Fresnel](https://www.w3.org/2005/04/fresnel-info/) (W3C, 2005) introduced Lenses and Formats for rendering RDF data, but lacked an action layer. [SHACL](https://www.w3.org/TR/shacl/) describes constraints and UI hints for RDF shapes. Exocortex combines these concepts with an action layer (dynamic commands, workflow state machines), file-based storage (Markdown + YAML frontmatter), and an offline-first runtime (Obsidian).
