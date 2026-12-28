@@ -32,6 +32,23 @@ controls. The native iPhone client, mobile OAuth onboarding, self-hosted provisi
 App Store distribution are targets, not shipped features. See the [onboarding vision](./docs/explanation/onboarding-vision.md)
 and [roadmap](./spec/ROADMAP.md) for evidence and next gates.
 
+## Why use it if you are skeptical of AI?
+
+You do not have to trust a language model to use Exocortex. The plugin and CLI work with explicit
+facts, queries, validation and command definitions without an LLM. An assistant can help translate
+intent into a proposal; the proposal is not evidence or permission to act. The aim is to extend
+human cognition while preserving the ability to inspect, change or reject the proposed decision.
+
+Beyond storing relationships, Exocortex uses its graph to describe how to interpret knowledge,
+what actions are available, and how to present them. AssetSpaces let users compose and version
+knowledge and behaviour, rather than depend on a model's memory or a fixed application schema.
+
+Local storage is under your control; optional integrations have their own data flows and trust
+boundaries. The longer-term vision is to reuse and share digital competencies, and eventually
+enable voluntary commercial access to selected knowledge on the owner's terms. This is not a
+marketplace or a privacy guarantee that exists today. See the [vision](./docs/explanation/vision.md#exocortex-vs-generative-ai)
+and [roadmap](./spec/ROADMAP.md#9-reusable-digital-competencies-and-contexts--vision).
+
 ## Get started
 
 ### Obsidian plugin

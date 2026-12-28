@@ -61,20 +61,78 @@ Exocortex is an instrument for becoming **Übermensch** (Nietzsche):
 
 ### Exocortex vs Generative AI
 
-The aspiration originally expressed as “Exocortex cannot hallucinate” is a design direction,
-not an accuracy guarantee. A knowledge graph can contain false, missing, stale or contradictory
-statements. A deterministic answer can be wrong if its inputs or rules are wrong.
+A reluctance to entrust personal knowledge or important decisions to a probabilistic model is
+reasonable. Exocortex's proposition is not that AI is always safe or that a user needs an AI
+assistant. The graph and semantic engine should be useful independently of one.
 
-- LLMs interpret natural-language intent, propose formalizations, and help express knowledge as
-  graph data, queries or command proposals. Their output is not trusted merely because it is fluent.
-- SPARQL evaluates queries over loaded facts; supported SHACL-lite constraints validate specified
-  shapes, and explicit reasoning derives conclusions under stated rules. These outputs are
-  reproducible and reviewable where the same inputs and rules are used, not proof of real-world truth.
-- A person or authorized source supplies evidence, meaning, acceptance and authority. Inspect
-  provenance and assumptions; preserve the distinction between observed statements and inference.
+The philosophical motivation is cognitive extension without surrendering human autonomy. The
+origin of a thought and the authority to accept it are different questions. Materialist,
+process-of-awareness and panpsychist or nondual perspectives draw the boundaries of mind
+differently; Exocortex does not adjudicate those views. The extended-mind idea is a conceptual lens,
+not evidence that software is conscious or a proof of any metaphysical position. The practical
+test is whether a person can inspect the provenance and rules, change them, reject a suggestion,
+override a proposed decision within their authority, and choose what becomes part of their record.
+
+Separate three responsibilities:
+
+- **Interpretation:** an optional LLM can interpret natural-language intent, propose formalizations,
+  and suggest graph data, queries or command proposals. Its output is neither evidence nor authority.
+  A non-LLM interface can express the same supported operation directly.
+- **Computation:** SPARQL evaluates explicit queries over loaded facts, supported SHACL-lite
+  constraints check stated shapes, and explicit rules may derive conclusions. For a supported,
+  deterministic operation, identical pinned input revisions, engine version, rule/command versions
+  and parameters provide a basis for reproducing the result. Inspect the inputs and rules rather than
+  relying on the model's confidence.
+- **Execution:** a command declares its applicability, preconditions and grounding. A person or
+  authorized source supplies meaning, evidence, approval and authority. The long-term remote policy
+  model must deny by default and recheck each operation and effect; a visible command or an assistant
+  proposing it does not grant permission. The current CLI and read-only HTTP MCP have different
+  capabilities; the desired authorization model is not a claim that every client already enforces it.
+
+The aspiration originally expressed as “Exocortex cannot hallucinate” is a design direction,
+not an accuracy guarantee. A graph may contain false, missing, stale or contradictory statements;
+a reproducible answer can be wrong. Separate observed facts, assumptions, derivations and proposed
+actions. Reproducibility does not cover an LLM's interpretation, changing external state, time,
+randomness or provider side effects unless the relevant inputs and outcomes are explicitly bound
+and recorded. Authorization, security and correctness still require review and verification.
 
 The long-term ambition is to replace increasingly many probabilistic decisions with explicit
-semantic computation. Full independence from LLMs is a research hypothesis, not a delivery claim.
+semantic computation. Full independence from LLMs remains a research hypothesis, not a delivery claim.
+
+### More than a graph database: knowledge that changes behaviour
+
+A graph database can store and query relationships. Exocortex builds on that capability with
+graph-defined schema, commands, preconditions, layout and configuration in the user's own assets.
+The goal is not to compete with a general-purpose multi-tenant database, but to make knowledge
+and the way it is used portable across compatible clients.
+
+For example, a reusable troubleshooting package can define incident classes, decision criteria,
+queries, checklists and permitted actions. A Profile declares which AssetSpaces to mount;
+the same supported engine can then use their definitions with the local graph. Adding an explicitly
+selected package changes what the system knows and how it can present or handle that knowledge.
+There is no need to retrain a language model or recompile a client for every graph-defined change.
+
+Dynamic knowledge loading means composing versioned AssetSpaces and their dependencies, not giving
+an assistant permission to fetch arbitrary data or execute arbitrary downloaded content. Current
+Profile mount behaviour and provider-specific sync are real foundations; full offline switching,
+portable remote views and cross-device capability parity still have separate acceptance gates.
+Preview dependencies, review configuration and activate only within the intended context. See
+[AssetSpace SDK topology](assetspace-sdk-topology.md) and [the roadmap](../../spec/ROADMAP.md).
+
+### Privacy is a boundary, not a slogan
+
+Local use can operate on files the user controls without a hosted model or service. Remote storage,
+sync, assistants and other integrations are optional data flows, each with its own trust boundary.
+A chosen model provider may receive context if an authorized integration sends it; a read-only
+interface can still disclose information. Users need to understand where data goes, what is
+retained and how access can be revoked. Profile composition and UID-based filenames are not
+authorization, encryption or anonymization. See the [Profile security limits](profile.md#identity-and-privacy--uid-canon-framing).
+
+The target for remote use is authenticated principals, explicit resource scope and server-enforced
+default denial, with protected policy changes and authorized projections. A shared package should
+never convey private instances, credentials, or permission to access another user's graph.
+These are required safeguards, not proof of absolute privacy. A device, host, client or integration
+can be compromised; minimizing data and reviewing the actual deployment remain essential.
 
 ---
 
@@ -183,6 +241,24 @@ The underlying provider still owns its execution and security boundaries. No cur
 provider apps can be removed. [Onboarding](onboarding-vision.md) defines the target experience and
 [the roadmap](../../spec/ROADMAP.md) separates B2C professionals, B2B protected digital competencies,
 C2C reusable contexts and later voluntary C2B data access from current delivery evidence.
+
+### Owning and sharing digital competencies
+
+Knowledge can include methods and skills, not only personal records. A specialist may encode
+a reusable procedure, a domain vocabulary, decision criteria or a report layout as a versioned
+package. In the proposed model, a recipient would preview and reuse it against their own authorized
+graph. Before this is supported, it must be verified that neither the author's private examples
+nor access to the recipient's data are transferred.
+
+A future economic direction is voluntary exchange: individuals could distribute or license
+their digital competencies and, separately, authorize a business to access a narrowly selected
+view of their own knowledge or data (C2B). The owner should choose the purpose, scope, terms and
+recipient; withdrawal should stop future authorized access, not imply guaranteed recall of
+already disclosed copies. Commercial arrangements would require separate consent, security,
+provenance, contractual, legal and payment mechanisms. No marketplace, automated licensing,
+payment, data-sale or cross-user federation capability is claimed today. The roadmap separates
+[reusable competencies](../../spec/ROADMAP.md#9-reusable-digital-competencies-and-contexts--vision)
+from [later C2B access](../../spec/ROADMAP.md#10-voluntary-cross-organization-data-access--later-vision).
 
 ## 42 Unique IT Ideas (historical hypotheses)
 
