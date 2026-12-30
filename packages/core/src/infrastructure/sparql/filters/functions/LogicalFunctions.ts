@@ -8,6 +8,21 @@ import { DateTimeFunctions } from "./DateTimeFunctions";
 export class LogicalFunctions {
 
   static compare(a: RDFTerm | string | number, b: RDFTerm | string | number, operator: string): boolean {
+    // SPARQL 1.1 operator mapping uses dateTime value equality, not term
+    // identity, for paired typed xsd:dateTime operands. Keep the existing
+    // comparison behavior outside the supported explicit-zone lexical subset.
+    if ((operator === "=" || operator === "!=") &&
+        a instanceof Literal && b instanceof Literal &&
+        a.datatype?.value === "http://www.w3.org/2001/XMLSchema#dateTime" &&
+        b.datatype?.value === "http://www.w3.org/2001/XMLSchema#dateTime") {
+      const ai = LogicalFunctions.explicitDateTimeInstant(a.value);
+      const bi = LogicalFunctions.explicitDateTimeInstant(b.value);
+      if (ai !== undefined && bi !== undefined) {
+        const equal = ai.seconds === bi.seconds && ai.fraction === bi.fraction;
+        return operator === "=" ? equal : !equal;
+      }
+    }
+
     // Check if both values are xsd:dayTimeDuration for special comparison
     if (LogicalFunctions.isDayTimeDurationValue(a) && LogicalFunctions.isDayTimeDurationValue(b)) {
       return DateTimeFunctions.compareDurations(
@@ -69,6 +84,43 @@ export class LogicalFunctions {
       default:
         throw new Error(`Unknown comparison operator: ${operator}`);
     }
+  }
+
+  /**
+   * Exact explicit-zone instant in the positive four-digit Gregorian subset.
+   * Do not use Date.parse: it accepts normalized invalid dates, uses host TZ
+   * for missing offsets, and loses fractional precision beyond milliseconds.
+   * Unsupported/invalid lexical forms return undefined; the caller preserves
+   * the existing lexical comparison (not a claim of full XSD conformance).
+   */
+  private static explicitDateTimeInstant(value: string): { seconds: number; fraction: string } | undefined {
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+    if (!m || m[0] !== value) return undefined;
+    const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]);
+    const hour = Number(m[4]), minute = Number(m[5]), second = Number(m[6]);
+    const digits = m[7] ?? "";
+    // Scan from the end once; an unanchored zero-run regex can rescan long suffixes.
+    let end = digits.length;
+    while (end > 0 && digits.charCodeAt(end - 1) === 48) end--;
+    const fraction = digits.slice(0, end);
+    const zone = m[8];
+    if (year < 1 || month < 1 || month > 12 || day < 1 ||
+        hour > 24 || minute > 59 || second > 59 ||
+        (hour === 24 && (minute !== 0 || second !== 0 || fraction !== ""))) return undefined;
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if (day > days[month - 1]) return undefined;
+    let offsetMinutes = 0;
+    if (zone !== "Z") {
+      const zh = Number(zone.slice(1, 3)), zm = Number(zone.slice(4, 6));
+      if (zh > 14 || zm > 59 || (zh === 14 && zm !== 0)) return undefined;
+      offsetMinutes = (zone[0] === "+" ? 1 : -1) * (zh * 60 + zm);
+    }
+    // UTC setters avoid both host TZ and Date.UTC's special handling of 0..99.
+    const utc = new Date(0);
+    utc.setUTCFullYear(year, month - 1, day);
+    utc.setUTCHours(hour, minute, second, 0);
+    return { seconds: utc.getTime() / 1000 - offsetMinutes * 60, fraction };
   }
 
   /**
