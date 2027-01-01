@@ -34,7 +34,8 @@ import * as path from "path";
 const { runShapesValidation } = await import(
   "../../src/commands/validate-schema.js"
 );
-const { NoteToRDFConverter } = await import("@kitelev/exocortex-core");
+const { InMemoryTripleStore, NoteToRDFConverter, validateShaclStore } =
+  await import("@kitelev/exocortex-core");
 const { FileSystemVaultAdapter } = await import(
   "../../src/adapters/FileSystemVaultAdapter.js"
 );
@@ -60,8 +61,7 @@ const RESP_PATH = "https://exocortex.my/ontology/ems#Area_responsible";
 const AGENT_IRI = "https://exocortex.my/ontology/ems#Agent";
 
 let fixtureDir: string;
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let violations: any[];
+let violations: import("@kitelev/exocortex-core").Violation[];
 
 beforeAll(async () => {
   fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "exo-3512-person-subclass-"));
@@ -179,9 +179,11 @@ ems__Area_responsible: "[[${LEGACY_PERSON_INSTANCE_UID}|legacy person]]"
 
   const adapter = new FileSystemVaultAdapter(fixtureDir);
   const converter = new NoteToRDFConverter(adapter);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const triples = (await converter.convertVault()) as any[];
+  const triples = await converter.convertVault();
   const report = await runShapesValidation(fixtureDir, triples);
+  const store = new InMemoryTripleStore();
+  await store.addAll(triples);
+  expect(await validateShaclStore(store)).toEqual(report);
   violations = report.violations;
 });
 

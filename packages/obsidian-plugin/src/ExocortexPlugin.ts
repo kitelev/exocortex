@@ -65,12 +65,7 @@ import {
   GroundingExecutor,
   ServiceRegistry,
   LayoutSelector,
-  ShapeLoader,
-  ShaclShapeRegistry,
-  shaclValidate,
-  type ClassHierarchy as ShaclClassHierarchy,
-  DomainIRI,
-  DomainLiteral,
+  validateShaclStore,
   LazyAssetGraphLoader,
   NoteToRDFConverter,
   WorkflowResolver,
@@ -3080,49 +3075,8 @@ export default class ExocortexPlugin extends Plugin {
         void (async () => {
           try {
             const store = this.sparql.getTripleStore();
-            const shapeRegistry = await ShapeLoader.loadFromRDFGraph(store);
-            if (shapeRegistry.size === 0) return;
-
-            const domainTriples = await store.match();
-            const algebraTriples: Parameters<typeof shaclValidate>[0] = [];
-            for (const t of domainTriples) {
-              const subj = t.subject;
-              const pred = t.predicate;
-              const obj = t.object;
-              if (!(subj instanceof DomainIRI) || !(pred instanceof DomainIRI))
-                continue;
-              let algObj:
-                | { type: "iri"; value: string }
-                | { type: "literal"; value: string; datatype?: string }
-                | null = null;
-              if (obj instanceof DomainIRI) {
-                algObj = { type: "iri", value: obj.value };
-              } else if (obj instanceof DomainLiteral) {
-                algObj = {
-                  type: "literal",
-                  value: obj.value,
-                  datatype: obj.datatype?.value,
-                };
-              }
-              if (!algObj) continue;
-              algebraTriples.push({
-                subject: { type: "iri", value: subj.value },
-                predicate: { type: "iri", value: pred.value },
-                object: algObj,
-              });
-            }
-
-            const shaclRegistry = new ShaclShapeRegistry(
-              shapeRegistry.getAll(),
-            );
-            const hierarchy: ShaclClassHierarchy = {
-              isSubClassOf: (c, p) => c === p,
-            };
-            const report = shaclValidate(
-              algebraTriples,
-              shaclRegistry,
-              hierarchy,
-            );
+            const report = await validateShaclStore(store);
+            if (!report) return;
 
             const violations = report.violations.filter(
               (v) => v.severity === "sh:Violation",

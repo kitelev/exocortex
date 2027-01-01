@@ -1,7 +1,7 @@
 {
-  "_doc": "Revert-verify mutants for #4369 (TripleClassHierarchy.isSubClassOf memo). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py packages/cli/tests/unit/commands/triple-class-hierarchy-memo-4369.spec.json after setting `tree` and `subject` to YOUR checkout (both absolute; the driver copies the tree with node_modules symlinked, splices one mutation into the copy's validate-schema.ts and runs the validate-schema unit suite; `expect` names the axes that MUST go red). Axis keys are the H<N> prefixes of the it() titles — `red_re` reads them, so they stay unique inside this file.",
+  "_doc": "Revert-verify mutants for #4369 (TripleClassHierarchy.isSubClassOf memo). Run from the repo root: python3 -I ~/.claude/bin/mutant-driver.py packages/cli/tests/unit/commands/triple-class-hierarchy-memo-4369.spec.json after setting `tree` and `subject` to YOUR checkout (both absolute; the driver copies the tree with node_modules symlinked, splices one mutation into the copy's TripleClassHierarchy.ts and runs the validate-schema unit suite; `expect` names the axes that MUST go red). Axis keys are the H<N> prefixes of the it() titles — `red_re` reads them, so they stay unique inside this file.",
   "tree": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>",
-  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/cli/src/commands/validate-schema.ts",
+  "subject": "<ABSOLUTE PATH TO YOUR exocortex CHECKOUT>/packages/core/src/services/TripleClassHierarchy.ts",
   "symlink_node_modules": [
     "node_modules",
     "packages/cli/node_modules",
