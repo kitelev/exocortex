@@ -2827,8 +2827,7 @@ describe("ExocortexPlugin", () => {
     //   engine throw → caught, Obsidian does not crash
 
     let changedHandlers: Array<(file: TFile) => void> = [];
-    let loadFromRDFGraphSpy: jest.SpyInstance;
-    let shaclValidateSpy: jest.SpyInstance;
+    let validateStoreSpy: jest.SpyInstance;
     let notifierWarnSpy: jest.SpyInstance;
     let consoleDebugSpy: jest.SpyInstance;
     let consoleErrorSpy: jest.SpyInstance;
@@ -2850,13 +2849,10 @@ describe("ExocortexPlugin", () => {
       );
 
       const exocortexModule = await import("@kitelev/exocortex-core");
-      loadFromRDFGraphSpy = jest
-        .spyOn(exocortexModule.ShapeLoader, "loadFromRDFGraph")
-        .mockResolvedValue({ size: 1, getAll: () => [] } as any);
-
-      shaclValidateSpy = jest
-        .spyOn(exocortexModule, "shaclValidate")
-        .mockReturnValue(makeReport([]) as any);
+      // Drive the actual asynchronous boundary used by the save handler.
+      validateStoreSpy = jest
+        .spyOn(exocortexModule, "validateShaclStore")
+        .mockResolvedValue({ conforms: true, violations: [] });
 
       consoleDebugSpy = jest.spyOn(console, "debug").mockImplementation(() => {});
       consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
@@ -2872,8 +2868,7 @@ describe("ExocortexPlugin", () => {
     });
 
     afterEach(() => {
-      loadFromRDFGraphSpy?.mockRestore();
-      shaclValidateSpy?.mockRestore();
+      validateStoreSpy?.mockRestore();
       notifierWarnSpy?.mockRestore();
       consoleDebugSpy?.mockRestore();
       consoleErrorSpy?.mockRestore();
@@ -2885,18 +2880,18 @@ describe("ExocortexPlugin", () => {
     };
 
     it("AC1: calls notifier.warn for each sh:Violation", async () => {
-      shaclValidateSpy.mockReturnValue(
+      validateStoreSpy.mockResolvedValue(
         makeReport([
           { severity: "sh:Violation", message: "minCount violation on label" },
-        ]) as any,
+        ]),
       );
 
       const mockFile = { path: "note.md", extension: "md" } as TFile;
       getLastChangedHandler()(mockFile);
 
       await waitForCondition(
-        () => loadFromRDFGraphSpy.mock.calls.length > 0,
-        { timeout: 500, message: "ShapeLoader never called" },
+        () => validateStoreSpy.mock.calls.length > 0,
+        { timeout: 500, message: "Store validator never called" },
       );
       await new Promise((r) => setTimeout(r, 50));
 
@@ -2906,18 +2901,18 @@ describe("ExocortexPlugin", () => {
     });
 
     it("AC2: updates statusbar text when sh:Warning violations exist", async () => {
-      shaclValidateSpy.mockReturnValue(
+      validateStoreSpy.mockResolvedValue(
         makeReport([
           { severity: "sh:Warning", message: "optional field missing" },
-        ]) as any,
+        ]),
       );
 
       const mockFile = { path: "note.md", extension: "md" } as TFile;
       getLastChangedHandler()(mockFile);
 
       await waitForCondition(
-        () => loadFromRDFGraphSpy.mock.calls.length > 0,
-        { timeout: 500, message: "ShapeLoader never called" },
+        () => validateStoreSpy.mock.calls.length > 0,
+        { timeout: 500, message: "Store validator never called" },
       );
       await new Promise((r) => setTimeout(r, 50));
 
@@ -2927,14 +2922,14 @@ describe("ExocortexPlugin", () => {
     });
 
     it("AC2: clears statusbar text when no warnings", async () => {
-      shaclValidateSpy.mockReturnValue(makeReport([]) as any);
+      validateStoreSpy.mockResolvedValue(makeReport([]));
 
       const mockFile = { path: "note.md", extension: "md" } as TFile;
       getLastChangedHandler()(mockFile);
 
       await waitForCondition(
-        () => loadFromRDFGraphSpy.mock.calls.length > 0,
-        { timeout: 500, message: "ShapeLoader never called" },
+        () => validateStoreSpy.mock.calls.length > 0,
+        { timeout: 500, message: "Store validator never called" },
       );
       await new Promise((r) => setTimeout(r, 50));
 
@@ -2948,16 +2943,16 @@ describe("ExocortexPlugin", () => {
     // and its inline disable is restricted (eslint debt, #4508). Both levels
     // are console-only by default, as the direct calls were.
     it("AC2: logs sh:Info via logger.debug without notifier.warn", async () => {
-      shaclValidateSpy.mockReturnValue(
-        makeReport([{ severity: "sh:Info", message: "informational hint" }]) as any,
+      validateStoreSpy.mockResolvedValue(
+        makeReport([{ severity: "sh:Info", message: "informational hint" }]),
       );
 
       const mockFile = { path: "note.md", extension: "md" } as TFile;
       getLastChangedHandler()(mockFile);
 
       await waitForCondition(
-        () => loadFromRDFGraphSpy.mock.calls.length > 0,
-        { timeout: 500, message: "ShapeLoader never called" },
+        () => validateStoreSpy.mock.calls.length > 0,
+        { timeout: 500, message: "Store validator never called" },
       );
       await new Promise((r) => setTimeout(r, 50));
 
@@ -2968,16 +2963,14 @@ describe("ExocortexPlugin", () => {
     });
 
     it("AC3: engine throw is caught — plugin does not re-throw", async () => {
-      shaclValidateSpy.mockImplementation(() => {
-        throw new Error("engine exploded");
-      });
+      validateStoreSpy.mockRejectedValue(new Error("engine exploded"));
 
       const mockFile = { path: "note.md", extension: "md" } as TFile;
       getLastChangedHandler()(mockFile);
 
       await waitForCondition(
-        () => loadFromRDFGraphSpy.mock.calls.length > 0,
-        { timeout: 500, message: "ShapeLoader never called" },
+        () => validateStoreSpy.mock.calls.length > 0,
+        { timeout: 500, message: "Store validator never called" },
       );
       await new Promise((r) => setTimeout(r, 50));
 

@@ -22,6 +22,11 @@ jest.unstable_mockModule("../../../src/cache/CacheManager.js", () => ({
   })),
 }));
 
+// The validate command loads the schema subcommand through the same ESM graph.
+import * as hierarchy from "../../../../core/src/services/TripleClassHierarchy.js";
+import { IRI as DomainIRI } from "../../../../core/src/domain/models/rdf/IRI.js";
+import { Literal as DomainLiteral } from "../../../../core/src/domain/models/rdf/Literal.js";
+
 // Mock exocortex (CacheManager dependency + validate-schema dependency)
 jest.unstable_mockModule("@kitelev/exocortex-core", () => ({
   rewriteWikilinksInContent,
@@ -65,9 +70,10 @@ jest.unstable_mockModule("@kitelev/exocortex-core", () => ({
   // the omission fails LOUDLY ("does not provide an export named
   // 'OBSIDIAN_VAULT_SCHEME'"), which is how it was caught.
   OBSIDIAN_VAULT_SCHEME: "obsidian://vault/",
-  DomainIRI: class { constructor(public value: string) {} },
+  ...hierarchy,
+  DomainIRI,
   DomainBlankNode: class { constructor(public id: string) {} },
-  DomainLiteral: class { constructor(public value: string) {} },
+  DomainLiteral,
   DomainTriple: jest.fn(),
   // M1.5: the `validate vault` subcommand pulls validate-vault.ts →
   // CachingNodeFsAdapter → NodeFsAdapter into this command's static graph.

@@ -805,6 +805,13 @@ export {
 export * from "./domain/errors";
 
 // SHACL-lite validation engine (RFC 82a72aca)
+export {
+  NAMESPACE_PREFIX_MAP,
+  TripleClassHierarchy,
+  domainToAlgebraTriples,
+  labelToOntologyIRI,
+  validateShaclStore,
+} from "./services/TripleClassHierarchy";
 export { ShapeLoader, type ShapeJSONCache } from "./services/ShapeLoader";
 export { ShapeRegistry, type Shape } from "./services/ShapeRegistry";
 export { Namespace } from "./domain/models/rdf/Namespace";

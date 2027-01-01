@@ -18,7 +18,21 @@ import {
 // takes the rename-to-uid rewrite from core — the REAL function, not a mirror.
 import { rewriteWikilinksInContent } from "../../../../core/src/utilities/wikilinkRewrite.js";
 
+// Use the same constructors as the shared hierarchy for its instanceof checks.
+import { IRI } from "../../../../core/src/domain/models/rdf/IRI.js";
+import { Literal } from "../../../../core/src/domain/models/rdf/Literal.js";
+import {
+  NAMESPACE_PREFIX_MAP as prefixes,
+  TripleClassHierarchy as Hierarchy,
+  domainToAlgebraTriples as convertTriples,
+  labelToOntologyIRI as resolveLabel,
+} from "../../../../core/src/services/TripleClassHierarchy.js";
+
 jest.unstable_mockModule("@kitelev/exocortex-core", () => ({
+  NAMESPACE_PREFIX_MAP: prefixes,
+  TripleClassHierarchy: Hierarchy,
+  domainToAlgebraTriples: convertTriples,
+  labelToOntologyIRI: resolveLabel,
   rewriteWikilinksInContent,
   matchFrontmatterBlock,
   frontmatterBlockBody,
@@ -61,9 +75,9 @@ jest.unstable_mockModule("@kitelev/exocortex-core", () => ({
   // the omission fails LOUDLY ("does not provide an export named
   // 'OBSIDIAN_VAULT_SCHEME'"), which is how it was caught.
   OBSIDIAN_VAULT_SCHEME: "obsidian://vault/",
-  DomainIRI: class { constructor(public value: string) {} },
+  DomainIRI: IRI,
   DomainBlankNode: class { constructor(public id: string) {} },
-  DomainLiteral: class { constructor(public value: string) {} },
+  DomainLiteral: Literal,
   DomainTriple: class {
     constructor(public subject: unknown, public predicate: unknown, public object: unknown) {}
   },
@@ -131,7 +145,7 @@ const {
   applyLegacyExceptionFilter,
 } = await import("../../../src/commands/validate-schema.js");
 
-// Import mocked DomainIRI/DomainLiteral so instanceof checks in applyLegacyExceptionFilter work
+// Import real DomainIRI/DomainLiteral so instanceof checks in applyLegacyExceptionFilter work
 const { DomainIRI, DomainLiteral } = await import("@kitelev/exocortex-core");
 
 const TMP_DIR = "/tmp/validate-schema-test-" + Date.now();
@@ -1084,7 +1098,7 @@ describe("P4.3 applyLegacyExceptionFilter", () => {
   const EXEMPT_NODE = "obsidian://vault/03%20Knowledge/exo/ebf717aa.md";
   const OTHER_NODE = "obsidian://vault/03%20Knowledge/exo/other.md";
 
-  // Use the same mocked DomainIRI/DomainLiteral classes that the production code imports
+  // Use the same real DomainIRI/DomainLiteral classes that the production code imports
   const makeTriple = (subjectIRI: string, predicateIRI: string, value: string) => ({
     subject: new DomainIRI(subjectIRI),
     predicate: new DomainIRI(predicateIRI),
@@ -1162,7 +1176,7 @@ describe("#4369 TripleClassHierarchy isSubClassOf memo", () => {
   const ORPHAN = "obsidian://vault/x/orphan.md";
 
   function makeHierarchy() {
-    // The mocked DomainIRI/DomainLiteral above are plain classes, so the literals below are
+    // The helper constructs plain triple objects containing real RDF nodes. These are
     // structurally a `{subject, predicate, object}` bag rather than a real core `Triple`.
     // `TripleClassHierarchy` only ever reads those three fields, so the cast is to the
     // constructor's own parameter type — narrower than `any` and it keeps the test-types
